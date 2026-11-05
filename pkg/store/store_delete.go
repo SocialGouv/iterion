@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -124,6 +125,13 @@ func (s *FilesystemRunStore) deleteRunContent(ctx context.Context, id string) er
 			continue
 		}
 		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+			// A lock file someone still holds cannot be removed on Windows
+			// (LockFileEx keeps its handle open). It is empty and the
+			// tombstone already stops every writer, so it stays beside the
+			// marker until PruneDeletionMarkers takes the directory.
+			if isLockFileName(e.Name()) && !e.IsDir() {
+				continue
+			}
 			return fmt.Errorf("store: delete run %s content %s: %w", id, e.Name(), err)
 		}
 	}
@@ -146,6 +154,12 @@ func (s *FilesystemRunStore) readDeletionMarkerTenant(id string) (string, bool, 
 		return "", false, errors.New("store: invalid deletion marker tenant")
 	}
 	return tenant, true, nil
+}
+
+// isLockFileName reports the run directory's lock files: .lock (LockRun)
+// and .<name>.lock (the write and answer locks).
+func isLockFileName(name string) bool {
+	return name == ".lock" || (strings.HasPrefix(name, ".") && strings.HasSuffix(name, ".lock"))
 }
 
 // PruneDeletionMarkers removes tombstone directories whose marker is
