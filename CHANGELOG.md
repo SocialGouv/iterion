@@ -3,6 +3,18 @@
 Generated from Conventional Commits at each release. Older majors are archived
 under [docs/changelog/](https://github.com/SocialGouv/iterion/tree/main/docs/changelog).
 
+## [7.42.1](https://github.com/SocialGouv/iterion/compare/v7.42.0...v7.42.1) (2026-11-29)
+
+### Bug Fixes
+
+* **dep-update-guard:** size verify.sh to the sandbox and scope it to what the bump reaches ([#3884](https://github.com/SocialGouv/iterion/issues/3884)) ([#3885](https://github.com/SocialGouv/iterion/issues/3885)) ([f16777c](https://github.com/SocialGouv/iterion/commit/f16777c24a775c310c906957138ad89dd10d7b06)), references [iterion#3785](https://github.com/iterion/issues/3785)
+
+    <details><summary>why</summary>
+
+    Live on iterion#3785 (run 01a21d43, Vetty 2.13.1): verify_build mirrored the repository's CI gate into a verify.sh pinning GOMAXPROCS=16; the sandbox pod has 2 CPUs requested and 8 Gi; verify_run was OOM-killed (exit 137) and the run ended failed_resumable with no verdict, on an echo bump no shipped package imports.
+
+    </details>
+
 ## [7.42.0](https://github.com/SocialGouv/iterion/compare/v7.41.1...v7.42.0) (2026-11-27)
 
 ### Features
