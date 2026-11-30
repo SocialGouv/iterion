@@ -85,8 +85,10 @@ tasks:
       ## -timeout is PER PACKAGE and ./e2e sits near Go's 10m default:
       ## on a loaded machine it panics mid-suite, which reads as a bug
       ## nobody introduced (and, inside a bot run, silently skips the
-      ## review stage that refuses to read a red tree).
-      - go test -timeout 1200s ./...
+      ## review stage that refuses to read a red tree). ITERION_TEST_TIMEOUT
+      ## can extend the per-package budget on a loaded machine, without
+      ## selecting or skipping tests.
+      - go test -timeout "${ITERION_TEST_TIMEOUT:-1200s}" ./...
 
   test:capabilities:
     desc: Generate the deterministic skip and sleep census (.iterion/test-capabilities); pass -- -observe for runner prerequisites
@@ -107,13 +109,13 @@ tasks:
     desc: Run all unit tests with verbose output
     deps: [templates:dispatch-bots]
     cmds:
-      - go test -v -timeout 1200s ./...
+      - go test -v -timeout "${ITERION_TEST_TIMEOUT:-1200s}" ./...
 
   test:race:
     desc: Run tests with race detector
     deps: [templates:dispatch-bots]
     cmds:
-      - go test -race -timeout 1200s ./...
+      - go test -race -timeout "${ITERION_TEST_TIMEOUT:-1200s}" ./...
 
   test:e2e:
     desc: Run end-to-end tests
@@ -124,8 +126,8 @@ tasks:
       ## that grew the package to ~170s on a dev box; at the old 240s a loaded
       ## CI runner crossed it and produced a 4m panic dump naming whichever
       ## test was in flight — a flake that reads as a broken test. A hung test
-      ## still trips 600s.
-      - go test -v -timeout 1200s ./e2e/...
+      ## still trips the default 1200s; ITERION_TEST_TIMEOUT overrides it.
+      - go test -v -timeout "${ITERION_TEST_TIMEOUT:-1200s}" ./e2e/...
 
   test:e2e:ui:
     desc: Run the studio UI end-to-end tests (Playwright against the real server; skips when chromium isn't installed)

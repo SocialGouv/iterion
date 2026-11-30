@@ -94,7 +94,7 @@ prepare ─► static_audit ─► bank_static ─► render_gate ─► [render
   the conformities left without a verdict, and those claims, like any part
   the engine refuses (a retained claim whose anchor does not ground), are
   named as the degradation.
-- `final_report` uses ultra11y 9.6.6 to render the business summary and
+- `final_report` uses ultra11y 9.7.0 to render the business summary and
   its separate technical annex. It cross-checks the annex's « Décidés »
   line and the summary's RGAA rate against the audit, then runs the engine's
   integrity and completeness checks. Both draft readers receive both files.

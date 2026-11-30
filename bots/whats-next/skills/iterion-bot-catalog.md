@@ -386,6 +386,7 @@ dispatcher routes on it), never the persona.
 | Green Room | `review-env` | operate |
 | Revi | `review-pr` | verify |
 | Acci | `rgaa-audit` | verify |
+| Inclusion | `rgaa-review` | verify |
 | Depsy | `sec-audit-deps` | verify |
 | Seki | `sec-audit-source` | verify |
 | Renovacy | `secured-renovacy` | harden |
@@ -686,6 +687,31 @@ re-grounds every entry and the stale ones go back to the agents.
 - **Vars**: `batch_size` (int), `board_epic_label` (string), `board_state` (string), `browser_path` (string), `engine_sha256` (string), `engine_size` (int), `engine_version` (string), `exclude_globs` (string), `findings_cap` (int), `force_jsx` (bool), `html_report` (bool), `human_review` (bool), `ledger_path` (string), `max_files` (int), `max_reask` (int), `max_rounds` (int), `post_to_board` (bool), `refute_batch_size` (int), `refute_enabled` (bool), `refuter_budget_share` (float), `rendered` (string), `report_dir` (string), `require_complete` (bool), `run_dir` (string), `scope_globs` (string), `scope_notes` (string), `serve_command` (string), `serve_ready_url` (string), `serve_timeout_seconds` (int), `standard` (string), `undecidable_path` (string), `wave_batches` (int), `workspace_dir` (string)
 - **Capabilities**: board.create, board.read
 - **Path**: `bots/rgaa-audit/main.bot`
+
+### `rgaa-review` — Inclusion
+
+Read-only RGAA 4.1.2 accessibility review of a pull request, scoped to
+its diff so it costs a few criteria, not a whole audit. The pinned
+ultra11y engine audits the changed interface files (tsx, jsx, html, vue,
+svelte, astro, css, scss), restricts its adjudication worklist to the
+criteria the change can affect, and one read-only agent rules on those;
+the engine's fold refuses any unjustified verdict. The engine's findings
+on the changed lines and the non-conformities the fold accepted are
+posted as inline review comments, with a French summary and an
+informational `inclusion/rgaa` commit status. A diff that touches no
+interface file is answered without any model call.
+
+- **Use when**:
+  Use on a pull request whose change touches a user interface, to catch
+  the accessibility regressions it introduces before merge — RGAA criteria
+  named per comment, anchored file:line, with the engine's remediation.
+  It reviews the CHANGE, never the whole application: for a dated
+  conformance report of the full product use Acci (rgaa-audit). It reports
+  and never fixes, and its status is advisory, not a merge gate.
+- **Triggers**: rgaa-review, inclusion, a11y-review, accessibility-review
+- **Tags**: a11y, read-only
+- **Vars**: `base_ref` (string), `engine_sha256` (string), `engine_size` (int), `engine_version` (string), `exclude_globs` (string), `force_jsx` (bool), `forge_publish_token` (string), `forge_publish_url` (string), `gate_context` (string), `gate_enabled` (bool), `gate_severity` (string), `max_criteria` (int), `package_dir` (string), `pr_review_mode` (string), `pr_url` (string), `run_dir` (string), `scope_notes` (string), `workspace_dir` (string)
+- **Path**: `bots/rgaa-review/main.bot`
 
 ### `sec-audit-deps` — Depsy
 

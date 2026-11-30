@@ -58,6 +58,14 @@ func Families() []Family {
 			},
 		},
 		{
+			// The adjudicator's ruling protocol: rgaa-review (Inclusion) puts
+			// the criteria a pull request can affect to one agent under the
+			// same engine contract and fold as rgaa-audit's batches.
+			Name:    "adjudication-protocol.md",
+			Source:  "rgaa-audit",
+			Mirrors: []string{"rgaa-review"},
+		},
+		{
 			Name:   "code-review-invariants.md",
 			Source: "app-dev",
 			Variants: []Variant{

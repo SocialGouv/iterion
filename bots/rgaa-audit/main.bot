@@ -74,9 +74,9 @@ vars:
   ## (scripts/ultra11y.mjs in the npm tarball). bots/rgaa-audit/ultra11y.pin
   ## is the authored copy; internal/sweep/sandboximages/rgaa_audit_engine_pin_test.go holds these
   ## three defaults equal to it. Bump deliberately, through the pin file.
-  engine_version: string = "9.6.6"
-  engine_sha256: string = "53f381c2546078728946adda9124aa9e973c76f90613c21acc164abade8b637d"
-  engine_size: int = 3758961
+  engine_version: string = "9.7.0"
+  engine_sha256: string = "6f398b415ec94eee75e8cd22ea2afa68ba2e0993bf55c7965e05f287c6550df6"
+  engine_size: int = 3775883
   ## The standard the engine audits against. Only the French RGAA 4.1.2 pack
   ## today: the WCAG core report carries no « Décidés » line and a different
   ## rate semantics, so the cross-checks below would read it as degraded on

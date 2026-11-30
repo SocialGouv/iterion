@@ -1,0 +1,98 @@
+name: rgaa-review
+display_name: Inclusion
+icon: 🤝
+version: 0.1.0
+## 0.1.0 — first release. An RGAA accessibility review of a pull request,
+## scoped to its diff: the pinned ultra11y engine audits the changed
+## interface files only (`audit --since`), its worklist is restricted to the
+## criteria the change can affect (`verify --manual --since`), ONE read-only
+## agent rules on those and nothing else, and the engine's own fold accepts
+## or refuses each verdict (`verify --apply`). The engine's findings on the
+## changed lines (`review.json`) and the non-conformities the fold accepted
+## are posted as inline review comments, with a French summary and the run
+## link, through the server's deterministic publish endpoint. A diff that
+## changes no interface file posts « rien à relire » without a model call;
+## a diff that cannot be read fails closed. `package_dir` roots the engine
+## in a monorepo's interface package (its `.ultra11yrc.json`, its framework):
+## only the interface files changed under it are reviewed, named from it,
+## and every finding is anchored back on its repository path; one that is
+## absolute, climbs with `..` or is no directory of the workspace is the
+## typed refusal PACKAGE_DIR_INVALID. Specs, end-to-end suites, stories and
+## mocks are excluded from the audit by default. The `inclusion/rgaa` commit
+## status is INFORMATIONAL: do not list it among a repository's required
+## checks (see the README).
+##
+## RELEASE COUPLING — the scoped worklist (`verify --manual --since`, its
+## `scope` JSON field and `review.json`) is ultra11y >= 9.7.0
+## (SocialGouv/ultra11y#240), the pin this bundle shares with rgaa-audit
+## (`engine_*` vars, held equal to bots/rgaa-audit/ultra11y.pin).
+## bots/rgaa_review_engine_contract_test.go runs the whole chain on that
+## pin. A pin that ever answers without the diff scope makes the worklist
+## node refuse ENGINE_CONTRACT instead of paying for an unscoped
+## adjudication.
+description: |
+  Read-only RGAA 4.1.2 accessibility review of a pull request, scoped to
+  its diff so it costs a few criteria, not a whole audit. The pinned
+  ultra11y engine audits the changed interface files (tsx, jsx, html, vue,
+  svelte, astro, css, scss), restricts its adjudication worklist to the
+  criteria the change can affect, and one read-only agent rules on those;
+  the engine's fold refuses any unjustified verdict. The engine's findings
+  on the changed lines and the non-conformities the fold accepted are
+  posted as inline review comments, with a French summary and an
+  informational `inclusion/rgaa` commit status. A diff that touches no
+  interface file is answered without any model call.
+when_to_use: |
+  Use on a pull request whose change touches a user interface, to catch
+  the accessibility regressions it introduces before merge — RGAA criteria
+  named per comment, anchored file:line, with the engine's remediation.
+  It reviews the CHANGE, never the whole application: for a dated
+  conformance report of the full product use Acci (rgaa-audit). It reports
+  and never fixes, and its status is advisory, not a merge gate.
+author: SocialGouv (devthejo) — bots/rgaa-review/main.bot
+category: verify
+tags: [a11y, read-only]
+schema_version: 1
+triggers: [rgaa-review, inclusion, a11y-review, accessibility-review]
+
+# Forge-access requirements for the studio Integrations auto-provisioner
+# (advisory + discovery-time — the runtime does not read this).
+forge:
+  events: [pull_request, pull_request_comment]  # PR open → review ; /inclusion note → re-review
+  token_scopes:
+    pull_requests: write     # the review and its inline comments
+    repository: read         # clone + read the diff
+    statuses: write          # the INFORMATIONAL inclusion/rgaa commit status
+  secret: forge_token        # cross-ref with main.bot `secrets: { forge_token }`
+  rationale: |
+    Inclusion reads the pull request's diff; the iterion server posts one
+    forge review with inline comments through the team connection's live
+    client (deterministic publish endpoint — the run holds no posting
+    credential). /inclusion in a note re-reviews the same pull request.
+
+# The non-conformities the review posted, for a later fixer to start from.
+# Consumers match BY KIND unless they pin this bot with `from`.
+produces:
+  - kind: review
+    node: publish_review
+    anchor_node: diff_precheck
+
+# Invocations: how Inclusion can be triggered (typed routing contract).
+invocations:
+  - kind: forge
+    mode: direct
+    forge: { event: pull_request, actions: [opened, reopened] }
+  - kind: command
+    mode: direct
+    command: { name: inclusion, aliases: [rgaa-review], scope: pr }
+
+## Studio launch-form hierarchy: `primary` inputs render top-level in the
+## declared order; `hidden` vars are webhook plumbing kept out of the form.
+launch:
+  primary: [pr_url, base_ref, package_dir, scope_notes]
+  hidden: [forge_publish_url, forge_publish_token]
+
+## Same floor as review-pr: `import`-free, but the run namespace's
+## `{{run.url}}`, the forge-publish endpoint's gate pin (`audited_sha`) and
+## the webhook lanes this bundle is launched from all ship by it.
+requires:
+  iterion: ">= 7.15.0"
