@@ -201,3 +201,53 @@ func TestOnResumableParkFiresAtTheEnginePark(t *testing.T) {
 		t.Fatalf("park hook fired %v on a finished run", codes)
 	}
 }
+
+// A node's failure parks failed_resumable through the same write as an
+// interruption, and the runner re-offers it alike: the park hook fires with
+// EXECUTION_FAILED, the code the runner's hold starts on. Red when a node's
+// failure parks without the hook.
+func TestOnResumableParkFiresForANodeFailure(t *testing.T) {
+	s := tmpStore(t)
+	var mu sync.Mutex
+	var codes []store.FailureCode
+	hook := WithOnResumablePark(func(_ context.Context, code store.FailureCode) {
+		mu.Lock()
+		defer mu.Unlock()
+		codes = append(codes, code)
+	})
+	x := newStubExecutor()
+	x.on("second", func(map[string]any) (map[string]any, error) {
+		return nil, errors.New("the model refused the call")
+	})
+	runErr := New(capacityGuardWorkflow(), s, x, hook).Run(context.Background(), "park-hook-failed", nil)
+	mu.Lock()
+	got := append([]store.FailureCode(nil), codes...)
+	mu.Unlock()
+	if len(got) != 1 || got[0] != store.FailureExecutionFailed {
+		t.Fatalf("park hook saw %v (run error %v), want one EXECUTION_FAILED", got, runErr)
+	}
+	run, err := s.LoadRun(context.Background(), "park-hook-failed")
+	if err != nil || run == nil || run.Status != store.RunStatusFailedResumable || run.FailureCode != store.FailureExecutionFailed {
+		t.Fatalf("run = %+v %v, want failed_resumable on EXECUTION_FAILED", run, err)
+	}
+}
+
+// A resumable `fail` node parks failed_resumable with a bot-defined code, and
+// the runner acks it as a deliberate failure: the queue never redelivers that
+// park, so it must not fire the park hook, which has no capacity transit to
+// start. Red when the deliberate park goes through the hook's wrapper.
+func TestOnResumableParkIsSilentForAResumableFailNode(t *testing.T) {
+	s := tmpStore(t)
+	fired := 0
+	hook := WithOnResumablePark(func(context.Context, store.FailureCode) { fired++ })
+	if err := New(resumableFailWorkflow(t, "guard"), s, newStubExecutor(), hook).Run(context.Background(), "park-hook-deliberate", nil); err == nil {
+		t.Fatal("run succeeded; the graph routes to a fail node")
+	}
+	run, err := s.LoadRun(context.Background(), "park-hook-deliberate")
+	if err != nil || run == nil || run.Status != store.RunStatusFailedResumable {
+		t.Fatalf("run = %+v %v, want failed_resumable", run, err)
+	}
+	if fired != 0 {
+		t.Fatalf("the park hook fired %d time(s) on a deliberate failure's park", fired)
+	}
+}

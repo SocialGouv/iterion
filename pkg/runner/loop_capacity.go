@@ -469,12 +469,30 @@ func (g *capacityGuard) claimGuard(ctx context.Context, run *store.Run) error {
 	return nil
 }
 
-// onResumablePark is the engine's park hook (runtime.WithOnResumablePark): an
-// interruption the queue will redeliver starts the transit at the engine's own
-// park write, so the run holds its places through the runner's post-engine
-// steps. The post-engine promote writes it again and stays the authority.
+// engineParkIsAckedOnTheSpot reports whether the runner ends the delivery of
+// an engine park coded code without handing it back to the queue. The verdict
+// is the runner's own (classifyExecResult, and the usage-window road): a
+// deterministic failure, which only a person can change, a spent budget, a
+// provider usage window and a DLQ park are acked; every other engine park —
+// an interruption, a node's failure or timeout — is re-offered, so the queue
+// redelivers it.
+func engineParkIsAckedOnTheSpot(code store.FailureCode) bool {
+	return retrypolicy.IsDeterministic(code) ||
+		code == store.FailureBudgetExceeded ||
+		code == store.FailureUsageLimitBlocked ||
+		code == store.FailureDLQParked
+}
+
+// onResumablePark is the engine's park hook (runtime.WithOnResumablePark): a
+// park the queue will redeliver starts the transit at the engine's own park
+// write, so the run holds its places through the runner's post-engine steps
+// (a workspace export, a run-files drain: seconds, more when they fail). The
+// post-engine promote writes it again and stays the authority. The hook knows
+// the park's code, not the delivery's final verdict: a park it held that the
+// delivery then acks has its transit ended by endUnlessRedelivered, so the
+// hold never outlives the delivery.
 func (g *capacityGuard) onResumablePark(ctx context.Context, code store.FailureCode) {
-	if code != store.FailureInterrupted || g.maxDeliver <= 0 || g.delivered >= g.maxDeliver {
+	if engineParkIsAckedOnTheSpot(code) || g.maxDeliver <= 0 || g.delivered >= g.maxDeliver {
 		return
 	}
 	sctx, cancel := g.storeCtx(ctx)

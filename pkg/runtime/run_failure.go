@@ -263,7 +263,9 @@ func (e *Engine) failRunDeliberate(rs *runState, nodeID string, outcome failNode
 		} else {
 			anchor = guard
 			e.captureFailureBoundary(rs, nodeID)
-			persist = e.recordFailureResumable
+			// The runner acks a deliberate failure: the queue never redelivers
+			// this park, so it starts no capacity transit.
+			persist = e.recordFailureResumableNoPark
 		}
 	}
 	cp := buildCheckpoint(rs, anchor)

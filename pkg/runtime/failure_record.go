@@ -71,11 +71,19 @@ func (e *Engine) recordedFailureText(msg string) string {
 // TestEngineSweep_EveryRecordedFailureTextIsScrubbed keeps the tenth from
 // writing around it.
 func (e *Engine) recordFailureResumable(ctx context.Context, runID string, cp *store.Checkpoint, msg string, code store.FailureCode) error {
-	if err := e.store.FailRunResumable(ctx, runID, cp, e.recordedFailureText(msg), code); err != nil {
+	if err := e.recordFailureResumableNoPark(ctx, runID, cp, msg, code); err != nil {
 		return err
 	}
 	e.resumablePark(ctx, code)
 	return nil
+}
+
+// recordFailureResumableNoPark is recordFailureResumable for a park the queue
+// will not redeliver: a resumable `fail` node, which the runner acks as a
+// deliberate failure. No delivery resumes it, so it starts no capacity
+// transit.
+func (e *Engine) recordFailureResumableNoPark(ctx context.Context, runID string, cp *store.Checkpoint, msg string, code store.FailureCode) error {
+	return e.store.FailRunResumable(ctx, runID, cp, e.recordedFailureText(msg), code)
 }
 
 // resumablePark tells the caller of WithOnResumablePark that the engine just
