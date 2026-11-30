@@ -40,6 +40,7 @@ const BOT_IDENTITY: Record<string, BotIdentity> = {
   "feature-gap-fill": { emoji: "🧩", color: "text-persona-emerald" },
   "revi-converse": { emoji: "💬", color: "text-persona-cyan" },
   "rgaa-audit": { emoji: "♿", color: "text-persona-sky" },
+  "rgaa-review": { emoji: "🤝", color: "text-persona-teal" },
   "supply-shield": { emoji: "🔰", color: "text-persona-lime" },
   "supply-shield-cve": { emoji: "🚨", color: "text-persona-rose" },
   "test-coverage": { emoji: "🧪", color: "text-persona-emerald" },

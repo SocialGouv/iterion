@@ -12,26 +12,32 @@ import (
 )
 
 // The ultra11y engine is pinned in ONE authored place, bots/rgaa-audit/ultra11y.pin,
-// and copied mechanically into the places that cannot read it: the bot's own
-// var defaults (what `prepare` fingerprints a candidate against), the runner
-// image's ARG (what it pre-installs) and the install-time lockfile (asserted by
+// and copied mechanically into the places that cannot read it: the var
+// defaults of every bot that drives the engine (what its `prepare`
+// fingerprints a candidate against — rgaa-audit, and rgaa-review, which
+// shares this pin rather than carrying a second one), the runner image's ARG
+// (what it pre-installs) and the install-time lockfile (asserted by
 // TestRgaaAuditEnginePinFileIsWellFormed). A copy that drifts is a bot that
 // fingerprints one engine and installs another; this test holds them together.
+var ultra11yPinnedBots = []string{"rgaa-audit", "rgaa-review"}
+
 func TestRgaaAuditBotDefaultsMatchThePin(t *testing.T) {
 	root := sweepwalk.ModuleRoot(t)
 	pin := rgaaReadPin(t, root)
-	wf := compilePlanPhaseBot(t, root, "rgaa-audit")
-	for name, want := range map[string]string{
-		"engine_version": pin.Version,
-		"engine_sha256":  pin.SHA256,
-		"engine_size":    fmt.Sprint(pin.Size),
-	} {
-		v, ok := wf.Vars[name]
-		if !ok || !v.HasDefault {
-			t.Fatalf("rgaa-audit declares no default for var %q", name)
-		}
-		if got := fmt.Sprint(v.Default); got != want {
-			t.Fatalf("rgaa-audit var %s defaults to %q, the pin file says %q", name, got, want)
+	for _, bot := range ultra11yPinnedBots {
+		wf := compilePlanPhaseBot(t, root, bot)
+		for name, want := range map[string]string{
+			"engine_version": pin.Version,
+			"engine_sha256":  pin.SHA256,
+			"engine_size":    fmt.Sprint(pin.Size),
+		} {
+			v, ok := wf.Vars[name]
+			if !ok || !v.HasDefault {
+				t.Fatalf("%s declares no default for var %q", bot, name)
+			}
+			if got := fmt.Sprint(v.Default); got != want {
+				t.Fatalf("%s var %s defaults to %q, the pin file says %q", bot, name, got, want)
+			}
 		}
 	}
 

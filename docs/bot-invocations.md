@@ -144,6 +144,7 @@ declare `min_replier_role: maintainer`.
 | sec-audit-source (Seki) | `/seki` + Mon 02:00 | PR/issue | board |
 | sec-audit-deps (Depsy) | `/depsy` + Mon 03:00 | PR/issue | board |
 | rgaa-audit (Acci) | `/acci` (+ `/ally`, `/a11y`, `/ultra11y`) + Mon 05:00 | PR/issue | board |
+| rgaa-review (Inclusion) | `/inclusion` (+ `/rgaa-review`) | PR open + comment | direct |
 
 The technical bot name is usually an alias too (`/feature-dev` ≡ `/featurly`).
 When a bot named under the [naming doctrine](agents/bots/naming.md) declares
