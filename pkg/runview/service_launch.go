@@ -1745,6 +1745,10 @@ func (s *Service) resumeExecutorSpec(wf *ir.Workflow, r *store.Run, runLogger *i
 	}
 	spec := ExecutorSpec{
 		Workflow: wf,
+		// A resume passes no launch vars; the run's minted grant (its forge
+		// publish bearer and endpoints) is replayed from the record the fields
+		// below already read, where the engine reads every other input.
+		Vars:     store.MintedLaunchVarsOfRun(r),
 		Store:    s.store,
 		Logger:   runLogger,
 		StoreDir: s.storeDir,
