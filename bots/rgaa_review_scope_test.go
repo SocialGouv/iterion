@@ -74,6 +74,7 @@ func rgaaReviewPrecheckIn(t *testing.T, ws, base, pkg string) map[string]any {
 		"vars.workspace_dir": ws,
 		"vars.base_ref":      base,
 		"vars.package_dir":   pkg,
+		"vars.force_jsx":     false,
 	})
 	if r.Code != 0 {
 		t.Fatalf("diff_precheck died (exit %d): %s", r.Code, r.Stderr)
@@ -107,6 +108,7 @@ func rgaaReviewPublishValues(ws, head string) map[string]any {
 		"input.scope_files":      1,
 		"input.package_dir":      ".",
 		"input.ui_files":         []any{"src/App.tsx"},
+		"input.changed_lines":    map[string]any{"src/App.tsx": [][]int{{1, 100}}},
 		"input.engine_findings":  []any{},
 		"input.agent_findings":   "[]",
 		"input.open_ids":         "[]",
@@ -579,6 +581,7 @@ func TestRgaaReviewPackageDir(t *testing.T) {
 		values := rgaaReviewPublishValues(ws, git("rev-parse", "HEAD"))
 		values["input.package_dir"] = "packages/app"
 		values["input.ui_files"] = []any{"src/Page.tsx"}
+		values["input.changed_lines"] = map[string]any{"packages/app/src/Page.tsx": [][]int{{1, 100}}}
 		values["input.engine_findings"] = []any{
 			map[string]any{"criterion": "1.1", "criteria": []any{"1.1"}, "file": "src/Page.tsx", "line": 1, "severity": "bloquant", "message": "Image sans alternative textuelle.", "remediation": "Ajouter un attribut alt.", "ruleId": "img-alt-missing"},
 		}
@@ -598,4 +601,93 @@ func TestRgaaReviewPackageDir(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestRgaaReviewScopeSafety(t *testing.T) {
+	rgaaReviewNeeds(t, "node", "git")
+	for _, name := range []string{"outside.html", "App.xhtml", "App.js", "App.custom"} {
+		t.Run(name, func(t *testing.T) {
+			ws, git := rgaaReviewRepo(t)
+			force := strings.HasSuffix(name, ".js") || strings.HasSuffix(name, ".custom")
+			if name == "outside.html" {
+				outside := filepath.Join(t.TempDir(), "private.html")
+				if err := os.WriteFile(outside, []byte("<img src='private.png'>"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(outside, filepath.Join(ws, name)); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				rgaaReviewWrite(t, ws, name, "<img src='bad.png' />\n")
+			}
+			git("add", "-A")
+			git("commit", "--quiet", "-m", "candidate")
+			r := rgaaRunNode(t, rgaaReviewScripts(t), "diff_precheck", t.TempDir(), nil, map[string]any{
+				"vars.workspace_dir": ws, "vars.base_ref": "main", "vars.package_dir": ".", "vars.force_jsx": force,
+			})
+			if r.Code != 0 {
+				t.Fatalf("precheck died: %s", r.Stderr)
+			}
+			if name == "outside.html" {
+				if r.Out["state"] != "unresolved" {
+					t.Fatalf("external content accepted: %v", r.Out)
+				}
+			} else if r.Out["state"] != "review" || !slices.Equal(rgaaReviewStrings(r.Out["ui_files"]), []string{name}) {
+				t.Fatalf("candidate silently skipped: %v", r.Out)
+			}
+		})
+	}
+}
+
+func TestRgaaReviewPublishHealthDetectsPartialDelivery(t *testing.T) {
+	rgaaReviewNeeds(t, "node")
+	for _, tc := range []struct {
+		name, fallback string
+		sent, posted   int
+		want           bool
+	}{
+		{"partial", "partial", 3, 1, true}, {"unexplained loss", "", 3, 1, true},
+		{"all lost", "partial", 3, 0, true}, {"summary", "summary", 3, 0, false}, {"complete", "", 3, 3, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := rgaaRunNode(t, rgaaReviewScripts(t), "publish_health", t.TempDir(), nil, map[string]any{
+				"input.pr_url": "https://github.com/acme/widgets/pull/7", "input.published": true,
+				"input.comments_posted": tc.posted, "input.comments_sent": tc.sent, "input.fallback": tc.fallback,
+				"input.body_missing": false, "input.skipped_reason": "", "input.review_url": "https://forge/review/1",
+				"input.gate_requested": false, "input.gate_posted": false, "input.gate_skipped_reason": "",
+			})
+			if r.Code != 0 || r.Out["degraded"] != tc.want {
+				t.Fatalf("delivery health: %+v", r)
+			}
+		})
+	}
+}
+
+func TestRgaaReviewOnlyPublishesChangedLines(t *testing.T) {
+	rgaaReviewNeeds(t, "node", "git")
+	ws, git := rgaaReviewRepo(t)
+	rgaaReviewWrite(t, ws, "src/App.tsx", "<main>\n<img src='old.png'/>\n<button>Old</button>\n</main>\n")
+	git("add", "-A")
+	git("commit", "--quiet", "-m", "old debt")
+	base := git("rev-parse", "HEAD")
+	rgaaReviewWrite(t, ws, "src/App.tsx", "<main>\n<img src='old.png'/>\n<button></button>\n</main>\n")
+	git("commit", "--quiet", "-am", "new regression")
+	pre := rgaaReviewPrecheck(t, ws, base)
+	values := rgaaReviewPublishValues(ws, git("rev-parse", "HEAD"))
+	values["input.changed_lines"] = pre["changed_lines"]
+	values["input.engine_findings"] = []any{
+		map[string]any{"criterion": "1.1", "file": "src/App.tsx", "line": 2, "severity": "bloquant", "message": "old debt"},
+		map[string]any{"criterion": "7.1", "file": "src/App.tsx", "line": 3, "severity": "bloquant", "message": "new defect"},
+	}
+	values["input.agent_findings"] = []any{map[string]any{"criterion": "1.2", "file": "src/App.tsx", "line": 2, "severity": "bloquant", "message": "old agent debt"}}
+	got, out := rgaaReviewPublish(t, values)
+	if got == nil || len(got.Comments) != 1 || rgaaInt(got.Comments[0]["line"]) != 3 || rgaaInt(got.Gate["blocking_count"]) != 1 || rgaaInt(out["total_findings"]) != 1 {
+		t.Fatalf("old debt published/counted: payload=%+v output=%v", got, out)
+	}
+	values["input.changed_lines"] = nil
+	values["vars.forge_publish_url"] = ""
+	got, _ = rgaaReviewPublish(t, values)
+	if got == nil || len(got.Comments) != 0 || rgaaInt(got.Gate["blocking_count"]) != 1 {
+		t.Fatalf("missing line scope approved: %+v", got)
+	}
 }

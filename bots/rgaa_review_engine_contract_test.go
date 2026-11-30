@@ -77,7 +77,7 @@ func TestRgaaReviewEngineContract(t *testing.T) {
 				return r.Out
 			}
 
-			pre := run("diff_precheck", nil, map[string]any{"vars.workspace_dir": ws, "vars.base_ref": "main", "vars.package_dir": pkg})
+			pre := run("diff_precheck", nil, map[string]any{"vars.workspace_dir": ws, "vars.base_ref": "main", "vars.package_dir": pkg, "vars.force_jsx": false})
 			if got := rgaaReviewStrings(pre["ui_files"]); pre["state"] != "review" || len(got) != 1 || got[0] != "src/Widget.tsx" {
 				t.Fatalf("diff_precheck: %v (want the changed component alone, named from the package)", pre)
 			}
@@ -129,6 +129,7 @@ func TestRgaaReviewEngineContract(t *testing.T) {
 			values["input.scope_files"] = pre["ui_count"]
 			values["input.package_dir"] = pre["package_dir"]
 			values["input.ui_files"] = pre["ui_files"]
+			values["input.changed_lines"] = pre["changed_lines"]
 			values["input.engine_findings"] = wl["review_findings"]
 			values["input.agent_findings"] = agentFindings
 			values["input.open_ids"] = openIDs
@@ -145,6 +146,98 @@ func TestRgaaReviewEngineContract(t *testing.T) {
 			}
 			if !strings.Contains(got.Summary, "non-conformité") {
 				t.Errorf("summary %s", got.Summary)
+			}
+		})
+	}
+}
+
+func TestRgaaReviewEngineFilenameContract(t *testing.T) {
+	rgaaReviewNeeds(t, "node", "git")
+	bin, pin := rgaaResolveEngine(t)
+	scripts := rgaaReviewScripts(t)
+	for _, tc := range []struct {
+		name           string
+		force, refused bool
+	}{
+		{"Café.tsx", false, false}, {"--Widget.tsx", false, false}, {"App.js", true, false}, {"App.custom", true, false},
+		{"App.xhtml", false, false}, {"tab\tname.tsx", false, true}, {" leading.tsx", false, true}, {"Widget", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ws, git := rgaaReviewRepo(t)
+			rgaaReviewWrite(t, ws, tc.name, "<img src=\"/bad.png\" />\n")
+			rgaaReviewWrite(t, ws, "Good.tsx", "<p>clean</p>\n")
+			git("add", "-A")
+			git("commit", "--quiet", "-m", "new interface")
+			pre := rgaaRunNode(t, scripts, "diff_precheck", ws, nil, map[string]any{"vars.workspace_dir": ws, "vars.base_ref": "main", "vars.package_dir": ".", "vars.force_jsx": tc.force})
+			if tc.refused {
+				if pre.Out["state"] != "unresolved" {
+					t.Fatalf("unrepresentable path approved: %+v", pre)
+				}
+				return
+			}
+			if pre.Code != 0 || pre.Out["state"] != "review" {
+				t.Fatalf("precheck: %+v", pre)
+			}
+			prep := rgaaOK(t, "prepare", rgaaRunNode(t, scripts, "prepare", ws, []string{"ULTRA11Y_BIN=" + bin}, map[string]any{
+				"input.run_dir": t.TempDir(), "run.id": "filename", "input.engine_version": pin.Version, "input.engine_sha256": pin.SHA256, "input.engine_size": pin.Size,
+			}))
+			audit := rgaaOK(t, "static_audit", rgaaRunNode(t, scripts, "static_audit", ws, nil, map[string]any{
+				"input.run_dir": prep["run_dir"], "input.workspace_dir": ws, "input.package_dir": ".", "input.base_sha": pre.Out["base_sha"], "input.ui_files": pre.Out["ui_files"], "input.exclude_globs": "", "input.force_jsx": tc.force,
+			}))
+			if rgaaInt(audit["files"]) != 2 || rgaaInt(audit["findings"]) < 1 {
+				t.Fatalf("engine silently skipped candidate: %v", audit)
+			}
+			wl := rgaaOK(t, "worklist", rgaaRunNode(t, scripts, "worklist", ws, nil, map[string]any{
+				"input.run_dir": prep["run_dir"], "input.workspace_dir": ws, "input.package_dir": ".", "input.base_sha": pre.Out["base_sha"], "input.max_criteria": 0,
+			}))
+			if rgaaInt(wl["review_count"]) < 1 {
+				t.Fatalf("worklist lost finding: %v", wl)
+			}
+		})
+	}
+}
+
+func TestRgaaReviewDeletionAndBinaryDiffNeverClaimClean(t *testing.T) {
+	rgaaReviewNeeds(t, "node", "git")
+	bin, pin := rgaaResolveEngine(t)
+	scripts := rgaaReviewScripts(t)
+	for _, binary := range []bool{false, true} {
+		t.Run(map[bool]string{false: "deleted attribute", true: "binary attribute"}[binary], func(t *testing.T) {
+			ws, git := rgaaReviewRepo(t)
+			valid := "export const App = () => (\n<img\n src=\"logo.png\"\n alt=\"Company\"\n/>\n);\n"
+			rgaaReviewWrite(t, ws, "src/App.tsx", valid)
+			git("add", "-A")
+			git("commit", "--quiet", "-m", "valid base")
+			base := git("rev-parse", "HEAD")
+			rgaaReviewWrite(t, ws, "src/App.tsx", strings.Replace(valid, " alt=\"Company\"\n", "", 1))
+			if binary {
+				rgaaReviewWrite(t, ws, ".gitattributes", "*.tsx binary\n")
+				rgaaReviewWrite(t, ws, "src/App.tsx", "export const App = () => <img src=\"logo.png\"/>;\n")
+			}
+			git("add", "-A")
+			git("commit", "--quiet", "-m", "regression")
+			pre := rgaaReviewPrecheck(t, ws, base)
+			prep := rgaaOK(t, "prepare", rgaaRunNode(t, scripts, "prepare", ws, []string{"ULTRA11Y_BIN=" + bin}, map[string]any{
+				"input.run_dir": t.TempDir(), "run.id": "deleted", "input.engine_version": pin.Version, "input.engine_sha256": pin.SHA256, "input.engine_size": pin.Size,
+			}))
+			rgaaOK(t, "static_audit", rgaaRunNode(t, scripts, "static_audit", ws, nil, map[string]any{
+				"input.run_dir": prep["run_dir"], "input.workspace_dir": ws, "input.package_dir": ".", "input.base_sha": base, "input.ui_files": pre["ui_files"], "input.exclude_globs": "", "input.force_jsx": false,
+			}))
+			wl := rgaaOK(t, "worklist", rgaaRunNode(t, scripts, "worklist", ws, nil, map[string]any{
+				"input.run_dir": prep["run_dir"], "input.workspace_dir": ws, "input.package_dir": ".", "input.base_sha": base, "input.max_criteria": 0,
+			}))
+			values := rgaaReviewPublishValues(ws, git("rev-parse", "HEAD"))
+			values["input.changed_lines"] = pre["changed_lines"]
+			values["input.engine_findings"] = wl["review_findings"]
+			got, out := rgaaReviewPublish(t, values)
+			if got == nil || rgaaInt(got.Gate["blocking_count"]) < 1 || strings.Contains(got.Summary, "aucune non-conformité") || (!binary && !strings.Contains(got.Summary, "alternative textuelle")) {
+				t.Fatalf("new defect hidden: payload=%+v out=%v", got, out)
+			}
+			if binary && (len(got.Comments) != 1 || !strings.Contains(got.Comments[0]["body"].(string), "alternative textuelle")) {
+				t.Fatalf("Git binary attribute hid text changes: %+v", got)
+			}
+			if !binary && (len(got.Comments) != 0 || !strings.Contains(got.Summary, "attribution à cette PR non établie") || rgaaInt(out["total_findings"]) != 0) {
+				t.Fatalf("deletion needs attribution, not a clean review or auto-fix: %+v %v", got, out)
 			}
 		})
 	}

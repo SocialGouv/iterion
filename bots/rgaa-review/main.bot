@@ -24,7 +24,7 @@
 ##
 ##   - `diff_precheck` (deterministic, no LLM): the merge-base against
 ##     `base_ref` (refreshed from the remote first, as review-pr does), the
-##     changed files, the ones that are user interface (tsx jsx html htm vue
+##     changed files, the ones that are user interface (tsx jsx html htm xhtml vue
 ##     svelte astro css scss, still present in the checkout) under
 ##     `package_dir` — named relative to it, which is where the engine runs
 ##     (a monorepo's app and its `.ultra11yrc.json`). A `package_dir` that is
@@ -40,7 +40,7 @@
 ##     re-checked before every call). The pin is rgaa-audit's: the three
 ##     `engine_*` defaults below are held equal to bots/rgaa-audit/ultra11y.pin
 ##     by internal/sweep/sandboximages/rgaa_audit_engine_pin_test.go.
-##   - `static_audit`: `audit <changed interface files> --since <base_sha>
+##   - `static_audit`: `audit --since <base_sha>
 ##     --graph --standard rgaa`, run from `<workspace>/<package_dir>` like
 ##     every engine call: the engine reads that directory's project config
 ##     and framework, and names every file relative to it.
@@ -113,8 +113,8 @@ vars:
   ## review when the forge refuses the inline anchors.
   pr_review_mode: string [enum: "inline", "summary"] = "inline"
   ## The INFORMATIONAL commit status. `success` when no finding reaches
-  ## `gate_severity`, `failure` otherwise — and `failure` when the diff
-  ## could not be read (fail closed). It is advisory by design: an
+  ## `gate_severity` and none needs attribution; `failure` otherwise,
+  ## including an unreadable diff (fail closed). It is advisory by design: an
   ## adjudicated RGAA verdict is a judgement the fold can still leave
   ## « à évaluer », so this context is NOT meant to be listed among a
   ## repository's required checks. Set gate_enabled=false to post no status.
@@ -254,6 +254,7 @@ schema precheck_output:
   changed_files: int
   ui_count: int
   ui_files: string[]
+  changed_lines: json
   reviewed_sha: string
   base_sha: string
   base_is_current: bool
@@ -356,6 +357,7 @@ schema fold_output:
 ## the literal "[]", which a mapping delivers as text (C152); on the others
 ## a whole reference passes the list through. publish_review reads both.
 schema publish_input:
+  changed_lines: json
   reviewed_sha: string
   scope_state: string
   scope_files: string
@@ -459,7 +461,8 @@ tool diff_precheck:
     const asStr = (v) => (v === null || v === undefined) ? "" : String(v);
     const WS = asStr({{vars.workspace_dir}});
     const PKG_RAW = asStr({{vars.package_dir}}).trim();
-    const UI = new Set([".tsx", ".jsx", ".html", ".htm", ".vue", ".svelte", ".astro", ".css", ".scss"]);
+    const FORCE_JSX = {{vars.force_jsx}} === true || {{vars.force_jsx}} === "true";
+    const UI = new Set([".tsx", ".jsx", ".html", ".htm", ".xhtml", ".vue", ".svelte", ".astro", ".css", ".scss"]);
     // Named like the run library's printer (L.out): one JSON object on
     // stdout, written synchronously, then exit.
     const L = { out: (o) => { fs.writeSync(1, JSON.stringify(o)); process.exit(0); } };
@@ -472,10 +475,10 @@ tool diff_precheck:
     const headR = wsOK ? git(["rev-parse", "HEAD"]) : { code: 1, stdout: "" };
     const head = headR.code === 0 ? headR.stdout.trim() : "";
     let PKG = PKG_RAW || ".";
-    const unresolved = (b, why) => L.out({ state: "unresolved", fail_code: "", package_dir: PKG, is_empty: false, changed_files: -1, ui_count: -1, ui_files: [], reviewed_sha: head, base_sha: b, base_is_current: false, reason: why });
+    const unresolved = (b, why) => L.out({ state: "unresolved", fail_code: "", package_dir: PKG, is_empty: false, changed_files: -1, ui_count: -1, ui_files: [], changed_lines: {}, reviewed_sha: head, base_sha: b, base_is_current: false, reason: why });
     if (!wsOK) unresolved(base, "the workspace " + JSON.stringify(WS) + " is not a directory: no checkout to review");
     // The package directory: relative, inside the workspace, a directory.
-    const refusePkg = (why) => L.out({ state: "refused", fail_code: "PACKAGE_DIR_INVALID", package_dir: PKG_RAW, is_empty: false, changed_files: -1, ui_count: -1, ui_files: [], reviewed_sha: head, base_sha: base, base_is_current: false, reason: "package_dir " + JSON.stringify(PKG_RAW) + " " + why });
+    const refusePkg = (why) => L.out({ state: "refused", fail_code: "PACKAGE_DIR_INVALID", package_dir: PKG_RAW, is_empty: false, changed_files: -1, ui_count: -1, ui_files: [], changed_lines: {}, reviewed_sha: head, base_sha: base, base_is_current: false, reason: "package_dir " + JSON.stringify(PKG_RAW) + " " + why });
     const segs = PKG.split(/[\\/]+/);
     if (path.isAbsolute(PKG) || /^[\\/]/.test(PKG) || /^[A-Za-z]:/.test(PKG)) refusePkg("is an absolute path: it must name a directory relative to the workspace");
     if (segs.includes("..")) refusePkg("climbs out with '..': it must name a directory inside the workspace");
@@ -502,10 +505,32 @@ tool diff_precheck:
     const files = diff.stdout.split("\0").filter((f) => f !== "");
     const isFile = (f) => { try { return fs.statSync(path.join(WS, f)).isFile(); } catch (e) { return false; } };
     // git names a file from the repository root; the engine, from PKG.
-    const ui = files.filter((f) => f.startsWith(prefix) && UI.has(path.extname(f).toLowerCase()) && isFile(f)).map((f) => f.slice(prefix.length)).sort();
+    const ui = files.filter((f) => f.startsWith(prefix) && (FORCE_JSX || UI.has(path.extname(f).toLowerCase())) && isFile(f)).map((f) => f.slice(prefix.length)).sort();
+    // The engine's 9.7.0 diff parser reads newline-separated git names.
+    // Compare that view with our NUL-delimited inventory before trusting it.
+    const engineNames = git(["-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", mbSha]);
+    const engineFiles = new Set(engineNames.stdout.split("\n").map((f) => f.trim()).filter(Boolean));
+    const changedLines = Object.create(null);
+    for (const f of ui) {
+      const repoFile = prefix + f;
+      if (FORCE_JSX && !path.extname(f)) unresolved(mbSha, "the pinned engine cannot force JSX for an extensionless file " + JSON.stringify(repoFile));
+      const real = fs.realpathSync(path.join(WS, repoFile));
+      if (real !== wsReal && !real.startsWith(wsReal + path.sep)) unresolved(mbSha, "interface file " + JSON.stringify(repoFile) + " resolves outside the workspace");
+      if (engineNames.code !== 0 || !engineFiles.has(repoFile)) unresolved(mbSha, "the pinned engine cannot preserve the diff path " + JSON.stringify(repoFile));
+      const hunks = git(["diff", "--text", "--no-ext-diff", "--no-textconv", "--no-renames", "--unified=0", mbSha, "--", ":(literal)" + repoFile]);
+      if (hunks.code !== 0) unresolved(mbSha, "cannot read changed lines for " + JSON.stringify(repoFile));
+      const ranges = [];
+      for (const line of hunks.stdout.split("\n")) {
+        const h = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line);
+        if (!h) continue;
+        const start = Number(h[1]), count = h[2] === undefined ? 1 : Number(h[2]);
+        if (count > 0) ranges.push([start, start + count - 1]);
+      }
+      changedLines[repoFile] = ranges;
+    }
     const state = ui.length === 0 ? "nothing" : "review";
     const reason = files.length === 0 ? "the branch changes nothing against its base" : (ui.length === 0 ? files.length + " changed file(s), none of them a user interface file" + (prefix ? " under " + PKG : "") : "");
-    L.out({ state: state, fail_code: "", package_dir: PKG, is_empty: files.length === 0, changed_files: files.length, ui_count: ui.length, ui_files: ui, reviewed_sha: head, base_sha: mbSha, base_is_current: baseIsCurrent, reason: reason });
+    L.out({ state: state, fail_code: "", package_dir: PKG, is_empty: files.length === 0, changed_files: files.length, ui_count: ui.length, ui_files: ui, changed_lines: changedLines, reviewed_sha: head, base_sha: mbSha, base_is_current: baseIsCurrent, reason: reason });
   language: js
   output: precheck_output
   ## Carries reviewed_sha, the revision the findings anchor to (the hand-off's
@@ -567,7 +592,12 @@ tool prepare:
         const meta = readJSON(path.join(RUN, "bin", "engine.json"));
         const fp = fingerprint(meta.entry);
         if (fp.size !== meta.size || fp.sha256 !== meta.sha256) die("engine integrity: " + meta.entry + " no longer carries the pinned fingerprint (size " + fp.size + " sha256 " + fp.sha256 + ")");
-        const r = cp.spawnSync(process.execPath, [meta.entry].concat(args), { cwd: opts.cwd || RUN, env: Object.assign({}, process.env, { npm_config_update_notifier: "false" }, opts.env || {}), encoding: "utf8", maxBuffer: 256 * 1024 * 1024, timeout: opts.timeoutMs || 600000 });
+        const env = Object.assign({}, process.env, { npm_config_update_notifier: "false" }, opts.env || {});
+        const configCount = Number(env.GIT_CONFIG_COUNT || 0);
+        env["GIT_CONFIG_KEY_" + configCount] = "core.quotePath";
+        env["GIT_CONFIG_VALUE_" + configCount] = "false";
+        env.GIT_CONFIG_COUNT = String(configCount + 1);
+        const r = cp.spawnSync(process.execPath, [meta.entry].concat(args), { cwd: opts.cwd || RUN, env: env, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, timeout: opts.timeoutMs || 600000 });
         if (r.error) die("engine " + args[0] + ": " + r.error.message);
         let json = null; try { json = JSON.parse(r.stdout); } catch (e) { json = null; }
         return { code: r.status, stdout: r.stdout || "", stderr: r.stderr || "", json: json };
@@ -666,8 +696,14 @@ tool static_audit:
     if (!BASE) L.die("static_audit was handed no base sha");
     if (!files.length) L.die("static_audit was handed no interface file");
     const split = (s) => String(s || "").split(/[,\s]+/).map((x) => x.trim()).filter(Boolean);
-    const args = ["audit"].concat(files, ["--since", BASE, "--graph"]);
-    if ({{input.force_jsx}} === true || {{input.force_jsx}} === "true") args.push("--jsx");
+    // --since supplies the exact changed paths. Passing them again as
+    // positionals lets the CLI parse leading '-' as options (and globs as
+    // patterns). Exclude siblings explicitly when running in a package.
+    const args = ["audit", "--since", BASE, "--graph", "--exclude", "../**"];
+    if ({{input.force_jsx}} === true || {{input.force_jsx}} === "true") {
+      args.push("--jsx");
+      for (const ext of new Set(files.map((f) => path.extname(f)))) if (ext) args.push("--ext", ext);
+    }
     for (const ex of split({{input.exclude_globs}})) args.push("--exclude", ex);
     // The previous generation's audit goes first: the engine swallows a
     // failed write, and the check below would read the old document.
@@ -889,6 +925,9 @@ tool publish_review:
     const PKG = clean({{input.package_dir}}).split("/").filter((s) => s !== "" && s !== ".").join("/");
     const repoPath = (p) => (!PKG || !p) ? p : PKG + "/" + p;
     const UI_FILES = (list({{input.ui_files}}) || []).map((f) => repoPath(text(f)));
+    let CHANGED_LINES = {{input.changed_lines}};
+    if (typeof CHANGED_LINES === "string") { try { CHANGED_LINES = JSON.parse(CHANGED_LINES); } catch (e) { CHANGED_LINES = null; } }
+    const linesValid = CHANGED_LINES && typeof CHANGED_LINES === "object" && !Array.isArray(CHANGED_LINES) && UI_FILES.every((f) => Object.prototype.hasOwnProperty.call(CHANGED_LINES, f) && Array.isArray(CHANGED_LINES[f]) && CHANGED_LINES[f].every((r) => Array.isArray(r) && r.length === 2 && Number.isInteger(r[0]) && r[0] > 0 && Number.isInteger(r[1]) && r[1] >= r[0]));
     const ENGINE = list({{input.engine_findings}});
     const AGENT = list({{input.agent_findings}});
     const OPEN_IDS = (list({{input.open_ids}}) || []).map(String);
@@ -908,7 +947,7 @@ tool publish_review:
 
     // The scope is ANSWERED only by a known state and a non-negative count;
     // every other shape is the absence of an answer and fails closed.
-    const scopeUnresolved = !(STATE === "review" || STATE === "nothing") || SCOPE_FILES < 0;
+    const scopeUnresolved = !(STATE === "review" || STATE === "nothing") || SCOPE_FILES < 0 || (STATE === "review" && !linesValid);
     const unreadable = !scopeUnresolved && (ENGINE === null || AGENT === null);
 
     // Stale-anchor guard: fires only on two real shas that differ.
@@ -924,16 +963,20 @@ tool publish_review:
     // conformities the fold accepted, one per anchor and criterion.
     const RANK = { bloquant: 0, majeur: 1, mineur: 2 };
     const rank = (s) => (Object.prototype.hasOwnProperty.call(RANK, s) ? RANK[s] : 0);
-    const findings = [], seen = new Set();
+    const findings = [], contextual = [], seen = new Set();
     const take = (arr, source) => {
       for (const f of arr || []) {
         if (!f || typeof f !== "object" || Array.isArray(f)) continue;
         const o = { criterion: text(f.criterion).trim(), criteria: Array.isArray(f.criteria) ? f.criteria.map(text) : [], file: repoPath(text(f.file).trim()), line: count(f.line) > 0 ? count(f.line) : 0, severity: text(f.severity).trim().toLowerCase(), message: text(f.message).trim(), remediation: text(f.remediation).trim(), ruleId: text(f.ruleId).trim(), source: source };
+        if (!UI_FILES.includes(o.file)) continue;
         if (!o.criteria.length && o.criterion) o.criteria = [o.criterion];
         const key = o.file + "|" + o.line + "|" + o.criterion + "|" + o.message;
         if (seen.has(key)) continue;
         seen.add(key);
-        findings.push(o);
+        // An unchanged anchor is not proof of pre-existing debt: deleting
+        // an attribute can break the element whose opening line stayed put.
+        if (CHANGED_LINES[o.file].some((r) => o.line >= r[0] && o.line <= r[1])) findings.push(o);
+        else contextual.push(o);
       }
     };
     if (!scopeUnresolved && !unreadable) { take(ENGINE, "engine"); take(AGENT, "agent"); }
@@ -945,6 +988,7 @@ tool publish_review:
 
     const floor = Object.prototype.hasOwnProperty.call(RANK, GATE_SEVERITY) ? RANK[GATE_SEVERITY] : 0;
     blocking = (scopeUnresolved || unreadable) ? 1 : findings.filter((f) => rank(f.severity) <= floor).length;
+    if (contextual.length) blocking = Math.max(1, blocking);
 
     const changed = new Set(UI_FILES.map(text));
     const comments = [], unanchored = [];
@@ -968,6 +1012,8 @@ tool publish_review:
     } else if (STATE === "nothing") {
       summary.push("**Inclusion — aucun fichier d’interface modifié : rien à relire.**");
       if (REASON) summary.push("", REASON.charAt(0).toUpperCase() + REASON.slice(1) + ".");
+    } else if (contextual.length) {
+      summary.push("**Inclusion — " + findings.length + " non-conformité(s) sur les lignes modifiées ; " + contextual.length + " constat(s) à qualifier.**");
     } else if (findings.length) {
       summary.push("**Inclusion — " + plural(findings.length, "non-conformité RGAA", "non-conformités RGAA") + " sur les fichiers modifiés.**");
       const bySev = {};
@@ -982,6 +1028,10 @@ tool publish_review:
       if (KEPT >= 0) lines.push("Critères que le diff peut affecter : " + KEPT + (DROPPED >= 0 ? " (" + DROPPED + " écartés par le moteur, sans rien à arbitrer)" : "") + (ASKED >= 0 ? " ; " + ASKED + " arbitrés" : "") + (REJECTED > 0 ? ", dont " + REJECTED + " verdicts refusés par le moteur" : "") + ".");
       if (OPEN_IDS.length) lines.push("Restent à évaluer (page rendue ou relecture humaine) : " + OPEN_IDS.join(", ") + ".");
       if (lines.length) summary.push("", lines.join(nl));
+    }
+    if (contextual.length) {
+      summary.push("", "**Constats sur des lignes non modifiées — attribution à cette PR non établie**", "", "Ils peuvent être préexistants ou provenir d’une suppression ou d’un changement ailleurs. Ils restent à vérifier ; le statut informatif est en échec, sans les attribuer à cette PR ni les transmettre au correcteur automatique.");
+      for (const f of contextual) summary.push("", f.file + ":" + f.line + " — RGAA " + f.criterion + " · " + (f.severity || "sévérité inconnue") + " — " + f.message + (f.remediation ? " Correction : " + f.remediation : ""));
     }
     if (stale) summary.push("", "⚠ Le HEAD a changé depuis la revue (" + stale + "). Constats conservés ci-dessous sans ancrage ; relancer la revue sur la tête actuelle.");
     if (unanchored.length) {
@@ -1004,6 +1054,7 @@ tool publish_review:
       if (looksLikeSha) gate.audited_sha = REVIEWED;
       if (scopeUnresolved) gate.note = "no diff could be read, so no code was reviewed - status fails closed; re-run on a full checkout";
       else if (unreadable) gate.note = "review output unreadable - status fails closed; re-run the review";
+      else if (contextual.length) gate.note = "informational: " + contextual.length + " finding(s) outside added lines need attribution to the diff; review incomplete";
       else if (STATE === "nothing") gate.note = "informational: no user-interface file changed, nothing to review";
       else gate.note = "informational: " + blocking + " RGAA non-conformit" + (blocking === 1 ? "y" : "ies") + " >= " + GATE_SEVERITY + " of " + findings.length + " on the changed files";
       payload.gate = gate;
@@ -1061,7 +1112,7 @@ tool publish_health:
     } else {
       if (!published) { degraded = true; banners.push("⚠ FORGE PUBLISH FAILED: " + (skipped || "no reason given") + "."); }
       if (published && bodyMissing) { degraded = true; banners.push("⚠ REVIEW BODY MISSING: the summary did not land on the pull request."); }
-      if (published && sent > 0 && posted === 0 && fallback !== "summary") { degraded = true; banners.push("⚠ INLINE COMMENTS MISSING: " + sent + " sent, none landed and nothing reports them folded" + (fallback ? " (fallback=" + fallback + ")" : "") + "."); }
+      if (published && sent > 0 && posted < sent && fallback !== "summary") { degraded = true; banners.push("⚠ INLINE COMMENTS MISSING: " + sent + " sent, " + posted + " landed and nothing guarantees the rest were folded" + (fallback ? " (fallback=" + fallback + ")" : "") + "."); }
       if (gateMissing) { degraded = true; banners.push("⚠ STATUS NOT POSTED: the informational status did not land (" + (text({{input.gate_skipped_reason}}) || "no reason given") + "); it gates nothing, re-run the review to refresh it."); }
       if (!degraded) banners.push("forge publish OK: " + posted + " inline comment(s)" + (fallback === "summary" ? ", the rest folded into the review body" : "") + "; review: " + (reviewUrl || "n/a"));
     }
@@ -1134,6 +1185,7 @@ workflow rgaa_review:
   ## No interface file changed, or a scope that never resolved: straight to
   ## the publish step — no engine, no model.
   diff_precheck -> publish_review when "outputs.diff_precheck.state != 'review' && outputs.diff_precheck.state != 'refused'" with {
+    changed_lines: "{{outputs.diff_precheck.changed_lines}}",
     reviewed_sha: "{{outputs.diff_precheck.reviewed_sha}}",
     scope_state: "{{outputs.diff_precheck.state}}",
     scope_files: "{{outputs.diff_precheck.ui_count}}",
@@ -1183,6 +1235,7 @@ workflow rgaa_review:
 
   ## Nothing auditable among the changed interface files: nothing to rule on.
   static_audit -> publish_review when ok with {
+    changed_lines: "{{outputs.diff_precheck.changed_lines}}",
     reviewed_sha: "{{outputs.diff_precheck.reviewed_sha}}",
     scope_state: "nothing",
     scope_files: "{{outputs.diff_precheck.ui_count}}",
@@ -1217,6 +1270,7 @@ workflow rgaa_review:
 
   ## Nothing kept for the agent: the engine's own findings are the review.
   worklist -> publish_review when ok with {
+    changed_lines: "{{outputs.diff_precheck.changed_lines}}",
     reviewed_sha: "{{outputs.diff_precheck.reviewed_sha}}",
     scope_state: "review",
     scope_files: "{{outputs.diff_precheck.ui_count}}",
@@ -1248,6 +1302,7 @@ workflow rgaa_review:
   }
 
   fold -> publish_review when ok with {
+    changed_lines: "{{outputs.diff_precheck.changed_lines}}",
     reviewed_sha: "{{outputs.diff_precheck.reviewed_sha}}",
     scope_state: "review",
     scope_files: "{{outputs.diff_precheck.ui_count}}",

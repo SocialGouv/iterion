@@ -21,7 +21,7 @@ diff_precheck ─┬─ no interface file changed / scope unreadable ───�
 
 1. **`diff_precheck`** (no model) — the merge-base of `HEAD` and `base_ref`
    (refreshed from `origin` first), the changed files, and the user-interface
-   ones among them: `.tsx .jsx .html .htm .vue .svelte .astro .css .scss`
+   ones among them: `.tsx .jsx .html .htm .xhtml .vue .svelte .astro .css .scss`
    still present in the checkout, under `package_dir` (see
    [Monorepos](#monorepos-package_dir)). An empty diff, or one with no interface
    file, goes straight to the publish step: « rien à relire », a `success`
@@ -32,14 +32,13 @@ diff_precheck ─┬─ no interface file changed / scope unreadable ───�
    (`ULTRA11Y_BIN` → global npm install → `ULTRA11Y_HOME` → a per-run
    `npm install ultra11y@<pin>`; version, size and sha256 of the entry file
    checked before anything of it runs, and before every later call).
-3. **`static_audit`** — `ultra11y audit <changed interface files> --since
-   <base_sha> --graph --standard rgaa`, run from `package_dir` like every
+3. **`static_audit`** — `ultra11y audit --since <base_sha> --graph --exclude ../** --standard rgaa`, run from `package_dir` like every
    engine call.
 4. **`worklist`** — `ultra11y verify --manual --since <base_sha> --no-web`:
    the engine keeps only the criteria the change gives something to rule on
    (`scope.keptCriteria`; a criterion with nothing in the diff is dropped, not
-   billed) and writes `review.json`, its own findings anchored on the changed
-   lines. Nothing kept → no model call: the engine's findings are the review.
+   billed) and writes `review.json`, its findings on the changed files. The engine scopes
+   criteria by evidence in those files, not by individual changed lines. Nothing kept → no model call: the engine's findings are the review.
 5. **`adjudicate`** — ONE read-only agent (`read_file`, `glob`, `grep`) rules
    on the kept criteria, reading the engine's per-criterion briefs and verdict
    contract (`skills/adjudication-protocol.md`, shared with Acci). At most
@@ -50,7 +49,8 @@ diff_precheck ─┬─ no interface file changed / scope unreadable ───�
    `ultra11y verify --apply <run>/adjudication.json`. What the engine refuses
    stays « à évaluer ».
 7. **`publish_review`** — the engine's findings and the non-conformities the
-   fold accepted become inline comments (`RGAA <criterion> · <severity> —
+   fold accepted are compared with the added/modified line ranges captured
+   by `diff_precheck`. Findings on those lines become inline comments (`RGAA <criterion> · <severity> —
    <message>`, with the engine's remediation), under a French summary — «
    Inclusion — N non-conformités RGAA sur les fichiers modifiés. » — that ends
    with the link to the run. Posted through the iterion server's deterministic
@@ -64,8 +64,10 @@ The publish step also posts a commit status, `inclusion/rgaa` by default
 (`gate_context`):
 
 - `success` when no finding reaches `gate_severity` (`bloquant` by default;
-  `majeur` or `mineur` to be stricter), or when no interface file changed;
-- `failure` otherwise — and **`failure` when the diff could not be read**:
+  `majeur` or `mineur` to be stricter) and none needs attribution, or when
+  no interface file changed;
+- `failure` otherwise, including unattributed contextual findings — and
+  **`failure` when the diff could not be read**:
   an unresolved scope (no merge-base, no checkout, a failed `git diff`) means
   no code was reviewed, and zero findings out of zero files read is not an
   approval (the same fail-closed rule as Revi's).
@@ -100,7 +102,7 @@ re-review on synchronize (the webhook's ReviewOnSync option), as for Revi.
 | `gate_enabled` | `true` | `false` posts no status |
 | `max_criteria` | `25` | criteria put to the agent at most (0 = all) |
 | `pr_review_mode` | `inline` | `summary` folds every comment into the review body |
-| `force_jsx` | `false` | passed to `ultra11y audit` |
+| `force_jsx` | `false` | include changed files of other extensions and pass `--jsx` plus their `--ext` values to the engine |
 | `exclude_globs` | Acci's, plus specs, e2e, stories, mocks | `**/node_modules/**,**/*.test.*,**/__tests__/**,**/*.spec.*,**/e2e/**,**/*.stories.*,**/__mocks__/**`, passed to `ultra11y audit` |
 
 The adjudicator's route is a literal (`claude_code`, `claude-opus-5-5`); a
@@ -162,3 +164,23 @@ command line, `--var package_dir=packages/app`.
 | `UNEXPECTED_REFUSAL` | a node refused with a code the graph does not route |
 
 Credits: [CREDITS.md](CREDITS.md).
+
+## Scope integrity
+
+Changed interface symlinks resolving outside the workspace fail closed before
+the engine reads them. Unicode filenames are preserved with a child-process
+`core.quotePath=false` setting. The pinned engine still parses newline-separated
+Git output: when its path view differs from the NUL-delimited inventory (for
+example a tab or leading space in a filename), Inclusion reports an unresolved
+scope rather than a clean audit. Forcing JSX on an extensionless file is also
+refused because the pinned engine cannot discover it. No repository Git
+configuration is changed.
+
+The engine adjudicates whole changed files. Findings on added or modified
+lines become inline comments and enter the fixer handoff. Findings elsewhere
+remain in a separate summary section, explicitly **not attributed to this PR**:
+a deleted attribute can break an element whose opening line is unchanged.
+They require human attribution and leave the informational status in failure;
+they never produce a clean review or an automatic fixer handoff. Git binary
+attributes cannot hide changed lines: this text-source diff uses `--text`. A partial delivery of
+inline comments is degraded unless the endpoint guarantees a full summary fold.

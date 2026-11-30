@@ -182,7 +182,7 @@ func TestRgaaReviewEngineCalls(t *testing.T) {
 		if rgaaInt(out["files"]) != 1 {
 			t.Fatalf("static_audit output %v", out)
 		}
-		want := []string{"audit", "src/App.tsx", "src/theme.scss", "--since", base, "--graph", "--exclude", "**/node_modules/**", "--out", s.run, "--json", "--standard", "rgaa", "--lang", "fr"}
+		want := []string{"audit", "--since", base, "--graph", "--exclude", ".." + "/**", "--exclude", "**/node_modules/**", "--out", s.run, "--json", "--standard", "rgaa", "--lang", "fr"}
 		if got := s.calls(t); len(got) != 1 || !slices.Equal(got[0], want) {
 			t.Fatalf("engine argv %q, want %q", got, want)
 		}
@@ -338,9 +338,9 @@ func TestRgaaReviewEngineCalls(t *testing.T) {
 				t.Errorf("engine call %q ran in %s, want the package %s", calls[i][:2], cwd, want)
 			}
 		}
-		// The files exactly as diff_precheck named them: from the package.
-		if !slices.Equal(calls[0][:3], []string{"audit", "src/App.tsx", "src/theme.scss"}) {
-			t.Errorf("audit argv %q: the changed files must reach the engine relative to package_dir", calls[0])
+		// --since resolves paths; the sibling exclusion keeps the package boundary.
+		if !slices.Equal(calls[0][:7], []string{"audit", "--since", base, "--graph", "--exclude", ".." + "/**", "--exclude"}) {
+			t.Errorf("audit argv %q: want diff discovery constrained to the package", calls[0])
 		}
 	})
 
