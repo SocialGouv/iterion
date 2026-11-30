@@ -1354,9 +1354,11 @@ budget as before:
   attempt: another bot, so the recorded program is not resumed (`frozen_stale`).
 
 A stored bot deleted during the wait ends the automation: the sweeper looks
-its row up before it resumes anything, and the lookup says the bot is gone. An inline-source
-cloud run takes the same first step and cannot resolve a current source: its
-retry is abandoned, as before — resume it by hand.
+its row up before it resumes anything, and the lookup says the bot is gone. An
+inline-source cloud run names no bot: it resumes on the source its launch
+recorded on the run, whatever the path it was launched from, as an operator's
+resume does. A source too large to be recorded is not on the run: such a
+launch still needs an operator.
 
 An automatic retry, frozen or not, stops at its first due with the reason named
 when the resume needs a person: an effect left undecided, a scratch or a
