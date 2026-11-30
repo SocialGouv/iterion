@@ -12,16 +12,24 @@ version: 0.1.0
 ## are posted as inline review comments, with a French summary and the run
 ## link, through the server's deterministic publish endpoint. A diff that
 ## changes no interface file posts « rien à relire » without a model call;
-## a diff that cannot be read fails closed. The `inclusion/rgaa` commit
+## a diff that cannot be read fails closed. `package_dir` roots the engine
+## in a monorepo's interface package (its `.ultra11yrc.json`, its framework):
+## only the interface files changed under it are reviewed, named from it,
+## and every finding is anchored back on its repository path; one that is
+## absolute, climbs with `..` or is no directory of the workspace is the
+## typed refusal PACKAGE_DIR_INVALID. Specs, end-to-end suites, stories and
+## mocks are excluded from the audit by default. The `inclusion/rgaa` commit
 ## status is INFORMATIONAL: do not list it among a repository's required
 ## checks (see the README).
 ##
 ## RELEASE COUPLING — the scoped worklist (`verify --manual --since`, its
-## `scope` JSON field and `review.json`) lands in ultra11y with
-## SocialGouv/ultra11y#240. The engine pin this bundle shares with
-## rgaa-audit (`engine_*` vars, held equal to bots/rgaa-audit/ultra11y.pin)
-## predates it until the pin is bumped: on 9.6.6 the worklist node refuses
-## with ENGINE_CONTRACT instead of paying for an unscoped adjudication.
+## `scope` JSON field and `review.json`) is ultra11y >= 9.7.0
+## (SocialGouv/ultra11y#240), the pin this bundle shares with rgaa-audit
+## (`engine_*` vars, held equal to bots/rgaa-audit/ultra11y.pin).
+## bots/rgaa_review_engine_contract_test.go runs the whole chain on that
+## pin. A pin that ever answers without the diff scope makes the worklist
+## node refuse ENGINE_CONTRACT instead of paying for an unscoped
+## adjudication.
 description: |
   Read-only RGAA 4.1.2 accessibility review of a pull request, scoped to
   its diff so it costs a few criteria, not a whole audit. The pinned
@@ -80,7 +88,7 @@ invocations:
 ## Studio launch-form hierarchy: `primary` inputs render top-level in the
 ## declared order; `hidden` vars are webhook plumbing kept out of the form.
 launch:
-  primary: [pr_url, base_ref, scope_notes]
+  primary: [pr_url, base_ref, package_dir, scope_notes]
   hidden: [forge_publish_url, forge_publish_token]
 
 ## Same floor as review-pr: `import`-free, but the run namespace's

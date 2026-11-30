@@ -48,7 +48,7 @@ point at an untrusted tree; the bot points it at the engine's own package.
 The dependency closure is pinned at install time by the lockfile, not at
 load time.
 
-## Contract facts the tests pin (ultra11y 9.6.6)
+## Contract facts the tests pin (ultra11y 9.7.0)
 
 - `verify --apply` folds **partially by default**: every accepted verdict
   lands, refusals named in `issues` / `rejectedCriteria` (each line opens
@@ -153,6 +153,16 @@ protocols in the briefs, and (9.6.5) distinct no-page labels in the report
 and a French default fix text, and (9.6.6) axe-core's own French locale
 under `--lang fr` — rendered findings' messages are French, their identity
 unchanged. The tests passed unchanged.
+The 9.6.6–9.7.0 migration moved nothing rgaa-audit calls: 9.7.0 adds
+`verify --manual --since <ref>` (SocialGouv/ultra11y#240) — the worklist
+scoped to the criteria a diff can affect, a `scope` field in its JSON and a
+`review.json` of the findings on the changed lines — and scopes `verify
+--manual` by itself when the audit was recorded with `audit --since` /
+`--changed` / `--staged`. rgaa-audit audits its scope globs and never
+passes those flags, so its worklist is the whole audit's, as before; the
+tests passed unchanged. rgaa-review (Inclusion) is built on the scoped
+worklist, and `bots/rgaa_review_engine_contract_test.go` runs its chain on
+the pin.
 The workflow retains its count/rate comparison, relevance gate, literal
 citation restoration and once-only mutation records. They provide independent
 checks and preserve replay behavior; historical defect tests are not treated

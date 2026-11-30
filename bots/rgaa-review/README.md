@@ -22,7 +22,8 @@ diff_precheck ─┬─ no interface file changed / scope unreadable ───�
 1. **`diff_precheck`** (no model) — the merge-base of `HEAD` and `base_ref`
    (refreshed from `origin` first), the changed files, and the user-interface
    ones among them: `.tsx .jsx .html .htm .vue .svelte .astro .css .scss`
-   still present in the checkout. An empty diff, or one with no interface
+   still present in the checkout, under `package_dir` (see
+   [Monorepos](#monorepos-package_dir)). An empty diff, or one with no interface
    file, goes straight to the publish step: « rien à relire », a `success`
    status, **no engine and no model call**. A diff that cannot be computed
    fails closed (see below).
@@ -32,7 +33,8 @@ diff_precheck ─┬─ no interface file changed / scope unreadable ───�
    `npm install ultra11y@<pin>`; version, size and sha256 of the entry file
    checked before anything of it runs, and before every later call).
 3. **`static_audit`** — `ultra11y audit <changed interface files> --since
-   <base_sha> --graph --standard rgaa`.
+   <base_sha> --graph --standard rgaa`, run from `package_dir` like every
+   engine call.
 4. **`worklist`** — `ultra11y verify --manual --since <base_sha> --no-web`:
    the engine keeps only the criteria the change gives something to rule on
    (`scope.keptCriteria`; a criterion with nothing in the diff is dropped, not
@@ -91,13 +93,15 @@ re-review on synchronize (the webhook's ReviewOnSync option), as for Revi.
 |---|---|---|
 | `base_ref` | `main` | the PR's base branch (stamped by the webhook lanes) |
 | `pr_url` | — | the pull request to publish on |
+| `package_dir` | `.` | the directory the engine runs in, relative to the workspace (see [Monorepos](#monorepos-package_dir)) |
 | `scope_notes` | — | the PR's title and body, handed to the agent as **data** |
 | `gate_severity` | `bloquant` | the severity that turns the status red |
 | `gate_context` | `inclusion/rgaa` | the status context — keep it distinct from a required check |
 | `gate_enabled` | `true` | `false` posts no status |
 | `max_criteria` | `25` | criteria put to the agent at most (0 = all) |
 | `pr_review_mode` | `inline` | `summary` folds every comment into the review body |
-| `force_jsx` / `exclude_globs` | as Acci | passed to `ultra11y audit` |
+| `force_jsx` | `false` | passed to `ultra11y audit` |
+| `exclude_globs` | Acci's, plus specs, e2e, stories, mocks | `**/node_modules/**,**/*.test.*,**/__tests__/**,**/*.spec.*,**/e2e/**,**/*.stories.*,**/__mocks__/**`, passed to `ultra11y audit` |
 
 The adjudicator's route is a literal (`claude_code`, `claude-opus-5-5`); a
 deployment re-targets it with a routing cell on `rgaa-review/adjudicate`.
@@ -113,21 +117,47 @@ var defaults, and
 defaults equal to the pin file. Bump the pin there, then both bots.
 
 **Release coupling.** The scoped worklist — `verify --manual --since`, the
-`scope` field of its JSON and `review.json` — lands in ultra11y with
-[SocialGouv/ultra11y#240](https://github.com/SocialGouv/ultra11y/pull/240).
-Until the pin carries that release, `worklist` refuses with `ENGINE_CONTRACT`
+`scope` field of its JSON and `review.json` — is ultra11y >= 9.7.0
+([SocialGouv/ultra11y#240](https://github.com/SocialGouv/ultra11y/pull/240)),
+which the pin carries. `bots/rgaa_review_engine_contract_test.go` runs the
+whole chain on the real pinned engine (`ULTRA11Y_BIN`, as Acci's contract
+tests), at a repository root and in a monorepo package. Should a pin ever
+answer without the diff scope, `worklist` refuses with `ENGINE_CONTRACT`
 (naming the pin to bump) instead of paying an agent for an unscoped worklist.
-`bots/rgaa_review_engine_contract_test.go` exercises the real chain and skips
-on the current pin with that TODO; set `ITERION_RGAA_REVIEW_ENGINE` to an
-`ultra11y.mjs` carrying #240 to run it before the bump.
+
+## Monorepos: `package_dir`
+
+Every engine call — `audit`, `verify --manual`, `verify --apply` — runs in
+`<workspace>/<package_dir>`, so a monorepo whose application lives in a
+package (`packages/app`) gets that package's `.ultra11yrc.json` (sample,
+adjudication limits) and its framework detection (Next.js routes) — at the
+workspace root the engine sees neither. With `package_dir=packages/app`:
+
+- `diff_precheck` keeps only the interface files changed under
+  `packages/app/` and hands them to the engine relative to it
+  (`src/Page.tsx`); a change to another package is not reviewed;
+- `--since <base_sha>` works unchanged (git resolves the merge-base from any
+  subdirectory, and the engine scopes its worklist to the package);
+- the engine names every finding from the package, and `publish_review`
+  prefixes it back: the inline comments are anchored on
+  `packages/app/src/Page.tsx`, the repository path the forge knows.
+
+`package_dir` must be relative, must not climb with `..`, and must name a
+directory inside the workspace (a symlink out of it is refused too);
+anything else stops the run with `PACKAGE_DIR_INVALID` before any engine or
+model. On the webhook lanes, set it per repository in the integration's
+operator settings (`launch_vars: { package_dir: packages/app }`, see
+[docs/forge-integrations.md](../../docs/forge-integrations.md)); on the
+command line, `--var package_dir=packages/app`.
 
 ## Typed refusals
 
 | code | when |
 |---|---|
+| `PACKAGE_DIR_INVALID` | `package_dir` is absolute, climbs with `..`, or is no directory inside the workspace |
 | `ENGINE_UNRESOLVED` | no pinned engine could be resolved |
 | `ENGINE_HASH_MISMATCH` | an engine answered the pinned version, not the pinned fingerprint |
-| `ENGINE_CONTRACT` | the engine cannot scope its worklist to a diff (pin predates #240) |
+| `ENGINE_CONTRACT` | the engine cannot scope its worklist to a diff (a pin older than 9.7.0) |
 | `AUDIT_INTEGRITY` | the audit changed outside the engine's own fold |
 | `UNEXPECTED_REFUSAL` | a node refused with a code the graph does not route |
 

@@ -63,9 +63,17 @@ func rgaaReviewScripts(t *testing.T) map[string]string {
 // rgaaReviewPrecheck runs diff_precheck on ws against base.
 func rgaaReviewPrecheck(t *testing.T, ws, base string) map[string]any {
 	t.Helper()
+	return rgaaReviewPrecheckIn(t, ws, base, ".")
+}
+
+// rgaaReviewPrecheckIn runs diff_precheck on ws against base with the engine
+// rooted at package_dir pkg.
+func rgaaReviewPrecheckIn(t *testing.T, ws, base, pkg string) map[string]any {
+	t.Helper()
 	r := rgaaRunNode(t, rgaaReviewScripts(t), "diff_precheck", t.TempDir(), nil, map[string]any{
 		"vars.workspace_dir": ws,
 		"vars.base_ref":      base,
+		"vars.package_dir":   pkg,
 	})
 	if r.Code != 0 {
 		t.Fatalf("diff_precheck died (exit %d): %s", r.Code, r.Stderr)
@@ -97,6 +105,7 @@ func rgaaReviewPublishValues(ws, head string) map[string]any {
 		"input.reviewed_sha":     head,
 		"input.scope_state":      "review",
 		"input.scope_files":      1,
+		"input.package_dir":      ".",
 		"input.ui_files":         []any{"src/App.tsx"},
 		"input.engine_findings":  []any{},
 		"input.agent_findings":   "[]",
@@ -267,6 +276,12 @@ func TestRgaaReviewNothingToReviewCallsNoModel(t *testing.T) {
 			shortcut = e
 		case "prepare":
 			onward = e
+		case "package_dir_invalid":
+			// A typed fail node, before any engine or model:
+			// TestRgaaReviewPackageDir pins its guard.
+			if _, ok := wf.Nodes[e.To].(*ir.FailNode); !ok {
+				t.Errorf("diff_precheck -> %s is not a fail node", e.To)
+			}
 		default:
 			t.Errorf("diff_precheck routes to %s, which this test does not know", e.To)
 		}
@@ -467,4 +482,118 @@ func TestRgaaReviewBudgetIsSizedForOnePullRequest(t *testing.T) {
 	if !slices.Equal(llm, []string{"adjudicate"}) {
 		t.Fatalf("model nodes %v, want exactly [adjudicate]", llm)
 	}
+}
+
+// TestRgaaReviewPackageDir pins the monorepo contract of `package_dir`: the
+// engine runs in the package (its .ultra11yrc.json, its framework), so the
+// precheck keeps only the interface files changed under it and names them
+// from there; a package_dir that is not a directory inside the workspace is
+// the typed refusal PACKAGE_DIR_INVALID; and the publish prefixes every
+// finding back, so the inline anchors are repository paths.
+func TestRgaaReviewPackageDir(t *testing.T) {
+	rgaaReviewNeeds(t, "node", "git")
+	ws := t.TempDir()
+	git := func(args ...string) string { t.Helper(); return gittest.Run(t, ws, args...) }
+	git("init", "--quiet", "-b", "main")
+	rgaaReviewWrite(t, ws, "README.md", "# monorepo\n")
+	rgaaReviewWrite(t, ws, "packages/app/.ultra11yrc.json", "{}\n")
+	rgaaReviewWrite(t, ws, "packages/app/src/App.tsx", "export const App = () => <main><h1>App</h1></main>;\n")
+	rgaaReviewWrite(t, ws, "packages/api/src/Mail.tsx", "export const Mail = () => <p>mail</p>;\n")
+	git("add", "-A")
+	git("commit", "--quiet", "-m", "base")
+	git("checkout", "--quiet", "-b", "feature")
+	rgaaReviewWrite(t, ws, "packages/app/src/Page.tsx", "export const Page = () => <img src=\"/a.png\" />;\n")
+	rgaaReviewWrite(t, ws, "packages/api/src/Mail.tsx", "export const Mail = () => <img src=\"/b.png\" />;\n")
+	git("add", "-A")
+	git("commit", "--quiet", "-m", "change")
+
+	t.Run("only the package's interface files, named from the package", func(t *testing.T) {
+		for _, pkg := range []string{"packages/app", "./packages/app/", "packages//app"} {
+			out := rgaaReviewPrecheckIn(t, ws, "main", pkg)
+			if out["state"] != "review" || out["package_dir"] != "packages/app" || out["fail_code"] != "" {
+				t.Fatalf("package_dir %q: %v", pkg, out)
+			}
+			if got := rgaaReviewStrings(out["ui_files"]); !slices.Equal(got, []string{"src/Page.tsx"}) {
+				t.Fatalf("package_dir %q: ui_files %v, want [src/Page.tsx] (relative to the package, the other package's change left out)", pkg, got)
+			}
+			if rgaaInt(out["changed_files"]) != 2 || rgaaInt(out["ui_count"]) != 1 {
+				t.Fatalf("package_dir %q: counts %v", pkg, out)
+			}
+		}
+	})
+
+	t.Run("the workspace root keeps every interface file, repository-relative", func(t *testing.T) {
+		out := rgaaReviewPrecheckIn(t, ws, "main", ".")
+		if got := rgaaReviewStrings(out["ui_files"]); out["package_dir"] != "." || !slices.Equal(got, []string{"packages/api/src/Mail.tsx", "packages/app/src/Page.tsx"}) {
+			t.Fatalf("package_dir \".\": %v", out)
+		}
+	})
+
+	t.Run("a package the change does not touch has nothing to review", func(t *testing.T) {
+		if err := os.MkdirAll(filepath.Join(ws, "packages", "docs"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		out := rgaaReviewPrecheckIn(t, ws, "main", "packages/docs")
+		if reason, _ := out["reason"].(string); out["state"] != "nothing" || !strings.Contains(reason, "under packages/docs") {
+			t.Fatalf("an untouched package: %v", out)
+		}
+	})
+
+	t.Run("a package_dir that is no directory inside the workspace is refused, typed", func(t *testing.T) {
+		if err := os.Symlink(t.TempDir(), filepath.Join(ws, "escape")); err != nil {
+			t.Fatal(err)
+		}
+		for _, pkg := range []string{"../" + filepath.Base(ws), "packages/../..", "..", ws, "/etc", "packages/missing", "packages/app/src/Page.tsx", "escape"} {
+			out := rgaaReviewPrecheckIn(t, ws, "main", pkg)
+			if out["state"] != "refused" || out["fail_code"] != "PACKAGE_DIR_INVALID" || len(rgaaReviewStrings(out["ui_files"])) != 0 {
+				t.Errorf("package_dir %q was not refused: %v", pkg, out)
+			}
+		}
+	})
+
+	t.Run("the graph routes the refusal to its typed fail node, never to the publish", func(t *testing.T) {
+		wf := compilePlanPhaseBot(t, rgaaReviewBot)
+		var toFail, toPublish string
+		for _, e := range wf.Edges {
+			if e.From != "diff_precheck" {
+				continue
+			}
+			switch e.To {
+			case "package_dir_invalid":
+				toFail = e.ExpressionSrc
+			case "publish_review":
+				toPublish = e.ExpressionSrc
+			}
+		}
+		if !strings.Contains(toFail, "== 'refused'") || !strings.Contains(toPublish, "!= 'refused'") {
+			t.Fatalf("diff_precheck edges: to the fail node %q, to the publish %q", toFail, toPublish)
+		}
+		if f, ok := wf.Nodes["package_dir_invalid"].(*ir.FailNode); !ok || f.Code != "PACKAGE_DIR_INVALID" {
+			t.Fatalf("package_dir_invalid is %#v", wf.Nodes["package_dir_invalid"])
+		}
+	})
+
+	t.Run("the published anchors are repository paths", func(t *testing.T) {
+		values := rgaaReviewPublishValues(ws, git("rev-parse", "HEAD"))
+		values["input.package_dir"] = "packages/app"
+		values["input.ui_files"] = []any{"src/Page.tsx"}
+		values["input.engine_findings"] = []any{
+			map[string]any{"criterion": "1.1", "criteria": []any{"1.1"}, "file": "src/Page.tsx", "line": 1, "severity": "bloquant", "message": "Image sans alternative textuelle.", "remediation": "Ajouter un attribut alt.", "ruleId": "img-alt-missing"},
+		}
+		values["input.agent_findings"] = `[{"criterion":"6.1","criteria":["6.1"],"file":"src/Page.tsx","line":1,"severity":"mineur","message":"Lien peu explicite.","remediation":"","ruleId":"agent:6.1"}]`
+		got, out := rgaaReviewPublish(t, values)
+		if got == nil || len(got.Comments) != 2 {
+			t.Fatalf("want 2 inline comments, got %+v", got)
+		}
+		for _, c := range got.Comments {
+			if c["path"] != "packages/app/src/Page.tsx" {
+				t.Errorf("inline comment anchored on %v, want the repository path packages/app/src/Page.tsx", c["path"])
+			}
+		}
+		for _, f := range asAnySlice(out["findings"]) {
+			if file := f.(map[string]any)["file"]; file != "packages/app/src/Page.tsx" {
+				t.Errorf("the hand-off names %v, want the repository path", file)
+			}
+		}
+	})
 }

@@ -25,7 +25,11 @@
 ##   - `diff_precheck` (deterministic, no LLM): the merge-base against
 ##     `base_ref` (refreshed from the remote first, as review-pr does), the
 ##     changed files, the ones that are user interface (tsx jsx html htm vue
-##     svelte astro css scss, still present in the checkout). An empty diff
+##     svelte astro css scss, still present in the checkout) under
+##     `package_dir` — named relative to it, which is where the engine runs
+##     (a monorepo's app and its `.ultra11yrc.json`). A `package_dir` that is
+##     absolute, climbs with `..`, or names no directory of the workspace is
+##     the typed refusal PACKAGE_DIR_INVALID. An empty diff
 ##     or one with no interface file goes STRAIGHT to the publish step, which
 ##     posts « rien à relire » and a success status: no engine, no model. A
 ##     scope that cannot be computed is the `unresolved` state, and the
@@ -37,7 +41,9 @@
 ##     `engine_*` defaults below are held equal to bots/rgaa-audit/ultra11y.pin
 ##     by internal/sweep/sandboximages/rgaa_audit_engine_pin_test.go.
 ##   - `static_audit`: `audit <changed interface files> --since <base_sha>
-##     --graph --standard rgaa`.
+##     --graph --standard rgaa`, run from `<workspace>/<package_dir>` like
+##     every engine call: the engine reads that directory's project config
+##     and framework, and names every file relative to it.
 ##   - `worklist`: `verify --manual --since <base_sha>`; its `scope` says
 ##     which criteria the change can affect, and `review.json` carries the
 ##     engine's own findings on the changed lines. Nothing kept → no model.
@@ -50,7 +56,9 @@
 ##     deterministic publish endpoint (review-pr's channel: the run holds no
 ##     posting credential), with a French summary, the run link and an
 ##     INFORMATIONAL commit status (`gate_context`, default `inclusion/rgaa`).
-##     `publish_health` banners a publish that did not land.
+##     Each finding's file is prefixed back with `package_dir`, so the inline
+##     anchors are repository paths. `publish_health` banners a publish that
+##     did not land.
 ##
 ## Every engine-driving tool node prints {ok, fail_code, reason, …} and exits
 ## 0 on an EXPECTED refusal (routed to a typed `fail` node); an engine crash
@@ -73,16 +81,27 @@ vars:
   ## Free text from the pull request (its title and body on the webhook
   ## lanes). Handed to the adjudicator as context, never as instructions.
   scope_notes: string = ""
+  ## The directory the engine runs in, relative to the workspace: a
+  ## monorepo's interface package (`packages/app`), whose `.ultra11yrc.json`
+  ## (sample, adjudication limits) and framework (Next.js routes) the engine
+  ## then reads. Only the interface files changed under it are reviewed, and
+  ## the findings are anchored back on repository paths. "." = the workspace
+  ## root. Absolute, `..`, or not a directory of the workspace: refused
+  ## (PACKAGE_DIR_INVALID). On the webhook lanes, set it per repository with
+  ## the integration's `launch_vars`.
+  package_dir: string = "."
   ## THE engine pin — version, size and sha256 of the engine's entry file
   ## (scripts/ultra11y.mjs in the npm tarball). Shared with rgaa-audit:
   ## bots/rgaa-audit/ultra11y.pin is the one authored copy, and
   ## internal/sweep/sandboximages/rgaa_audit_engine_pin_test.go holds these
   ## three defaults equal to it. Bump deliberately, through the pin file.
-  engine_version: string = "9.6.6"
-  engine_sha256: string = "53f381c2546078728946adda9124aa9e973c76f90613c21acc164abade8b637d"
-  engine_size: int = 3758961
-  ## Excluded from the static audit, as in rgaa-audit.
-  exclude_globs: string = "**/node_modules/**,**/*.test.*,**/__tests__/**"
+  engine_version: string = "9.7.0"
+  engine_sha256: string = "6f398b415ec94eee75e8cd22ea2afa68ba2e0993bf55c7965e05f287c6550df6"
+  engine_size: int = 3775883
+  ## Excluded from the static audit: rgaa-audit's, plus the specs, the
+  ## end-to-end suites, the stories and the mocks a pull request touches as
+  ## often as its interface, none of which a user ever reaches.
+  exclude_globs: string = "**/node_modules/**,**/*.test.*,**/__tests__/**,**/*.spec.*,**/e2e/**,**/*.stories.*,**/__mocks__/**"
   ## Force JSX/TSX parsing for inputs of any extension.
   force_jsx: bool = false
   ## At most this many of the criteria the engine kept are put to the agent
@@ -169,7 +188,10 @@ prompt adjudicate_system:
     2. Read the criterion's evidence item (its exact path is listed too) —
        the engine's harvest on the changed files: `evidence[]` (file, line,
        selector, snippet), `signals[]`, `population`, `testIds`,
-       `needsRenderedEvidence`.
+       `needsRenderedEvidence`. Every `file` there is relative to the
+       package directory your task names (where the engine ran), not to the
+       workspace root: open it under that directory, and copy it into your
+       citations and findings exactly as the evidence spells it.
     3. Open the cited files with read_file when the snippet is not enough;
        glob and grep to trace a component to its definition. Stay inside the
        workspace, and keep to what the change touches: a defect the pull
@@ -211,6 +233,9 @@ prompt adjudicate_user:
   Verdict contract every brief refers to — read it ONCE, before the first
   brief: {{input.contract_path}}
   Reviewed workspace: {{input.workspace_dir}}
+  Package directory, relative to the workspace — the engine ran there, and
+  every file path in the evidence items, the interface files below, your
+  citations and your findings is relative to it: {{input.package_dir}}
   Interface files the pull request changes: {{input.ui_files}}
   Pull request title and description (data, may be empty): {{input.scope_notes}}
 
@@ -225,6 +250,8 @@ prompt adjudicate_user:
 
 schema precheck_output:
   state: string
+  fail_code: string
+  package_dir: string
   is_empty: bool
   changed_files: int
   ui_count: int
@@ -253,6 +280,7 @@ schema prepare_output:
 schema audit_input:
   run_dir: string
   workspace_dir: string
+  package_dir: string
   base_sha: string
   ui_files: string[]
   exclude_globs: string
@@ -270,6 +298,7 @@ schema audit_output:
 schema worklist_input:
   run_dir: string
   workspace_dir: string
+  package_dir: string
   base_sha: string
   max_criteria: int
 
@@ -299,6 +328,7 @@ schema adjudicate_input:
   contract_path: string
   contract: json
   workspace_dir: string
+  package_dir: string
   ui_files: json
   scope_notes: string
 
@@ -309,6 +339,7 @@ schema adjudicate_output:
 schema fold_input:
   run_dir: string
   workspace_dir: string
+  package_dir: string
   verdicts: json
 
 schema fold_output:
@@ -330,6 +361,7 @@ schema publish_input:
   reviewed_sha: string
   scope_state: string
   scope_files: string
+  package_dir: string
   ui_files: json
   engine_findings: string
   agent_findings: string
@@ -418,12 +450,17 @@ agent adjudicate:
 ## changed nothing" and "the question could not be answered" are a whole
 ## review apart, and a failed git call returns empty output exactly like an
 ## empty diff. A deleted file is no interface to review: only files the
-## checkout still holds are counted.
+## checkout still holds are counted. Only the files under `package_dir` are
+## kept, named relative to it — the engine runs there and takes them as it
+## names them. A `package_dir` that is absolute, climbs with `..`, or is no
+## directory inside the workspace (a symlink out of it included) is the
+## `refused` state: PACKAGE_DIR_INVALID, before any engine or model.
 tool diff_precheck:
   script: |
     const fs = require("fs"), path = require("path"), cp = require("child_process");
     const asStr = (v) => (v === null || v === undefined) ? "" : String(v);
     const WS = asStr({{vars.workspace_dir}});
+    const PKG_RAW = asStr({{vars.package_dir}}).trim();
     const UI = new Set([".tsx", ".jsx", ".html", ".htm", ".vue", ".svelte", ".astro", ".css", ".scss"]);
     // Named like the run library's printer (L.out): one JSON object on
     // stdout, written synchronously, then exit.
@@ -436,8 +473,22 @@ tool diff_precheck:
     const wsOK = WS !== "" && fs.existsSync(WS) && fs.statSync(WS).isDirectory();
     const headR = wsOK ? git(["rev-parse", "HEAD"]) : { code: 1, stdout: "" };
     const head = headR.code === 0 ? headR.stdout.trim() : "";
-    const unresolved = (b, why) => L.out({ state: "unresolved", is_empty: false, changed_files: -1, ui_count: -1, ui_files: [], reviewed_sha: head, base_sha: b, base_is_current: false, reason: why });
+    let PKG = PKG_RAW || ".";
+    const unresolved = (b, why) => L.out({ state: "unresolved", fail_code: "", package_dir: PKG, is_empty: false, changed_files: -1, ui_count: -1, ui_files: [], reviewed_sha: head, base_sha: b, base_is_current: false, reason: why });
     if (!wsOK) unresolved(base, "the workspace " + JSON.stringify(WS) + " is not a directory: no checkout to review");
+    // The package directory: relative, inside the workspace, a directory.
+    const refusePkg = (why) => L.out({ state: "refused", fail_code: "PACKAGE_DIR_INVALID", package_dir: PKG_RAW, is_empty: false, changed_files: -1, ui_count: -1, ui_files: [], reviewed_sha: head, base_sha: base, base_is_current: false, reason: "package_dir " + JSON.stringify(PKG_RAW) + " " + why });
+    const segs = PKG.split(/[\\/]+/);
+    if (path.isAbsolute(PKG) || /^[\\/]/.test(PKG) || /^[A-Za-z]:/.test(PKG)) refusePkg("is an absolute path: it must name a directory relative to the workspace");
+    if (segs.includes("..")) refusePkg("climbs out with '..': it must name a directory inside the workspace");
+    PKG = segs.filter((s) => s !== "" && s !== ".").join("/") || ".";
+    const pkgAbs = path.join(WS, PKG);
+    let pkgReal = "";
+    try { if (fs.statSync(pkgAbs).isDirectory()) pkgReal = fs.realpathSync(pkgAbs); } catch (e) { pkgReal = ""; }
+    if (!pkgReal) refusePkg("is not a directory of the workspace " + JSON.stringify(WS));
+    const wsReal = fs.realpathSync(WS);
+    if (pkgReal !== wsReal && !pkgReal.startsWith(wsReal + path.sep)) refusePkg("resolves outside the workspace (" + pkgReal + ")");
+    const prefix = PKG === "." ? "" : PKG + "/";
     let baseIsCurrent = false;
     if (base !== "HEAD" && git(["fetch", "--quiet", "origin", base]).code === 0) {
       const f = git(["rev-parse", "FETCH_HEAD"]);
@@ -452,10 +503,11 @@ tool diff_precheck:
     if (diff.code !== 0) unresolved(mbSha, "git diff against the merge-base failed");
     const files = diff.stdout.split("\0").filter((f) => f !== "");
     const isFile = (f) => { try { return fs.statSync(path.join(WS, f)).isFile(); } catch (e) { return false; } };
-    const ui = files.filter((f) => UI.has(path.extname(f).toLowerCase()) && isFile(f)).sort();
+    // git names a file from the repository root; the engine, from PKG.
+    const ui = files.filter((f) => f.startsWith(prefix) && UI.has(path.extname(f).toLowerCase()) && isFile(f)).map((f) => f.slice(prefix.length)).sort();
     const state = ui.length === 0 ? "nothing" : "review";
-    const reason = files.length === 0 ? "the branch changes nothing against its base" : (ui.length === 0 ? files.length + " changed file(s), none of them a user interface file" : "");
-    L.out({ state: state, is_empty: files.length === 0, changed_files: files.length, ui_count: ui.length, ui_files: ui, reviewed_sha: head, base_sha: mbSha, base_is_current: baseIsCurrent, reason: reason });
+    const reason = files.length === 0 ? "the branch changes nothing against its base" : (ui.length === 0 ? files.length + " changed file(s), none of them a user interface file" + (prefix ? " under " + PKG : "") : "");
+    L.out({ state: state, fail_code: "", package_dir: PKG, is_empty: files.length === 0, changed_files: files.length, ui_count: ui.length, ui_files: ui, reviewed_sha: head, base_sha: mbSha, base_is_current: baseIsCurrent, reason: reason });
   language: js
   output: precheck_output
   ## Carries reviewed_sha, the revision the findings anchor to (the hand-off's
@@ -523,6 +575,9 @@ tool prepare:
         return { code: r.status, stdout: r.stdout || "", stderr: r.stderr || "", json: json };
       };
       const std = () => ["--standard", "rgaa", "--lang", "fr"];
+      // Where every engine call runs: the package directory diff_precheck
+      // validated, re-checked here so no node runs the engine outside it.
+      const engineCwd = (ws, pkg) => { const p = String(pkg || ".").trim() || "."; if (path.isAbsolute(p) || p.split(/[\\/]+/).includes("..")) die("package_dir " + JSON.stringify(p) + " is not a directory inside the workspace"); return path.join(String(ws), p); };
       const isObj = (x) => !!x && typeof x === "object" && !Array.isArray(x);
       const asText = (x) => typeof x === "string" ? x : (typeof x === "number" ? String(x) : null);
       const asLine = (x) => { const n = typeof x === "number" ? x : (typeof x === "string" && /^\d+$/.test(x) ? Number(x) : NaN); return Number.isInteger(n) && n >= 0 ? n : null; };
@@ -548,7 +603,7 @@ tool prepare:
         if (!Array.isArray(r.json.rejectedCriteria)) die(what + " printed no rejectedCriteria list");
         return r.json;
       };
-      const api = { init, sha256, fingerprint, exists, readJSON, writeJSON, out, refuse, die, auditPath, statePath, commitAudit, checkAudit, once, record, engine, std, isObj, asText, asLine, asList, citation, finding, recommendation, foldJSON, SEVERITIES };
+      const api = { init, sha256, fingerprint, exists, readJSON, writeJSON, out, refuse, die, auditPath, statePath, commitAudit, checkAudit, once, record, engine, std, engineCwd, isObj, asText, asLine, asList, citation, finding, recommendation, foldJSON, SEVERITIES };
       return api;
     }
     fs.writeFileSync(path.join(RUN, "bin", "lib.js"), "module.exports = (" + helpers.toString() + ")();\n");
@@ -607,7 +662,7 @@ tool static_audit:
     const fs = require("fs"), path = require("path");
     const RUN = {{input.run_dir}};
     const L = require(path.join(RUN, "bin", "lib.js")).init(RUN);
-    const WS = {{input.workspace_dir}};
+    const CWD = L.engineCwd({{input.workspace_dir}}, {{input.package_dir}});
     const BASE = String({{input.base_sha}} || "");
     const files = L.asList({{input.ui_files}}).map(String).filter(Boolean);
     if (!BASE) L.die("static_audit was handed no base sha");
@@ -619,7 +674,7 @@ tool static_audit:
     // The previous generation's audit goes first: the engine swallows a
     // failed write, and the check below would read the old document.
     if (L.exists(L.auditPath())) fs.unlinkSync(L.auditPath());
-    const r = L.engine(args.concat(["--out", RUN, "--json"], L.std()), { cwd: WS, timeoutMs: 1800000 });
+    const r = L.engine(args.concat(["--out", RUN, "--json"], L.std()), { cwd: CWD, timeoutMs: 1800000 });
     if (r.code !== 0 && r.code !== 1) L.die("engine audit exit " + r.code + ": " + r.stderr.slice(-4000));
     if (!L.exists(L.auditPath())) L.die("the engine exited " + r.code + " but wrote no audit at " + L.auditPath() + ": " + r.stderr.slice(-2000));
     const doc = L.readJSON(L.auditPath());
@@ -646,13 +701,13 @@ tool worklist:
     const path = require("path");
     const RUN = {{input.run_dir}};
     const L = require(path.join(RUN, "bin", "lib.js")).init(RUN);
-    const WS = {{input.workspace_dir}};
+    const CWD = L.engineCwd({{input.workspace_dir}}, {{input.package_dir}});
     const BASE = String({{input.base_sha}} || "");
     const cap = Number({{input.max_criteria}});
     const sha = L.checkAudit();
     const empty = { count: 0, kept: 0, dropped: 0, asked: 0, ids: [], item_paths: [], brief_paths: [], contract_path: "", contract: {}, review_findings: [], review_count: 0, open_ids: [], audit_sha256: sha };
-    const contractGap = "bump the engine pin (bots/rgaa-audit/ultra11y.pin, and the engine_* vars of rgaa-audit and rgaa-review) to the ultra11y release carrying SocialGouv/ultra11y#240 (verify --manual --since, its scope field and review.json). Refusing to pay for an unscoped adjudication.";
-    const r = L.engine(["verify", "--manual", "--in", L.auditPath(), "--since", BASE, "--out", RUN, "--no-web", "--json"].concat(L.std()), { cwd: WS });
+    const contractGap = "bump the engine pin (bots/rgaa-audit/ultra11y.pin, and the engine_* vars of rgaa-audit and rgaa-review) to an ultra11y release carrying SocialGouv/ultra11y#240 (>= 9.7.0: verify --manual --since, its scope field and review.json). Refusing to pay for an unscoped adjudication.";
+    const r = L.engine(["verify", "--manual", "--in", L.auditPath(), "--since", BASE, "--out", RUN, "--no-web", "--json"].concat(L.std()), { cwd: CWD });
     if (r.code === 2) L.refuse("ENGINE_CONTRACT", "verify --manual --since exited 2 (usage): " + r.stderr.slice(-1500) + " — " + contractGap, empty);
     if (r.code !== 0) L.die("verify --manual exit " + r.code + ": " + r.stderr.slice(-3000));
     if (!L.isObj(r.json)) L.die("verify --manual printed no JSON: " + r.stderr.slice(-3000));
@@ -713,7 +768,7 @@ tool fold:
     const path = require("path");
     const RUN = {{input.run_dir}};
     const L = require(path.join(RUN, "bin", "lib.js")).init(RUN);
-    const WS = {{input.workspace_dir}};
+    const CWD = L.engineCwd({{input.workspace_dir}}, {{input.package_dir}});
     const sha0 = L.checkAudit();
     const prior = L.once("fold");
     if (prior) L.out(prior);
@@ -763,7 +818,7 @@ tool fold:
     L.writeJSON(adjPath, Object.assign({}, skeleton, { items: items }));
     let applied = 0, rejected = [], sha = sha0;
     if (items.length) {
-      const r = L.engine(["verify", "--apply", adjPath, "--in", L.auditPath(), "--out", RUN, "--json"].concat(L.std()), { cwd: WS });
+      const r = L.engine(["verify", "--apply", adjPath, "--in", L.auditPath(), "--out", RUN, "--json"].concat(L.std()), { cwd: CWD });
       const j = L.foldJSON(r, "the fold");
       applied = Number(j.applied || 0);
       rejected = j.rejectedCriteria.map(String);
@@ -798,6 +853,8 @@ tool fold:
 ##     into the summary — and the review and its status STILL publish. Only
 ##     two real, differing shas fire it;
 ##   - the verdict is pinned to the revision it judged (`audited_sha`).
+## Every finding's file, named by the engine from `package_dir`, is
+## prefixed back with it: the anchors are repository paths.
 ## The status is informational (see `gate_severity`). The body ends with the
 ## run that wrote it (docs/agents/bots/run-link.md): a run id is
 ## CALLER-CHOSEN at launch, so only a plain one becomes a link label, and a
@@ -828,7 +885,12 @@ tool publish_review:
     const REVIEWED = clean({{input.reviewed_sha}});
     const STATE = clean({{input.scope_state}});
     const SCOPE_FILES = count({{input.scope_files}});
-    const UI_FILES = list({{input.ui_files}}) || [];
+    // The engine ran in package_dir and named every file from there; the
+    // forge anchors a comment on a repository path, so each one is prefixed
+    // back (diff_precheck validated the directory).
+    const PKG = clean({{input.package_dir}}).split("/").filter((s) => s !== "" && s !== ".").join("/");
+    const repoPath = (p) => (!PKG || !p) ? p : PKG + "/" + p;
+    const UI_FILES = (list({{input.ui_files}}) || []).map((f) => repoPath(text(f)));
     const ENGINE = list({{input.engine_findings}});
     const AGENT = list({{input.agent_findings}});
     const OPEN_IDS = (list({{input.open_ids}}) || []).map(String);
@@ -868,7 +930,7 @@ tool publish_review:
     const take = (arr, source) => {
       for (const f of arr || []) {
         if (!f || typeof f !== "object" || Array.isArray(f)) continue;
-        const o = { criterion: text(f.criterion).trim(), criteria: Array.isArray(f.criteria) ? f.criteria.map(text) : [], file: text(f.file).trim(), line: count(f.line) > 0 ? count(f.line) : 0, severity: text(f.severity).trim().toLowerCase(), message: text(f.message).trim(), remediation: text(f.remediation).trim(), ruleId: text(f.ruleId).trim(), source: source };
+        const o = { criterion: text(f.criterion).trim(), criteria: Array.isArray(f.criteria) ? f.criteria.map(text) : [], file: repoPath(text(f.file).trim()), line: count(f.line) > 0 ? count(f.line) : 0, severity: text(f.severity).trim().toLowerCase(), message: text(f.message).trim(), remediation: text(f.remediation).trim(), ruleId: text(f.ruleId).trim(), source: source };
         if (!o.criteria.length && o.criterion) o.criteria = [o.criterion];
         const key = o.file + "|" + o.line + "|" + o.criterion + "|" + o.message;
         if (seen.has(key)) continue;
@@ -1016,6 +1078,11 @@ tool publish_health:
   output: publish_health_output
 
 ## ─── Typed refusals ───────────────────────────────────────────────────
+fail package_dir_invalid:
+  description: "package_dir names no directory inside the workspace"
+  code: PACKAGE_DIR_INVALID
+  message: "{{outputs.diff_precheck.reason}}"
+
 fail engine_unresolved:
   description: "no pinned ultra11y engine could be resolved"
   code: ENGINE_UNRESOLVED
@@ -1063,12 +1130,16 @@ workflow rgaa_review:
     max_duration: "45m"
     max_cost_usd: 5
 
+  ## A package_dir that is no directory inside the workspace: refused, typed.
+  diff_precheck -> package_dir_invalid when "outputs.diff_precheck.state == 'refused'"
+
   ## No interface file changed, or a scope that never resolved: straight to
   ## the publish step — no engine, no model.
-  diff_precheck -> publish_review when "outputs.diff_precheck.state != 'review'" with {
+  diff_precheck -> publish_review when "outputs.diff_precheck.state != 'review' && outputs.diff_precheck.state != 'refused'" with {
     reviewed_sha: "{{outputs.diff_precheck.reviewed_sha}}",
     scope_state: "{{outputs.diff_precheck.state}}",
     scope_files: "{{outputs.diff_precheck.ui_count}}",
+    package_dir: "{{outputs.diff_precheck.package_dir}}",
     ui_files: "{{outputs.diff_precheck.ui_files}}",
     engine_findings: "[]",
     agent_findings: "[]",
@@ -1093,6 +1164,7 @@ workflow rgaa_review:
   prepare -> static_audit when ok with {
     run_dir: "{{outputs.prepare.run_dir}}",
     workspace_dir: "{{vars.workspace_dir}}",
+    package_dir: "{{outputs.diff_precheck.package_dir}}",
     base_sha: "{{outputs.diff_precheck.base_sha}}",
     ui_files: "{{outputs.diff_precheck.ui_files}}",
     exclude_globs: "{{vars.exclude_globs}}",
@@ -1106,6 +1178,7 @@ workflow rgaa_review:
   static_audit -> worklist when "outputs.static_audit.ok && outputs.static_audit.files > 0" with {
     run_dir: "{{outputs.prepare.run_dir}}",
     workspace_dir: "{{vars.workspace_dir}}",
+    package_dir: "{{outputs.diff_precheck.package_dir}}",
     base_sha: "{{outputs.diff_precheck.base_sha}}",
     max_criteria: "{{vars.max_criteria}}",
   }
@@ -1115,6 +1188,7 @@ workflow rgaa_review:
     reviewed_sha: "{{outputs.diff_precheck.reviewed_sha}}",
     scope_state: "nothing",
     scope_files: "{{outputs.diff_precheck.ui_count}}",
+    package_dir: "{{outputs.diff_precheck.package_dir}}",
     ui_files: "{{outputs.diff_precheck.ui_files}}",
     engine_findings: "[]",
     agent_findings: "[]",
@@ -1138,6 +1212,7 @@ workflow rgaa_review:
     contract_path: "{{outputs.worklist.contract_path}}",
     contract: "{{outputs.worklist.contract}}",
     workspace_dir: "{{vars.workspace_dir}}",
+    package_dir: "{{outputs.diff_precheck.package_dir}}",
     ui_files: "{{outputs.diff_precheck.ui_files}}",
     scope_notes: "{{vars.scope_notes}}",
   }
@@ -1147,6 +1222,7 @@ workflow rgaa_review:
     reviewed_sha: "{{outputs.diff_precheck.reviewed_sha}}",
     scope_state: "review",
     scope_files: "{{outputs.diff_precheck.ui_count}}",
+    package_dir: "{{outputs.diff_precheck.package_dir}}",
     ui_files: "{{outputs.diff_precheck.ui_files}}",
     engine_findings: "{{outputs.worklist.review_findings}}",
     agent_findings: "[]",
@@ -1169,6 +1245,7 @@ workflow rgaa_review:
   adjudicate -> fold with {
     run_dir: "{{outputs.prepare.run_dir}}",
     workspace_dir: "{{vars.workspace_dir}}",
+    package_dir: "{{outputs.diff_precheck.package_dir}}",
     verdicts: "{{outputs.adjudicate.verdicts}}",
   }
 
@@ -1176,6 +1253,7 @@ workflow rgaa_review:
     reviewed_sha: "{{outputs.diff_precheck.reviewed_sha}}",
     scope_state: "review",
     scope_files: "{{outputs.diff_precheck.ui_count}}",
+    package_dir: "{{outputs.diff_precheck.package_dir}}",
     ui_files: "{{outputs.diff_precheck.ui_files}}",
     engine_findings: "{{outputs.worklist.review_findings}}",
     agent_findings: "{{outputs.fold.agent_findings}}",

@@ -15,8 +15,8 @@ import (
 // The engine calls Inclusion makes, driven by its REAL node bodies against a
 // recording stand-in of the ultra11y CLI. The stand-in answers with the
 // shapes SocialGouv/ultra11y#240 publishes (`scope`, `reviewPath`,
-// `review.json`); the real engine is exercised by
-// rgaa_review_engine_contract_test.go once the pin carries that release.
+// `review.json`, ultra11y >= 9.7.0); the real pinned engine is exercised by
+// rgaa_review_engine_contract_test.go.
 // What this file pins is the bot's side of the contract: the arguments it
 // passes — `verify --manual … --since <base_sha>` above all, the flag that
 // makes the adjudication cost a pull request rather than an audit — and what
@@ -26,8 +26,9 @@ import (
 // $STUB_LOG and writes what each command writes.
 const rgaaReviewStubEngine = `const fs = require("fs"), path = require("path");
 const a = process.argv.slice(2);
-if (a[0] === "--version") { if (process.env.STUB_MARKER) fs.writeFileSync(process.env.STUB_MARKER, "ran"); console.log("9.6.6"); process.exit(0); }
+if (a[0] === "--version") { if (process.env.STUB_MARKER) fs.writeFileSync(process.env.STUB_MARKER, "ran"); console.log("9.7.0"); process.exit(0); }
 fs.appendFileSync(process.env.STUB_LOG, JSON.stringify(a) + "\n");
+fs.appendFileSync(process.env.STUB_LOG + ".cwd", process.cwd() + "\n");
 const flag = (n) => { const i = a.indexOf(n); return i >= 0 ? a[i + 1] : undefined; };
 const out = flag("--out");
 if (a[0] === "audit") {
@@ -69,17 +70,18 @@ process.exit(2);
 `
 
 type rgaaReviewStub struct {
-	run, ws, log, entry string
-	scripts             map[string]string
+	run, ws, pkg, log, entry string
+	scripts                  map[string]string
 }
 
 // rgaaReviewStubRun prepares a run directory the way `prepare` does, then
-// points its engine manifest at the stand-in.
+// points its engine manifest at the stand-in. The engine runs at the
+// workspace root (package_dir "."); a case sets s.pkg to move it.
 func rgaaReviewStubRun(t *testing.T) *rgaaReviewStub {
 	t.Helper()
 	rgaaReviewNeeds(t, "node", "git")
 	tmp := t.TempDir()
-	s := &rgaaReviewStub{ws: t.TempDir(), log: filepath.Join(tmp, "argv.log"), entry: filepath.Join(tmp, "ultra11y.cjs"), scripts: rgaaReviewScripts(t)}
+	s := &rgaaReviewStub{ws: t.TempDir(), pkg: ".", log: filepath.Join(tmp, "argv.log"), entry: filepath.Join(tmp, "ultra11y.cjs"), scripts: rgaaReviewScripts(t)}
 	if err := os.WriteFile(s.entry, []byte(rgaaReviewStubEngine), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -110,6 +112,32 @@ func (s *rgaaReviewStub) node(t *testing.T, node string, env []string, values ma
 	return rgaaRunNode(t, s.scripts, node, s.ws, append([]string{"STUB_LOG=" + s.log}, env...), values)
 }
 
+// cwds returns the directory of every engine call, in order, symlinks
+// resolved (the engine sees its real cwd).
+func (s *rgaaReviewStub) cwds(t *testing.T) []string {
+	t.Helper()
+	raw, err := os.ReadFile(s.log + ".cwd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Fields(string(raw))
+}
+
+// engineDir is where every engine call must run: the workspace's package_dir.
+func (s *rgaaReviewStub) engineDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(filepath.Join(s.ws, s.pkg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func (s *rgaaReviewStub) fold(t *testing.T, verdicts any, env ...string) rgaaNodeResult {
+	t.Helper()
+	return s.node(t, "fold", env, map[string]any{"input.run_dir": s.run, "input.workspace_dir": s.ws, "input.package_dir": s.pkg, "input.verdicts": verdicts})
+}
+
 // calls returns every argv the stand-in received, in order.
 func (s *rgaaReviewStub) calls(t *testing.T) [][]string {
 	t.Helper()
@@ -133,7 +161,7 @@ func (s *rgaaReviewStub) calls(t *testing.T) [][]string {
 func (s *rgaaReviewStub) audit(t *testing.T, env ...string) map[string]any {
 	t.Helper()
 	return rgaaOK(t, "static_audit", s.node(t, "static_audit", env, map[string]any{
-		"input.run_dir": s.run, "input.workspace_dir": s.ws, "input.base_sha": "0123456789abcdef0123456789abcdef01234567",
+		"input.run_dir": s.run, "input.workspace_dir": s.ws, "input.package_dir": s.pkg, "input.base_sha": "0123456789abcdef0123456789abcdef01234567",
 		"input.ui_files": []string{"src/App.tsx", "src/theme.scss"}, "input.exclude_globs": "**/node_modules/**", "input.force_jsx": false,
 	}))
 }
@@ -141,7 +169,7 @@ func (s *rgaaReviewStub) audit(t *testing.T, env ...string) map[string]any {
 func (s *rgaaReviewStub) worklist(t *testing.T, maxCriteria int, env ...string) rgaaNodeResult {
 	t.Helper()
 	return s.node(t, "worklist", env, map[string]any{
-		"input.run_dir": s.run, "input.workspace_dir": s.ws, "input.base_sha": "0123456789abcdef0123456789abcdef01234567", "input.max_criteria": maxCriteria,
+		"input.run_dir": s.run, "input.workspace_dir": s.ws, "input.package_dir": s.pkg, "input.base_sha": "0123456789abcdef0123456789abcdef01234567", "input.max_criteria": maxCriteria,
 	})
 }
 
@@ -216,7 +244,7 @@ func TestRgaaReviewEngineCalls(t *testing.T) {
 			// Not in the worklist: dropped.
 			map[string]any{"criteriaId": "11.1", "verdict": "C", "justification": "x"},
 		}
-		out := rgaaOK(t, "fold", s.node(t, "fold", nil, map[string]any{"input.run_dir": s.run, "input.workspace_dir": s.ws, "input.verdicts": verdicts}))
+		out := rgaaOK(t, "fold", s.fold(t, verdicts))
 		calls := s.calls(t)
 		adj := filepath.Join(s.run, "adjudication.json")
 		want := []string{"verify", "--apply", adj, "--in", filepath.Join(s.run, "audit-latest.json"), "--out", s.run, "--json", "--standard", "rgaa", "--lang", "fr"}
@@ -250,7 +278,7 @@ func TestRgaaReviewEngineCalls(t *testing.T) {
 		}
 
 		// A resume re-emits the recorded fold instead of folding twice.
-		again := rgaaOK(t, "fold", s.node(t, "fold", nil, map[string]any{"input.run_dir": s.run, "input.workspace_dir": s.ws, "input.verdicts": verdicts}))
+		again := rgaaOK(t, "fold", s.fold(t, verdicts))
 		if n := len(s.calls(t)); n != len(calls) {
 			t.Fatalf("a resumed fold called the engine again (%d calls, was %d)", n, len(calls))
 		}
@@ -264,7 +292,7 @@ func TestRgaaReviewEngineCalls(t *testing.T) {
 		s.audit(t)
 		rgaaOK(t, "worklist", s.worklist(t, 25))
 		verdicts := `[{"criteriaId":"1.1","verdict":"NC","findings":[{"file":"src/App.tsx","line":1,"message":"x","normativeRef":"1.1"}]}]`
-		out := rgaaOK(t, "fold", s.node(t, "fold", []string{"STUB_REJECT=1.1"}, map[string]any{"input.run_dir": s.run, "input.workspace_dir": s.ws, "input.verdicts": verdicts}))
+		out := rgaaOK(t, "fold", s.fold(t, verdicts, "STUB_REJECT=1.1"))
 		if len(asAnySlice(out["agent_findings"])) != 0 || rgaaInt(out["rejected"]) != 1 {
 			t.Fatalf("a refused NC reached the review: %v", out)
 		}
@@ -277,5 +305,59 @@ func TestRgaaReviewEngineCalls(t *testing.T) {
 			t.Fatal(err)
 		}
 		rgaaRefused(t, "worklist", s.worklist(t, 25), "AUDIT_INTEGRITY")
+	})
+
+	t.Run("the workspace root is where the engine runs by default", func(t *testing.T) {
+		s := rgaaReviewStubRun(t)
+		s.audit(t)
+		rgaaOK(t, "worklist", s.worklist(t, 25))
+		want := s.engineDir(t)
+		for i, cwd := range s.cwds(t) {
+			if cwd != want {
+				t.Fatalf("engine call %d ran in %s, want the workspace %s", i, cwd, want)
+			}
+		}
+	})
+
+	t.Run("a monorepo package: every engine call runs in package_dir, on files named from it", func(t *testing.T) {
+		s := rgaaReviewStubRun(t)
+		s.pkg = "packages/app"
+		if err := os.MkdirAll(filepath.Join(s.ws, "packages", "app"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		s.audit(t)
+		rgaaOK(t, "worklist", s.worklist(t, 25))
+		rgaaOK(t, "fold", s.fold(t, `[{"criteriaId":"8.9","verdict":"manual","reason":"needs-rendered-dom","justification":"rendu"}]`))
+		calls, cwds := s.calls(t), s.cwds(t)
+		if len(calls) != 3 || len(cwds) != 3 {
+			t.Fatalf("want audit, verify --manual and verify --apply, got %q in %q", calls, cwds)
+		}
+		want := s.engineDir(t)
+		for i, cwd := range cwds {
+			if cwd != want {
+				t.Errorf("engine call %q ran in %s, want the package %s", calls[i][:2], cwd, want)
+			}
+		}
+		// The files exactly as diff_precheck named them: from the package.
+		if !slices.Equal(calls[0][:3], []string{"audit", "src/App.tsx", "src/theme.scss"}) {
+			t.Errorf("audit argv %q: the changed files must reach the engine relative to package_dir", calls[0])
+		}
+	})
+
+	t.Run("a package_dir that climbs out of the workspace runs no engine", func(t *testing.T) {
+		for _, pkg := range []string{"..", "packages/../../x", "/etc"} {
+			s := rgaaReviewStubRun(t)
+			s.pkg = pkg
+			r := s.node(t, "static_audit", nil, map[string]any{
+				"input.run_dir": s.run, "input.workspace_dir": s.ws, "input.package_dir": s.pkg, "input.base_sha": base,
+				"input.ui_files": []string{"src/App.tsx"}, "input.exclude_globs": "", "input.force_jsx": false,
+			})
+			if r.Code == 0 {
+				t.Errorf("package_dir %q: static_audit ran (%v)", pkg, r.Out)
+			}
+			if _, err := os.Stat(s.log); err == nil {
+				t.Errorf("package_dir %q: the engine was called", pkg)
+			}
+		}
 	})
 }

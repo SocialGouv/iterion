@@ -710,7 +710,7 @@ interface file is answered without any model call.
   and never fixes, and its status is advisory, not a merge gate.
 - **Triggers**: rgaa-review, inclusion, a11y-review, accessibility-review
 - **Tags**: a11y, read-only
-- **Vars**: `base_ref` (string), `engine_sha256` (string), `engine_size` (int), `engine_version` (string), `exclude_globs` (string), `force_jsx` (bool), `forge_publish_token` (string), `forge_publish_url` (string), `gate_context` (string), `gate_enabled` (bool), `gate_severity` (string), `max_criteria` (int), `pr_review_mode` (string), `pr_url` (string), `run_dir` (string), `scope_notes` (string), `workspace_dir` (string)
+- **Vars**: `base_ref` (string), `engine_sha256` (string), `engine_size` (int), `engine_version` (string), `exclude_globs` (string), `force_jsx` (bool), `forge_publish_token` (string), `forge_publish_url` (string), `gate_context` (string), `gate_enabled` (bool), `gate_severity` (string), `max_criteria` (int), `package_dir` (string), `pr_review_mode` (string), `pr_url` (string), `run_dir` (string), `scope_notes` (string), `workspace_dir` (string)
 - **Path**: `bots/rgaa-review/main.bot`
 
 ### `sec-audit-deps` — Depsy
