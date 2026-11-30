@@ -144,7 +144,6 @@ secrets:
     optional: true
 
 ## ─── Prompts ──────────────────────────────────────────────────────────
-
 prompt adjudicate_system:
   You are Inclusion, an accessibility reviewer of a pull request. A
   deterministic engine (ultra11y) has already audited the files this pull
@@ -247,7 +246,6 @@ prompt adjudicate_user:
   requires) and short notes.
 
 ## ─── Schemas ──────────────────────────────────────────────────────────
-
 schema precheck_output:
   state: string
   fail_code: string

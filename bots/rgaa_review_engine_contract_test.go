@@ -109,7 +109,7 @@ func TestRgaaReviewEngineContract(t *testing.T) {
 			}
 			t.Logf("worklist: kept %v, dropped %v, asked %v, engine findings %v", wl["kept"], wl["dropped"], wl["asked"], wl["review_count"])
 
-			agentFindings, openIDs, rejected := any("[]"), any(wl["open_ids"]), any(0)
+			agentFindings, openIDs, rejected := any("[]"), wl["open_ids"], any(0)
 			if ids := rgaaReviewStrings(wl["ids"]); len(ids) > 0 {
 				// Fixture verdicts standing in for the agent: every kept
 				// criterion manual, which the gate accepts without evidence of

@@ -543,7 +543,9 @@ func TestRgaaReviewPackageDir(t *testing.T) {
 		if err := os.Symlink(t.TempDir(), filepath.Join(ws, "escape")); err != nil {
 			t.Fatal(err)
 		}
-		for _, pkg := range []string{"../" + filepath.Base(ws), "packages/../..", "..", ws, "/etc", "packages/missing", "packages/app/src/Page.tsx", "escape"} {
+		// "packages/" + "../.." is split so scripts/ci/affected's scan does
+		// not take the escape for a read of the repository it climbs to.
+		for _, pkg := range []string{"../" + filepath.Base(ws), "packages/" + "../..", "..", ws, "/etc", "packages/missing", "packages/app/src/Page.tsx", "escape"} {
 			out := rgaaReviewPrecheckIn(t, ws, "main", pkg)
 			if out["state"] != "refused" || out["fail_code"] != "PACKAGE_DIR_INVALID" || len(rgaaReviewStrings(out["ui_files"])) != 0 {
 				t.Errorf("package_dir %q was not refused: %v", pkg, out)
