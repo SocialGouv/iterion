@@ -33,11 +33,11 @@
 #     one;
 #   - any other ref is refused: version.yml releases main or release/vN;
 #   - on every ref, an input that is not blank, patch, minor, major or an
-#     explicit X.Y.Z is refused before any rule reads it, and an explicit
-#     X.Y.Z that is not above CURRENT is refused: release-it releases any
-#     valid version it is handed, and a lower one becomes the branch's last
-#     tag, the base of every later bump (7.44.1 cut over main's 8.0.0 makes
-#     main's next release 7.45.0).
+#     explicit X.Y.Z (each number of at most nine digits) is refused before
+#     any rule reads it, and an explicit X.Y.Z that is not above CURRENT is
+#     refused: release-it releases any valid version it is handed, and a
+#     lower one becomes the branch's last tag, the base of every later bump
+#     (7.44.1 cut over main's 8.0.0 makes main's next release 7.45.0).
 # The release hold (this script, automatic, from the first `!`) and the cut
 # gate (the operator's go/no-go checklist) are two different events; this
 # script is only the former.
@@ -113,26 +113,27 @@ esac
 
 # The input's shapes, on every ref: blank, patch, minor, major (refused
 # below with its own message) or an explicit X.Y.Z, each number without a
-# leading zero. release-it releases any other input under a version no rule
-# below judges: `v9.0.0` as the tag vv9.0.0, ` 9.0.0` with its space, `7`
-# coerced to 7.0.0, `premajor` as the next major's prerelease. A prerelease
-# is refused too: its tag becomes CURRENT, which no later run of the branch
-# can judge, and `7.44.0-.` is no semver at all — release-it releases
-# nothing and exits 0.
+# leading zero and of at most nine digits, as VERSION_RE reads CURRENT.
+# release-it releases any other input under a version no rule below judges:
+# `v9.0.0` as the tag vv9.0.0, ` 9.0.0` with its space, `7` coerced to 7.0.0,
+# `premajor` as the next major's prerelease. A prerelease or a number past
+# nine digits is refused too: its tag becomes CURRENT, which no later run of
+# the branch can judge (exit 2), and `7.44.0-.` is no semver at all —
+# release-it releases nothing and exits 0.
 case "$input" in
   ''|patch|minor|major) ;;
   *)
-    [[ "$input" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
-      refuse "the version input is patch, minor or an explicit X.Y.Z version — received ${shown}"
+    [[ "$input" =~ ^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$ ]] ||
+      refuse "the version input is patch, minor or an explicit X.Y.Z version (numbers of at most nine digits, no leading zero) — received ${shown}"
     ;;
 esac
 
 major="${current%%.*}"
 next=$((major + 1))
 
-# number_above A B — decimal strings of any length: true when A > B. It
-# compares digit strings, never bash integers, so an input past the integer
-# range is still ordered.
+# number_above A B — decimal digit strings: true when A > B. It compares
+# digit strings, never bash integers, so a leading zero in CURRENT (which
+# VERSION_RE admits) is no octal and no compare depends on `-gt`.
 number_above() {
   local a="$1" b="$2"
   while [ "${#a}" -gt 1 ] && [ "${a#0}" != "$a" ]; do a="${a#0}"; done
@@ -149,7 +150,11 @@ refuse_unless_above_current() {
   IFS=. read -r c1 c2 c3 <<<"$current"
   if [ "$i1" != "$c1" ]; then
     number_above "$i1" "$c1" && return 0
-    refuse "v${i1}.x ships from release/v${i1}, never from ${ref}, which released v${current} — dispatch with ref release/v${i1}; received ${shown}"
+    # Only a line release-line-ref.sh accepts is named as the remedy.
+    if [[ "$i1" =~ ^[1-9][0-9]{0,3}$ ]]; then
+      refuse "v${i1}.x ships from release/v${i1}, never from ${ref}, which released v${current} — dispatch with ref release/v${i1}; received ${shown}"
+    fi
+    refuse "v${i1}.x has no release line and never ships from ${ref}, which released v${current}; received ${shown}"
   fi
   if [ "$i2" != "$c2" ]; then
     number_above "$i2" "$c2" && return 0
@@ -222,8 +227,7 @@ leading="${input%%.*}"
 case "$leading" in
   ''|*[!0-9]*) ;;
   *)
-    # Past nine digits the number is above any major and beyond `-gt`.
-    if [ "${#leading}" -gt 9 ] || [ "$leading" -gt "$major" ]; then
+    if number_above "$leading" "$major"; then
       refuse "a major is cut by dispatching exactly ${next}.0.0 — received ${shown} claims a version above v${major}"
     fi
     refuse_unless_above_current

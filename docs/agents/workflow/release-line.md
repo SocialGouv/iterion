@@ -34,10 +34,12 @@ instead (#3551). The line is dormant until an operator creates it: no
   on `release/vN` releases `patch`, `minor`, a blank input (the recommended
   bump) or an explicit `N.x.y` above the line's last release, and refuses
   `major`, any other major's version, a version at or below the last
-  release, a prerelease, a line whose commits recommend a major (a breaking
-  commit on the line), a line whose last tag is not a `vN.x.y`, and an
-  automatic run. On `main` the same hold refuses an older major's version
-  (`7.44.1` once `v8.0.0` is out) and names the line that ships it:
+  release, a prerelease or a number past nine digits (its tag would be a
+  last release no later run can judge), a line whose commits recommend a
+  major (a breaking commit on the line), a line whose last tag is not a
+  `vN.x.y`, and an automatic run. On `main` the same hold refuses an older
+  major's version (`7.44.1` once `v8.0.0` is out) and names the line that
+  ships it, when that line is one the ref input accepts (`0.x` has none):
   release-it tags any valid version it is handed, and a stray `v7` tag on
   `main` becomes the base of every later bump there.
 - **A maintenance release is not the latest.**

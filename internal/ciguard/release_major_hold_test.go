@@ -86,6 +86,7 @@ func TestTheMajorHoldCutsAMajorOnlyOnItsExactVersion(t *testing.T) {
 		wantVerdict string
 		wantCode    int
 		wantLog     string // substring of the stderr log; "" means nothing asserted
+		forbidLog   string // substring the stderr log must not carry; "" means nothing asserted
 	}{
 		// Automatic runs release everything below the next major, and skip
 		// green with a notice on a pending major.
@@ -217,7 +218,7 @@ func TestTheMajorHoldCutsAMajorOnlyOnItsExactVersion(t *testing.T) {
 				"CURRENT": "7.33.0", "RECOMMENDED": "",
 			},
 			wantCode: 1,
-			wantLog:  "the version input is patch, minor or an explicit X.Y.Z version — received 8.0.0-rc.1",
+			wantLog:  "the version input is patch, minor or an explicit X.Y.Z version (numbers of at most nine digits, no leading zero) — received 8.0.0-rc.1",
 		},
 		{
 			name: "a major claim above ten is refused — the compare is numeric",
@@ -424,7 +425,7 @@ func TestTheMajorHoldCutsAMajorOnlyOnItsExactVersion(t *testing.T) {
 				"CURRENT": "7.33.0", "RECOMMENDED": "",
 			},
 			wantCode: 1,
-			wantLog:  "release/v7 ships v7.x only",
+			wantLog:  "the version input is patch, minor or an explicit X.Y.Z version (numbers of at most nine digits, no leading zero) — received 9223372036854775808.0.0",
 		},
 		{
 			name: "an explicit version past the integer range on main is refused",
@@ -433,7 +434,7 @@ func TestTheMajorHoldCutsAMajorOnlyOnItsExactVersion(t *testing.T) {
 				"CURRENT": "7.33.0", "RECOMMENDED": "7.33.1",
 			},
 			wantCode: 1,
-			wantLog:  "claims a version above v7",
+			wantLog:  "the version input is patch, minor or an explicit X.Y.Z version (numbers of at most nine digits, no leading zero) — received 99999999999999999999.0.0",
 		},
 		{
 			name: "a CURRENT past nine digits is unusable",
@@ -463,7 +464,7 @@ func TestTheMajorHoldCutsAMajorOnlyOnItsExactVersion(t *testing.T) {
 				"CURRENT": "7.43.1", "RECOMMENDED": "7.43.2",
 			},
 			wantCode: 1,
-			wantLog:  "the version input is patch, minor or an explicit X.Y.Z version — received v9.0.0",
+			wantLog:  "the version input is patch, minor or an explicit X.Y.Z version (numbers of at most nine digits, no leading zero) — received v9.0.0",
 		},
 		{
 			name: "a space-prefixed major from main is refused",
@@ -499,7 +500,7 @@ func TestTheMajorHoldCutsAMajorOnlyOnItsExactVersion(t *testing.T) {
 				"CURRENT": "7.43.1", "RECOMMENDED": "",
 			},
 			wantCode: 1,
-			wantLog:  "the version input is patch, minor or an explicit X.Y.Z version — received 7",
+			wantLog:  "the version input is patch, minor or an explicit X.Y.Z version (numbers of at most nine digits, no leading zero) — received 7",
 		},
 		{
 			name: "a leading zero is refused",
@@ -562,6 +563,16 @@ func TestTheMajorHoldCutsAMajorOnlyOnItsExactVersion(t *testing.T) {
 			wantLog:  "dispatch with ref release/v7",
 		},
 		{
+			name: "a major-0 version from main is refused without naming a line the ref input refuses",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "main", "INPUT": "0.1.0",
+				"CURRENT": "7.44.0", "RECOMMENDED": "",
+			},
+			wantCode:  1,
+			wantLog:   "v0.x has no release line and never ships from main, which released v7.44.0; received 0.1.0",
+			forbidLog: "release/v0",
+		},
+		{
 			name: "a lower minor on release/v7 is refused",
 			facts: map[string]string{
 				"EVENT": "workflow_dispatch", "REF": "release/v7", "INPUT": "7.10.5",
@@ -613,11 +624,42 @@ func TestTheMajorHoldCutsAMajorOnlyOnItsExactVersion(t *testing.T) {
 			},
 			wantVerdict: "release",
 		},
+		// Each input number is bounded like CURRENT's: a ten-digit patch is
+		// a valid semver release-it tags, and that tag becomes a CURRENT
+		// every later run of the branch answers with exit 2. Past sixteen
+		// digits release-it cuts its recommended bump instead of the input.
 		{
-			name: "a minor past the integer range is above CURRENT",
+			name: "a ten-digit patch from main is refused — its tag would be an unusable CURRENT",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "main", "INPUT": "7.44.1234567890",
+				"CURRENT": "7.44.0", "RECOMMENDED": "7.44.1",
+			},
+			wantCode: 1,
+			wantLog:  "the version input is patch, minor or an explicit X.Y.Z version (numbers of at most nine digits, no leading zero) — received 7.44.1234567890",
+		},
+		{
+			name: "a ten-digit patch on release/v7 is refused",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "release/v7", "INPUT": "7.44.1234567890",
+				"CURRENT": "7.44.0", "RECOMMENDED": "",
+			},
+			wantCode: 1,
+			wantLog:  "the version input is patch, minor or an explicit X.Y.Z version (numbers of at most nine digits, no leading zero) — received 7.44.1234567890",
+		},
+		{
+			name: "a minor past the integer range is refused",
 			facts: map[string]string{
 				"EVENT": "workflow_dispatch", "REF": "main", "INPUT": "7.99999999999999999999.0",
 				"CURRENT": "7.43.1", "RECOMMENDED": "",
+			},
+			wantCode: 1,
+			wantLog:  "the version input is patch, minor or an explicit X.Y.Z version (numbers of at most nine digits, no leading zero) — received 7.99999999999999999999.0",
+		},
+		{
+			name: "a nine-digit patch above CURRENT releases",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "release/v7", "INPUT": "7.44.123456789",
+				"CURRENT": "7.44.0", "RECOMMENDED": "",
 			},
 			wantVerdict: "release",
 		},
@@ -701,6 +743,9 @@ func TestTheMajorHoldCutsAMajorOnlyOnItsExactVersion(t *testing.T) {
 			}
 			if tc.wantLog != "" && !strings.Contains(log, tc.wantLog) {
 				t.Errorf("the log does not carry %q — the operator reads this line to act\nlog: %s", tc.wantLog, log)
+			}
+			if tc.forbidLog != "" && strings.Contains(log, tc.forbidLog) {
+				t.Errorf("the log carries %q, a remedy that cannot run\nlog: %s", tc.forbidLog, log)
 			}
 			if tc.wantCode == 1 && !strings.Contains(log, "::error::") {
 				t.Errorf("a refusal without an ::error:: annotation reads as a crashed step, not a decision\nlog: %s", log)
