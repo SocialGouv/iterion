@@ -12,7 +12,8 @@ import (
 // a refusal and logs every refusal it overrode.
 const FloorHatchFlag = "skip-migration-floor"
 
-// ErrFloor marks a boot refused by the migration floor.
+// ErrFloor marks a boot refused by the migration floor, and a floor that
+// cannot decide (an unreadable ledger).
 var ErrFloor = errors.New("migrate: boot floor")
 
 // FloorViolation is one reason the floor refuses a boot.
@@ -43,44 +44,54 @@ func (e *FloorError) Is(target error) bool { return target == ErrFloor }
 // CheckFloor reads the ledger and returns why this binary must not serve
 // the store:
 //
-//   - a step applying or applied that the registry does not know — a
-//     newer binary migrated the store;
-//   - a step applying or applied under a capability this binary does not
+//   - a step applying or applied, or censused after an apply, that the
+//     registry does not know — a newer binary migrated the store;
+//   - such a step applied under a capability this binary does not
 //     compile in;
 //   - an entry in a state this binary does not know;
 //   - a registered step that requires the boot floor and is not applied.
 //
-// A censused entry of an unknown step passes: a census writes no record
+// A censused entry with no apply record passes: a census writes no record
 // of the store, and a newer binary's census taken while this one serves
-// is the rehearsal the floor must not break. An empty ledger, a missing
-// file and a missing collection read as no entries and pass.
+// is the rehearsal the floor must not break. A census of an applied step
+// that finds records to change again moves it to censused and keeps its
+// apply record: the store was migrated, so the floor still refuses what
+// it refused before that census, and a Boot step until its next apply.
+// An empty ledger, a missing file and a missing collection read as no
+// entries and pass.
+//
+// Its errors wrap ErrFloor.
 func CheckFloor(ctx context.Context, ledger Ledger, reg *Registry, caps Capabilities) ([]FloorViolation, error) {
 	if ledger == nil || reg == nil {
-		return nil, errors.New("migrate: boot floor: ledger and registry are required")
+		return nil, fmt.Errorf("%w: ledger and registry are required", ErrFloor)
 	}
 	entries, err := ledger.Entries(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("migrate: boot floor: read the ledger: %w", err)
+		return nil, fmt.Errorf("%w: read the ledger: %w", ErrFloor, err)
 	}
 	var out []FloorViolation
 	byID := make(map[string]Entry, len(entries))
 	for _, e := range entries {
 		byID[e.StepID] = e
+		recorded := string(e.State)
 		switch e.State {
 		case StateCensused:
-			continue
+			if e.Apply == nil {
+				continue
+			}
+			recorded = "censused after an apply"
 		case StateApplying, StateApplied:
 		default:
 			out = append(out, FloorViolation{e.StepID, fmt.Sprintf("the ledger records state %q, which this binary does not know", e.State)})
 			continue
 		}
 		if _, known := reg.Lookup(e.StepID); !known {
-			out = append(out, FloorViolation{e.StepID, fmt.Sprintf("the ledger records it %s and this binary does not know the step: a newer binary migrated this store", e.State)})
+			out = append(out, FloorViolation{e.StepID, fmt.Sprintf("the ledger records it %s and this binary does not know the step: a newer binary migrated this store", recorded)})
 			continue
 		}
 		if e.Apply != nil {
 			if missing := caps.Missing(e.Apply.Capabilities); len(missing) > 0 {
-				out = append(out, FloorViolation{e.StepID, fmt.Sprintf("the ledger records it %s under capabilities this binary does not compile in: %s", e.State, strings.Join(missing, ", "))})
+				out = append(out, FloorViolation{e.StepID, fmt.Sprintf("the ledger records it %s under capabilities this binary does not compile in: %s", recorded, strings.Join(missing, ", "))})
 			}
 		}
 	}
@@ -112,7 +123,7 @@ func EnforceFloor(ctx context.Context, ledger Ledger, reg *Registry, caps Capabi
 			warn("migration floor skipped (--%s): %v", FloorHatchFlag, err)
 			return nil
 		}
-		return fmt.Errorf("%w: %w; to boot anyway, pass --%s", ErrFloor, err, FloorHatchFlag)
+		return fmt.Errorf("%w; to boot anyway, pass --%s", err, FloorHatchFlag)
 	}
 	if len(violations) == 0 {
 		return nil

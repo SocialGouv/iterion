@@ -67,6 +67,13 @@ func TestTheFloorRefusesWhatThisBinaryCannotServe(t *testing.T) {
 			Census: &migrate.CensusRecord{Fingerprint: "fp"},
 			Apply:  &migrate.ApplyRecord{Fingerprint: "fp", Capabilities: caps}}
 	}
+	// recensused is an applied step a census found records to change again
+	// in: the state moves to censused and the apply record stays.
+	recensused := func(id string, caps ...string) migrate.Entry {
+		e := applied(id, caps...)
+		e.State = migrate.StateCensused
+		return e
+	}
 	cases := []struct {
 		name    string
 		reg     []migrate.Step
@@ -77,12 +84,16 @@ func TestTheFloorRefusesWhatThisBinaryCannotServe(t *testing.T) {
 		{name: "an unknown applied step", entries: []migrate.Entry{applied("from-a-newer-binary")}, refuse: []string{"from-a-newer-binary"}},
 		{name: "an unknown applying step", entries: []migrate.Entry{{StepID: "half-done", State: migrate.StateApplying, Apply: &migrate.ApplyRecord{}}}, refuse: []string{"half-done"}},
 		{name: "an unknown censused step passes", entries: []migrate.Entry{{StepID: "rehearsal", State: migrate.StateCensused, Census: &migrate.CensusRecord{Fingerprint: "fp"}}}},
+		{name: "an unknown step censused after an apply", entries: []migrate.Entry{recensused("from-a-newer-binary")}, refuse: []string{"from-a-newer-binary"}},
+		{name: "a known step censused after an apply passes", reg: []migrate.Step{known}, entries: []migrate.Entry{recensused("known")}},
+		{name: "a step censused after an apply under a capability not compiled in", reg: []migrate.Step{capped}, entries: []migrate.Entry{recensused("capped", "cap-x")}, refuse: []string{"capped"}},
 		{name: "a known applied step passes", reg: []migrate.Step{known}, entries: []migrate.Entry{applied("known")}},
 		{name: "an applied step under a capability not compiled in", reg: []migrate.Step{capped}, entries: []migrate.Entry{applied("capped", "cap-x")}, refuse: []string{"capped"}},
 		{name: "an applied step under a compiled capability passes", reg: []migrate.Step{capped}, caps: migrate.NewCapabilities("cap-x"), entries: []migrate.Entry{applied("capped", "cap-x")}},
 		{name: "a boot step never recorded", reg: []migrate.Step{boot}, refuse: []string{"boot-step"}},
 		{name: "a boot step only censused", reg: []migrate.Step{boot}, entries: []migrate.Entry{{StepID: "boot-step", State: migrate.StateCensused, Census: &migrate.CensusRecord{Fingerprint: "fp"}}}, refuse: []string{"boot-step"}},
 		{name: "a boot step applied passes", reg: []migrate.Step{boot}, entries: []migrate.Entry{applied("boot-step")}},
+		{name: "a boot step censused after an apply", reg: []migrate.Step{boot}, entries: []migrate.Entry{recensused("boot-step")}, refuse: []string{"boot-step"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -155,8 +166,12 @@ func TestTheFloorHatchBootsAndReportsWhatItOverrode(t *testing.T) {
 	if err := os.WriteFile(broken.Path(), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := migrate.EnforceFloor(ctx, broken, reg, migrate.NewCapabilities(), false, nil); !errors.Is(err, migrate.ErrFloor) || !strings.Contains(err.Error(), migrate.FloorHatchFlag) {
+	err := migrate.EnforceFloor(ctx, broken, reg, migrate.NewCapabilities(), false, nil)
+	if !errors.Is(err, migrate.ErrFloor) || !strings.Contains(err.Error(), migrate.FloorHatchFlag) {
 		t.Fatalf("an unreadable ledger: err = %v, want a floor refusal naming the hatch", err)
+	}
+	if n := strings.Count(err.Error(), migrate.ErrFloor.Error()); n != 1 {
+		t.Fatalf("an unreadable ledger: %q names %q %d times, want once", err, migrate.ErrFloor, n)
 	}
 	warned = nil
 	if err := migrate.EnforceFloor(ctx, broken, reg, migrate.NewCapabilities(), true, warn); err != nil {

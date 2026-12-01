@@ -50,7 +50,8 @@ type Entry struct {
 	Revision int64  `json:"revision" bson:"revision"`
 	// Census is the census that authorises the next apply.
 	Census *CensusRecord `json:"census,omitempty" bson:"census,omitempty"`
-	// Apply is the last apply, finished or not.
+	// Apply is the last apply, finished or not. A census keeps it: the
+	// boot floor reads a censused entry that has one as a migrated store.
 	Apply *ApplyRecord `json:"apply,omitempty" bson:"apply,omitempty"`
 	// Verify is the last verification.
 	Verify *VerifyRecord `json:"verify,omitempty" bson:"verify,omitempty"`

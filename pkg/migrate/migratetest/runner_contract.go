@@ -295,8 +295,21 @@ func RunnerContract(t *testing.T, b Backend) {
 		if _, err := r.Census(ctx, nil); err != nil {
 			t.Fatal(err)
 		}
-		if e := mustEntry(t, env.Ledger, stepID); e.State != migrate.StateCensused {
+		e := mustEntry(t, env.Ledger, stepID)
+		if e.State != migrate.StateCensused {
 			t.Fatalf("census finding records again left state %s, want censused", e.State)
+		}
+		// The store was migrated: the census keeps the finished apply, and
+		// the floor of a binary that does not know the step still refuses.
+		if e.Apply == nil || e.Apply.FinishedAt.IsZero() {
+			t.Fatalf("the census dropped the finished apply record: %s", canon(t, e))
+		}
+		older, err := migrate.NewRegistry()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if vs, err := migrate.CheckFloor(ctx, env.Ledger, older, none); err != nil || len(vs) != 1 || vs[0].StepID != stepID {
+			t.Fatalf("after a census of the applied step, the floor of a binary that does not know it returned %v, %v; want %s refused", vs, err, stepID)
 		}
 		if _, err := r.Apply(ctx, nil, migrate.ApplyOptions{}); err != nil {
 			t.Fatalf("apply after the new census: %v", err)

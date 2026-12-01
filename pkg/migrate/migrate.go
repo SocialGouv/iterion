@@ -29,10 +29,10 @@
 // The ledger has two twins behind one Ledger interface and one contract
 // suite (pkg/migrate/migratetest): the JSON file under a filesystem store
 // root (FSLedger) and the schema_migrations collection
-// (pkg/store/mongo.SchemaMigrations). CheckFloor reads it at boot: a
-// server refuses to start on a ledger that records a step this binary
-// does not know, a step whose capability it lacks, or a boot-required
-// step not applied.
+// (pkg/store/mongo.SchemaMigrations). CheckFloor reads it at boot: the
+// server and every runner pod refuse to start on a ledger that records a
+// step this binary does not know, a step whose capability it lacks, a
+// state it does not know, or a boot-required step not applied.
 package migrate
 
 import (
