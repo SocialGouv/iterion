@@ -152,6 +152,86 @@ func TestWriterFenceMongoToolApprovalGapWritesProtocolOne(t *testing.T) {
 	}
 }
 
+// writerFenceNoteAuthor is the author of the note the protocol-1 fixture seeds.
+const writerFenceNoteAuthor = "alice"
+
+// mongoWriterFenceCrossRunGaps are the methods of
+// storetest.WriterFenceNotRunScoped that write the Mongo protocol-1 run today.
+// TestWriterFenceMongoCrossRunWritersWriteProtocolOne shows each one writing
+// and fails once it stops, so the record cannot outlive the gap.
+var mongoWriterFenceCrossRunGaps = map[string]string{
+	"ReattributeRunNotes": "the erasure rewrites the matching author in both note domains with no run filter, a protocol-1 run's notes included",
+}
+
+// TestWriterFenceMongoCrossRunWritersWriteProtocolOne gives each Mongo
+// cross-run gap its runtime twin on the protocol-1 fixture. PruneDeletionMarkers
+// is not a Mongo gap: its reap of an aged tombstone of the protocol-1 run
+// answers ErrRunDataCapability, unchanged.
+func TestWriterFenceMongoCrossRunWritersWriteProtocolOne(t *testing.T) {
+	if os.Getenv("ITERION_TEST_MONGO_URI") == "" {
+		t.Skip("ITERION_TEST_MONGO_URI not set; skipping the Mongo writer fence")
+	}
+	type twin struct {
+		setup func(ctx context.Context, s *Store) error
+		call  func(ctx context.Context, s *Store) error
+	}
+	cases := map[string]twin{
+		"PruneDeletionMarkers": {
+			setup: func(ctx context.Context, s *Store) error {
+				_, err := s.runs.UpdateOne(ctx, bson.M{"_id": storetest.FenceRun}, bson.M{"$set": bson.M{"deleted_at": time.Now().Add(-48 * time.Hour)}})
+				return err
+			},
+			call: func(ctx context.Context, s *Store) error {
+				n, err := s.PruneDeletionMarkers(ctx, time.Now())
+				t.Logf("PruneDeletionMarkers reaped %d", n)
+				return err
+			},
+		},
+		"ReattributeRunNotes": {
+			call: func(ctx context.Context, s *Store) error {
+				n, err := s.ReattributeRunNotes(ctx, writerFenceNoteAuthor, "erased")
+				t.Logf("ReattributeRunNotes rewrote %d", n)
+				return err
+			},
+		},
+	}
+	for name := range mongoWriterFenceCrossRunGaps {
+		if _, ok := storetest.WriterFenceNotRunScoped[name]; !ok {
+			t.Errorf("%s is a cross-run gap but not in storetest.WriterFenceNotRunScoped", name)
+		}
+		if _, ok := cases[name]; !ok {
+			t.Errorf("cross-run gap %s has no runtime twin", name)
+		}
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, ctx := protocolOneMongoRun(t)
+			if tc.setup != nil {
+				if err := tc.setup(ctx, s); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := mongoDigest(t, s)
+			err := tc.call(ctx, s)
+			changed := diffMongoDigest(before, mongoDigest(t, s))
+			gap, recorded := mongoWriterFenceCrossRunGaps[name]
+			switch {
+			case !recorded:
+				if len(changed) > 0 || !errors.Is(err, store.ErrRunDataCapability) {
+					t.Fatalf("%s on the protocol-1 run = %v, changed %v; want %v and no change", name, err, changed, store.ErrRunDataCapability)
+				}
+			case len(changed) == 0:
+				t.Fatalf("%s no longer writes the protocol-1 run (err=%v): remove it from mongoWriterFenceCrossRunGaps", name, err)
+			case err != nil:
+				t.Fatalf("%s wrote the protocol-1 run and failed: %v (%v)", name, err, changed)
+			default:
+				t.Logf("recorded gap %s wrote the protocol-1 run (%s): %v", name, gap, changed)
+			}
+		})
+	}
+}
+
 // protocolOneMongoRun seeds a historical run with one record of every
 // sidecar the rows touch, then sets data_protocol 1 on its document.
 func protocolOneMongoRun(t *testing.T) (*Store, context.Context) {
@@ -176,6 +256,10 @@ func protocolOneMongoRun(t *testing.T) (*Store, context.Context) {
 			return s.WriteAttachment(ctx, run, store.AttachmentRecord{Name: "a.txt", MIME: "text/plain", Size: 1}, bytes.NewReader([]byte("a")))
 		},
 		func() error { _, err := s.AddWatchedIssues(ctx, run, []string{"watched"}); return err },
+		func() error {
+			_, err := s.AppendRunNote(ctx, run, store.RunNote{Author: writerFenceNoteAuthor, Body: "note"})
+			return err
+		},
 		func() error { return s.WriteTurn(ctx, &store.TurnCheckpoint{RunID: run, NodeID: "node", TurnIndex: 1}) },
 		func() error { return s.PutBackendSession(ctx, run, "session", []byte("old")) },
 		func() error { return s.PutScratchBank(ctx, run, bytes.NewReader([]byte("old")), 3) },
@@ -202,8 +286,9 @@ func protocolOneMongoRun(t *testing.T) (*Store, context.Context) {
 	return s, ctx
 }
 
-// mongoDigest maps every document of every collection, every blob and every
-// path of the runner scratch tree to a content hash.
+// mongoDigest maps every document of every collection and every blob to a
+// content hash, and every path of the run-files scratch roots to its kind,
+// mode and content hash.
 func mongoDigest(t *testing.T, s *Store) map[string]string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -232,19 +317,39 @@ func mongoDigest(t *testing.T, s *Store) map[string]string {
 	for key, body := range blob.data {
 		out["blob/"+key] = fmt.Sprintf("%x", sha256.Sum256(body))
 	}
-	if s.runFilesScratch != "" {
-		err := filepath.WalkDir(s.runFilesScratch, func(path string, d fs.DirEntry, err error) error {
-			if errors.Is(err, fs.ErrNotExist) && path == s.runFilesScratch {
+	if s.runFilesScratch == "" {
+		t.Fatal("writer fence digest needs a run-files scratch root")
+	}
+	// The legacy root and its -v2 / -incarnations siblings
+	// (runFilesScratchDirForFormat, runFilesScratchIncarnation).
+	for _, root := range []string{s.runFilesScratch, s.runFilesScratch + "-v2", s.runFilesScratch + "-incarnations"} {
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if errors.Is(err, fs.ErrNotExist) && path == root {
 				return filepath.SkipDir
 			}
-			if err != nil || d.IsDir() {
-				return err
-			}
-			body, err := os.ReadFile(path)
 			if err != nil {
 				return err
 			}
-			out["scratch/"+path] = fmt.Sprintf("%x", sha256.Sum256(body))
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			switch {
+			case d.Type()&fs.ModeSymlink != 0:
+				target, err := os.Readlink(path)
+				if err != nil {
+					return err
+				}
+				out["scratch/"+path] = "symlink " + target
+			case d.IsDir():
+				out["scratch/"+path] = fmt.Sprintf("dir %v", info.Mode())
+			default:
+				body, err := os.ReadFile(path)
+				if err != nil {
+					return err
+				}
+				out["scratch/"+path] = fmt.Sprintf("file %v %x", info.Mode(), sha256.Sum256(body))
+			}
 			return nil
 		})
 		if err != nil {

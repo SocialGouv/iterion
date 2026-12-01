@@ -36,8 +36,8 @@ var fsWriterFenceRefusals = map[string]struct {
 }
 
 // fsWriterFenceGaps are filesystem rows that write through the fence today.
-// The test logs what each writes and fails once the row holds, so the record
-// cannot outlive the gap.
+// The test logs what each writes and fails once the row stops writing,
+// whatever it answers, so the record cannot outlive the gap.
 var fsWriterFenceGaps = map[string]string{
 	"DeleteRun": "an unbound delete checks the value format only (checkDeletionHeaderLocked), so it tombstones and sweeps a protocol-1 run's legacy layout; a bound delete is refused",
 }
@@ -47,7 +47,9 @@ var fsWriterFenceGaps = map[string]string{
 // from the pkg/store interface types, reaches RequireRunDataStorage — through
 // valueRecordFormatLocked / lockRunMetadataMutation (filesystem, both reach
 // loadRunRawContext) or withValueRecordWrite / readRunFormatObservation
-// (Mongo) — unless it is an exemption that writes no run data. Reachability
+// (Mongo) — unless it is an exemption that writes no run data. The walk is
+// closed: an exported non-observer interface method the stores declare that
+// names no run must be recorded in storetest.WriterFenceNotRunScoped. Reachability
 // is path-insensitive: a method that meets the fence on one branch only passes
 // here, and the runtime rows below catch it (fsWriterFenceGaps).
 func TestWriterFenceNegativeSpace(t *testing.T) {
@@ -97,6 +99,22 @@ func TestWriterFenceNegativeSpace(t *testing.T) {
 	for name := range storetest.WriterFenceMongoGaps {
 		if _, ok := mongoMethods[name]; !ok {
 			unfenced = append(unfenced, "mongo."+name+" is a listed gap but Store does not implement it")
+		}
+	}
+	unscoped, err := storetest.NotRunScopedMethods(".", writerFenceImpls...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	isUnscoped := map[string]bool{}
+	for _, m := range unscoped {
+		isUnscoped[m.Name] = true
+		if _, ok := storetest.WriterFenceNotRunScoped[m.Name]; !ok {
+			unfenced = append(unfenced, fmt.Sprintf("%s %v names no run the derivation recognizes: record what it writes in storetest.WriterFenceNotRunScoped, or name its run parameter id, runID or parentRunID", m.Name, m.Interfaces))
+		}
+	}
+	for name := range storetest.WriterFenceNotRunScoped {
+		if !isUnscoped[name] {
+			unfenced = append(unfenced, name+" is listed in storetest.WriterFenceNotRunScoped but is no longer a declared, non-observer, not-run-scoped interface method")
 		}
 	}
 	var want, got []string
@@ -189,10 +207,9 @@ func TestWriterFenceFilesystemRefusesProtocolOne(t *testing.T) {
 			if refusal, ok := fsWriterFenceRefusals[row.Name]; ok {
 				wantErr, why = refusal.err, refusal.reason
 			}
-			held := errors.Is(err, wantErr) && len(changed) == 0
 			if gap, ok := fsWriterFenceGaps[row.Name]; ok {
-				if held {
-					t.Fatalf("%s now refuses the protocol-1 run: remove the recorded gap (%s)", row.Name, gap)
+				if len(changed) == 0 {
+					t.Fatalf("%s no longer writes the protocol-1 run (err=%v): remove the recorded gap (%s)", row.Name, err, gap)
 				}
 				t.Logf("recorded gap %s: err=%v, changed %d paths (%s)", row.Name, err, len(changed), gap)
 				return
@@ -234,6 +251,88 @@ func TestWriterFenceFilesystemBoundDeleteRefusesProtocolOne(t *testing.T) {
 	}
 }
 
+// writerFenceNoteAuthor is the author of the note the protocol-1 fixture seeds.
+const writerFenceNoteAuthor = "alice"
+
+// fsWriterFenceCrossRunGaps are the methods of storetest.WriterFenceNotRunScoped
+// that write the filesystem protocol-1 run today.
+// TestWriterFenceFilesystemCrossRunWritersWriteProtocolOne shows each one
+// writing and fails once it stops, so the record cannot outlive the gap.
+var fsWriterFenceCrossRunGaps = map[string]string{
+	"PruneDeletionMarkers": "the reap of an aged tombstone checks the unbound header by value format only (checkDeletionHeaderLocked, the DeleteRun gap) and removes a protocol-1 run whose run.json survived beside its marker",
+	"ReattributeRunNotes":  "the erasure rewrites the matching author in every run's notes, a protocol-1 run's included",
+}
+
+// TestWriterFenceFilesystemCrossRunWritersWriteProtocolOne gives each
+// filesystem cross-run gap its runtime twin on the protocol-1 fixture.
+func TestWriterFenceFilesystemCrossRunWritersWriteProtocolOne(t *testing.T) {
+	type twin struct {
+		setup func(s *store.FilesystemRunStore) error
+		call  func(ctx context.Context, s *store.FilesystemRunStore) error
+	}
+	cases := map[string]twin{
+		"PruneDeletionMarkers": {
+			// A delete whose cleanup kept run.json leaves its marker beside it.
+			setup: func(s *store.FilesystemRunStore) error {
+				marker := filepath.Join(s.Root(), "runs", storetest.FenceRun, ".deleted")
+				aged := time.Now().Add(-48 * time.Hour)
+				return errors.Join(os.WriteFile(marker, nil, 0o600), os.Chtimes(marker, aged, aged))
+			},
+			call: func(ctx context.Context, s *store.FilesystemRunStore) error {
+				n, err := s.PruneDeletionMarkers(ctx, time.Now())
+				t.Logf("PruneDeletionMarkers reaped %d", n)
+				return err
+			},
+		},
+		"ReattributeRunNotes": {
+			call: func(ctx context.Context, s *store.FilesystemRunStore) error {
+				n, err := s.ReattributeRunNotes(ctx, writerFenceNoteAuthor, "erased")
+				t.Logf("ReattributeRunNotes rewrote %d", n)
+				return err
+			},
+		},
+	}
+	var want, got []string
+	for name := range fsWriterFenceCrossRunGaps {
+		want = append(want, name)
+		if _, ok := storetest.WriterFenceNotRunScoped[name]; !ok {
+			t.Errorf("%s is a cross-run gap but not in storetest.WriterFenceNotRunScoped", name)
+		}
+	}
+	for name := range cases {
+		got = append(got, name)
+	}
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(want, got) {
+		t.Fatalf("twins %v do not cover the recorded cross-run gaps %v", got, want)
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, ctx := protocolOneFilesystemRun(t)
+			if _, err := s.AppendRunNote(ctx, storetest.FenceRun, store.RunNote{Body: "x"}); !errors.Is(err, store.ErrRunDataCapability) {
+				t.Fatalf("fixture premise: AppendRunNote on the protocol-1 run = %v, want %v", err, store.ErrRunDataCapability)
+			}
+			if tc.setup != nil {
+				if err := tc.setup(s); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := treeDigest(t, s.Root())
+			err := tc.call(ctx, s)
+			changed := diffDigest(before, treeDigest(t, s.Root()))
+			if len(changed) == 0 {
+				t.Fatalf("%s no longer writes the protocol-1 run (err=%v): remove it from fsWriterFenceCrossRunGaps", name, err)
+			}
+			if err != nil {
+				t.Fatalf("%s wrote the protocol-1 run and failed: %v\n  %s", name, err, strings.Join(changed, "\n  "))
+			}
+			t.Logf("recorded gap %s wrote the protocol-1 run (%s):\n  %s", name, fsWriterFenceCrossRunGaps[name], strings.Join(changed, "\n  "))
+		})
+	}
+}
+
 // protocolOneFilesystemRun seeds a historical run with one record of every
 // sidecar the rows touch, then rewrites its run.json so the data binding
 // claims protocol 1 with an otherwise valid header.
@@ -267,6 +366,10 @@ func protocolOneFilesystemRun(t *testing.T) (*store.FilesystemRunStore, context.
 			return s.WriteAttachment(ctx, storetest.FenceRun, store.AttachmentRecord{Name: "a.txt", MIME: "text/plain", Size: 1}, bytes.NewReader([]byte("a")))
 		},
 		func() error { _, err := s.AddWatchedIssues(ctx, storetest.FenceRun, []string{"watched"}); return err },
+		func() error {
+			_, err := s.AppendRunNote(ctx, storetest.FenceRun, store.RunNote{Author: writerFenceNoteAuthor, Body: "note"})
+			return err
+		},
 		func() error { return s.WritePIDFile(storetest.FenceRun, os.Getpid()) },
 		func() error {
 			return s.WriteTurn(ctx, &store.TurnCheckpoint{RunID: storetest.FenceRun, NodeID: "node", TurnIndex: 1})

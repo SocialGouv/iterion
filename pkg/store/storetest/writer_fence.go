@@ -62,6 +62,32 @@ var WriterFenceMongoGaps = map[string]string{
 	"SpendToolApproval":        "spent_tool_approvals $addToSet on the run document without a data-header read",
 }
 
+// WriterFenceNotRunScoped are the methods NotRunScopedMethods answers: the
+// exported non-observer methods of the pkg/store interfaces that
+// FilesystemRunStore or mongo.Store declare and that name no run, so the
+// derivation cannot tell whether they write run data. Each entry says what
+// the method touches. A method missing here fails the writer-fence test, and
+// an entry NotRunScopedMethods no longer answers fails as stale. The entries
+// that write a protocol-1 run today are recorded per store beside their
+// runtime twin (fsWriterFenceCrossRunGaps, mongoWriterFenceCrossRunGaps).
+var WriterFenceNotRunScoped = map[string]string{
+	"Capabilities":          "answers the backend's capability set; writes nothing",
+	"Close":                 "mongo.Store closes its client; writes nothing",
+	"ContextIdentity":       "names the store namespace; writes nothing",
+	"DiscardStagedUpload":   "removes one pre-launch staged upload by upload ID; the record names no run",
+	"EnsureRouterWatermark": "writes the deployment-wide router activation instant once, keyed by no run",
+	"IRBlobBackend":         "names the IR blob backend; writes nothing",
+	"PruneDeletionMarkers":  "reaps every tombstone older than its cutoff; the filesystem reap checks an unbound header by value format only (checkDeletionHeaderLocked), so it removes a protocol-1 run whose run.json survived beside its marker",
+	"PutIRBlob":             "writes the compiled IR blob under its logical ID before any run exists",
+	"ReapStagedUploads":     "removes the pre-launch staged uploads older than its cutoff; their records name no run",
+	"ReattributeRunNotes":   "the erasure rewrites the matching author in the notes of every run, whatever its data protocol, so it rewrites a protocol-1 run's notes on both stores",
+	"RecordRetrySuccess":    "resets the retry circuit keyed by its circuit key",
+	"RetryCircuitOpen":      "reads the retry circuit keyed by its circuit key; writes nothing",
+	"Root":                  "answers the store root path; writes nothing",
+	"SetSpendOverride":      "writes the daily spend ledger keyed by date",
+	"StageUpload":           "writes one pre-launch staged upload by upload ID; the record names no run",
+}
+
 // RunDataMutator is one exported store method that writes data of the run it
 // names. Interfaces lists every pkg/store interface that declares it.
 type RunDataMutator struct {
@@ -79,15 +105,30 @@ type RunDataMutator struct {
 // method. A run-scoped method is a mutator unless its name is an observer's
 // (readerVerbs, readerNames).
 func RunDataMutators(storeDir string, impls ...Impl) ([]RunDataMutator, error) {
+	mutators, _, err := classifyStoreMethods(storeDir, impls...)
+	return mutators, err
+}
+
+// NotRunScopedMethods answers the other side of RunDataMutators: every
+// exported method of a pkg/store interface that one of impls declares, whose
+// name is not an observer's and that no interface declares run-scoped. The
+// derivation cannot see what such a method writes, so the writer-fence test
+// requires each one in WriterFenceNotRunScoped.
+func NotRunScopedMethods(storeDir string, impls ...Impl) ([]RunDataMutator, error) {
+	_, unscoped, err := classifyStoreMethods(storeDir, impls...)
+	return unscoped, err
+}
+
+func classifyStoreMethods(storeDir string, impls ...Impl) (mutators, unscoped []RunDataMutator, err error) {
 	files, _, err := parseDir(storeDir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	implSignatures := map[string][]*ast.FuncType{}
 	for _, impl := range impls {
 		implFiles, _, err := parseDir(impl.Dir)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, f := range implFiles {
 			for _, d := range f.Decls {
@@ -125,6 +166,7 @@ func RunDataMutators(storeDir string, impls ...Impl) ([]RunDataMutator, error) {
 		}
 	}
 	byName := map[string]*RunDataMutator{}
+	others := map[string]*RunDataMutator{}
 	for _, f := range files {
 		for _, d := range f.Decls {
 			gd, ok := d.(*ast.GenDecl)
@@ -153,26 +195,37 @@ func RunDataMutators(storeDir string, impls ...Impl) ([]RunDataMutator, error) {
 					for _, sig := range implSignatures[name] {
 						scoped = scoped || runScoped(sig, runRecords)
 					}
+					set := byName
 					if !scoped {
-						continue
+						if len(implSignatures[name]) == 0 {
+							continue
+						}
+						set = others
 					}
-					entry := byName[name]
+					entry := set[name]
 					if entry == nil {
 						entry = &RunDataMutator{Name: name}
-						byName[name] = entry
+						set[name] = entry
 					}
 					entry.Interfaces = append(entry.Interfaces, ts.Name.Name)
 				}
 			}
 		}
 	}
+	for name := range byName {
+		delete(others, name)
+	}
+	return sortedMethods(byName), sortedMethods(others), nil
+}
+
+func sortedMethods(byName map[string]*RunDataMutator) []RunDataMutator {
 	out := make([]RunDataMutator, 0, len(byName))
 	for _, m := range byName {
 		slices.Sort(m.Interfaces)
 		out = append(out, *m)
 	}
 	slices.SortFunc(out, func(a, b RunDataMutator) int { return strings.Compare(a.Name, b.Name) })
-	return out, nil
+	return out
 }
 
 func isReader(name string) bool {
