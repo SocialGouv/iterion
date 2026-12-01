@@ -31,7 +31,7 @@ in the commands/paths that actually worked.
 
 - [gitops-warden-rollout](../../gitops-warden-rollout.md) — binding the gitops merge gate to a repository, authoring the per-repo policy, the dry-run calibration criteria, flipping to enforce and the emergency disarm. Read when binding gitops-warden, before flipping any repo to enforce, or when a warden verdict looks wrong.
 
-- [merge-policy](../../merge-policy.md) — the queue, required checks, admin bypass; on "nobody can merge", first try the `CI_SELF_HOSTED=off` repo variable. See also [measuring the queue](../../merge-policy.md#measuring-the-queue) (`task ci:queue-stats`) and [releases and the queue](../../merge-policy.md#releases-and-the-queue).
+- [merge-policy](../../merge-policy.md) — how a pull request lands (no merge queue), required checks, admin bypass, main-watch; on "nobody can merge", first try the `CI_SELF_HOSTED=off` repo variable. See also [releases](../../merge-policy.md#releases).
 - [merge-gate](../../merge-gate.md) — the required check's full life; read when a gate looks stuck or a repair posts nothing.
 - [revi-rollout](../../revi-rollout.md) — binding Revi to GitHub with an App, proving permissions, reviewer requests and delivery → run → review → gate; read before the first same-repo test PR or enabling a required check.
 - [revi-billy-loop](../../revi-billy-loop.md) — the Revi → Billy loop, **paused on this repo** ([why](../workflow/billy.md)); read before a deliberate pass or a re-arm.

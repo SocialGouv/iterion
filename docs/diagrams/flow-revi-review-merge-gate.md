@@ -97,7 +97,7 @@ sequenceDiagram
 | server | Replays a deferred verdict once its wait is over, at most twelve posts for one verdict | `replayGateDeferral`, `retireDeferredGrant` |
 | server | Opt-in zero-touch lane: launches the fixer on a red non-synthetic status on the reviewed head, once per head and at most five times per PR | `autofixForRunID`, `maxAutofixAttemptsPerPR` |
 | user | Comments `/revi approve` with a reason: force-greens the repo's pinned context through the same claim, decided at click time, launching no run | `handlePRForgeReviewApprove`, `postApproveGateStatus` |
-| CI | A `merge_group` branch is not a pull request, so no review runs on it: a repo-owned job mirrors the PR head's verdict onto the queue SHA | `.github/workflows/merge-queue-gate.yml` |
+| CI | A `merge_group` branch is not a pull request, so no review runs on it: a repo-owned job mirrors the PR head's verdict onto the queue SHA (dormant here since 2026-12-01: `main` has no queue) | `.github/workflows/merge-queue-gate.yml` |
 
 ## States
 

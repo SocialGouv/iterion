@@ -1,7 +1,7 @@
 # Merge gate — Revi arbitrates, determinism disposes
 
 Revi (`bots/review-pr`) can post a **deterministic merge-gate status** on a
-PR so an unresolved blocking finding keeps the PR out of the merge queue —
+PR so an unresolved blocking finding keeps the PR from merging —
 without ever letting an LLM be the yes/no arbiter of a merge.
 
 The split is deliberate:
@@ -246,7 +246,7 @@ this bot already relies on.
 
 The code posts the status unconditionally (advisory). To make it **block**,
 add the gate's context to the branch-protection ruleset's required status
-checks (for this repo, the "main protected — merge queue" ruleset — see
+checks (for this repo, ruleset 18857412 — see
 [merge-policy.md](merge-policy.md)):
 
 ```sh
@@ -263,7 +263,7 @@ repo where a co-enabled bot declares the `statuses` scope. The field is
 still settable per webhook (`review_on_sync` on the webhook API) for the
 cases the derivation does not cover.
 
-Repo admins keep their merge-queue bypass, so a stuck gate is never a hard
+Repo admins keep their ruleset bypass, so a stuck gate is never a hard
 block for an admin.
 
 ### A paused review says so on the PR
@@ -554,7 +554,9 @@ the queue branch. This repository handles that with
 it extracts the PR from the queue ref, reads the latest `revi/review` status on
 the PR head, and mirrors that exact state and target URL onto the queue SHA. It
 never invents success: no source status means no mirrored status, and a
-non-success verdict makes the workflow fail after publishing it.
+non-success verdict makes the workflow fail after publishing it. That
+workflow is dormant here since 2026-12-01 — this repository's `main` has no
+merge queue — and is removed after a clean week (#3757 step 9).
 
 The workflow currently names `revi/review` explicitly. If a repository pins a
 different shared `gate_context`, its merge-group workflow must mirror that same
@@ -981,8 +983,8 @@ Three ways, in order of preference:
    on the PR as **what to fix**; connection ids and the forge's own error
    text stay in the server log and on the audit row, never in the
    comment. Shipped on GitHub, Forgejo and GitLab.
-3. **Admin merge-queue bypass** — the last resort, always available to repo
-   admins.
+3. **Admin bypass** (`gh pr merge --admin`) — the last resort, always
+   available to repo admins.
 
 ## <a name="questions"></a>Questions vs findings
 

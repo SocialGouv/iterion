@@ -134,7 +134,7 @@ func (r *Report) Head() string {
 // the landing bypasses (.github/). The train runs the gate of the lot's own
 // tree, so a pull request touching any of them would judge itself — and
 // `land` would then skip the CI that judges it independently. Such a pull
-// request never rides the train: it lands through the merge queue.
+// request never rides the train: it lands on its own CI, with auto-merge.
 var (
 	judgePrefixes = []string{".github/", "scripts/ci/"}
 	judgeFiles    = []string{"Taskfile.yml", "devbox.json", "devbox.lock"}
@@ -199,7 +199,7 @@ func checkLot(prs []PR, allowFork bool) error {
 			errs = append(errs, fmt.Errorf("#%d comes from a fork (by %s): the train runs its code as the operator — pass -allow-fork only for a fork you trust", pr.Number, pr.Author))
 		}
 		if s := judgePaths(pr); len(s) > 0 {
-			errs = append(errs, fmt.Errorf("#%d touches the train's judge (%s): it would judge itself — land it through the merge queue", pr.Number, strings.Join(s, ", ")))
+			errs = append(errs, fmt.Errorf("#%d touches the train's judge (%s): it would judge itself — land it on its own CI instead: label it ci:run and arm auto-merge", pr.Number, strings.Join(s, ", ")))
 		}
 	}
 	return errors.Join(errs...)

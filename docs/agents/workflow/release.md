@@ -100,7 +100,7 @@ ships or reviews one ([merge and gate](review-and-merge.md)).
   It releases after a green heavy run of `🧪 Tests` on `main`, at most once a
   day, and only the commit that run proved; a `workflow_dispatch` releases
   `main`'s tip now, for a fix that cannot wait
-  ([releases and the queue](../../merge-policy.md#releases-and-the-queue)).
+  ([releases](../../merge-policy.md#releases)).
   While main carries a breaking change, the major hold skips automatic runs
   green with a notice and refuses a non-major dispatch — only the exact
   `N+1.0.0` cuts ([the major hold](../../merge-policy.md#the-major-hold)).

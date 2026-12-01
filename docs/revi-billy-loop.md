@@ -160,7 +160,7 @@ The webhook tail resolves everything from the PR and the repo integration:
 - **When the WEEKLY cap parks the gate**, the reset can be days out and
   the review's `pending` claim blocks the PR that long. The maintainer
   override (`/revi approve`, [merge-gate.md](merge-gate.md)) force-greens the
-  check on the current head; the admin merge-queue bypass is the last resort.
+  check on the current head; the admin bypass is the last resort.
 - **A deliberate pass still needs Billy to be able to run.** When the *weekly*
   cap is hard-blocking, the reset can be days out and the pass has no path:
   fix the findings yourself, say so on the PR against their finding ids, and

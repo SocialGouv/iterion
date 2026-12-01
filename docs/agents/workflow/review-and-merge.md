@@ -1,11 +1,14 @@
 # Before merge — the required loop, and how a change reaches `main`
 
 Every change lands through a pull request whose `revi/review` gate is green.
-The documented exceptions: the admin bypass below (a direct push to `main`,
-not just a queue skip), the **operator direct-landing lane** and the **admin
+The documented exceptions: the admin bypass (a direct push to `main`), the
+**operator direct-landing lane** and the **admin
 merge a [parked gate](#a-parked-gate-is-a-rerouting-signal-not-a-wait)
 opens** (§ below), and the release bot, whose `chore: release` commits land
-on `main` with no PR and no gate.
+on `main` with no PR and no gate. So a change is reviewed through one of
+three doors: a green `revi/review`; a local loop at the parity bar (the
+parked-gate merge); or the direct-landing lane — local gate and train, CI as
+witness.
 The loop is:
 
 **local adversarial round → fix → re-attack the fix → push → `/revi` → green**
@@ -37,12 +40,12 @@ The loop is:
 
 ## The operator direct-landing lane (decided 2026-10-22)
 
-For operator-led chantiers where the queue's wall clock is the bottleneck, the
+For operator-led chantiers where CI's wall clock is the bottleneck, the
 operator (admin) may land a change **without a PR**, by push to `main`. This
 amends the sentence above for that lane only — every existing PR keeps
 `revi/review` as its blocking gate, save where a parked gate opens the admin
-merge or a burst lands end to end (both § below), and the queue keeps
-serialising the PRs that exist. The lane's blocking proof replaces the PR's:
+merge or a burst lands end to end (both § below). The lane's blocking proof
+replaces the PR's:
 
 1. **The gate, locally reproduced.** The full required-check set a workflow
    job can express — everything but `revi/review`, which item 2 replaces —
@@ -66,9 +69,9 @@ serialising the PRs that exist. The lane's blocking proof replaces the PR's:
    [the loop](adversarial-review-loop.md): rounds until no unassumed
    high/critical finding stands, the fixes re-attacked, the budget respected.
 3. **The train.** The branch rebases onto `origin/main` into an integration
-   branch and the gate runs ON THE INTEGRATED TREE — the queue's one
-   unique guarantee (it tests the merge ref) reproduced locally. A red train is
-   fixed on the train, never pushed.
+   branch and the gate runs ON THE INTEGRATED TREE — the rebuild on current
+   `main` no pull request gets. A red train is fixed on the train, never
+   pushed.
 4. **The trailers, greppable.** `Adversarial-Rounds:` / `Adversarial-Model:` as
    everywhere, plus `Landing-Train:` naming the train and its evidence
    directory — a bypass that cannot be grepped is a bypass that did not happen.
@@ -83,39 +86,34 @@ serialising the PRs that exist. The lane's blocking proof replaces the PR's:
    --is-ancestor <sha> <tip>`), a heavy one for the heavy legs.
 
 A duty: before a wave's first push, warn the sessions with unpushed branches
-(each `main` advance costs a rebase); queued PRs make the push wait (below).
+(each `main` advance costs a rebase).
 
 **One lane per burst** (decided 2026-11-24): a burst of PRs picks ONE lane up
-front — the queue alone, or the
+front — each PR auto-merged on its own checks, or the
 [extended train lane](../../merge-policy.md#the-extended-train-lane-decided-2026-11-25)
-(dequeue all, train the exact set on current `main`, land each reviewed
-PR without its CI; a later Revi finding is fixed forward). **Any
-admin landing** waits for an empty queue, incident fixes aside
-([queue hygiene](../../merge-policy.md#queue-hygiene-nothing-moves-main-while-entries-are-in-flight-decided-2026-11-25)),
-and runs `task ci:gate`, not `task check` alone: a light PR never ran
-`race-shard` or `test-e2e`.
+(train the exact set on current `main`, land each reviewed PR without its
+CI; a later Revi finding is fixed forward). **Any admin landing** runs
+`task ci:gate`, not `task check` alone: a light PR never ran `race-shard` or
+`test-e2e`.
 
-## The merge queue
+## How a pull request lands
 
-**`main` is protected by a merge queue** (ruleset "main protected — merge
-queue"). PRs merge THROUGH the queue (`gh pr merge <n> --auto --squash`), which
-rebuilds each on `main` + earlier-queued PRs and merges only if that combined
-tree is green — closing the semantic inter-PR conflict class (two PRs green
-apart, red combined). Repo **admins bypass** the queue for hotfixes (direct
-push / dequeue + `--admin`). Required checks: `test`,
-`vendor-check`, `golangci`, `brand`, `revi/review`; `race` and
-`mongo-conformance` are held out by ADR-173 (`test`, `race` aggregate — the
-work runs in the gated legs; see docs/merge-policy.md).
-`nats-conformance` remains advisory until an admin adds it to ruleset
-18857412; `fmt-check` reports on the PR and in the queue but is not required
-yet (staged — `internal/ciguard`'s `requiredChecks`). A
+`main` has **no merge queue** since 2026-12-01 (#3757). `gh pr merge <n>
+--auto --squash` arms auto-merge; GitHub squashes the PR once its OWN
+required checks are green — not strict, so nothing re-tests it on top of
+`main`. Required: `test`, `vendor-check`, `golangci`, `brand`,
+`revi/review`; `race` and `mongo-conformance` are held out by ADR-173 (`test`,
+`race` aggregate — the work runs in the gated legs). `nats-conformance` stays
+advisory until an admin adds it to ruleset 18857412; `fmt-check` reports but
+is not required yet (staged — `internal/ciguard`'s `requiredChecks`). A
 `chore(brew): update tap to …` PR skips the heavy jobs; `brand` refuses it
 unless it moves only the tap's `version` and `sha256`
 ([the one verified skip](../../merge-policy.md#the-one-verified-skip-the-homebrew-tap-update)).
-Details + revert command:
-[../merge-policy.md](../../merge-policy.md). How long merges take, what they cost
-and what fails the queue: `task ci:queue-stats`
-([measuring the queue](../../merge-policy.md#measuring-the-queue)).
+After the merge `main`'s runs are the witness — light on each push, heavy
+debounced — and
+[main-watch](../../merge-policy.md#main-watch-a-red-main-is-rerun-quarantined-or-reverted)
+reruns, quarantines a flake, files a red and proposes a revert it never
+arms. Details: [../merge-policy.md](../../merge-policy.md).
 
 ## The Revi merge gate
 
@@ -170,9 +168,9 @@ request is fine — the credential is not. Waiting out the window is the last re
    `revi/review`; below it the residual is assumed explicitly, and
    `Adversarial-Rounds:` is where a reader sees which of the two happened.
    `revi/review` stays a required context either way, so the merge is still the
-   admin one, owing the four other required checks green under `ci:full`,
-   `task ci:gate` and an empty queue: its conditions and what it gives up are
-   in
+   admin one, owing the four other required checks green under `ci:full`
+   and `task ci:gate`: its
+   conditions and what it gives up are in
    [the parked gate](../../merge-policy.md#a-parked-gate-decided-2026-11-10).
    Steps 1 and 2 stay the first moves; this is for when they are unavailable
    or refused.

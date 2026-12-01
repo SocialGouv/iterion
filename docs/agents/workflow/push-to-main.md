@@ -12,9 +12,9 @@ A **parked `revi/review`** is its own, narrower opening and does not go through
 this runbook: when the gate is paused on an exhausted LLM quota and every other
 required check is green on the PR — under the `ci:full` label, since a light
 PR's run skips `race-shard` and `test-e2e` — the operator merges THAT PR with
-the parked gate bypassed: no push to main, only on an empty queue, and after
-`task ci:gate` (not `task check` alone) on the PR merged into current `main`,
-the tree no CI run tested. It also owes the converged local adversarial loop
+the parked gate bypassed: no push to main, and after `task ci:gate` (not
+`task check` alone) on the PR merged into current `main`, the tree no CI run
+tested. It also owes the converged local adversarial loop
 standing in for the reviewer, and the trailers that make the bypass greppable:
 [the parked-gate merge](../../merge-policy.md#a-parked-gate-decided-2026-11-10).
 
@@ -44,17 +44,13 @@ not invisible success. Record machine effects in the [flake register](../testing
 
 ## Review, integrate, push, witness
 
-1. **Wait for an empty queue, and give peers notice.** A push to main
-   rebuilds every merge group in flight, so the push waits until the queue
-   has no entry in flight
-   ([queue hygiene](../../merge-policy.md#queue-hygiene-nothing-moves-main-while-entries-are-in-flight-decided-2026-11-25));
-   an incident fix is the one exception. Before the first push of a wave,
+1. **Give peers notice.** Before the first push of a wave,
    notify sessions with unpushed branches: each main advance costs them a
-   rebase. Identify the scope, base and intended wave. A wave whose PRs sit
-   in the queue dequeues them all and trains the exact set — the
+   rebase. Identify the scope, base and intended wave. A wave whose PRs are
+   open trains the exact set — the
    [extended train lane](../../merge-policy.md#the-extended-train-lane-decided-2026-11-25),
-   which lands them without waiting for their CI — never an admin merge
-   beside the wave's own queued entries
+   which disarms their auto-merge and lands them without waiting for their
+   CI — never an admin merge beside the wave's own auto-merging PRs
    ([one lane per burst](../../merge-policy.md#one-lane-per-burst-decided-2026-11-24)).
 2. **Review the exact diff.** Run the [adversarial loop](adversarial-review-loop.md),
    verify findings, fix their class and re-attack the fixes. An explicitly

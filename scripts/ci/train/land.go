@@ -223,9 +223,9 @@ func (l *Lander) stop(rep *Report, msg string) error {
 	return err
 }
 
-// Land refuses unless the lot is green, main is still its base, the merge
-// queue is empty, every pull request is still what the train gated (open,
-// not a draft, on main, same head, the lot rule) and every one carries
+// Land refuses unless the lot is green, main is still its base, main's merge
+// queue, if one exists, holds no entry, every pull request is still what the
+// train gated (open, not a draft, on main, same head, the lot rule) and every one carries
 // review evidence on the head the train gated — revi/review green there, or
 // a local adversarial loop recorded in its description — unless
 // ReviewOverride gives the operator's reason, which the landing records.
@@ -263,7 +263,7 @@ func (l *Lander) Land(ctx context.Context, rep *Report) error {
 		return err
 	}
 	if len(queued) > 0 {
-		return fmt.Errorf("the merge queue has %d entr(ies) in flight (%s): a push to main would rebuild them — land on an empty queue (dequeue the lot's own entries first)", len(queued), joinPRs(queued))
+		return fmt.Errorf("main's merge queue reads %d entr(ies) in flight (%s): main has no merge queue unless one was restored, and a push to main would rebuild its entries — land once it reads none (dequeue the lot's own entries first)", len(queued), joinPRs(queued))
 	}
 	var fresh []PR
 	reviews := map[int]string{}
@@ -341,9 +341,9 @@ func (l *Lander) Land(ctx context.Context, rep *Report) error {
 			return err
 		}
 		if again.AutoMerge {
-			return fmt.Errorf("#%d: its auto-merge is still armed after disarming it — armed, GitHub would enqueue it mid-landing", pr.Number)
+			return fmt.Errorf("#%d: its auto-merge is still armed after disarming it — armed, GitHub would merge it mid-landing once its checks pass", pr.Number)
 		}
-		l.logf("#%d: auto-merge disarmed — armed, GitHub would enqueue it mid-landing", pr.Number)
+		l.logf("#%d: auto-merge disarmed — armed, GitHub would merge it mid-landing once its checks pass", pr.Number)
 	}
 
 	defer l.afterLanding(ctx, rep)
