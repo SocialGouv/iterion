@@ -7,8 +7,8 @@ export type MaintenanceNotice = components["schemas"]["maintenanceNotice"];
 
 export const maintenanceNoticeQueryKey = ["maintenance-notice"] as const;
 
-// getMaintenanceNotice reads GET /api/server/maintenance: whether new launches
+// getMaintenanceNotice reads GET /api/me/maintenance: whether new launches
 // are refused and, while they are, since when and the operator's reason.
 export function getMaintenanceNotice(): Promise<MaintenanceNotice> {
-  return request<MaintenanceNotice>("/server/maintenance");
+  return request<MaintenanceNotice>("/me/maintenance");
 }

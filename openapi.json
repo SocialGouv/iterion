@@ -11874,6 +11874,37 @@
         ]
       }
     },
+    "/api/me/maintenance": {
+      "get": {
+        "description": "Any signed-in user, with or without an active team. The maintenance fence as the studio banner shows it: fence_launches, and while it is armed the instant it was armed (since) and the operator's reason. Never who armed it. 503 when the maintenance record cannot be read — admission refuses new launches then too.",
+        "operationId": "getMeMaintenance",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/maintenanceNotice"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "X-Iterion-Team names a team the caller has no standing in"
+          },
+          "503": {
+            "description": "The maintenance record could not be read"
+          }
+        },
+        "summary": "GET /api/me/maintenance",
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/api/me/oauth/connections": {
       "get": {
         "operationId": "getMeOauthConnections",
@@ -16473,34 +16504,6 @@
           }
         },
         "summary": "GET /api/server/info",
-        "tags": [
-          "server"
-        ]
-      }
-    },
-    "/api/server/maintenance": {
-      "get": {
-        "description": "Any signed-in user. The maintenance fence as the studio banner shows it: fence_launches, and while it is armed the instant it was armed (since) and the operator's reason. Never who armed it. 503 when the maintenance record cannot be read — admission refuses new launches then too.",
-        "operationId": "getServerMaintenance",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/maintenanceNotice"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "401": {
-            "description": "Authentication required"
-          },
-          "503": {
-            "description": "The maintenance record could not be read"
-          }
-        },
-        "summary": "GET /api/server/maintenance",
         "tags": [
           "server"
         ]

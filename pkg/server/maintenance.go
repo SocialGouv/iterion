@@ -67,7 +67,7 @@ type maintenanceNotice struct {
 	Reason        string     `json:"reason,omitempty"`
 }
 
-// handleGetMaintenanceNotice answers GET /api/server/maintenance from the
+// handleGetMaintenanceNotice answers GET /api/me/maintenance from the
 // same read admission uses, so the banner states what admission enforces. A
 // failed read is a 503, as at admission, never a disarmed answer.
 func (s *Server) handleGetMaintenanceNotice(w http.ResponseWriter, r *http.Request) {

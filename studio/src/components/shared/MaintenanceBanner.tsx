@@ -19,7 +19,7 @@ function formatSince(since: string | undefined): string | null {
 
 // MaintenanceBanner tells every signed-in user, on every page, that the
 // operator's maintenance fence refuses new launches, with its reason. It
-// polls GET /api/server/maintenance only where sign-in exists (a local
+// polls GET /api/me/maintenance only where sign-in exists (a local
 // studio has no fence), and renders nothing while the fence is disarmed or
 // the notice cannot be read — the launch itself still answers 503 with the
 // reason then.

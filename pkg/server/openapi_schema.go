@@ -333,9 +333,9 @@ func routeSchemas() map[string]routeOp {
 
 		// The maintenance fence as every signed-in user reads it (the studio
 		// banner); the full record stays on the super-admin route below.
-		"GET /api/server/maintenance": {response: maintenanceNotice{},
-			description: "Any signed-in user. The maintenance fence as the studio banner shows it: fence_launches, and while it is armed the instant it was armed (since) and the operator's reason. Never who armed it. 503 when the maintenance record cannot be read — admission refuses new launches then too.",
-			errors:      map[int]string{401: "Authentication required", 503: "The maintenance record could not be read"}},
+		"GET /api/me/maintenance": {response: maintenanceNotice{},
+			description: "Any signed-in user, with or without an active team. The maintenance fence as the studio banner shows it: fence_launches, and while it is armed the instant it was armed (since) and the operator's reason. Never who armed it. 503 when the maintenance record cannot be read — admission refuses new launches then too.",
+			errors:      map[int]string{401: "Authentication required", 403: "X-Iterion-Team names a team the caller has no standing in", 503: "The maintenance record could not be read"}},
 
 		// Platform runtime settings (super-admin) — DB-backed overrides of the
 		// operational env vars, effective without restart. Each GET returns the
