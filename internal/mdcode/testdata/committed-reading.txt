@@ -512,7 +512,7 @@ fe6106d15b9b9c4021de5b113c13be837de9d6266f3970e7adc83e2d579f6cc5 53e8288e615c67c
 9ffeb48cceb620a7a21ceab67b06ce13419fd6d2bfbb56b38e17f958eb9d4af0 0029e96585ee5bfaa7b01347565bd06cedc2f096526e5229887d8697a0fa4268 ../../docs/adr/102-yaml-author-twin.md
 b7f6167be9dce677b4be70076e2584b23f840dbccecbc812e814c708955ece5a 3e891cde4b780e4b6e787866ae9269d17770b541857a49e7174d3d1939260df9 ../../docs/adr/103-run-addressed-by-id-across-teams.md
 07ee6e9b88788b6176c51428b9cd7b9f910c47dc804cf139763c639a20999744 2e3d3d68eefdb0dd58da7a2180bc155d1e484c92f5b14c52d780f184ee764536 ../../docs/adr/104-product-docs-route-table-resolved-once-at-the-run-base.md
-1924ff5772ae20112f0e04d1ccb5a40f56b377aaa148993f01cc4d943487b7d9 85d6deadbe34c8765be7966f7e77d763809104085d5e93756dfbb03c5f4a3287 ../../docs/adr/105-ci-build-cache-on-the-org-runners.md
+7b2e59801e654fb20c3cee56774fe6784367a27714a968c288eb9b9ad2afdeb3 85d6deadbe34c8765be7966f7e77d763809104085d5e93756dfbb03c5f4a3287 ../../docs/adr/105-ci-build-cache-on-the-org-runners.md
 dbde8ec4bef50b8187126f4dd576f7231a02ccba6de55fd0a95eec2bb9c4533c 02f6607368a8dc90f363590a0bcff8a94536eac5a90b79fd74f9f01ff3325325 ../../docs/adr/106-resume-restores-the-scratch-banked-at-teardown.md
 f47d8e458fc6f307cab2654b44f4b92e676ae796f1007185a0c17b82d0e0ddfc 0eb9bc6789172f2419df14fe8d444283c56ff1aa072ec3ca55187b7a46751b21 ../../docs/adr/107-seaweedfs-object-store.md
 e63cb378014e73e65196b4561c0e38b34a30bd5654c6240039a20d9a3609dbc7 53e8288e615c67c528aae2bcddb26241c1dfd75795e25b95a24979041a909c5a ../../docs/adr/117-server-side-leader-lease-for-idempotent-nets.md
@@ -570,12 +570,12 @@ effb26cf663e47f5ae5053a1c6aba644f881f303137e6d9f3fae3cc6222e2b48 229c311fe725db4
 a176fcd9f281ea9e1001f2eb8dfeb08cbabe2efafdbafbc4e347e59d3d367e19 2f54fce319405f13c2be9b7e3d70c6de9455efaec6e6afd23966bdeab486e410 ../../docs/adr/170-an-issue-trigger-is-a-re-armable-lane.md
 33ee1662fbb089b401d8964cff65aa581a242c7fc6c3c9933a06dfe072d44276 0b3685746d17be54fe3262fac40c731f173235ca779eb42f577b318c945572d0 ../../docs/adr/171-a-tool-nodes-declared-output-is-a-contract.md
 af2db37a7b0374a33c3a6c8e9ce1d464e7d9663efae6810a9be143f3e53076e0 71f8075f630dba7e14be33fbaacd41907f70d5f19d0f166214d6ac8dfe67d4ad ../../docs/adr/172-a-forge-delivery-is-routed-by-the-subscriptions-its-integration-projects.md
-e3795972a0f3efaff286beec78580851ee3acc0b9f76fbe8297ae8b2327d2bbe 6463e32c378722ec0e6c12d0d7701551f6eb11c01565ef090696231d140f32d2 ../../docs/adr/173-experimental-delivery-mode.md
+81eae42fbb8dab9f5b8df773bde5d33e306a84043a90094ff5c940dacfb15966 eb3e68a9f0448bba8e01933cf1cddf2cea114cdbbb41b122b8219482b27211df ../../docs/adr/173-experimental-delivery-mode.md
 870068aee58df567dcad104007dd6b0af7a28e62f1b408e03602f5b7ef072627 c457b5d250f15feb26034567b42fb3b1d54fb074ca2598cacbba97e4bba73847 ../../docs/adr/174-a-personal-access-token-invites-by-email-only.md
 e684b5eb8d791e91084239b6eeb285ddce3edea7dc7fe5e343e318fccab65ace 2b8201a6bf5bac797439d97db819978741fb96037f50b1d8769bf780a9f0d2ae ../../docs/adr/175-the-org-is-the-envelope-of-budget-and-capacity.md
 9d1b915273480fa7846add31e2a7e7e80eb5794cb38e659d7fbf46def9dde60f ab3405b1995af052eb017af193e454a7648b642551bffc7f12cc2dda6dab3b7e ../../docs/adr/176-a-launch-past-capacity-waits-as-a-run.md
 4fc04c8affe794884aa519bd5e4c5ee57f9652aabdf525cf9cec963d431f5f4e a2fb4b1d893be1ecd9cc11a8f54805e92ea2c85926a2607a1304f1bec110b3e0 ../../docs/adr/177-security-posture-is-a-dedicated-bot-that-consumes-the-forges-alerts.md
-bb5d7a2c4451c9158802044da6903f47daf2607bcbcf1af03eb2e62fed6155a1 51040c93c864067ee559f6b48e7f87176b1ef3fc37bf6041375447dd9cf8718d ../../docs/adr/README.md
+7d8e5a8dce75a3ab23c543f9f90886ce183515305f52ca530498cb6dcec037a1 51040c93c864067ee559f6b48e7f87176b1ef3fc37bf6041375447dd9cf8718d ../../docs/adr/README.md
 fbbbc44294a4c36f378d8eead10e4005362b9a0d50fc9fc7d1b004508fbd31cb 84e0c0eafaa95a34c293f278ac52e45ce537bab5e752a00e6959a13ae103b65a ../../docs/agents/README.md
 8c43381de95e6364148bcff2815d7a2610f8cff71cd6e02b008144d88677cb70 1aaa7999292f3795cc857ea24de1f4b299ba64b767338f5c8cbe6e93604cc5a5 ../../docs/agents/backends/README.md
 bde1c54fc3ecf62a9ccb753119774ed4d730c04e2f6f8cc4339ef09091952779 2616b5d75f586c05356c554952405ade4621f9e72891a9c9677129bb96ef1a85 ../../docs/agents/backends/backend-selection.md
