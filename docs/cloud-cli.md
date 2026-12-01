@@ -182,7 +182,7 @@ the staging step alone and prints the upload id.
 | Group | Commands |
 |---|---|
 | `runs` | `list · launch · get · events · follow · log · workflow · artifacts · files · commits · cancel · pause · resume · fork · send · merge · conflicts · rename · delete · preview-cost · upload · stats · repos` |
-| `bots` | `list · get · put · overlay · install · upload` |
+| `bots` | `list · get · put · overlay · install · upload · push · setup` — `push <dir\|file.botz> [--team] [--slug] [--replace] [--allow-fold]` writes a team bot through the same compile as the studio editor (slug: the manifest name, else the directory or file name; an existing bot is replaced only with `--replace`); `setup [name] [--team]` prints what connecting the bot still needs, step by step, or every bot's setup chip without a name ([Bot setup](cloud-rest-api.md#bot-setup)) |
 | `marketplace` | `list · get · download · submit · install · uninstall · moderation` |
 | `issues` | `list · get · create · update · delete · transition · comment · push · pulls` |
 | `labels` / `board` | `list · rename · merge · delete` / `get · set · bind · show · unbind` |
