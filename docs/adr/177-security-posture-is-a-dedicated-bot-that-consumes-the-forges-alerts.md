@@ -1,6 +1,6 @@
 # ADR-177 — Security posture is a dedicated bot that consumes the forge's alerts; Vetty keeps the per-PR lane
 
-- **Status**: Proposed — the operator chose the direction on 2026-11-26. The bot itself is not built yet ([#3770](https://github.com/SocialGouv/iterion/issues/3770)).
+- **Status**: Accepted — the operator chose the direction on 2026-11-26 and accepted the record on 2026-12-01, settling its first version: remediation pull requests from day one. The bot itself is not built yet ([#3770](https://github.com/SocialGouv/iterion/issues/3770)).
 - **Date**: 2026-11-26
 - **Deciders**: jo (the decision), Claude (the measurements and the study)
 - **Relates to**: [ADR-124](124-gating-bot-merge-gestures.md) (gating bots and their merge gestures) · [ADR-169](169-a-run-reads-no-environment-and-the-catalogue-names-roles-not-vendors.md) (routing is a database override, never an environment variable)
@@ -61,7 +61,7 @@ Unchanged alerts keep their classification.
 ### 4. Output: proposals first, gestures after calibration
 
 - **Dismissals** are proposed with their reason. The bot ships in `dry_run` mode, as Warden does: dismissals are listed for the operator, and a per-repository pin turns on `enforce`, where the bot dismisses through the API.
-- **Remediation lots** are board tickets, grouped by fix: one bump that closes N alerts, one image rebuild. A later version opens the PR. Vetty judges that PR like any other, which closes the bot → bot loop.
+- **Remediation lots** are grouped by fix: one bump that closes N alerts, one image rebuild. From the first version, a lot opens a pull request (operator decision, 2026-12-01); it becomes a board ticket only when it needs a person's decision first. Vetty judges that pull request like any other, which closes the bot → bot loop.
 - **Posture metrics** go on every run: counts by tool and severity, fix-available counts, the age of the newest analysis per scanning tool, and the update groups Renovate's dependency dashboard reports as blocked or erroring. A tool that stopped publishing, or a group that stopped moving, is reported loud.
 - **Product decisions** are escalated, never taken: retiring a component, declining a major, accepting a residual risk.
 
@@ -87,5 +87,4 @@ The bot runs from the server's schedules, with a bounded per-run budget, and its
 
 - The persona name.
 - The cadence (weekly by default?) and the per-run budget.
-- Whether remediation PRs ship in v1 or after the ticket-only calibration.
 - The required write scopes (`security_events: write` for dismissals), and their grant in `enforce` mode only.
