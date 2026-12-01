@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -23,17 +24,22 @@ import (
 const wantProfile = 2
 
 // allowlistFile names the paths that stay headerless for now, one per line
-// with its reason.
+// with the number of findings it exempts there and its reason.
 const allowlistFile = "testdata/headerless.txt"
 
 // The floors say a walk that reads fewer files judged less than the tree
-// holds: 189 tracked .bot files and 157 fences, 55 of them programs, when
-// the guard landed.
+// holds: 189 tracked .bot files and 160 DSL fences, 56 of them programs,
+// when the guard landed.
 const (
 	minBotFiles      = 150
 	minFences        = 100
 	minProgramFences = 40
 )
+
+// fenceLangs are the fence languages that hold DSL: `iter`, the one the
+// docs harness (pkg/dsl/ir) compiles, and `bot` and `iterion`, which
+// renderers show as DSL too.
+var fenceLangs = []string{"iter", "bot", "iterion"}
 
 var (
 	workflowDecl = regexp.MustCompile(`(?m)^workflow\s`)
@@ -48,10 +54,68 @@ func headerless(src string) bool {
 }
 
 // isProgram reports whether a fence is one a reader copies as a whole
-// program: untagged (it must parse and compile alone), or declaring a
-// workflow whatever its tag.
-func isProgram(f docfences.Fence) bool {
-	return f.Info == "" || workflowDecl.MatchString(f.Body)
+// program: an untagged ```iter fence (the docs harness parses and compiles
+// it alone), or any fence declaring a workflow whatever its language or tag.
+func isProgram(lang string, f docfences.Fence) bool {
+	return (lang == "iter" && f.Info == "") || workflowDecl.MatchString(f.Body)
+}
+
+// wrapFragment assembles a `fragment:edges`, `fragment:workflow` or
+// `fragment:<kind>` fence the way the docs harness does
+// (pkg/dsl/ir/docs_snippets_test.go): its body indented under a synthetic
+// declaration, a leading `dsl:` line kept above it. ok is false for any
+// other fence.
+func wrapFragment(f docfences.Fence) (src string, ok bool) {
+	kind, wrapped := strings.CutPrefix(f.Info, "fragment:")
+	if !wrapped {
+		return "", false
+	}
+	header, body := "", f.Body
+	lines := strings.Split(body, "\n")
+	for i, l := range lines {
+		t := strings.TrimSpace(l)
+		if t == "" || strings.HasPrefix(t, "#") {
+			continue
+		}
+		if strings.HasPrefix(t, "dsl:") {
+			header = t + "\n"
+			body = strings.Join(append(lines[:i:i], lines[i+1:]...), "\n")
+		}
+		break
+	}
+	var decl string
+	switch kind {
+	case "edges":
+		decl = "workflow _snippet:\n  entry: " + firstEdgeSource(body)
+	case "workflow":
+		decl = "workflow _snippet:"
+	default:
+		decl = kind + " _snippet:"
+	}
+	var b strings.Builder
+	b.WriteString(header + decl + "\n")
+	for _, l := range strings.Split(strings.TrimRight(body, "\n"), "\n") {
+		if strings.TrimSpace(l) != "" {
+			b.WriteString("  " + l)
+		}
+		b.WriteString("\n")
+	}
+	return b.String(), true
+}
+
+// firstEdgeSource returns the source node of the first edge line, for the
+// synthetic `entry:` of an edges fragment.
+func firstEdgeSource(body string) string {
+	for _, l := range strings.Split(body, "\n") {
+		s := strings.TrimSpace(l)
+		if s == "" || strings.HasPrefix(s, "#") {
+			continue
+		}
+		if i := strings.Index(s, "->"); i > 0 {
+			return strings.TrimSpace(s[:i])
+		}
+	}
+	return "_entry"
 }
 
 // readsDifferently reports whether a fence's text means something else
@@ -60,61 +124,84 @@ func isProgram(f docfences.Fence) bool {
 // or a prompt of it keeps a paragraph break profile 1 drops.
 //
 // A wrapped fragment (`fragment:edges`, `fragment:workflow`,
-// `fragment:<kind>`) is not a file the migration reads, and neither is a body
-// the parser refuses (an `invalid` anti-example): for those the reading is
-// textual and errs toward the header — a backslash anywhere, or a prompt
+// `fragment:<kind>`) is migrated as the harness assembles it, so the body of
+// a `fragment:prompt` fence is read as a prompt body. A text the migration
+// refuses (an `invalid` anti-example, a fragment that does not parse) is read
+// textually and errs toward the header: a backslash anywhere, or a prompt
 // declaration, asks for it.
 func readsDifferently(f docfences.Fence) bool {
-	if !strings.HasPrefix(f.Info, "fragment:") {
-		if res, err := migrate.Bytes(f.File, []byte(f.Body), migrate.Options{To: wantProfile}); err == nil {
-			if len(res.Prompts) > 0 {
+	src := f.Body
+	if wrapped, ok := wrapFragment(f); ok {
+		src = wrapped
+	}
+	if res, err := migrate.Bytes(f.File, []byte(src), migrate.Options{To: wantProfile}); err == nil {
+		if len(res.Prompts) > 0 {
+			return true
+		}
+		for _, c := range res.Changes {
+			if c.Kind != "header" {
 				return true
 			}
-			for _, c := range res.Changes {
-				if c.Kind != "header" {
-					return true
-				}
-			}
-			return false
 		}
+		return false
 	}
 	return strings.Contains(f.Body, `\`) || promptDecl.MatchString(f.Body)
 }
 
 // fenceTag spells a fence's opening as the page writes it.
-func fenceTag(f docfences.Fence) string {
-	return strings.TrimSpace("`iter "+f.Info) + "`"
+func fenceTag(lang string, f docfences.Fence) string {
+	return strings.TrimSpace("`"+lang+" "+f.Info) + "`"
+}
+
+// hasDSLFence reports whether a page holds a fence of any of fenceLangs.
+func hasDSLFence(raw []byte) bool {
+	for _, lang := range fenceLangs {
+		if docfences.HasFence(raw, lang) {
+			return true
+		}
+	}
+	return false
 }
 
 // fenceTally counts what the fence walk judged, for its floors.
 type fenceTally struct{ fences, programs int }
 
-// judgeFences returns what is wrong with the ```iter fences of one page,
-// one line per fence: a program without the header, or a fragment that
-// reads differently in profile 2 without it.
+// judgeFences returns what is wrong with the DSL fences of one page (every
+// language of fenceLangs), one line per fence: a program without the
+// header, or a fragment that reads differently in profile 2 without it.
 func judgeFences(path string, tally *fenceTally) ([]string, error) {
-	fences, err := docfences.Extract(path, "iter")
-	if err != nil {
-		return nil, err
-	}
 	var found []string
-	for _, f := range fences {
-		tally.fences++
-		program := isProgram(f)
-		if program {
-			tally.programs++
+	for _, lang := range fenceLangs {
+		fences, err := docfences.Extract(path, lang)
+		if err != nil {
+			return nil, err
 		}
-		if parser.ReadPreamble(parser.NormalizeSource(f.Body)).Profile >= wantProfile {
-			continue
-		}
-		switch {
-		case program:
-			found = append(found, fmt.Sprintf("line %d: the %s fence is a program without `dsl: %d` as its first line", f.Line, fenceTag(f), wantProfile))
-		case readsDifferently(f):
-			found = append(found, fmt.Sprintf("line %d: the %s fragment reads differently in profile %d (a backslash literal or a prompt's blank line) and carries no `dsl: %d`", f.Line, fenceTag(f), wantProfile, wantProfile))
+		for _, f := range fences {
+			tally.fences++
+			program := isProgram(lang, f)
+			if program {
+				tally.programs++
+			}
+			if parser.ReadPreamble(parser.NormalizeSource(f.Body)).Profile >= wantProfile {
+				continue
+			}
+			switch {
+			case program:
+				found = append(found, fmt.Sprintf("line %d: the %s fence is a program without `dsl: %d` as its first line", f.Line, fenceTag(lang, f), wantProfile))
+			case readsDifferently(f):
+				found = append(found, fmt.Sprintf("line %d: the %s fragment reads differently in profile %d (a backslash literal or a prompt's blank line) and carries no `dsl: %d`", f.Line, fenceTag(lang, f), wantProfile, wantProfile))
+			}
 		}
 	}
+	sort.SliceStable(found, func(i, j int) bool { return findingLine(found[i]) < findingLine(found[j]) })
 	return found, nil
+}
+
+// findingLine reads the line number a fence finding opens with.
+func findingLine(finding string) int {
+	var n int
+	fmt.Sscanf(finding, "line %d:", &n)
+	return n
 }
 
 // trackedFiles lists the repository-relative paths git tracks under root
@@ -134,17 +221,29 @@ func trackedFiles(t *testing.T, root, pathspec string) []string {
 	return files
 }
 
-// readAllowlist parses the allowlist: `<path> <reason>` per line, `#`
-// comments and blank lines skipped. A line without a reason, or a path named
-// twice, is a defect of the list.
-func readAllowlist(text string) (map[string]string, error) {
-	allow := map[string]string{}
+// exemption is one allowlist entry: how many findings it exempts on its
+// path, and why.
+type exemption struct {
+	count  int
+	reason string
+}
+
+// readAllowlist parses the allowlist: `<path> <count> <reason>` per line,
+// `#` comments and blank lines skipped. A line without a positive count or
+// a reason, or a path named twice, is a defect of the list.
+func readAllowlist(text string) (map[string]exemption, error) {
+	allow := map[string]exemption{}
 	for i, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		path, reason, _ := strings.Cut(line, " ")
+		path, rest, _ := strings.Cut(line, " ")
+		count, reason, _ := strings.Cut(strings.TrimSpace(rest), " ")
+		n, err := strconv.Atoi(count)
+		if err != nil || n < 1 {
+			return nil, fmt.Errorf("%s:%d: %q names no positive count of findings (got %q)", allowlistFile, i+1, path, count)
+		}
 		reason = strings.TrimSpace(reason)
 		if reason == "" {
 			return nil, fmt.Errorf("%s:%d: %q names no reason", allowlistFile, i+1, path)
@@ -152,25 +251,32 @@ func readAllowlist(text string) (map[string]string, error) {
 		if _, dup := allow[path]; dup {
 			return nil, fmt.Errorf("%s:%d: %q is listed twice", allowlistFile, i+1, path)
 		}
-		allow[path] = reason
+		allow[path] = exemption{count: n, reason: reason}
 	}
 	return allow, nil
 }
 
-// verdict holds what the walk found against the allowlist: a finding on a
-// path the list does not name, and an entry whose path has no finding
-// (stale: the path was fixed, moved or removed).
-func verdict(found map[string][]string, allow map[string]string) (unlisted, stale []string) {
+// verdict holds what the walk found against the allowlist: every finding of
+// a path the list does not name, or of a path holding more findings than
+// its entry exempts; and an entry whose path holds fewer findings than it
+// exempts (stale: a place was fixed, moved or removed).
+func verdict(found map[string][]string, allow map[string]exemption) (unlisted, stale []string) {
 	for path, what := range found {
-		if _, ok := allow[path]; !ok {
-			for _, w := range what {
-				unlisted = append(unlisted, path+": "+w)
-			}
+		ex, ok := allow[path]
+		if ok && len(what) <= ex.count {
+			continue
+		}
+		note := ""
+		if ok {
+			note = fmt.Sprintf(" (%d findings, the entry exempts %d)", len(what), ex.count)
+		}
+		for _, w := range what {
+			unlisted = append(unlisted, path+": "+w+note)
 		}
 	}
-	for path := range allow {
-		if len(found[path]) == 0 {
-			stale = append(stale, path)
+	for path, ex := range allow {
+		if n := len(found[path]); n < ex.count {
+			stale = append(stale, fmt.Sprintf("%s exempts %d, the path holds %d", path, ex.count, n))
 		}
 	}
 	sort.Strings(unlisted)
@@ -179,11 +285,12 @@ func verdict(found map[string][]string, allow map[string]string) (unlisted, stal
 }
 
 // TestTheRepositoryDSLIsWrittenInProfile2 is the guard: every tracked .bot
-// file opens with `dsl: 2`, and every ```iter fence of the tracked markdown
-// is written in profile 2 — a program carries the header, a fragment
-// carries it when its text reads differently without it. A path of
-// testdata/headerless.txt is exempt for its reason, and an entry the tree
-// no longer needs fails the guard.
+// file opens with `dsl: 2`, and every ```iter, ```bot or ```iterion fence of
+// the tracked markdown is written in profile 2 — a program carries the
+// header, a fragment carries it when its text reads differently without it.
+// A path of testdata/headerless.txt is exempt for as many findings as its
+// entry counts, and an entry exempting more than its path holds fails the
+// guard.
 func TestTheRepositoryDSLIsWrittenInProfile2(t *testing.T) {
 	root := sweepwalk.ModuleRoot(t)
 	found := map[string][]string{}
@@ -216,7 +323,7 @@ func TestTheRepositoryDSLIsWrittenInProfile2(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read %s: %v", rel, err)
 		}
-		if !docfences.HasFence(raw, "iter") {
+		if !hasDSLFence(raw) {
 			continue
 		}
 		what, err := judgeFences(full, &tally)
@@ -226,9 +333,9 @@ func TestTheRepositoryDSLIsWrittenInProfile2(t *testing.T) {
 		found[rel] = append(found[rel], what...)
 	}
 	if tally.fences < minFences || tally.programs < minProgramFences {
-		t.Fatalf("the walk judged %d ```iter fences, %d of them programs, want at least %d and %d — it judges less than the tree holds", tally.fences, tally.programs, minFences, minProgramFences)
+		t.Fatalf("the walk judged %d DSL fences, %d of them programs, want at least %d and %d — it judges less than the tree holds", tally.fences, tally.programs, minFences, minProgramFences)
 	}
-	t.Logf("judged %d .bot files and %d ```iter fences (%d programs)", len(bots), tally.fences, tally.programs)
+	t.Logf("judged %d .bot files and %d DSL fences (%d programs)", len(bots), tally.fences, tally.programs)
 
 	raw, err := os.ReadFile(allowlistFile)
 	if err != nil {
@@ -244,7 +351,7 @@ func TestTheRepositoryDSLIsWrittenInProfile2(t *testing.T) {
 			len(unlisted), wantProfile, wantProfile, allowlistFile, strings.Join(unlisted, "\n  "))
 	}
 	if len(stale) > 0 {
-		t.Errorf("%d entr(ies) of %s exempt a path that has nothing left to exempt — remove them, so the list only shrinks:\n  %s",
+		t.Errorf("%d entr(ies) of %s exempt more than their path holds — lower or remove them, so the list only shrinks:\n  %s",
 			len(stale), allowlistFile, strings.Join(stale, "\n  "))
 	}
 }
@@ -312,6 +419,36 @@ func TestTheFenceReadingNamesEachFenceItMustHead(t *testing.T) {
 		"  entry: a",
 		"  a -> done",
 		"```",
+		"```iter fragment:prompt", // line 39: wrapped prompt body, paragraph break
+		"first paragraph",
+		"",
+		"second paragraph",
+		"```",
+		"```iter invalid", // line 44: refused by the parser, prompt with a paragraph break
+		"prompt p:",
+		"  first",
+		"",
+		"  second",
+		"agent :",
+		"```",
+		"```iter fragment:prompt", // line 51: wrapped prompt body, one paragraph
+		"only one paragraph",
+		"```",
+		"```bot", // line 54: a `bot` fence declaring a workflow, no header
+		"agent a:",
+		"  model: \"m\"",
+		"workflow w:",
+		"  entry: a",
+		"  a -> done",
+		"```",
+		"```iterion", // line 61: an `iterion` fence, backslash literal
+		"vars:",
+		"  config: json = \"{\\\"k\\\":1}\"",
+		"```",
+		"```bot", // line 65: an untagged `bot` fence that reads the same: neither a program nor different
+		"agent a:",
+		"  model: \"m\"",
+		"```",
 		"",
 	}, "\n")
 	path := filepath.Join(t.TempDir(), "page.md")
@@ -328,36 +465,51 @@ func TestTheFenceReadingNamesEachFenceItMustHead(t *testing.T) {
 		line, _, _ := strings.Cut(f, ":")
 		lines = append(lines, line)
 	}
-	want := []string{"line 1", "line 8", "line 13", "line 17", "line 23"}
+	want := []string{"line 1", "line 8", "line 13", "line 17", "line 23", "line 39", "line 44", "line 54", "line 61"}
 	if strings.Join(lines, ",") != strings.Join(want, ",") {
 		t.Errorf("fences named = %v, want %v\n  %s", lines, want, strings.Join(found, "\n  "))
 	}
-	if tally.fences != 7 || tally.programs != 3 {
-		t.Errorf("tally = %+v, want 7 fences of which 3 programs", tally)
+	if tally.fences != 13 || tally.programs != 4 {
+		t.Errorf("tally = %+v, want 13 fences of which 4 programs", tally)
 	}
 }
 
 // TestTheVerdictRefusesAnUnlistedPathAndAStaleEntry holds the allowlist
-// half alone: a finding on an unlisted path is reported, a listed one is
-// not, and an entry with no finding left is stale.
+// half alone: a finding on an unlisted path is reported, a listed path is
+// exempt up to its entry's count and reported past it, and an entry
+// exempting more than its path holds is stale.
 func TestTheVerdictRefusesAnUnlistedPathAndAStaleEntry(t *testing.T) {
 	found := map[string][]string{
-		"a.bot":   {"no header"},
-		"page.md": {"line 3: program"},
-		"ok.md":   nil,
+		"a.bot":    {"no header"},
+		"page.md":  {"line 3: program"},
+		"grown.md": {"line 3: program", "line 9: program"},
+		"ok.md":    nil,
 	}
-	allow := map[string]string{"page.md": "kept for now", "gone.bot": "fixed since"}
+	allow := map[string]exemption{
+		"page.md":  {1, "kept for now"},
+		"grown.md": {1, "kept for now"},
+		"gone.bot": {1, "fixed since"},
+		"less.md":  {2, "one fixed since"},
+	}
+	found["less.md"] = []string{"line 4: program"}
 	unlisted, stale := verdict(found, allow)
-	if strings.Join(unlisted, ";") != "a.bot: no header" {
-		t.Errorf("unlisted = %v, want only a.bot", unlisted)
+	wantUnlisted := "a.bot: no header;" +
+		"grown.md: line 3: program (2 findings, the entry exempts 1);" +
+		"grown.md: line 9: program (2 findings, the entry exempts 1)"
+	if got := strings.Join(unlisted, ";"); got != wantUnlisted {
+		t.Errorf("unlisted = %q, want %q", got, wantUnlisted)
 	}
-	if strings.Join(stale, ";") != "gone.bot" {
-		t.Errorf("stale = %v, want only gone.bot", stale)
+	wantStale := "gone.bot exempts 1, the path holds 0;less.md exempts 2, the path holds 1"
+	if got := strings.Join(stale, ";"); got != wantStale {
+		t.Errorf("stale = %q, want %q", got, wantStale)
 	}
-	if _, err := readAllowlist("x.bot\n"); err == nil {
-		t.Error("an entry without a reason was accepted")
+	for _, bad := range []string{"x.bot\n", "x.bot reason only\n", "x.bot 0 r\n", "x.bot 1\n", "x.bot 1 r\nx.bot 1 r\n"} {
+		if _, err := readAllowlist(bad); err == nil {
+			t.Errorf("allowlist %q was accepted", bad)
+		}
 	}
-	if _, err := readAllowlist("x.bot r\nx.bot r\n"); err == nil {
-		t.Error("a path listed twice was accepted")
+	allowed, err := readAllowlist("# c\n\nx.bot 2 two places, kept\n")
+	if err != nil || allowed["x.bot"] != (exemption{2, "two places, kept"}) {
+		t.Errorf("readAllowlist = %+v, %v", allowed, err)
 	}
 }
