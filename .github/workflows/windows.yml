@@ -2,8 +2,10 @@ name: 🪟 Windows
 
 # The Go suite on windows-latest for the code Windows runs differently: the
 # store (file locks, atomic publication, directory sync), the desktop, and
-# every package that carries code Go compiles only for Windows (a
-# `*_windows.go` file, a `//go:build !unix` file). Windows (CLI and desktop)
+# every package that carries code Go compiles for Windows and not for Linux
+# (a `*_windows.go` file, a `//go:build !unix` or `!linux` file — no workflow
+# runs Go tests on Darwin, so this lane is the only CI for the `!linux`
+# files Darwin shares). Windows (CLI and desktop)
 # is a maintained platform, and this lane is where its fixes prove themselves
 # (#3580, docs/development.md#the-windows-lane).
 #
@@ -11,7 +13,10 @@ name: 🪟 Windows
 # no merge — the lane is advisory by not being required, never through
 # `continue-on-error`, which would paint a failing step green. main-watch
 # reads only `🧪 Tests`; the owner of the v8 Windows track reads this one and
-# files a ticket when it goes red on `main` (the push witness or the nightly).
+# files a ticket when a test that passed in the previous run on `main` fails
+# (the push witness or the nightly). Every job is red at the lane's landing
+# (docs/development.md#the-windows-lane names the known failures): the first
+# windows-latest run on `main` sets the baseline a failure is read against.
 #
 # A SEPARATE workflow rather than jobs in tests.yml: tests.yml carries the
 # required checks, its triggers are unfiltered on pull_request on purpose (a
@@ -40,6 +45,8 @@ on:
       - go.mod
       - go.sum
       - cmd/iterion-desktop/**
+      - internal/fswatch/**
+      - internal/proctest/**
       - pkg/authoringlock/**
       - pkg/backend/delegate/claudesdk/**
       - pkg/backend/delegate/pisdk/**
@@ -52,13 +59,16 @@ on:
       - pkg/claw/internal/tools/**
       - pkg/claw/plugin/**
       - pkg/cli/**
+      - pkg/config/**
       - pkg/dispatcher/**
       - pkg/internal/jsonl/**
       - pkg/internal/proc/**
       - pkg/operatormcp/**
       - pkg/runshell/**
       - pkg/runview/**
+      - pkg/sandbox/execenv/**
       - pkg/sandbox/kubernetes/**
+      - pkg/scripthost/**
       - pkg/server/**
       - pkg/store/**
   push:
@@ -68,6 +78,8 @@ on:
       - go.mod
       - go.sum
       - cmd/iterion-desktop/**
+      - internal/fswatch/**
+      - internal/proctest/**
       - pkg/authoringlock/**
       - pkg/backend/delegate/claudesdk/**
       - pkg/backend/delegate/pisdk/**
@@ -80,13 +92,16 @@ on:
       - pkg/claw/internal/tools/**
       - pkg/claw/plugin/**
       - pkg/cli/**
+      - pkg/config/**
       - pkg/dispatcher/**
       - pkg/internal/jsonl/**
       - pkg/internal/proc/**
       - pkg/operatormcp/**
       - pkg/runshell/**
       - pkg/runview/**
+      - pkg/sandbox/execenv/**
       - pkg/sandbox/kubernetes/**
+      - pkg/scripthost/**
       - pkg/server/**
       - pkg/store/**
   # 02:37 UTC — off the :00/:30 marks, between tests.yml's nightly (01:47)
@@ -150,7 +165,9 @@ jobs:
     # binary compiles for Windows: process groups, spawn, TTY, locks, detach
     # and no-follow opens. internal/ciguard derives the Windows-only files
     # from the tree and fails when a package is missing from this job, from
-    # windows-unported or from `paths`.
+    # windows-unported or from `paths`. Some of these tests fail on Windows
+    # by construction (Unix permission bits asserted, a unix behaviour the
+    # package's `!unix` stub does not have); the docs list them.
     if: "${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:run') || contains(github.event.pull_request.labels.*.name, 'ci:full') || github.event.pull_request.user.type == 'Bot' || github.event.pull_request.head.repo.full_name != github.repository) }}"
     runs-on: windows-latest
     timeout-minutes: 60
@@ -165,6 +182,8 @@ jobs:
           set -euo pipefail
           quarantine=$(go run -mod=vendor ./scripts/ci/testquarantine -list scripts/ci/test-quarantine.tsv -skip)
           go test -mod=vendor -count=1 -timeout 1500s -skip "$quarantine" \
+            ./internal/fswatch \
+            ./internal/proctest \
             ./pkg/authoringlock \
             ./pkg/backend/delegate/claudesdk \
             ./pkg/backend/delegate/pisdk \
@@ -174,21 +193,25 @@ jobs:
             ./pkg/claw/internal/tools \
             ./pkg/claw/plugin \
             ./pkg/cli \
+            ./pkg/config \
             ./pkg/dispatcher \
             ./pkg/internal/jsonl \
             ./pkg/internal/proc \
             ./pkg/operatormcp \
             ./pkg/runshell \
             ./pkg/runview/runstream \
+            ./pkg/sandbox/execenv \
             ./pkg/sandbox/kubernetes \
             ./pkg/server
 
   windows-unported:
     # The packages with Windows-only code whose test binary does not compile
-    # for Windows yet (unix-only syscalls in tests without a `!windows`
-    # constraint): `go test` fails the whole command when one package is
-    # [build failed], so they run apart and a red windows-code means a
-    # regression. A package moves to windows-code once its tests are ported.
+    # for Windows yet (unix-only syscalls or helpers in tests without a
+    # `!windows` constraint). It RUNS NO TEST: each package reports
+    # [build failed], so their Windows code is untested until their tests
+    # are ported. They run apart so that windows-code reads test failures,
+    # not build failures. A package moves to windows-code once its tests are
+    # ported.
     if: "${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:run') || contains(github.event.pull_request.labels.*.name, 'ci:full') || github.event.pull_request.user.type == 'Bot' || github.event.pull_request.head.repo.full_name != github.repository) }}"
     runs-on: windows-latest
     timeout-minutes: 60
@@ -206,4 +229,5 @@ jobs:
             ./pkg/backend/model \
             ./pkg/backend/tool \
             ./pkg/bundle \
-            ./pkg/runview
+            ./pkg/runview \
+            ./pkg/scripthost

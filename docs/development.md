@@ -110,8 +110,9 @@ Windows (CLI and desktop) is a maintained platform. Its proof is
 `.github/workflows/windows.yml` (#3580): the Go tests, run on
 `windows-latest`, of the store (`./pkg/store/...`), of the desktop
 (`-tags desktop ./cmd/iterion-desktop/...`) and of every other package that
-carries code Go compiles only for Windows (a `*_windows.go` file, a
-`//go:build !unix` file). Suites gated on `ITERION_TEST_MONGO_URI` or
+carries code Go compiles for Windows and not for Linux (a `*_windows.go`
+file, a `//go:build !unix` or `!linux` file — no workflow runs Go tests on
+Darwin, so the lane is the only CI for the `!linux` files Darwin shares). Suites gated on `ITERION_TEST_MONGO_URI` or
 `ITERION_TEST_NATS_URI` skip there as they do in a plain `go test` on Linux, and the
 quarantined flakes are skipped as in `tests.yml`.
 
@@ -126,24 +127,37 @@ quarantined flakes are skipped as in `tests.yml`.
 - **It is advisory.** No ruleset requires its checks, so a red run blocks no
   merge; nothing in it uses `continue-on-error`, so red means red.
 - **Who reads it.** `main-watch` watches `🧪 Tests` only. The v8 Windows track
-  owner reads this lane and files a ticket when `windows-code` goes red on
-  `main` (the push witness or the nightly). `windows-unported` holds the
-  packages whose test binary does not compile for Windows yet, apart, so that
-  a red `windows-code` means a regression.
-- **Known red at its landing (2026-12-01).** About fifteen store tests fail on
+  owner reads this lane and files a ticket when a test that passed in the
+  previous run on `main` fails (the push witness or the nightly): every job is
+  red at its landing, so the first `windows-latest` run on `main` sets the
+  baseline, and the job's colour alone says nothing. `windows-unported` holds
+  the packages whose test binary does not compile for Windows yet, apart, so
+  that `windows-code` reads test failures, not build failures.
+- **Known red at its landing (2026-12-02).** About fifteen store tests fail on
   Windows until the contributor's fixes land (#3075 #3082 #3083, tracked in
-  #3078), so `store-and-desktop` is red. `windows-unported` is red: the test
-  binaries of `pkg/backend/model`, `pkg/backend/tool`, `pkg/bundle` and
-  `pkg/runview` do not compile for Windows (`syscall.Mkfifo`,
-  `syscall.Rlimit`, `syscall.Kill` in tests without a `!windows`
-  constraint).
+  #3078), so `store-and-desktop` is red. `windows-code` is red: tests of
+  `pkg/authoringlock`, `pkg/cli`, `pkg/server`, `pkg/claw/internal/tools` and
+  `pkg/sandbox/kubernetes` assert Unix permission bits, which Go on Windows
+  reports as 0666 or 0444; the run-files drain tests of
+  `pkg/sandbox/kubernetes` meet the `!unix` drain's refusal (no directory
+  descriptors); `TestCollectSkipsHardlink` of `pkg/backend/sessionpack` meets
+  the `!unix` `isHardlink`, which detects no hard link, so a hard-linked
+  session file is packed on Windows. `windows-unported` is red and runs no
+  test: the test binaries of `pkg/backend/model`, `pkg/backend/tool`,
+  `pkg/bundle`, `pkg/runview` and `pkg/scripthost` do not compile for Windows
+  (`syscall.Mkfifo`, `syscall.Rlimit`, `syscall.Kill`, a unix-only test
+  helper, in tests without a `!windows` constraint), so these packages'
+  Windows code is untested until their tests are ported.
 - **What holds it.** `internal/ciguard/windows_lane_test.go` keeps its
   pull request predicate byte for byte equal to `tests.yml`'s, fails when a
   package gains a Windows-only file the lane does not test (or does not
   compile on windows/amd64 with its tags) unless the guard exempts the
   package by name with a reason (`e2e`), keeps both `paths` filters equal,
-  free of negations and over every package of the lane, refuses a `-run`
-  filter or a step condition that would skip a tree, keeps every job's check
+  free of negations and over every package of the lane, refuses what would
+  make a step test less than it names (a `go test` argument beyond
+  `-mod=vendor`, `-count=1`, `-timeout`, `-tags`, the quarantine `-skip` and
+  package paths; two `go test` in one step; a step condition; a `needs:`),
+  keeps every job's check
   name off the required and held contexts, and requires `-count=1` on every
   `go test` of every workflow.
 

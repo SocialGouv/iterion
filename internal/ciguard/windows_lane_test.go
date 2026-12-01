@@ -64,6 +64,7 @@ type windowsWorkflow struct {
 		If              string `yaml:"if"`
 		RunsOn          string `yaml:"runs-on"`
 		TimeoutMinutes  int    `yaml:"timeout-minutes"`
+		Needs           any    `yaml:"needs"`
 		ContinueOnError any    `yaml:"continue-on-error"`
 		Steps           []struct {
 			Name            string `yaml:"name"`
@@ -230,19 +231,35 @@ func (r laneRun) covers(dir string) bool {
 // red tree never hides the next.
 const laneStepAfterAnother = "${{ !cancelled() }}"
 
+// laneQuarantineSkip is the one -skip value a lane `go test` may carry: the
+// quarantine list the step reads from scripts/ci/test-quarantine.tsv.
+const laneQuarantineSkip = `"$quarantine"`
+
 // windowsLaneRuns parses every `go test` command of the Windows lane. It
-// refuses what would make a lane step test less than it names: a `-run`
-// filter, and a step condition other than none on a job's first `go test`
-// step and laneStepAfterAnother on the steps after it.
+// refuses what would make the lane test less than it names: a `needs:`,
+// which skips a job when the job it waits on fails; a step running two
+// `go test` commands, the second of which never runs once the first fails
+// under `set -e`; a step condition other than none on a job's first `go test`
+// step and laneStepAfterAnother on the steps after it; and any `go test`
+// argument but -mod=vendor, -count=1, -timeout, -tags, -skip
+// laneQuarantineSkip and ./package paths — a test filter (-run, -test.run,
+// -skip), a listing (-list), a compile-only flag (-c, -o, -exec) or a shell
+// operator (`|| true`) alike.
 func windowsLaneRuns(t *testing.T, wf windowsWorkflow) []laneRun {
 	t.Helper()
 	var runs []laneRun
 	for name, job := range wf.Jobs {
+		if job.Needs != nil {
+			t.Errorf("%s job %q declares `needs: %v`: a lane job waiting on another is skipped when that one fails, so one red tree would hide the next", windowsWorkflowPath, name, job.Needs)
+		}
 		testSteps := 0
 		for _, st := range job.Steps {
 			cmds := slices.DeleteFunc(shellCommands(st.Run), func(cmd string) bool { return !goTestCommand.MatchString(cmd) })
 			if len(cmds) == 0 {
 				continue
+			}
+			if len(cmds) > 1 {
+				t.Errorf("%s job %q step %q runs %d `go test` commands: under `set -e` a failing one ends the step before the next runs — one `go test` per step", windowsWorkflowPath, name, st.Name, len(cmds))
 			}
 			want := ""
 			if testSteps > 0 {
@@ -255,12 +272,21 @@ func windowsLaneRuns(t *testing.T, wf windowsWorkflow) []laneRun {
 			for _, cmd := range cmds {
 				r := laneRun{job: name, tags: map[string]bool{}}
 				fields := strings.Fields(cmd)
-				for i, f := range fields {
+				if len(fields) < 2 || fields[0] != "go" || fields[1] != "test" {
+					t.Errorf("%s job %q step %q: the command does not start with `go test`, so this guard cannot read what it tests: %s", windowsWorkflowPath, name, st.Name, cmd)
+					continue
+				}
+				for i := 2; i < len(fields); i++ {
+					f := fields[i]
 					switch {
-					case f == "-run" || strings.HasPrefix(f, "-run=") || f == "--run" || strings.HasPrefix(f, "--run="):
-						t.Errorf("%s job %q runs `go test` with a -run filter, so it tests less than the packages it names: %s", windowsWorkflowPath, name, cmd)
+					case f == "-mod=vendor" || f == "-count=1":
+					case f == "-timeout" && i+1 < len(fields):
+						i++
+					case f == "-skip" && i+1 < len(fields) && fields[i+1] == laneQuarantineSkip:
+						i++
 					case f == "-tags" && i+1 < len(fields):
-						for tag := range strings.SplitSeq(fields[i+1], ",") {
+						i++
+						for tag := range strings.SplitSeq(fields[i], ",") {
 							r.tags[tag] = true
 						}
 					case strings.HasPrefix(f, "-tags="):
@@ -269,6 +295,8 @@ func windowsLaneRuns(t *testing.T, wf windowsWorkflow) []laneRun {
 						}
 					case strings.HasPrefix(f, "./"):
 						r.patterns = append(r.patterns, strings.TrimPrefix(f, "./"))
+					default:
+						t.Errorf("%s job %q runs `go test` with %q, outside the arguments the lane allows (windowsLaneRuns): a filter, a listing, a compile-only flag or a shell operator tests less than the packages it names: %s", windowsWorkflowPath, name, f, cmd)
 					}
 				}
 				if len(r.patterns) == 0 {
@@ -284,8 +312,9 @@ func windowsLaneRuns(t *testing.T, wf windowsWorkflow) []laneRun {
 	return runs
 }
 
-// windowsFiles walks the main module and returns every file Go compiles only
-// for Windows (windowsOnly), slash-separated and relative to the module root.
+// windowsFiles walks the main module and returns every file Go compiles for
+// Windows and not for Linux (windowsOnly), slash-separated and relative to
+// the module root.
 // It skips what `./...` skips — vendor, testdata, directories whose name
 // starts with `.` or `_`, nested modules — and node_modules.
 func windowsFiles(t *testing.T) []string {
@@ -381,11 +410,12 @@ func compiles(t *testing.T, file, goos, goarch string, tags []string) bool {
 	return ok
 }
 
-// windowsOnly reports whether Go compiles the file for Windows and for
-// neither Linux nor Darwin — the three GOOS release.yml ships — on some
-// shipped architecture under some setting of the tags its `//go:build` line
-// names: a `_windows` name, a `!unix` constraint, a `desktop && windows`
-// constraint alike.
+// windowsOnly reports whether Go compiles the file for Windows and not for
+// Linux on some shipped architecture under some setting of the tags its
+// `//go:build` line names: a `_windows` name, a `!unix` constraint, a
+// `desktop && windows` constraint, and a `!linux` file alike. A `!linux`
+// file Darwin also compiles belongs to the class: no workflow runs Go tests
+// on Darwin, so the Windows lane is the only CI that executes it.
 func windowsOnly(t *testing.T, file string) bool {
 	t.Helper()
 	tags := buildLineTags(t, file)
@@ -400,7 +430,7 @@ func windowsOnly(t *testing.T, file string) bool {
 			}
 		}
 		for _, arch := range shippedArchs {
-			if compiles(t, file, "windows", arch, on) && !compiles(t, file, "linux", arch, on) && !compiles(t, file, "darwin", arch, on) {
+			if compiles(t, file, "windows", arch, on) && !compiles(t, file, "linux", arch, on) {
 				return true
 			}
 		}
@@ -419,14 +449,14 @@ func (r laneRun) laneTags() []string {
 }
 
 // TestWindowsLaneCompilesEveryWindowsFile derives from the tree every file Go
-// compiles only for Windows (windowsOnly) and requires the lane to test its
-// package on windows/amd64 with the tags the file needs: the desktop's
-// Windows files build under `-tags desktop` alone, and a run without it tests
-// main_stub.go and nothing else. A package that gains its first Windows-only
-// file joins the lane in the same change, or is exempted by name with a
-// reason, or this test names it. It also holds every package the lane tests
-// under both `paths` filters, which must be equal, carry no negation, and
-// include the workflow itself and the module's dependencies.
+// compiles for Windows and not for Linux (windowsOnly) and requires the lane
+// to test its package on windows/amd64 with the tags the file needs: the
+// desktop's Windows files build under `-tags desktop` alone, and a run without
+// it tests main_stub.go and nothing else. A package that gains its first
+// Windows-only file joins the lane in the same change, or is exempted by name
+// with a reason, or this test names it. It also holds every package the lane
+// tests under both `paths` filters, which must be equal, carry no negation,
+// and include the workflow itself and the module's dependencies.
 func TestWindowsLaneCompilesEveryWindowsFile(t *testing.T) {
 	wf := readWindowsWorkflow(t)
 	runs := windowsLaneRuns(t, wf)
@@ -559,9 +589,31 @@ func TestWindowsLaneStaysAdvisoryAndBudgeted(t *testing.T) {
 	}
 
 	section := mdSection(t, windowsLaneDocPath, "## The Windows lane")
-	for _, want := range []string{"windows.yml", "advisory", "Windows track owner", "`ci:run`"} {
+	for _, want := range []string{"windows.yml", "advisory", "Windows track owner", "`ci:run`", "baseline"} {
 		if !strings.Contains(section, want) {
 			t.Errorf("%s § The Windows lane does not say %q:\n%s", windowsLaneDocPath, want, section)
 		}
 	}
+	// windows-unported runs no test: every package's test binary fails to
+	// build, so the docs name each package whose Windows code it leaves
+	// untested.
+	unported := 0
+	for _, r := range windowsLaneRuns(t, wf) {
+		if r.job != windowsLaneUnportedJob {
+			continue
+		}
+		for _, p := range r.patterns {
+			unported++
+			if !strings.Contains(section, "`"+p+"`") {
+				t.Errorf("%s § The Windows lane does not name `%s`, which %s job %q holds: its tests do not build for Windows, so its Windows code is untested", windowsLaneDocPath, p, windowsWorkflowPath, windowsLaneUnportedJob)
+			}
+		}
+	}
+	if unported == 0 {
+		t.Fatalf("%s job %q tests no package — the reading has gone blind", windowsWorkflowPath, windowsLaneUnportedJob)
+	}
 }
+
+// windowsLaneUnportedJob is the lane job that holds the packages whose test
+// binary does not compile for Windows.
+const windowsLaneUnportedJob = "windows-unported"
