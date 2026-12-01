@@ -974,8 +974,8 @@ lane, chosen up front**, and keeps it to the end:
   admin-merged while the burst lasts; or
 - **the direct-landing lane end to end**: dequeue every entry of the burst
   first, run one train of the exact set on the current `main`, then land
-  that set; the lane's full proof (the converged adversarial loop and the
-  train) replaces their `revi/review`.
+  that set; the train stands in for the queue; its `land` refuses a pull
+  request without review (green `revi/review`, or a loop in its description).
 
 Never admin-merge one pull request while other entries of the same burst sit
 in the queue. Each direct merge moves `main`, the base of every queued group,
@@ -1017,8 +1017,14 @@ shape, and lands the pull requests **without waiting for their CI**:
    a red witness outranks other work, and main-watch handles it as any red
    push run.
 
-Revi still reviews every pull request of the burst; a finding that arrives
-after the landing is **fixed forward**, in a new pull request.
+A pull request lands **reviewed**: `task ci:train -- land` refuses, before
+it pushes or disarms anything, one whose gated head has neither a green
+`revi/review` (its newest status there) nor a recorded local loop
+(`Adversarial-Rounds:` of 1 or more with `Adversarial-Model:`, in its
+description: a commit trailer does not count). `-override-review "<reason>"` lands it anyway
+and writes `review: OVERRIDE (<reason>)` into its `Landing-Train:` line. A
+Revi finding that arrives after the landing is **fixed forward**, in a new
+pull request.
 
 ### Queue hygiene: nothing moves main while entries are in flight (decided 2026-11-25)
 

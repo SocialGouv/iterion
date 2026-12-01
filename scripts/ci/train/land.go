@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -24,6 +26,9 @@ type Landing struct {
 	Verified      bool   `json:"verified"`
 	UpdatedBranch bool   `json:"updated_branch,omitempty"`
 	CancelledRuns int    `json:"cancelled_runs,omitempty"`
+	// Review is the review evidence the landing rested on, or the operator's
+	// override; the squash body's Landing-Train line carries it too.
+	Review string `json:"review,omitempty"`
 }
 
 // errPartial marks a landing that stopped after main had changed — the
@@ -49,6 +54,107 @@ type Lander struct {
 	// refusal, for GitHub to finish a merge it may still be running
 	// (0 = 30 s).
 	MergeWait time.Duration
+	// ReviewOverride, when not blank, is the operator's reason to land the
+	// pull requests that carry no review evidence; each such landing records
+	// it. Blank, a pull request without evidence refuses the whole landing.
+	ReviewOverride string
+}
+
+// reviContext is the commit status Revi posts its verdict under.
+const reviContext = "revi/review"
+
+// newestState returns the state of context's newest status — the greatest
+// id, since the order GitHub lists them in is no contract — or "" when none
+// was posted.
+func newestState(statuses []CommitStatus, context string) string {
+	var newest *CommitStatus
+	for i := range statuses {
+		if s := &statuses[i]; s.Context == context && (newest == nil || s.ID > newest.ID) {
+			newest = s
+		}
+	}
+	if newest == nil {
+		return ""
+	}
+	return newest.State
+}
+
+var (
+	// A record line may sit in a quote, a list item (bulleted or numbered)
+	// or bold, as a description writes it; prose that mentions the key
+	// mid-line is no record.
+	roundsLine = regexp.MustCompile(`(?im)^[ \t>*_-]*(?:\d+[.)][ \t]+)?[*_]*adversarial-rounds:[*_ \t]*(\d+)`)
+	// The model key is not anchored: descriptions write the record on one
+	// line, "Adversarial-Rounds: 2 · Adversarial-Model: claude-opus-5-5".
+	modelKey = regexp.MustCompile(`(?i)adversarial-model:[*_ \t]*([^\s*_]+)`)
+)
+
+// loopRounds returns the local adversarial rounds a pull request description
+// records: the largest N of its `Adversarial-Rounds: N` lines that have a
+// model beside them — an `Adversarial-Model:` naming who ran the loop on the
+// same line or on the line just before or after. A model key further away is
+// prose about the record, not a record. 0 is no recorded loop, the explicit
+// `Adversarial-Rounds: 0 (trivial: …)` included.
+func loopRounds(description string) int {
+	lines := strings.Split(description, "\n")
+	rounds := 0
+	for i, line := range lines {
+		m := roundsLine.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		n, err := strconv.Atoi(m[1])
+		if err != nil || n <= rounds {
+			continue
+		}
+		for j := max(i-1, 0); j <= min(i+1, len(lines)-1); j++ {
+			if namesModel(lines[j]) {
+				rounds = n
+				break
+			}
+		}
+	}
+	return rounds
+}
+
+// namesModel reports whether line carries an `Adversarial-Model:` whose
+// value names a model: "none", "n/a" or "-" name none.
+func namesModel(line string) bool {
+	for _, m := range modelKey.FindAllStringSubmatch(line, -1) {
+		switch strings.ToLower(strings.TrimRight(m[1], ".,;:")) {
+		case "none", "n/a", "-", "":
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+// reviewEvidence says why head, the head the train gated, may land: a local
+// adversarial loop recorded in the pull request's description, or Revi green
+// on head itself. A record in a commit message never counts: a commit
+// carries its record wherever git takes it — a cherry-pick from main, a
+// branch stacked on a pull request already squashed, a merge that edits
+// what it merges — while the description belongs to this pull request
+// alone. It never reads a head the landing pushes later — the train's
+// resolution commit carries no status. ok false comes with what was found
+// instead; a read that fails is an error, never "no review".
+func (l *Lander) reviewEvidence(ctx context.Context, head, description string) (evidence string, ok bool, err error) {
+	if rounds := loopRounds(description); rounds > 0 {
+		return fmt.Sprintf("local adversarial loop, %d round(s)", rounds), true, nil
+	}
+	statuses, err := l.GH.CommitStatuses(ctx, head)
+	if err != nil {
+		return "", false, fmt.Errorf("reading the statuses of %s: %w", short(head), err)
+	}
+	state := newestState(statuses, reviContext)
+	if state == "success" {
+		return fmt.Sprintf("%s success on %s", reviContext, short(head)), true, nil
+	}
+	if state == "" {
+		state = "absent"
+	}
+	return fmt.Sprintf("%s %s on %s, no local loop in its description", reviContext, state, short(head)), false, nil
 }
 
 func (l *Lander) logf(format string, args ...any) {
@@ -118,9 +224,13 @@ func (l *Lander) stop(rep *Report, msg string) error {
 }
 
 // Land refuses unless the lot is green, main is still its base, the merge
-// queue is empty and every pull request is still what the train gated
-// (open, not a draft, on main, same head, the lot rule). Auto-merge armed on
-// a pull request of the lot is disarmed first. Then, per pull request:
+// queue is empty, every pull request is still what the train gated (open,
+// not a draft, on main, same head, the lot rule) and every one carries
+// review evidence on the head the train gated — revi/review green there, or
+// a local adversarial loop recorded in its description — unless
+// ReviewOverride gives the operator's reason, which the landing records.
+// Auto-merge armed on a pull request of the lot is disarmed next. Then, per
+// pull request:
 // main must still be the previous landing, or the landing stops BEFORE
 // merging — the next squash would land on a tree nobody gated; if GitHub's
 // squash of its head would not produce the gated step's tree (a derived file
@@ -156,6 +266,9 @@ func (l *Lander) Land(ctx context.Context, rep *Report) error {
 		return fmt.Errorf("the merge queue has %d entr(ies) in flight (%s): a push to main would rebuild them — land on an empty queue (dequeue the lot's own entries first)", len(queued), joinPRs(queued))
 	}
 	var fresh []PR
+	reviews := map[int]string{}
+	var unreviewed []string
+	override := strings.Join(strings.Fields(l.ReviewOverride), " ")
 	for _, s := range rep.Steps {
 		pr, err := l.GH.PullRequest(ctx, s.PR.Number)
 		if err != nil {
@@ -170,7 +283,25 @@ func (l *Lander) Land(ctx context.Context, rep *Report) error {
 		// The files are the run's, read from the gated commits: the head is
 		// unchanged, so they are too — and GitHub's list may be truncated.
 		pr.Files = s.PR.Files
+		// The review door: the evidence is read on the head the train gated,
+		// here, before anything is pushed or disarmed — a branch the landing
+		// updates later has a new head that carries no status.
+		evidence, ok, err := l.reviewEvidence(ctx, s.PR.HeadSHA, pr.Body)
+		if err != nil {
+			return fmt.Errorf("#%d: reading its review evidence: %w", pr.Number, err)
+		}
+		if !ok {
+			unreviewed = append(unreviewed, fmt.Sprintf("#%d (%s)", pr.Number, evidence))
+			evidence = fmt.Sprintf("OVERRIDE (%s), %s", override, evidence)
+		}
+		reviews[pr.Number] = evidence
 		fresh = append(fresh, pr)
+	}
+	if len(unreviewed) > 0 {
+		if override == "" {
+			return fmt.Errorf("no review evidence for %s: a pull request lands with %s green on the head the train gated, or a local loop recorded in its description (Adversarial-Rounds: N ≥ 1 with Adversarial-Model:; a trailer in a commit does not count — copy it into the pull request's description) — or with -override-review \"<reason>\", which its landing records", strings.Join(unreviewed, ", "), reviContext)
+		}
+		l.logf("landing without review evidence by the operator's override (%s): %s", override, strings.Join(unreviewed, ", "))
 	}
 	if err := checkLot(fresh, rep.AllowFork); err != nil {
 		return fmt.Errorf("the lot no longer holds: %w", err)
@@ -305,7 +436,7 @@ func (l *Lander) Land(ctx context.Context, rep *Report) error {
 			return l.stop(rep, fmt.Sprintf("stopped before #%d: %v", n, err))
 		}
 		subject := fmt.Sprintf("%s (#%d)", s.PR.Title, n)
-		body := squashBody(msgs, rep)
+		body := squashBody(msgs, rep, reviews[n])
 		if l.DryRun {
 			l.logf("dry run: would merge #%d at %s as %q", n, short(mergeHead), subject)
 			fake, err := l.Git.run(ctx, l.Dir, "commit-tree", s.Tree, "-p", cur, "-m", subject)
@@ -331,7 +462,7 @@ func (l *Lander) Land(ctx context.Context, rep *Report) error {
 		if !merged {
 			return l.unmerged(ctx, rep, n, cur, mergeErr, pr, err)
 		}
-		rep.Landed = append(rep.Landed, Landing{PR: n, MergedHead: mergeHead, UpdatedBranch: updated})
+		rep.Landed = append(rep.Landed, Landing{PR: n, MergedHead: mergeHead, UpdatedBranch: updated, Review: reviews[n]})
 		land := &rep.Landed[len(rep.Landed)-1]
 		if err := l.saveOrLog(rep); err != nil {
 			return l.stop(rep, fmt.Sprintf("stopped after #%d: saving the report: %v", n, err))
@@ -591,9 +722,11 @@ func lockLanding(path string) (*os.File, error) {
 }
 
 // squashBody renders the landed commit's body the way GitHub renders a
-// squash — one bullet per commit — and ends it with the train's trailer and
-// the co-authors, deduplicated, as the last paragraph.
-func squashBody(msgs []string, rep *Report) string {
+// squash — one bullet per commit — and ends it with the train's trailer,
+// which names the review evidence the landing rests on (an override reads
+// "review: OVERRIDE"), and the co-authors, deduplicated, as the last
+// paragraph.
+func squashBody(msgs []string, rep *Report, review string) string {
 	var b strings.Builder
 	var coauthors []string
 	for _, m := range msgs {
@@ -608,7 +741,7 @@ func squashBody(msgs []string, rep *Report) string {
 			}
 		}
 	}
-	fmt.Fprintf(&b, "Landing-Train: %s (base %s, %d pull request(s), evidence in the train directory %s)", rep.ID, short(rep.Base), len(rep.Steps), rep.ID)
+	fmt.Fprintf(&b, "Landing-Train: %s (base %s, %d pull request(s), evidence in the train directory %s; review: %s)", rep.ID, short(rep.Base), len(rep.Steps), rep.ID, review)
 	for _, c := range coauthors {
 		b.WriteString("\n" + c)
 	}

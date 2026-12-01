@@ -88,8 +88,8 @@ A duty: before a wave's first push, warn the sessions with unpushed branches
 **One lane per burst** (decided 2026-11-24): a burst of PRs picks ONE lane up
 front — the queue alone, or the
 [extended train lane](../../merge-policy.md#the-extended-train-lane-decided-2026-11-25)
-(dequeue all, train the exact set on current `main`, land without waiting
-for their CI; a later Revi finding is fixed forward). **Any
+(dequeue all, train the exact set on current `main`, land each reviewed
+PR without its CI; a later Revi finding is fixed forward). **Any
 admin landing** waits for an empty queue, incident fixes aside
 ([queue hygiene](../../merge-policy.md#queue-hygiene-nothing-moves-main-while-entries-are-in-flight-decided-2026-11-25)),
 and runs `task ci:gate`, not `task check` alone: a light PR never ran

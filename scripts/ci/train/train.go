@@ -26,6 +26,9 @@ type PR struct {
 	Author    string   `json:"author"`
 	Files     []string `json:"files"`
 	// What GitHub says at read time; not used by run, read by land.
+	// Body is the description, read by land's review door at landing time;
+	// lot.json does not keep it.
+	Body        string `json:"-"`
 	AutoMerge   bool   `json:"auto_merge,omitempty"`
 	Merged      bool   `json:"merged,omitempty"`
 	MergeCommit string `json:"merge_commit,omitempty"`

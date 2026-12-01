@@ -63,17 +63,27 @@ type fakeGitHub struct {
 	mergedReadLag map[int]bool
 	// refuseBreakRemote: GitHub refuses, and main can no longer be read.
 	refuseBreakRemote map[int]bool
+	// statuses holds the commit statuses per sha; every pull request's head
+	// starts with a green revi/review. statusReads records each sha read.
+	statuses    map[string][]CommitStatus
+	statusReads []string
 }
 
 func newFakeGitHub(t *testing.T, f *fixture, prs []PR) *fakeGitHub {
 	g := &fakeGitHub{t: t, f: f, prs: map[int]PR{}, merged: map[int]string{}, bodies: map[int]string{}, comments: map[int]string{},
 		autoMerge: map[int]bool{}, queued: map[int]bool{}, headLag: map[int]int{}, seen: map[int]string{}, failReadAfterMerge: map[int]bool{}, errAfterMerge: map[int]bool{},
 		refuseWithPush: map[int]bool{}, lateMerge: map[int]bool{}, pendingMerge: map[int]string{}, refuseBreakRemote: map[int]bool{},
-		pendingReads: map[int]int{}, mergedReadLag: map[int]bool{}}
+		pendingReads: map[int]int{}, mergedReadLag: map[int]bool{}, statuses: map[string][]CommitStatus{}}
 	for _, pr := range prs {
 		g.prs[pr.Number] = pr
+		g.statuses[pr.HeadSHA] = []CommitStatus{{ID: 1, Context: reviContext, State: "success"}}
 	}
 	return g
+}
+
+func (g *fakeGitHub) CommitStatuses(_ context.Context, sha string) ([]CommitStatus, error) {
+	g.statusReads = append(g.statusReads, sha)
+	return slices.Clone(g.statuses[sha]), nil
 }
 
 func (g *fakeGitHub) originGit(args ...string) (string, error) {
@@ -772,4 +782,316 @@ func TestLockLandingIsExclusive(t *testing.T) {
 		t.Fatalf("lock after release: %v", err)
 	}
 	b.Close()
+}
+
+// goldenConflictLot is two pull requests whose second step the train
+// regenerated: landing #2 pushes the train's resolution onto its branch.
+func goldenConflictLot(t *testing.T) (*fixture, []PR) {
+	t.Helper()
+	f := newFixture(t, map[string]string{"docs/a.md": "a\n", "docs/z.md": "z\n"})
+	return f, []PR{f.pr(1, map[string]string{"docs/b.md": "b\n"}), f.pr(2, map[string]string{"docs/c.md": "c\n"})}
+}
+
+// A pull request with no review evidence on its gated head refuses the
+// whole landing before anything moves: no merge, no branch pushed, no
+// auto-merge disarmed, no comment.
+func TestLandRefusesAPullRequestWithoutReviewEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		statuses []CommitStatus
+		body     string // #2's description
+		want     string
+	}{
+		{"no status", nil, "", "revi/review absent"},
+		{"pending", []CommitStatus{{ID: 7, Context: reviContext, State: "pending"}}, "", "revi/review pending"},
+		{"failure", []CommitStatus{{ID: 7, Context: reviContext, State: "failure"}, {ID: 8, Context: "vetty/review", State: "success"}}, "", "revi/review failure"},
+		{"zero rounds", nil, "Fixes a typo.\n\nAdversarial-Rounds: 0 (trivial: typo)\nAdversarial-Model: claude-opus-5", "revi/review absent"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, prs := goldenConflictLot(t)
+			rep := greenLot(t, f, prs)
+			if len(rep.Steps[1].Regenerated) == 0 {
+				t.Fatal("fixture: #2's step regenerated nothing, the test needs a branch update to refuse before")
+			}
+			gh := newFakeGitHub(t, f, prs)
+			gh.statuses[prs[1].HeadSHA] = tc.statuses
+			pr := gh.prs[2]
+			pr.Body = tc.body
+			gh.prs[2] = pr
+			gh.autoMerge[1] = true
+			before, _ := originMain(t, f)
+			err := lander(f, gh).Land(context.Background(), rep)
+			if err == nil || !strings.Contains(err.Error(), "no review evidence for #2 ("+tc.want) || strings.Contains(err.Error(), "#1 (") || errors.Is(err, errPartial) {
+				t.Fatalf("err %v, want a refusal naming #2 alone (%s), not a partial landing", err, tc.want)
+			}
+			after, _ := originMain(t, f)
+			branch := mustGit(t, f.origin, "rev-parse", "refs/heads/pr-2")
+			if len(gh.merges) != 0 || after != before || len(gh.comments) != 0 || len(gh.disabled) != 0 || branch != prs[1].HeadSHA || len(rep.BranchUpdates) != 0 {
+				t.Fatalf("merges %v, comments %d, disarmed %v, main %s → %s, #2's branch %s (gated %s): a refusal must touch nothing", gh.merges, len(gh.comments), gh.disabled, short(before), short(after), short(branch), short(prs[1].HeadSHA))
+			}
+		})
+	}
+}
+
+// A local adversarial loop recorded in the description is evidence
+// enough, whatever Revi says.
+func TestLandAcceptsALoopRecordedInTheDescription(t *testing.T) {
+	f := newFixture(t, map[string]string{"a.txt": "a\n"})
+	prs := []PR{f.pr(1, map[string]string{"b.txt": "b\n"})}
+	rep := greenLot(t, f, prs)
+	gh := newFakeGitHub(t, f, prs)
+	gh.statuses[prs[0].HeadSHA] = []CommitStatus{{ID: 3, Context: reviContext, State: "failure"}}
+	pr := gh.prs[1]
+	pr.Body = "Adds b.\n\nAdversarial-Rounds: 2 local (announced 2, ceiling 4)\nAdversarial-Model: claude-opus-5\n"
+	gh.prs[1] = pr
+	if err := lander(f, gh).Land(context.Background(), rep); err != nil {
+		t.Fatalf("a loop recorded in the description was refused: %v", err)
+	}
+	if len(rep.Landed) != 1 || rep.Landed[0].Review != "local adversarial loop, 2 round(s)" || !strings.Contains(gh.bodies[1], "review: local adversarial loop, 2 round(s))") {
+		t.Fatalf("landed %+v, body:\n%s\nwant the local loop recorded as the evidence", rep.Landed, gh.bodies[1])
+	}
+}
+
+// The train's resolution pushed onto #2's branch carries no status: the
+// landing rests on the evidence of the author's head the train gated, and
+// never reads a status anywhere else.
+func TestLandReadsReviewOnTheGatedHeadAcrossABranchUpdate(t *testing.T) {
+	f, prs := goldenConflictLot(t)
+	rep := greenLot(t, f, prs)
+	if len(rep.Steps[1].Regenerated) == 0 {
+		t.Fatal("fixture: #2's step regenerated nothing, the test needs a golden conflict")
+	}
+	gh := newFakeGitHub(t, f, prs)
+	if err := lander(f, gh).Land(context.Background(), rep); err != nil {
+		t.Fatalf("a branch update lost the gated head's review evidence: %v", err)
+	}
+	if len(rep.Landed) != 2 || !rep.Landed[1].UpdatedBranch || rep.Landed[1].Review != "revi/review success on "+short(prs[1].HeadSHA) {
+		t.Fatalf("landed %+v, want #2 landed through a branch update on the evidence of %s", rep.Landed, short(prs[1].HeadSHA))
+	}
+	if want := []string{prs[0].HeadSHA, prs[1].HeadSHA}; !slices.Equal(gh.statusReads, want) {
+		t.Fatalf("statuses read on %v, want only the gated heads %v", gh.statusReads, want)
+	}
+}
+
+// The override lands a pull request without evidence and writes the reason
+// into its Landing-Train line; the reviewed one keeps its own evidence.
+func TestLandOverrideLandsAndRecordsTheReason(t *testing.T) {
+	f := newFixture(t, map[string]string{"a.txt": "a\n"})
+	prs := []PR{f.pr(1, map[string]string{"b.txt": "b\n"}), f.pr(2, map[string]string{"c.txt": "c\n"})}
+	rep := greenLot(t, f, prs)
+	gh := newFakeGitHub(t, f, prs)
+	gh.statuses[prs[1].HeadSHA] = []CommitStatus{{ID: 4, Context: reviContext, State: "failure"}}
+	l := lander(f, gh)
+	l.ReviewOverride = "  incident fix:\n Revi down  "
+	if err := l.Land(context.Background(), rep); err != nil {
+		t.Fatalf("an override did not land: %v", err)
+	}
+	want := "review: OVERRIDE (incident fix: Revi down), revi/review failure on " + short(prs[1].HeadSHA) + ", no local loop in its description)"
+	if fmt.Sprint(gh.merges) != "[1 2]" || !strings.Contains(gh.bodies[2], want) || !strings.HasPrefix(rep.Landed[1].Review, "OVERRIDE (incident fix: Revi down)") {
+		t.Fatalf("merges %v, #2's body:\n%s\nlanding %+v — want #2 landed with %q", gh.merges, gh.bodies[2], rep.Landed, want)
+	}
+	if !strings.Contains(gh.bodies[1], "review: revi/review success on "+short(prs[0].HeadSHA)+")") || strings.Contains(gh.bodies[1], "OVERRIDE") {
+		t.Fatalf("#1's body:\n%s\nwant its own green Revi, no override", gh.bodies[1])
+	}
+}
+
+// A status read that fails is an error, never "no review".
+func TestLandStopsOnAnUnreadableReview(t *testing.T) {
+	f := newFixture(t, map[string]string{"a.txt": "a\n"})
+	prs := []PR{f.pr(1, map[string]string{"b.txt": "b\n"})}
+	rep := greenLot(t, f, prs)
+	gh := &failingStatuses{fakeGitHub: newFakeGitHub(t, f, prs)}
+	l := lander(f, gh)
+	l.ReviewOverride = "would cover a missing review, not an unread one"
+	err := l.Land(context.Background(), rep)
+	if err == nil || !strings.Contains(err.Error(), "reading its review evidence") || !strings.Contains(err.Error(), "HTTP 502") || len(gh.merges) != 0 {
+		t.Fatalf("err %v, merges %v — want the failed read named and nothing merged", err, gh.merges)
+	}
+}
+
+type failingStatuses struct{ *fakeGitHub }
+
+func (f *failingStatuses) CommitStatuses(context.Context, string) ([]CommitStatus, error) {
+	return nil, errors.New("HTTP 502: Bad Gateway")
+}
+
+// Revi's state is its newest status, the greatest id, whatever the order
+// GitHub lists them in — both orders are tried.
+func TestNewestStateIsTheGreatestID(t *testing.T) {
+	for _, tc := range []struct {
+		statuses []CommitStatus
+		want     string
+	}{
+		{[]CommitStatus{{ID: 5, Context: reviContext, State: "success"}, {ID: 9, Context: reviContext, State: "failure"}, {ID: 12, Context: "vetty/review", State: "success"}}, "failure"},
+		{[]CommitStatus{{ID: 9, Context: reviContext, State: "success"}, {ID: 5, Context: reviContext, State: "failure"}, {ID: 12, Context: "vetty/review", State: "failure"}}, "success"},
+		{[]CommitStatus{{ID: 12, Context: "vetty/review", State: "success"}}, ""},
+		{nil, ""},
+	} {
+		for _, order := range []string{"listed", "reversed"} {
+			s := slices.Clone(tc.statuses)
+			if order == "reversed" {
+				slices.Reverse(s)
+			}
+			if got := newestState(s, reviContext); got != tc.want {
+				t.Errorf("%s %+v: %q, want %q", order, s, got, tc.want)
+			}
+		}
+	}
+}
+
+func TestLoopRounds(t *testing.T) {
+	for _, tc := range []struct {
+		msg  string
+		want int
+	}{
+		{"fix: x\n\nAdversarial-Rounds: 3 local (announced 3, ceiling 5)\nAdversarial-Model: claude-opus-5[1m]", 3},
+		{"* feat: a\n\n  Adversarial-Rounds: 1\n  Adversarial-Model: gpt-6-sol\n\n* fix: b\n\nCo-Authored-By: x <x@example.com>", 1},
+		{"- adversarial-rounds: 4\n- adversarial-model: kimi", 4},
+		{"Adversarial-Rounds: 0 (trivial: typo)\nAdversarial-Model: claude-opus-5", 0},
+		{"Adversarial-Rounds: 3 local", 0},
+		{"Adversarial-Model: claude-opus-5", 0},
+		{"Adversarial-Rounds: 0 (trivial)\nAdversarial-Rounds: 2\nAdversarial-Model: m", 2},
+		{"the doc says Adversarial-Rounds: 2 and Adversarial-Model: m inline", 0},
+		// The one-line forms merged pull request descriptions use.
+		{"Summary.\n\nAdversarial-Rounds: 2 · Adversarial-Model: claude-opus-5-5", 2},
+		{"- Adversarial-Rounds: 2. Adversarial-Model: claude-opus-5-5.", 2},
+		// Markdown a description writes the record in.
+		{"> Adversarial-Rounds: 2\n> Adversarial-Model: claude-opus-5-5", 2},
+		{"**Adversarial-Rounds:** 2\n**Adversarial-Model:** claude-opus-5-5", 2},
+		{"1. Adversarial-Rounds: 2\n2. Adversarial-Model: claude-opus-5-5", 2},
+		{"Adversarial-Rounds: 2\n**Adversarial-Model:**", 0},
+		{"See 1. Adversarial-Rounds: 2 in the notes. Adversarial-Model: m", 0},
+		// The model must sit beside the rounds: same line, or the line just
+		// before or after; a model key further away is prose.
+		{"Adversarial-Model: claude-opus-5-5\nAdversarial-Rounds: 2", 2},
+		{"Adversarial-Rounds: 2\r\nAdversarial-Model: claude-opus-5-5\r\n", 2},
+		{"Adversarial-Rounds: 2\n\n\nAdversarial-Model: claude-opus-5-5", 0},
+		{"- Adversarial-Rounds: 2 is now the floor for a train landing.\n\nThe door also reads the `Adversarial-Model:` trailer.", 0},
+		// A model of none names nobody.
+		{"Adversarial-Rounds: 2\nAdversarial-Model: none", 0},
+		{"Adversarial-Rounds: 2 · Adversarial-Model: N/A", 0},
+		{"Adversarial-Rounds: 2\nAdversarial-Model: -", 0},
+	} {
+		if got := loopRounds(tc.msg); got != tc.want {
+			t.Errorf("loopRounds(%q) = %d, want %d", tc.msg, got, tc.want)
+		}
+	}
+}
+
+type commitSpec struct {
+	files map[string]string
+	msg   string
+}
+
+// branchPR builds pull request n's branch from the commit from, one commit
+// per spec, pushes it and returns the pull request. Call it before greenLot,
+// which clones the train's tree.
+func branchPR(t *testing.T, f *fixture, n int, from string, commits ...commitSpec) PR {
+	t.Helper()
+	branch := fmt.Sprintf("pr-%d", n)
+	mustGit(t, f.seed, "checkout", "--quiet", "-B", branch, from)
+	var names []string
+	for _, c := range commits {
+		writeFiles(t, f.seed, c.files)
+		mustGit(t, f.seed, "add", "-A")
+		mustGit(t, f.seed, "commit", "--quiet", "-m", c.msg)
+		for p := range c.files {
+			names = append(names, p)
+		}
+	}
+	mustGit(t, f.seed, "push", "--quiet", "--force", "origin", "HEAD:refs/heads/"+branch)
+	return PR{Number: n, Title: fmt.Sprintf("change %d", n), State: "open", BaseRef: "main", HeadRef: branch, HeadSHA: mustGit(t, f.seed, "rev-parse", "HEAD"), Files: names}
+}
+
+// advanceMain lands commit on main the way a squash does and makes it the
+// fixture's base.
+func advanceMain(t *testing.T, f *fixture, msg string, merge func()) {
+	t.Helper()
+	mustGit(t, f.seed, "checkout", "--quiet", "-B", "main", f.base)
+	merge()
+	mustGit(t, f.seed, "commit", "--quiet", "-m", msg)
+	mustGit(t, f.seed, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+	f.base = mustGit(t, f.seed, "rev-parse", "HEAD")
+}
+
+const loopRecord = "Adversarial-Rounds: 3 local (announced 3, ceiling 5)\nAdversarial-Model: claude-opus-5"
+
+// A loop record in a commit message never counts, wherever the commit
+// comes from — the head commit itself, a pull request squashed under a
+// stacked branch, a cherry-pick of a main commit — while the same record
+// in the description does. Revi is red on every head.
+func TestLandCountsTheLoopRecordOnlyInTheDescription(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		build func(t *testing.T, f *fixture) PR
+	}{
+		{"the head commit", func(t *testing.T, f *fixture) PR {
+			return branchPR(t, f, 2, f.base, commitSpec{map[string]string{"x.txt": "x\n"}, "feat: A\n\n" + loopRecord})
+		}},
+		{"stacked on a squash-merged pull request", func(t *testing.T, f *fixture) PR {
+			a := branchPR(t, f, 1, f.base,
+				commitSpec{map[string]string{"x.txt": "x\n"}, "feat: A, part 1\n\n" + loopRecord},
+				commitSpec{map[string]string{"y.txt": "y\n"}, "feat: A, part 2\n\n" + loopRecord})
+			advanceMain(t, f, "feat: A (#1)", func() { mustGit(t, f.seed, "merge", "--quiet", "--squash", a.HeadRef) })
+			return branchPR(t, f, 2, a.HeadSHA, commitSpec{map[string]string{"evil.txt": "unreviewed\n"}, "feat: B, never reviewed"})
+		}},
+		{"a cherry-pick of a main commit", func(t *testing.T, f *fixture) PR {
+			old := f.base
+			advanceMain(t, f, "feat: M (#7)\n\n"+loopRecord, func() { writeFiles(t, f.seed, map[string]string{"m.txt": "m\n"}); mustGit(t, f.seed, "add", "-A") })
+			pr := branchPR(t, f, 2, old, commitSpec{map[string]string{"evil.txt": "unreviewed\n"}, "feat: B, never reviewed"})
+			mustGit(t, f.seed, "cherry-pick", f.base)
+			mustGit(t, f.seed, "push", "--quiet", "--force", "origin", "HEAD:refs/heads/"+pr.HeadRef)
+			pr.HeadSHA = mustGit(t, f.seed, "rev-parse", "HEAD")
+			return pr
+		}},
+	} {
+		for _, inDescription := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/record in the description %v", tc.name, inDescription), func(t *testing.T) {
+				f := newFixture(t, map[string]string{"a.txt": "a\n"})
+				pr := tc.build(t, f)
+				if inDescription {
+					pr.Body = "Adds B.\n\n" + loopRecord
+				}
+				prs := []PR{pr}
+				rep := greenLot(t, f, prs)
+				gh := newFakeGitHub(t, f, prs)
+				gh.statuses[pr.HeadSHA] = []CommitStatus{{ID: 1, Context: reviContext, State: "success"}, {ID: 9, Context: reviContext, State: "failure"}}
+				err := lander(f, gh).Land(context.Background(), rep)
+				if !inDescription {
+					if err == nil || !strings.Contains(err.Error(), "no review evidence for #2 (revi/review failure on "+short(pr.HeadSHA)+", no local loop in its description)") || !strings.Contains(err.Error(), "copy it into the pull request's description") || len(gh.merges) != 0 {
+						t.Fatalf("err %v, merges %v, landed %+v — want #2 refused: a commit's record does not count and Revi is red", err, gh.merges, rep.Landed)
+					}
+					return
+				}
+				if err != nil || len(rep.Landed) != 1 || rep.Landed[0].Review != "local adversarial loop, 3 round(s)" {
+					t.Fatalf("err %v, landed %+v — want #2 landed on the description's record", err, rep.Landed)
+				}
+			})
+		}
+	}
+}
+
+// `-override-review -dry-run` must not read "-dry-run" as the reason and
+// land for real: the value is refused before any train is read.
+func TestLandRefusesAnOverrideReasonThatLooksLikeAFlag(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	for _, reason := range []string{"-dry-run", "-id"} {
+		err := dispatch(context.Background(), []string{"land", "-override-review", reason, "-id", "t-test"}, io.Discard, io.Discard)
+		var ee exitError
+		if !errors.As(err, &ee) || ee.code != 2 || !strings.Contains(err.Error(), fmt.Sprintf("-override-review %q looks like a flag", reason)) {
+			t.Fatalf("reason %s: err %v, want a usage error (exit 2) naming the flag-like reason", reason, err)
+		}
+	}
+}
+
+// Flag parsing stops at the first word that is not a flag: an unquoted
+// reason of several words leaves the rest, -dry-run included, unread. land
+// refuses anything left over rather than land for real.
+func TestLandRefusesPositionalArguments(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	err := dispatch(context.Background(), []string{"land", "-id", "t-test", "-override-review", "revi", "down", "-dry-run"}, io.Discard, io.Discard)
+	var ee exitError
+	if !errors.As(err, &ee) || ee.code != 2 || !strings.Contains(err.Error(), `got ["down" "-dry-run"]`) || !strings.Contains(err.Error(), "quote") {
+		t.Fatalf("err %v, want a usage error (exit 2) naming the leftover words and asking to quote the reason", err)
+	}
 }

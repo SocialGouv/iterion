@@ -29,6 +29,17 @@ type GitHub interface {
 	// or running, and returns how many it cancelled.
 	CancelPullRequestRuns(ctx context.Context, sha string) (int, error)
 	Comment(ctx context.Context, n int, body string) error
+	// CommitStatuses returns every commit status posted on sha, in whatever
+	// order GitHub lists them: the caller picks by id, never by position.
+	CommitStatuses(ctx context.Context, sha string) ([]CommitStatus, error)
+}
+
+// CommitStatus is one commit status GitHub holds for a commit. ID grows with
+// each status posted, so the greatest ID of a context is its current state.
+type CommitStatus struct {
+	ID      int64  `json:"id"`
+	Context string `json:"context"`
+	State   string `json:"state"`
 }
 
 // ghCLI implements GitHub with the gh CLI the operator is logged in with.
@@ -63,6 +74,7 @@ func (g ghCLI) PullRequest(ctx context.Context, n int) (PR, error) {
 	var raw struct {
 		Number       int    `json:"number"`
 		Title        string `json:"title"`
+		Body         string `json:"body"`
 		State        string `json:"state"`
 		Draft        bool   `json:"draft"`
 		ChangedFiles int    `json:"changed_files"`
@@ -89,7 +101,7 @@ func (g ghCLI) PullRequest(ctx context.Context, n int) (PR, error) {
 		return PR{}, fmt.Errorf("pull request #%d: %w", n, err)
 	}
 	pr := PR{
-		Number: raw.Number, Title: raw.Title, State: raw.State, Draft: raw.Draft,
+		Number: raw.Number, Title: raw.Title, Body: raw.Body, State: raw.State, Draft: raw.Draft,
 		BaseRef: raw.Base.Ref, HeadRef: raw.Head.Ref, HeadSHA: raw.Head.SHA, Author: raw.User.Login,
 		CrossRepo: raw.Head.Repo == nil || raw.Head.Repo.FullName != g.Repo,
 	}
@@ -243,6 +255,24 @@ func (g ghCLI) CancelPullRequestRuns(ctx context.Context, sha string) (int, erro
 		n++
 	}
 	return n, errors.Join(errs...)
+}
+
+func (g ghCLI) CommitStatuses(ctx context.Context, sha string) ([]CommitStatus, error) {
+	var all []CommitStatus
+	for page := 1; ; page++ {
+		out, err := g.gh(ctx, "api", fmt.Sprintf("repos/%s/commits/%s/statuses?per_page=100&page=%d", g.Repo, sha, page))
+		if err != nil {
+			return nil, err
+		}
+		var statuses []CommitStatus
+		if err := json.Unmarshal(out, &statuses); err != nil {
+			return nil, fmt.Errorf("statuses of %s: %w", short(sha), err)
+		}
+		all = append(all, statuses...)
+		if len(statuses) < 100 {
+			return all, nil
+		}
+	}
 }
 
 func (g ghCLI) Comment(ctx context.Context, n int, body string) error {
