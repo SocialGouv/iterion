@@ -3,3 +3,6 @@ display_name: A11y Bool Vars
 description: A bool-var fixture the target-size a11y harness renders in the Launch form (#2765).
 version: 0.1.0
 enabled: true
+requires:
+  iterion: ">= 3.141.0"
+schema_version: 1

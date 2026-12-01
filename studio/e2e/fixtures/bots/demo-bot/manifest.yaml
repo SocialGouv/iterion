@@ -3,3 +3,6 @@ display_name: Demo Fixture
 description: A deterministic tool+compute fixture used by the studio UI e2e suite.
 version: 0.1.0
 enabled: true
+requires:
+  iterion: ">= 3.141.0"
+schema_version: 1
