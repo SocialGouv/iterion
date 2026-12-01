@@ -445,6 +445,90 @@ func TestTheMajorHoldCutsAMajorOnlyOnItsExactVersion(t *testing.T) {
 			wantCode: 1,
 			wantLog:  `received $'x\n::warning title=forged::injected'`,
 		},
+		// The input has one set of shapes on every ref: release-it releases
+		// any other text under a version no rule judges (v9.0.0 as the tag
+		// vv9.0.0, `7` coerced to 7.0.0, premajor as 8.0.0-0).
+		{
+			name: "a v-prefixed major from main is refused, not released as vv9.0.0",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "main", "INPUT": "v9.0.0",
+				"CURRENT": "7.43.1", "RECOMMENDED": "7.43.2",
+			},
+			wantCode: 1,
+			wantLog:  "the version input is patch, minor or an explicit X.Y.Z version — received v9.0.0",
+		},
+		{
+			name: "a space-prefixed major from main is refused",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "main", "INPUT": " 9.0.0",
+				"CURRENT": "7.43.1", "RECOMMENDED": "7.43.2",
+			},
+			wantCode: 1,
+			wantLog:  `received \ 9.0.0`,
+		},
+		{
+			name: "premajor from main is refused — only the exact 8.0.0 cuts",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "main", "INPUT": "premajor",
+				"CURRENT": "7.43.1", "RECOMMENDED": "",
+			},
+			wantCode: 1,
+			wantLog:  "received premajor",
+		},
+		{
+			name: "a bare major number from main is refused, not coerced",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "main", "INPUT": "7",
+				"CURRENT": "7.43.1", "RECOMMENDED": "",
+			},
+			wantCode: 1,
+			wantLog:  "received 7",
+		},
+		{
+			name: "a bare line number on release/v7 is refused, not coerced to 7.0.0",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "release/v7", "INPUT": "7",
+				"CURRENT": "7.43.1", "RECOMMENDED": "",
+			},
+			wantCode: 1,
+			wantLog:  "the version input is patch, minor or an explicit X.Y.Z version — received 7",
+		},
+		{
+			name: "a leading zero is refused",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "main", "INPUT": "07.44.0",
+				"CURRENT": "7.43.1", "RECOMMENDED": "",
+			},
+			wantCode: 1,
+			wantLog:  "received 07.44.0",
+		},
+		{
+			name: "a prerelease of the current major from main releases",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "main", "INPUT": "7.44.0-rc.1",
+				"CURRENT": "7.43.1", "RECOMMENDED": "",
+			},
+			wantVerdict: "release",
+		},
+		// A multi-line fact is no version, whatever one of its lines says.
+		{
+			name: "a multi-line RECOMMENDED is unusable, never compared",
+			facts: map[string]string{
+				"EVENT": "workflow_run", "REF": "main", "INPUT": "",
+				"CURRENT": "7.43.1", "RECOMMENDED": "npm warn x\n8.0.0",
+			},
+			wantCode: 2,
+			wantLog:  `RECOMMENDED is $'npm warn x\n8.0.0'`,
+		},
+		{
+			name: "a multi-line CURRENT is unusable",
+			facts: map[string]string{
+				"EVENT": "workflow_run", "REF": "main", "INPUT": "",
+				"CURRENT": "npm warn x\n7.43.1", "RECOMMENDED": "",
+			},
+			wantCode: 2,
+			wantLog:  `CURRENT is $'npm warn x\n7.43.1'`,
+		},
 		// Facts that cannot support a verdict are refused, not guessed.
 		{
 			name:        "an unknown event is refused",
@@ -464,7 +548,7 @@ func TestTheMajorHoldCutsAMajorOnlyOnItsExactVersion(t *testing.T) {
 			name:        "a CURRENT that is not a bare X.Y.Z is refused",
 			facts:       map[string]string{"EVENT": "workflow_run", "REF": "main", "CURRENT": "v7.33.0"},
 			wantCode:    2,
-			wantLog:     "CURRENT is 'v7.33.0'",
+			wantLog:     "CURRENT is v7.33.0,",
 			wantVerdict: "",
 		},
 		{
@@ -474,7 +558,7 @@ func TestTheMajorHoldCutsAMajorOnlyOnItsExactVersion(t *testing.T) {
 				"CURRENT": "7.33.0", "RECOMMENDED": "8.0.0-rc.1",
 			},
 			wantCode:    2,
-			wantLog:     "RECOMMENDED is '8.0.0-rc.1'",
+			wantLog:     "RECOMMENDED is 8.0.0-rc.1,",
 			wantVerdict: "",
 		},
 		{

@@ -31,7 +31,10 @@
 #     last release is not a vN.x.y (release/v7 carrying v8.x tags) is refused
 #     too, and so is an automatic run on a line: only a dispatch releases
 #     one;
-#   - any other ref is refused: version.yml releases main or release/vN.
+#   - any other ref is refused: version.yml releases main or release/vN;
+#   - on every ref, an input that is not blank, patch, minor, major or an
+#     explicit X.Y.Z (optionally -<prerelease>) is refused before any rule
+#     reads it.
 # The release hold (this script, automatic, from the first `!`) and the cut
 # gate (the operator's go/no-go checklist) are two different events; this
 # script is only the former.
@@ -95,11 +98,27 @@ case "$event" in
   *) unusable "EVENT is '${event}', expected workflow_run or workflow_dispatch" ;;
 esac
 [ -n "$ref" ] || unusable "REF is empty — the hold judges the branch being released, none was given"
-printf '%s' "$current" | grep -Eq "$VERSION_RE" || unusable "CURRENT is '${current}', expected a bare X.Y.Z version"
-[ -z "$recommended" ] || printf '%s' "$recommended" | grep -Eq "$VERSION_RE" || unusable "RECOMMENDED is '${recommended}', expected a bare X.Y.Z version or empty"
+# `[[ =~ ]]` matches the whole value; a grep would match line by line and
+# pass a multi-line value whose other lines are no version.
+[[ "$current" =~ $VERSION_RE ]] || unusable "CURRENT is $(printf '%q' "$current"), expected a bare X.Y.Z version"
+[ -z "$recommended" ] || [[ "$recommended" =~ $VERSION_RE ]] || unusable "RECOMMENDED is $(printf '%q' "$recommended"), expected a bare X.Y.Z version or empty"
 case "$event" in
   workflow_run)
     [ -z "$input" ] || unusable "EVENT is $event, which carries no version input, but INPUT is ${shown}"
+    ;;
+esac
+
+# The input's shapes, on every ref: blank, patch, minor, major (refused
+# below with its own message) or an explicit X.Y.Z with an optional
+# prerelease, each number without a leading zero. release-it releases any
+# other input under a version no rule below judges: `v9.0.0` as the tag
+# vv9.0.0, ` 9.0.0` with its space, `7` coerced to 7.0.0, `premajor` as the
+# next major's prerelease.
+case "$input" in
+  ''|patch|minor|major) ;;
+  *)
+    [[ "$input" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]] ||
+      refuse "the version input is patch, minor or an explicit X.Y.Z version — received ${shown}"
     ;;
 esac
 
