@@ -596,30 +596,69 @@ func runStepText(t *testing.T, run, dir string, env map[string]string) stepRun {
 	return r
 }
 
-// tagCheckout is a clone of an origin carrying the given tags, with this
-// repository's scripts/ci copied in — what a tag build's checkout holds.
-func tagCheckout(t *testing.T, tags ...string) string {
+// tagCheckout is what a tag build's checkout holds: a clone of an origin
+// whose main carries this repository's latest predicate and mainTags, and
+// whose tag (when not empty) points at a commit off main that edited the
+// predicate to always answer true — the tree a release/vN line's tag would
+// carry. The clone is then checked out at the step's `ref:` input, or at the
+// tag when the input is empty (actions/checkout's default on a tag push):
+// the predicate the step runs is the one the workflow's checkout chose.
+func tagCheckout(t *testing.T, checkoutRef, tag string, mainTags ...string) string {
 	t.Helper()
 	origin := gittest.SourceRepo(t)
-	for _, tag := range tags {
+	commit(t, origin, "chore: the release machinery", map[string]string{
+		"scripts/ci/release-line-latest.sh": string(mustRead(t, releaseLineLatestScript)),
+	})
+	for _, mt := range mainTags {
+		gittest.Run(t, origin, "tag", mt)
+	}
+	if tag != "" {
+		gittest.Run(t, origin, "checkout", "-q", "-b", "tag-tree")
+		commit(t, origin, "chore: the tag's tree edits the predicate", map[string]string{
+			"scripts/ci/release-line-latest.sh": "#!/usr/bin/env bash\ncat >/dev/null\necho TAG TREE LATEST >&2\necho latest=true\n",
+		})
 		gittest.Run(t, origin, "tag", tag)
+		gittest.Run(t, origin, "checkout", "-q", "main")
 	}
 	work := filepath.Join(t.TempDir(), "work")
 	gittest.Run(t, filepath.Dir(work), "clone", "-q", origin, work)
-	writeFiles(t, work, map[string]string{
-		"scripts/ci/release-line-latest.sh": string(mustRead(t, releaseLineLatestScript)),
-	})
+	switch {
+	case checkoutRef != "":
+		gittest.Run(t, work, "checkout", "-q", checkoutRef)
+	case tag != "":
+		gittest.Run(t, work, "checkout", "-q", tag)
+	}
 	return work
 }
 
+// stepCheckout returns the last actions/checkout step before steps[before].
+func stepCheckout(t *testing.T, steps []workflowStep, before int, path string) workflowStep {
+	t.Helper()
+	checkout := -1
+	for i, st := range steps[:before] {
+		if strings.HasPrefix(st.Uses, "actions/checkout@") {
+			checkout = i
+		}
+	}
+	if checkout < 0 {
+		t.Fatalf("%s checks nothing out before its latest step: scripts/ci/release-line-latest.sh is not on disk", path)
+	}
+	return steps[checkout]
+}
+
 // TestTheTagReleaseEditsTheReleaseWithTheLatestDecision runs release.yml's
-// own latest step over a checkout whose origin carries v8.0.0, and pins
-// softprops to its output: the edit says make_latest explicitly — an edit
-// that omits it takes GitHub's default — and appends GitHub's generated
-// notes only to the latest release.
+// own latest step over the tree its checkout picks, in an origin carrying
+// v8.0.0 and a tag whose own tree edited the predicate to answer true, and
+// pins softprops to its output: the edit says make_latest explicitly — an
+// edit that omits it takes GitHub's default — and appends GitHub's generated
+// notes only to the latest release. The answer is main's predicate's, the
+// copy version.yml asked when it created the release.
 //
-// Mutation seen red: make_latest dropped from the softprops step: "softprops
-// reads the decision" fails.
+// Mutations seen red:
+//   - make_latest dropped from the softprops step: "softprops reads the
+//     decision" fails;
+//   - `ref: main` dropped from the release job's checkout: "a v7
+//     maintenance tag below v8" answers the tag tree's true.
 func TestTheTagReleaseEditsTheReleaseWithTheLatestDecision(t *testing.T) {
 	steps := jobSteps(t, tagReleaseWorkflowPath, "release")
 	lineAt := stepByID(t, steps, "line", tagReleaseWorkflowPath)
@@ -647,6 +686,7 @@ func TestTheTagReleaseEditsTheReleaseWithTheLatestDecision(t *testing.T) {
 	if steps[lineAt].Env["TAG"] != "${{ github.ref_name }}" || strings.Contains(steps[lineAt].Run, "${{") {
 		t.Errorf("the latest step must read the tag through env TAG=${{ github.ref_name }}, with no expression in its run")
 	}
+	checkout := stepCheckout(t, steps, lineAt, tagReleaseWorkflowPath)
 	for _, tc := range []struct {
 		name, tag  string
 		wantLatest string
@@ -655,24 +695,29 @@ func TestTheTagReleaseEditsTheReleaseWithTheLatestDecision(t *testing.T) {
 		{name: "a v8 tag", tag: "v8.0.1", wantLatest: "true"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			work := tagCheckout(t, "v7.43.1", "v8.0.0", tc.tag)
+			work := tagCheckout(t, checkout.With["ref"], tc.tag, "v7.43.1", "v8.0.0")
 			r := runStepText(t, steps[lineAt].Run, work, map[string]string{"TAG": tc.tag})
 			if r.code != 0 {
 				t.Fatalf("exit %d\nlog: %s", r.code, r.log)
 			}
-			if got := r.output["latest"]; got != tc.wantLatest {
-				t.Errorf("latest=%q, want %q\nlog: %s", got, tc.wantLatest, r.log)
+			if got := r.output["latest"]; got != tc.wantLatest || strings.Contains(r.log, "TAG TREE LATEST") {
+				t.Errorf("latest=%q, want %q from main's predicate\nlog: %s", got, tc.wantLatest, r.log)
 			}
 		})
 	}
 }
 
 // TestTheImageMovesLatestOnlyFromTheNewestMajor runs _build-image.yml's own
-// latest step and pins metadata-action's flavor to it: its default
-// (latest=auto) tags every v* tag `:latest`, a v7 hotfix after v8 included.
+// latest step over the tree its checkout picks — main's predicate, in an
+// origin whose tag edited its own to answer true — and pins
+// metadata-action's flavor to it: its default (latest=auto) tags every v*
+// tag `:latest`, a v7 hotfix after v8 included.
 //
-// Mutation seen red: the flavor input dropped from "Compute tags": "the
-// index tags read the decision" fails.
+// Mutations seen red:
+//   - the flavor input dropped from "Compute tags": "the index tags read the
+//     decision" fails;
+//   - `ref: main` dropped from the predicate's checkout: "a v7 maintenance
+//     tag below v8 leaves :latest" answers the tag tree's true.
 func TestTheImageMovesLatestOnlyFromTheNewestMajor(t *testing.T) {
 	steps := jobSteps(t, buildImageWorkflowPath, "merge")
 	lineAt := stepByID(t, steps, "line", buildImageWorkflowPath)
@@ -685,16 +730,9 @@ func TestTheImageMovesLatestOnlyFromTheNewestMajor(t *testing.T) {
 			t.Errorf("metadata-action's flavor is %q, want latest=${{ steps.line.outputs.latest }} — the default latest=auto tags every v* tag :latest", got)
 		}
 	})
-	checkout := -1
-	for i, st := range steps[:lineAt] {
-		if strings.HasPrefix(st.Uses, "actions/checkout@") {
-			checkout = i
-		}
-	}
-	if checkout < 0 {
-		t.Errorf("the merge job checks nothing out before its latest step: scripts/ci/release-line-latest.sh is not on disk")
-	} else if steps[checkout].If != "${{ startsWith(github.ref, 'refs/tags/v') }}" || steps[checkout].With["sparse-checkout"] != "scripts/ci" {
-		t.Errorf("the merge job's checkout is `if: %s`, sparse %q — a tag build needs scripts/ci only", steps[checkout].If, steps[checkout].With["sparse-checkout"])
+	checkout := stepCheckout(t, steps, lineAt, buildImageWorkflowPath)
+	if checkout.If != "${{ startsWith(github.ref, 'refs/tags/v') }}" || checkout.With["sparse-checkout"] != "scripts/ci" {
+		t.Errorf("the merge job's checkout is `if: %s`, sparse %q — a tag build needs scripts/ci only", checkout.If, checkout.With["sparse-checkout"])
 	}
 	if strings.Contains(steps[lineAt].Run, "${{") {
 		t.Errorf("the latest step embeds a GitHub expression in its run — pass event values through env")
@@ -709,13 +747,17 @@ func TestTheImageMovesLatestOnlyFromTheNewestMajor(t *testing.T) {
 		{name: "a main build never moves :latest", ref: "refs/heads/main", refName: "main", wantLatest: "false"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			work := tagCheckout(t, "v7.43.1", "v8.0.0")
+			tag := ""
+			if strings.HasPrefix(tc.ref, "refs/tags/") {
+				tag = tc.refName
+			}
+			work := tagCheckout(t, checkout.With["ref"], tag, "v7.43.1", "v8.0.0")
 			r := runStepText(t, steps[lineAt].Run, work, map[string]string{"REF": tc.ref, "REF_NAME": tc.refName})
 			if r.code != 0 {
 				t.Fatalf("exit %d\nlog: %s", r.code, r.log)
 			}
-			if got := r.output["latest"]; got != tc.wantLatest {
-				t.Errorf("latest=%q, want %q\nlog: %s", got, tc.wantLatest, r.log)
+			if got := r.output["latest"]; got != tc.wantLatest || strings.Contains(r.log, "TAG TREE LATEST") {
+				t.Errorf("latest=%q, want %q from main's predicate\nlog: %s", got, tc.wantLatest, r.log)
 			}
 		})
 	}

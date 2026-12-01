@@ -5,7 +5,7 @@
 # the images' `:latest` tag: both would send every reader of "latest" back to
 # an older build.
 #
-# Callers, one predicate:
+# Callers, one predicate — main's copy for all three, never a tag's own:
 #   - .github/workflows/version.yml, before release-it creates the GitHub
 #     release (`--github.makeLatest`);
 #   - .github/workflows/release.yml, before softprops edits that release

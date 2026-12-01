@@ -40,7 +40,8 @@ name: 🏷️ Version
 # higher major exists) is published as not the latest
 # (scripts/ci/release-line-latest.sh). Both guards run as main's copies,
 # taken before the run moves to the released branch, whatever that branch's
-# own tree carries. internal/ciguard/release_test.go
+# own tree carries; release.yml and _build-image.yml read main's predicate
+# for the tag too. internal/ciguard/release_test.go
 # pins the automatic rule, internal/ciguard/release_line_test.go the line.
 on:
   workflow_dispatch:

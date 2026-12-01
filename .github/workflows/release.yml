@@ -155,7 +155,14 @@ jobs:
           token-bureau-url: https://token-bureau.fabrique.social.gouv.fr
           audience: socialgouv
 
+      # main's tree, not the tag's: the one file this job reads from a
+      # checkout is the latest predicate. version.yml creates the release
+      # with main's copy's answer, and softprops below passes make_latest
+      # from the same copy, so a release/vN line's own predicate never
+      # answers for its tags.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
 
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
@@ -167,8 +174,9 @@ jobs:
         # exists is not the latest: the release softprops edits below must
         # say make_latest false, or the edit takes GitHub's default and the
         # older major becomes "Latest release". The decision is
-        # scripts/ci/release-line-latest.sh's, the one version.yml asks
-        # before release-it creates the release, over origin's tags.
+        # scripts/ci/release-line-latest.sh's — main's copy, the one
+        # version.yml asks before release-it creates the release — over
+        # origin's tags.
         id: line
         env:
           TAG: ${{ github.ref_name }}

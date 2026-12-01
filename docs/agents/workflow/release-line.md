@@ -22,8 +22,13 @@ instead (#3551). The line is dormant until an operator creates it: no
   read the line's own history.
 - **The guards are `main`'s.** The step that validates the `ref` input copies
   the major hold and the latest predicate out of `main`'s tree before the run
-  moves to the line; the hold and latest steps run those copies. A line's own
-  edit to either script judges nothing.
+  moves to the line; the hold and latest steps run those copies. The tag
+  workflows that read the predicate again — `release.yml`'s release edit and
+  `_build-image.yml`'s `:latest` — check out `main` for it, so a line's own
+  edit to either script judges nothing, and a predicate fix on `main` reaches
+  every line's next tag. Those two workflow files themselves run from the
+  tag's tree: only the `release/*` ruleset below keeps a line from editing
+  the call.
 - **The line never cuts a major.**
   [`scripts/ci/release-major-hold.sh`](../../../scripts/ci/release-major-hold.sh)
   on `release/vN` releases `patch`, `minor`, a blank input (the recommended
