@@ -51,6 +51,9 @@ func TestFilesystemStreamWindowsHeldLockBlocksReader(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = held.Unlock() }()
+	// The deadline below alone could pass on a slow runner with a reader that
+	// never conflicts; the reader's own range must see the lock busy first.
+	filesystemSelectionProbeBusyLock(t, filepath.Join(s.root, ".run-write-locks", "r"))
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Millisecond)
 	defer cancel()
 	n, ok, e := s.OpenFilesystemStream(ctx, "r", FilesystemStreamOpenOptions{})
