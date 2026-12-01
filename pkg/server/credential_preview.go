@@ -1,8 +1,10 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -17,6 +19,11 @@ import (
 	"github.com/SocialGouv/iterion/pkg/store"
 	"github.com/SocialGouv/iterion/pkg/webhooks"
 )
+
+// personalPreviewWarning is the notice every personal-lane preview carries.
+// It describes the preview, not the bot, so the bot setup read model leaves it
+// out of the funding step's warnings.
+const personalPreviewWarning = "Personal preview uses this bot’s configured model routes, without per-launch Studio or CLI overrides."
 
 func (s *Server) registerCredentialPreviewRoutes() {
 	s.mux.Handle("POST /api/teams/{id}/credentials/preview", s.requireAuth(http.HandlerFunc(s.handleCredentialPreview)))
@@ -43,6 +50,19 @@ func (s *Server) handleCredentialPreview(w http.ResponseWriter, r *http.Request)
 		httpError(w, http.StatusBadRequest, "invalid credential preview request")
 		return
 	}
+	out, status, err := s.previewCredentials(r.Context(), id, teamID, req)
+	if err != nil {
+		httpError(w, status, "%s", err.Error())
+		return
+	}
+	writeJSON(w, out)
+}
+
+// previewCredentials answers the credentials a launch of req.BotID in teamID
+// would spend. The caller has already authorized id on teamID. The returned
+// status is the HTTP status a failure maps to; it is meaningful only when the
+// error is non-nil.
+func (s *Server) previewCredentials(ctx context.Context, id auth.Identity, teamID string, req runview.CredentialPreviewRequest) (runview.CredentialPreview, int, error) {
 	req.BotID = strings.TrimSpace(req.BotID)
 	spec := runview.CredentialPreviewSpec{Context: runview.CredentialPreviewContext{TeamID: teamID, Source: req.Source}, OwnerID: id.UserID}
 	// The run-level permission knob rides to the preview's screen, so it
@@ -55,8 +75,7 @@ func (s *Server) handleCredentialPreview(w http.ResponseWriter, r *http.Request)
 	// the surface that answers for that launch — refuses the same input
 	// instead of judging a value the launch will never accept.
 	if !ir.ValidCodemode(req.Codemode) {
-		httpError(w, http.StatusBadRequest, "codemode: %q is not a codemode value (on|off, empty inherits the DSL)", req.Codemode)
-		return
+		return runview.CredentialPreview{}, http.StatusBadRequest, fmt.Errorf("codemode: %q is not a codemode value (on|off, empty inherits the DSL)", req.Codemode)
 	}
 	// The codemode launch choice rides to the preview's warnings, the same
 	// way the permission knob rides to its screen: the preview answers for
@@ -65,8 +84,7 @@ func (s *Server) handleCredentialPreview(w http.ResponseWriter, r *http.Request)
 	// naming the field — the same contract as the launch's own parse.
 	codemodeBounds, err := req.CodemodeBounds.ToBounds()
 	if err != nil {
-		httpError(w, http.StatusBadRequest, "%v", err)
-		return
+		return runview.CredentialPreview{}, http.StatusBadRequest, err
 	}
 	spec.Launch.Codemode = req.Codemode
 	spec.Launch.CodemodeBounds = codemodeBounds
@@ -93,8 +111,7 @@ func (s *Server) handleCredentialPreview(w http.ResponseWriter, r *http.Request)
 	switch req.Source.Kind {
 	case "personal":
 		if req.Source.ID != "" {
-			httpError(w, http.StatusBadRequest, "personal source does not accept an id")
-			return
+			return runview.CredentialPreview{}, http.StatusBadRequest, errors.New("personal source does not accept an id")
 		}
 		// The caller's vars ride as the personal lane's own --var-style
 		// values: the operator owns them (ADR-129 §4 rule 2 trusts the
@@ -109,45 +126,38 @@ func (s *Server) handleCredentialPreview(w http.ResponseWriter, r *http.Request)
 		// mirrors applies to the same field: a block the launch refuses
 		// previews as refused, never as a whitelist.
 		if err := validateRequestRouting("llm_routing", req.LLMRouting); err != nil {
-			httpError(w, http.StatusBadRequest, "%v", err)
-			return
+			return runview.CredentialPreview{}, http.StatusBadRequest, err
 		}
 		if req.LLMRouting != nil {
 			routeLayers = append(routeLayers, llmroute.Layer{Source: llmroute.SourceRun, Launcher: true, Policy: *req.LLMRouting})
 		}
 	case "webhook":
 		if req.Source.ID == "" {
-			httpError(w, http.StatusBadRequest, "webhook source requires an id")
-			return
+			return runview.CredentialPreview{}, http.StatusBadRequest, errors.New("webhook source requires an id")
 		}
 		if s.webhookConfigs == nil {
-			httpError(w, http.StatusNotFound, "webhook not found")
-			return
+			return runview.CredentialPreview{}, http.StatusNotFound, errors.New("webhook not found")
 		}
 		// The id rides the REQUEST BODY here rather than the path, and the
 		// clause is the by-id CRUD's own (readWebhookForTenant): an absent
 		// and a foreign config answer the same 404. A read that failed is
 		// NOT a refusal — it answers 503, which is why this lane reads the
 		// error rather than the CRUD's collapsed form.
-		cfg, err := s.readWebhookForTenant(r.Context(), teamID, req.Source.ID)
+		cfg, err := s.readWebhookForTenant(ctx, teamID, req.Source.ID)
 		if errors.Is(err, webhooks.ErrNotFound) {
-			httpError(w, http.StatusNotFound, "webhook not found")
-			return
+			return runview.CredentialPreview{}, http.StatusNotFound, errors.New("webhook not found")
 		}
 		if err != nil {
-			httpError(w, http.StatusServiceUnavailable, "webhook metadata unavailable")
-			return
+			return runview.CredentialPreview{}, http.StatusServiceUnavailable, errors.New("webhook metadata unavailable")
 		}
 		if req.BotID == "" {
 			req.BotID = cfg.SelectBot()
 		}
 		if req.BotID == "" {
-			httpError(w, http.StatusBadRequest, "bot_id is required for an ambiguous webhook")
-			return
+			return runview.CredentialPreview{}, http.StatusBadRequest, errors.New("bot_id is required for an ambiguous webhook")
 		}
 		if !cfg.AllowsBot(req.BotID) {
-			httpError(w, http.StatusBadRequest, "bot_id is not allowed by this webhook")
-			return
+			return runview.CredentialPreview{}, http.StatusBadRequest, errors.New("bot_id is not allowed by this webhook")
 		}
 		spec.OwnerID = webhookActor(cfg.ID)
 		spec.Launch.KeyOverrides = cfg.KeyOverrides
@@ -156,8 +166,7 @@ func (s *Server) handleCredentialPreview(w http.ResponseWriter, r *http.Request)
 		// pool block as the binding layer. A caller's run-level routing is
 		// no part of that launch, refused like its vars.
 		if req.LLMRouting != nil {
-			httpError(w, http.StatusBadRequest, "webhook source routes by the config's routing block; a caller-supplied llm_routing is not part of that launch")
-			return
+			return runview.CredentialPreview{}, http.StatusBadRequest, errors.New("webhook source routes by the config's routing block; a caller-supplied llm_routing is not part of that launch")
 		}
 		routeLayers = append(routeLayers, llmroute.Layer{Source: llmroute.SourceWebhook, Policy: cfg.RoutingPolicy()})
 		previewPoolLayers = poolLayersOf(&cfg)
@@ -177,12 +186,10 @@ func (s *Server) handleCredentialPreview(w http.ResponseWriter, r *http.Request)
 			}
 		}
 		if len(req.Vars) > 0 {
-			httpError(w, http.StatusBadRequest, "webhook source resolves its vars from the config layers and the delivery payload; a caller-supplied vars map is not part of that launch")
-			return
+			return runview.CredentialPreview{}, http.StatusBadRequest, errors.New("webhook source resolves its vars from the config layers and the delivery payload; a caller-supplied vars map is not part of that launch")
 		}
 		if strings.TrimSpace(req.ReviewMode) != "" {
-			httpError(w, http.StatusBadRequest, "webhook source takes its review topology from the integration's own vars; a caller-supplied review_mode is not part of that launch")
-			return
+			return runview.CredentialPreview{}, http.StatusBadRequest, errors.New("webhook source takes its review topology from the integration's own vars; a caller-supplied review_mode is not part of that launch")
 		}
 		// A fork-lane config launches untrusted targets only (the gesture),
 		// so its preview answers for THAT launch: compiled under the fork's
@@ -207,28 +214,23 @@ func (s *Server) handleCredentialPreview(w http.ResponseWriter, r *http.Request)
 		spec.Launch.AllowUnknownInputs = true
 		disabled = !cfg.Enabled
 	default:
-		httpError(w, http.StatusBadRequest, "source.kind must be personal or webhook")
-		return
+		return runview.CredentialPreview{}, http.StatusBadRequest, errors.New("source.kind must be personal or webhook")
 	}
 	if req.BotID == "" {
-		httpError(w, http.StatusBadRequest, "bot_id is required")
-		return
+		return runview.CredentialPreview{}, http.StatusBadRequest, errors.New("bot_id is required")
 	}
 	if s.runs == nil {
-		httpError(w, http.StatusServiceUnavailable, "credential preview is unavailable")
-		return
+		return runview.CredentialPreview{}, http.StatusServiceUnavailable, runview.ErrCredentialPreviewUnavailable
 	}
-	ctx := secrets.WithLaunchRepo(store.WithTenant(r.Context(), teamID), previewRepo)
+	ctx = secrets.WithLaunchRepo(store.WithTenant(ctx, teamID), previewRepo)
 	// Raw resolution reads the existing tiered source. Publishing a cloud bot
 	// snapshot would be a durable write and has no place in a preview.
 	lb, err := s.resolveBotTieredRaw(ctx, teamID, req.BotID, "")
 	if err != nil {
-		httpError(w, http.StatusUnprocessableEntity, "bot cannot be resolved for preview")
-		return
+		return runview.CredentialPreview{}, http.StatusUnprocessableEntity, errors.New("bot cannot be resolved for preview")
 	}
 	if lb == nil {
-		httpError(w, http.StatusNotFound, "bot not found")
-		return
+		return runview.CredentialPreview{}, http.StatusNotFound, errors.New("bot not found")
 	}
 	defer lb.Cleanup()
 	spec.Context.BotID = lb.BotID
@@ -251,8 +253,7 @@ func (s *Server) handleCredentialPreview(w http.ResponseWriter, r *http.Request)
 	// the launch never folds).
 	routePolicy, routeErr := s.resolveRunLLMRoutePolicy(ctx, spec.Context.TeamID, spec.Context.BotID, routeLayers...)
 	if routeErr != nil {
-		httpError(w, http.StatusUnprocessableEntity, "%v", routeErr)
-		return
+		return runview.CredentialPreview{}, http.StatusUnprocessableEntity, routeErr
 	}
 	spec.LLMRoutePolicy = routePolicy
 	// The pool attachment resolves exactly as the launch site does (ADR-164
@@ -260,26 +261,23 @@ func (s *Server) handleCredentialPreview(w http.ResponseWriter, r *http.Request)
 	// draw, refusals included.
 	poolAttachment, poolErr := s.resolveRunPoolAttachment(ctx, spec.Context.TeamID, spec.Context.BotID, previewPoolLayers...)
 	if poolErr != nil {
-		httpError(w, http.StatusUnprocessableEntity, "%v", poolErr)
-		return
+		return runview.CredentialPreview{}, http.StatusUnprocessableEntity, poolErr
 	}
 	spec.PoolAttachment = poolAttachment
 	out, err := s.runs.PreviewCredentials(ctx, spec)
 	if errors.Is(err, runview.ErrCredentialPreviewUnavailable) {
-		httpError(w, http.StatusServiceUnavailable, "credential preview is unavailable")
-		return
+		return runview.CredentialPreview{}, http.StatusServiceUnavailable, runview.ErrCredentialPreviewUnavailable
 	}
 	if err != nil {
-		httpError(w, http.StatusUnprocessableEntity, "credential preview could not be evaluated: %v", err)
-		return
+		return runview.CredentialPreview{}, http.StatusUnprocessableEntity, fmt.Errorf("credential preview could not be evaluated: %w", err)
 	}
 	if req.Source.Kind == "personal" {
-		out.Warnings = append(out.Warnings, "Personal preview uses this bot’s configured model routes, without per-launch Studio or CLI overrides.")
+		out.Warnings = append(out.Warnings, personalPreviewWarning)
 	} else {
 		out.Warnings = append(out.Warnings, "Webhook delivery variables are not synthesized. The current credential resolver uses compiled model routes and explicit model overrides, not delivery vars.")
 	}
 	if disabled {
 		out.Warnings = append(out.Warnings, "This webhook is disabled; these credentials would apply if it were enabled.")
 	}
-	writeJSON(w, out)
+	return out, http.StatusOK, nil
 }

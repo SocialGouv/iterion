@@ -622,25 +622,6 @@ func genericSecretNamesForWorkflow(wf *ir.Workflow) []string {
 	return names
 }
 
-// requiredSecretNamesForWorkflow returns the declared secret names that MUST
-// resolve to a non-empty value for the run to proceed: non-`optional` and with
-// no inline literal `value:` (a literal is always "resolved"). These are the
-// names the launch-time required-secret gate checks against the resolver's
-// output.
-func requiredSecretNamesForWorkflow(wf *ir.Workflow) []string {
-	if wf == nil || len(wf.Secrets) == 0 {
-		return nil
-	}
-	names := make([]string, 0, len(wf.Secrets))
-	for name, s := range wf.Secrets {
-		if s == nil || s.Optional || s.HasInlineValue() {
-			continue
-		}
-		names = append(names, name)
-	}
-	return names
-}
-
 // requiredSecretsRefusal is the required-secret gate's refusal for missing
 // (sorted), unreadable the resolver's report
 // (secrets.ResolveGenericWithBindingsReport). A missing name with no
@@ -1055,7 +1036,7 @@ func (p *Publisher) resolveAndSealCredentials(ctx context.Context, runID, orgID,
 				// this binary does not recognise must lose the secrets too.
 				if !trust.Trusted() {
 					if wf != nil {
-						if missing := secrets.UnresolvedRequired(requiredSecretNamesForWorkflow(wf), nil); len(missing) > 0 {
+						if missing := secrets.UnresolvedRequired(wf.RequiredSecretNames(), nil); len(missing) > 0 {
 							return fmt.Errorf("cloudpublisher: run %s runs on an untrusted workspace (trust=%q), so no workflow secret is resolved — but its workflow REQUIRES %v: %w",
 								runID, string(trust), missing, errUntrustedRequiresSecrets)
 						}
@@ -1085,7 +1066,7 @@ func (p *Publisher) resolveAndSealCredentials(ctx context.Context, runID, orgID,
 							haveValue[name] = true
 						}
 					}
-					if missing := secrets.UnresolvedRequired(requiredSecretNamesForWorkflow(wf), haveValue); len(missing) > 0 {
+					if missing := secrets.UnresolvedRequired(wf.RequiredSecretNames(), haveValue); len(missing) > 0 {
 						return requiredSecretsRefusal(missing, unreadable)
 					}
 					now := time.Now().UTC()

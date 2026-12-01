@@ -412,7 +412,7 @@ func StampLocalCredentials(
 			haveValue[name] = true
 		}
 	}
-	if missing := secrets.UnresolvedRequired(requiredSecretNames(wf), haveValue); len(missing) > 0 {
+	if missing := secrets.UnresolvedRequired(wf.RequiredSecretNames(), haveValue); len(missing) > 0 {
 		return nil, secrets.RequiredSecretsError(missing, "this workspace")
 	}
 	return secrets.WithCredentials(ctx, creds), nil
@@ -473,26 +473,6 @@ func warnShadowedStoreEntries(ctx context.Context, wf *ir.Workflow, store secret
 		logger.Warn("secret %q is declared with an inline value, so the run resolves it from that expression: the local store's entry of the same name is not read. Drop the declaration's `value:` to read the stored one", rec.Name)
 	}
 	return nil
-}
-
-// requiredSecretNames returns the declared secret names that MUST resolve to a
-// non-empty value for the run to proceed: non-`optional` and with no inline
-// literal `value:` (a literal is materialised at exec, never resolved from the
-// store). These feed the launch-time required-secret gate — mirroring the cloud
-// publisher's requiredSecretNamesForWorkflow so a required secret that resolves
-// to nothing fails identically on either launch path. Nil-safe.
-func requiredSecretNames(wf *ir.Workflow) []string {
-	if wf == nil || len(wf.Secrets) == 0 {
-		return nil
-	}
-	names := make([]string, 0, len(wf.Secrets))
-	for name, s := range wf.Secrets {
-		if s == nil || s.Optional || s.HasInlineValue() {
-			continue
-		}
-		names = append(names, name)
-	}
-	return names
 }
 
 func BuildExecutor(spec ExecutorSpec) (*model.ClawExecutor, error) {

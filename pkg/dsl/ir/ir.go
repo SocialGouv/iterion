@@ -1607,6 +1607,30 @@ func (s *Secret) HasInlineValue() bool {
 	return s != nil && strings.TrimSpace(s.Value) != ""
 }
 
+// RequiredSecretNames returns, sorted, the declared secret names that MUST
+// resolve to a non-empty value for a run to proceed: non-`optional` and with
+// no inline `value:` (an inline value is materialised by the run, never
+// resolved from the store). Both launch-time required-secret gates (the cloud
+// publisher's and the local executor's) and the bot setup read model read
+// this one definition. Nil-safe.
+func (w *Workflow) RequiredSecretNames() []string {
+	if w == nil || len(w.Secrets) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(w.Secrets))
+	for name, s := range w.Secrets {
+		if s == nil || s.Optional || s.HasInlineValue() {
+			continue
+		}
+		names = append(names, name)
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	sort.Strings(names)
+	return names
+}
+
 // Grants reports whether the secret may reach sink: every sink when the
 // declaration names none, the named ones otherwise.
 func (s *Secret) Grants(sink string) bool {
