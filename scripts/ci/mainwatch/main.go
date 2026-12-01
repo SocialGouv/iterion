@@ -8,17 +8,26 @@
 //     armed — only for tests of a job that skips that list; a job that failed
 //     with no go test FAIL line is infrastructure and gets nothing;
 //   - red again on the rerun, a REGRESSION: one "main red" ticket naming the
-//     failing tests and the pull requests merged since the last green run;
-//   - main still red 4 h after that run: a revert pull request of the most
-//     recently merged suspect, auto-merge armed, and a comment on the
-//     original — never of a revert or of a main-watch change, once per red
-//     episode;
-//   - a green run: the open main-red ticket closes.
+//     failing tests and the pull requests merged since the last green run —
+//     for a heavy red (a run whose race-shard legs ran), the last heavy green
+//     run;
+//   - main still red 4 h after that run, when the suspect range is exactly
+//     one commit, one pull request's merge: a revert pull request of it,
+//     auto-merge armed, and a comment on the original — never of a revert or
+//     of a main-watch change, once per red episode; several suspects, or a
+//     commit naming no pull request, go to a person;
+//   - a green run: the open main-red ticket closes — for a heavy episode, a
+//     heavy green run only.
 //
 // Usage, from the repository root:
 //
-//	mainwatch -run-id ID [-dry-run]   # judge one run (the workflow_run event)
+//	mainwatch -run-id ID [-dry-run]   # judge one run (the workflow_run event), then the revert clock
 //	mainwatch -sweep [-dry-run]       # judge main's newest run, then the revert clock
+//
+// Both modes tick the revert clock, so each completed run of the watched
+// workflow on main moves it and the schedule is a backstop. With no run
+// completing on main and the schedule delayed or dropped, the clock waits
+// for the next event or a dispatch.
 //
 // Environment: GITHUB_API_URL, GITHUB_GRAPHQL_URL, GITHUB_REPOSITORY,
 // GITHUB_SERVER_URL and GITHUB_RUN_ID (all set by Actions), GH_TOKEN (the
@@ -47,7 +56,7 @@ import (
 )
 
 func main() {
-	runID := flag.Int64("run-id", 0, "judge this run of "+watchedPath)
+	runID := flag.Int64("run-id", 0, "judge this run of "+watchedPath+", then the revert clock")
 	sweep := flag.Bool("sweep", false, "judge main's newest run, then the revert clock")
 	dry := flag.Bool("dry-run", false, "read everything, print every write instead of making it")
 	flag.Parse()

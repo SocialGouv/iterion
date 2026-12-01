@@ -89,9 +89,10 @@ func TestARedRerunIsARegressionTicketNamingTestsAndSuspects(t *testing.T) {
 	for _, want := range []string{
 		"main red: 🧪 Tests failing on main since d49ced5d4",
 		"`github.com/SocialGouv/iterion/pkg/store/mongo` `TestRunMetadataPublicWireGuard/acquisition/malformed` — job [mongo-conformance]",
-		"Merged since the last green run https://github.com/SocialGouv/iterion/actions/runs/45550686629 (commit 8f2068563): #3644",
-		"opens a revert of the most recently merged suspect",
-		`"suspects":[3644],"revertable":true`,
+		"Merged since the last heavy green run https://github.com/SocialGouv/iterion/actions/runs/45550686629 (commit 8f2068563): #3644",
+		"opens a revert of #3644, the only change merged since the last heavy green run",
+		`"suspects":[3644],"revertable":true,"weight":"heavy"`,
+		"A light green run, which skips the heavy legs, does not close it.",
 		runMarker(Run{ID: redMongoRun, Attempt: 2}),
 	} {
 		if !strings.Contains(is, want) {
@@ -407,6 +408,11 @@ func TestAnUnprovenEpisodeIsNeverReverted(t *testing.T) {
 			later.ID, later.RunNumber, later.Attempt, later.Status, later.Conclusion = 99, unproven.RunNumber+1, 1, "completed", "failure"
 			later.CreatedAt = unproven.CreatedAt.Add(4 * time.Hour)
 			f.runs[later.ID] = later
+			failed, err := f.Jobs(context.Background(), redRaceRun, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.jobsOf["99/1"] = failed // a heavy red, the episode's verdict
 			f.mainRuns = []Run{later, unproven}
 			if behindARunInProgress {
 				running := later
@@ -452,10 +458,30 @@ func TestARunOutsideMainsTrustBoundaryIsRefused(t *testing.T) {
 	}
 }
 
-// redEpisode opens the main-red ticket of redMongoRun, as regression files it.
+// redEpisode opens the main-red ticket of redMongoRun, as regression files
+// it, with a marker that records no weight: a ticket filed before the weight,
+// read as heavy.
 func redEpisode(t *testing.T, f *fixtureGitHub, suspects []int) Issue {
 	t.Helper()
-	st, err := json.Marshal(redState{Run: redMongoRun, SHA: "d49ced5d4a1e344c5fff0220f250577f53c41efb", Since: time.Date(2026, 11, 25, 8, 38, 32, 0, time.UTC), GreenSHA: "8f2068563d1024dd13c2cecbcd97f0aeb6c98576", Suspects: suspects, Revertable: true})
+	return weighedEpisode(t, f, suspects, "")
+}
+
+// weighedEpisode is redEpisode with the red run's weight recorded. git's
+// range from the ticket's green run to its red one is the suspects' merge
+// commits, one each, as the ticket was filed from it.
+func weighedEpisode(t *testing.T, f *fixtureGitHub, suspects []int, weight string) Issue {
+	t.Helper()
+	const green, red = "8f2068563d1024dd13c2cecbcd97f0aeb6c98576", "d49ced5d4a1e344c5fff0220f250577f53c41efb"
+	var commits []Commit
+	for _, n := range suspects {
+		sha := fmt.Sprintf("%040d", n)
+		if pr, err := f.PullRequest(context.Background(), n); err == nil && pr.MergeCommitSHA != "" {
+			sha = pr.MergeCommitSHA
+		}
+		commits = append(commits, Commit{SHA: sha, Message: fmt.Sprintf("a change (#%d)", n)})
+	}
+	f.compares[green+"..."+red] = commits
+	st, err := json.Marshal(redState{Run: redMongoRun, SHA: red, Since: time.Date(2026, 11, 25, 8, 38, 32, 0, time.UTC), GreenSHA: green, Suspects: suspects, Revertable: true, Weight: weight})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -464,17 +490,30 @@ func redEpisode(t *testing.T, f *fixtureGitHub, suspects []int) Issue {
 	return is
 }
 
-// redMain makes main's newest run a red rerun of redRaceRun.
+// redMain makes main's newest run a red rerun of redRaceRun, heavy.
 func redMain(t *testing.T, f *fixtureGitHub) {
 	t.Helper()
 	r := recorded(t, f, redRaceRun, 2, "failure")
+	failedJobsAgain(t, f, redRaceRun, 2)
 	f.mainRuns = []Run{r}
 	f.comments[7000] = []Comment{ownComment(runMarker(r))}
 }
 
-func TestMainRedForFourHoursRevertsTheMostRecentSuspect(t *testing.T) {
+const (
+	heavyGreenRun = 45550686629 // the last green run before redMongoRun: heavy
+	lightGreenRun = 46250977772 // a light push run: race-shard skipped
+)
+
+// lightGreen is the recorded light green run, started after the recorded red
+// runs.
+func lightGreen(t *testing.T, f *fixtureGitHub) Run {
+	t.Helper()
+	return recorded(t, f, lightGreenRun, 1, "success")
+}
+
+func TestMainRedForFourHoursRevertsTheOnlySuspect(t *testing.T) {
 	f := newFixture(t)
-	redEpisode(t, f, []int{3644, 3655, 3688})
+	redEpisode(t, f, []int{3688})
 	redMain(t, f)
 	git := &recordingGit{}
 	w, _ := newWatcher(t, f, git)
@@ -483,7 +522,7 @@ func TestMainRedForFourHoursRevertsTheMostRecentSuspect(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !slices.Equal(git.reverts, []string{"294110a7b4d4aa276f412b47a15a250e2ae25ec5 main-watch/revert-3688"}) {
-		t.Fatalf("reverts = %v, want #3688, the last merged suspect", git.reverts)
+		t.Fatalf("reverts = %v, want #3688, the only suspect", git.reverts)
 	}
 	if got := f.kinds(); !slices.Equal(got, []string{"pr", "auto-merge", "comment", "comment"}) {
 		t.Fatalf("writes = %v, want the revert armed before the ticket records it", got)
@@ -533,7 +572,7 @@ func TestARevertIsNeverReverted(t *testing.T) {
 			merged := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 			pr.Number, pr.MergedAt, pr.MergeCommitSHA = 9999, &merged, "abc"
 			f.pulls[9999] = pr
-			redEpisode(t, f, []int{3644, 9999})
+			redEpisode(t, f, []int{9999})
 			redMain(t, f)
 			git := &recordingGit{}
 			w, _ := newWatcher(t, f, git)
@@ -660,6 +699,11 @@ func TestTheSweepClosesTheEpisodeOnAGreenVerdictBehindARunInProgress(t *testing.
 	running.Status = "in_progress"
 	green := recorded(t, f, redRaceRun, 1, "success")
 	green.ID, green.RunNumber = 1, running.RunNumber-1
+	heavy, err := f.Jobs(context.Background(), redRaceRun, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.jobsOf["1/1"] = heavy
 	f.mainRuns = []Run{green, running}
 	w, _ := newWatcher(t, f, &recordingGit{})
 	if err := w.Sweep(context.Background()); err != nil {
@@ -703,7 +747,7 @@ func TestAStrangersRedMarkerIsIgnored(t *testing.T) {
 // episode's revert.
 func TestAStrangersRevertMarkerIsIgnored(t *testing.T) {
 	f := newFixture(t)
-	redEpisode(t, f, []int{3644, 3655, 3688})
+	redEpisode(t, f, []int{3688})
 	redMain(t, f)
 	f.comments[7000] = append(f.comments[7000], Comment{Body: "lol <!-- main-watch:revert-refused -->", User: stranger})
 	git := &recordingGit{}
@@ -776,12 +820,12 @@ func TestACancelledRerunOfARedRunSaysItsSignalIsLost(t *testing.T) {
 	}
 }
 
-// A `(#N)` suspect that is an issue hands the revert to a person: main-watch
-// cannot tell when that commit landed, so it reverts none of the others.
-func TestAnIssueAmongTheSuspectsRefusesTheRevert(t *testing.T) {
+// A lone `(#N)` suspect that is an issue hands the revert to a person: the
+// commit landed outside a pull request, and no pull request's revert undoes it.
+func TestASuspectThatIsAnIssueRefusesTheRevert(t *testing.T) {
 	f := newFixture(t)
 	f.notPulls[3255] = true
-	redEpisode(t, f, []int{3255, 3644, 3655, 3688})
+	redEpisode(t, f, []int{3255})
 	redMain(t, f)
 	git := &recordingGit{}
 	w, _ := newWatcher(t, f, git)
@@ -790,7 +834,7 @@ func TestAnIssueAmongTheSuspectsRefusesTheRevert(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(git.reverts) != 0 {
-		t.Fatalf("reverted %v beside a suspect that is not a pull request", git.reverts)
+		t.Fatalf("reverted %v for a suspect that is not a pull request", git.reverts)
 	}
 	if c := f.write("comment #7000"); !strings.Contains(c, "#3255 is not a pull request") || !strings.Contains(c, "<!-- main-watch:revert-refused -->") {
 		t.Errorf("refusal:\n%s", c)
@@ -809,7 +853,7 @@ func TestAnIssueAmongTheSuspectsRefusesTheRevert(t *testing.T) {
 func openedRevert(t *testing.T) (*fixtureGitHub, *Watcher) {
 	t.Helper()
 	f := newFixture(t)
-	redEpisode(t, f, []int{3644, 3655, 3688})
+	redEpisode(t, f, []int{3688})
 	redMain(t, f)
 	w, _ := newWatcher(t, f, &recordingGit{})
 	w.Now = func() time.Time { return time.Date(2026, 11, 25, 12, 39, 0, 0, time.UTC) }
@@ -842,7 +886,7 @@ func TestAGreenMainClosesTheEpisodesOpenRevert(t *testing.T) {
 // green run closes it instead of letting it merge.
 func TestAGreenMainClosesARevertWhoseStepFailedAfterArming(t *testing.T) {
 	f := newFixture(t)
-	redEpisode(t, f, []int{3644, 3655, 3688})
+	redEpisode(t, f, []int{3688})
 	redMain(t, f)
 	f.failOnce["comment #3688"] = errors.New("POST /repos/SocialGouv/iterion/issues/3688/comments: HTTP 403")
 	w, _ := newWatcher(t, f, &recordingGit{})
@@ -1236,7 +1280,7 @@ func TestAClosedQuarantinePullRequestGetsNoPushEvenWithItsBranchGone(t *testing.
 // run again, and main's next green run closes the unarmed revert.
 func TestARevertThatCannotBeArmedIsHandedToAPerson(t *testing.T) {
 	f := newFixture(t)
-	redEpisode(t, f, []int{3644, 3655, 3688})
+	redEpisode(t, f, []int{3688})
 	redMain(t, f)
 	f.failOnce["auto-merge"] = errors.New("enable auto-merge on #8001: Pull request is in clean status")
 	git := &recordingGit{}
@@ -1272,7 +1316,7 @@ func TestARevertThatCannotBeArmedIsHandedToAPerson(t *testing.T) {
 // main's next green run, through its branch, closed and named on the ticket.
 func TestAGreenMainClosesARevertTheTicketNeverRecorded(t *testing.T) {
 	f := newFixture(t)
-	redEpisode(t, f, []int{3644, 3655, 3688})
+	redEpisode(t, f, []int{3688})
 	redMain(t, f)
 	f.failOnce["comment #7000"] = errors.New("POST /repos/SocialGouv/iterion/issues/7000/comments: HTTP 502")
 	w, _ := newWatcher(t, f, &recordingGit{})
@@ -1303,7 +1347,7 @@ func TestAGreenMainClosesARevertTheTicketNeverRecorded(t *testing.T) {
 // armed, the suspect is told, and nothing is re-armed nor refused.
 func TestARevertWhoseRecordFailedIsRecordedByTheNextSweep(t *testing.T) {
 	f := newFixture(t)
-	redEpisode(t, f, []int{3644, 3655, 3688})
+	redEpisode(t, f, []int{3688})
 	redMain(t, f)
 	f.failOnce["comment #7000"] = errors.New("POST /repos/SocialGouv/iterion/issues/7000/comments: HTTP 502")
 	git := &recordingGit{}
@@ -1339,7 +1383,7 @@ func TestARevertWhoseRecordFailedIsRecordedByTheNextSweep(t *testing.T) {
 // recorded unarmed, for a person: never re-armed, never refused.
 func TestARevertDisarmedBeforeItsRecordIsHandedToAPerson(t *testing.T) {
 	f := newFixture(t)
-	redEpisode(t, f, []int{3644, 3655, 3688})
+	redEpisode(t, f, []int{3688})
 	redMain(t, f)
 	f.failOnce["comment #7000"] = errors.New("POST /repos/SocialGouv/iterion/issues/7000/comments: HTTP 502")
 	w, _ := newWatcher(t, f, &recordingGit{})
@@ -1378,7 +1422,7 @@ func TestARevertBranchWithoutAnOpenPullRequestRefuses(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
-			redEpisode(t, f, []int{3644, 3655, 3688})
+			redEpisode(t, f, []int{3688})
 			redMain(t, f)
 			f.branches["main-watch/revert-3688"] = tc.branch
 			if tc.state != "" {
@@ -1407,7 +1451,7 @@ func TestARevertBranchWithoutAnOpenPullRequestRefuses(t *testing.T) {
 func revertRecordFailed(t *testing.T) (*fixtureGitHub, *Watcher, *recordingGit) {
 	t.Helper()
 	f := newFixture(t)
-	redEpisode(t, f, []int{3644, 3655, 3688})
+	redEpisode(t, f, []int{3688})
 	redMain(t, f)
 	f.failOnce["comment #7000"] = errors.New("POST /repos/SocialGouv/iterion/issues/7000/comments: HTTP 502")
 	git := &recordingGit{}
@@ -1755,6 +1799,7 @@ func TestAFlakePassThatKeepsFailingStillClosesTheRedEpisode(t *testing.T) {
 	f.pulls[8002], f.byHead[quarantine.Head.Ref] = quarantine, 8002
 	f.failAll["sub-issue"] = errors.New("POST /repos/SocialGouv/iterion/issues/1410/sub_issues: HTTP 422: Sub issue may only have one parent")
 	recorded(t, f, redRaceRun, 2, "success")
+	delete(f.jobsOf, fmt.Sprintf("%d/2", redRaceRun)) // redMain's red rerun: this one is green
 	if err := w.HandleRun(context.Background(), redRaceRun); err == nil || !strings.Contains(err.Error(), "HTTP 422") {
 		t.Fatalf("pass 1: err = %v, want the failed filing reported", err)
 	}
@@ -1850,5 +1895,606 @@ func TestTheDryRunReplacesEveryWrite(t *testing.T) {
 	}
 	if writes == 0 {
 		t.Fatal("no write method found on the GitHub interface")
+	}
+}
+
+// The weight of a run is heavy-gate.sh's predicate: heavy when a
+// `race-shard (N)` leg ran, whatever its conclusion; light when every leg
+// skipped or none is listed (a light run lists its skipped matrix job once,
+// as `race-shard`).
+func TestTheRunWeightIsTheHeavyGatePredicate(t *testing.T) {
+	f := newFixture(t)
+	for _, tc := range []struct {
+		id    int64
+		heavy bool
+	}{
+		{heavyGreenRun, true},
+		{45466940149, true},
+		{redRaceRun, true}, // two legs failed: they ran
+		{lightGreenRun, false},
+	} {
+		js, err := f.Jobs(context.Background(), tc.id, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := heavyRan(js); got != tc.heavy {
+			t.Errorf("recorded run %d: heavy = %v, want %v", tc.id, got, tc.heavy)
+		}
+	}
+	for name, tc := range map[string]struct {
+		jobs  []Job
+		heavy bool
+	}{
+		"every leg skipped":          {[]Job{{Name: "race-shard (0)", Conclusion: "skipped"}, {Name: "race-shard (1)", Conclusion: "skipped"}}, false},
+		"the aggregator alone":       {[]Job{{Name: "race", Conclusion: "success"}, {Name: "test-unit (0)", Conclusion: "success"}}, false},
+		"a cancelled leg ran":        {[]Job{{Name: "race-shard (0)", Conclusion: "cancelled"}, {Name: "race-shard (1)", Conclusion: "skipped"}}, true},
+		"a name that only starts so": {[]Job{{Name: "race-shard-extra (0)", Conclusion: "success"}}, false},
+	} {
+		if got := heavyRan(tc.jobs); got != tc.heavy {
+			t.Errorf("%s: heavy = %v, want %v", name, got, tc.heavy)
+		}
+	}
+}
+
+// A heavy red episode, or one whose ticket predates the weight, is not
+// closed by a light green run, which skipped the legs that failed; a heavy
+// green run closes it.
+func TestALightGreenRunDoesNotCloseAHeavyEpisode(t *testing.T) {
+	for name, weight := range map[string]string{"heavy": weightHeavy, "no weight recorded": ""} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			weighedEpisode(t, f, []int{3644}, weight)
+			light := lightGreen(t, f)
+			f.mainRuns = []Run{light}
+			w, out := newWatcher(t, f, &recordingGit{})
+			if err := w.HandleRun(context.Background(), lightGreenRun); err != nil {
+				t.Fatal(err)
+			}
+			if len(f.writes) != 0 {
+				t.Fatalf("a light green run wrote %v on a heavy episode", f.kinds())
+			}
+			if !strings.Contains(out.String(), "is green but light") {
+				t.Errorf("the refusal is not reported:\n%s", out)
+			}
+			heavy := recorded(t, f, redRaceRun, 1, "success")
+			f.mainRuns = []Run{light, heavy}
+			if err := w.HandleRun(context.Background(), redRaceRun); err != nil {
+				t.Fatal(err)
+			}
+			f.write("close #7000")
+		})
+	}
+}
+
+// A light red episode is closed by any green run: every run runs the light
+// legs.
+func TestALightGreenRunClosesALightEpisode(t *testing.T) {
+	f := newFixture(t)
+	weighedEpisode(t, f, []int{3644}, weightLight)
+	f.mainRuns = []Run{lightGreen(t, f)}
+	w, _ := newWatcher(t, f, &recordingGit{})
+	if err := w.HandleRun(context.Background(), lightGreenRun); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.kinds(); !slices.Equal(got, []string{"comment", "close"}) {
+		t.Fatalf("writes = %v, want the light episode closed", got)
+	}
+}
+
+// A heavy run that stays red in a light episode makes it heavy: a light
+// green run after it no longer closes the episode.
+func TestAHeavyRedInALightEpisodeMakesItHeavy(t *testing.T) {
+	f := newFixture(t)
+	weighedEpisode(t, f, []int{3644}, weightLight)
+	red := recorded(t, f, redRaceRun, 2, "failure")
+	failedJobsAgain(t, f, redRaceRun, 2)
+	f.mainRuns = []Run{red}
+	w, _ := newWatcher(t, f, &recordingGit{})
+	if err := w.HandleRun(context.Background(), redRaceRun); err != nil {
+		t.Fatal(err)
+	}
+	if c := f.write("comment #7000"); !strings.Contains(c, heavyRedMarker) {
+		t.Fatalf("the heavy red is not recorded as making the episode heavy:\n%s", c)
+	}
+	f.writes = nil
+	f.mainRuns = []Run{lightGreen(t, f), red}
+	if err := w.HandleRun(context.Background(), lightGreenRun); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.writes) != 0 {
+		t.Fatalf("a light green run wrote %v on an episode a heavy run kept red", f.kinds())
+	}
+}
+
+// The revert clock reads a heavy episode from the newest HEAVY run: a newer
+// light green run says nothing about the heavy legs, so the clock still
+// reverts once the heavy red is four hours old.
+func TestTheClockPassesOverALightGreenRunOnAHeavyEpisode(t *testing.T) {
+	f := newFixture(t)
+	weighedEpisode(t, f, []int{3688}, weightHeavy)
+	redMain(t, f)
+	f.mainRuns = []Run{lightGreen(t, f), f.mainRuns[0]}
+	git := &recordingGit{}
+	w, out := newWatcher(t, f, git)
+	w.Now = func() time.Time { return time.Date(2026, 11, 25, 12, 39, 0, 0, time.UTC) }
+	if err := w.Sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(git.reverts, []string{"294110a7b4d4aa276f412b47a15a250e2ae25ec5 main-watch/revert-3688"}) {
+		t.Fatalf("reverts = %v behind a newer light green run, want #3688; log:\n%s", git.reverts, out)
+	}
+}
+
+// A heavy red's suspects start from the last HEAVY green run: a light green
+// run in between skipped the legs that fail, so the change that broke them
+// may have landed before it.
+func TestAHeavyRedsSuspectsStartFromTheLastHeavyGreenRun(t *testing.T) {
+	f := newFixture(t)
+	red := recorded(t, f, redMongoRun, 2, "failure")
+	failedJobsAgain(t, f, redMongoRun, 2)
+	var listing struct {
+		Runs []Run `json:"workflow_runs"`
+	}
+	if err := f.load("main-runs.json", &listing); err != nil {
+		t.Fatal(err)
+	}
+	// A light green run between the last heavy green run (#11516) and the red
+	// one (#11531), on a commit the comparison from it does not reach #3644.
+	light := lightGreen(t, f)
+	light.RunNumber, light.HeadSHA = 11520, "1111111111111111111111111111111111111111"
+	f.compares[light.HeadSHA+"..."+red.HeadSHA] = []Commit{}
+	f.mainRuns = append(listing.Runs, light)
+	w, _ := newWatcher(t, f, &recordingGit{})
+	if err := w.HandleRun(context.Background(), redMongoRun); err != nil {
+		t.Fatal(err)
+	}
+	is := f.write("issue")
+	for _, want := range []string{
+		"Merged since the last heavy green run https://github.com/SocialGouv/iterion/actions/runs/45550686629 (commit 8f2068563): #3644",
+		`"suspects":[3644],"revertable":true,"weight":"heavy"`,
+	} {
+		if !strings.Contains(is, want) {
+			t.Errorf("the main-red ticket lacks %q:\n%s", want, is)
+		}
+	}
+}
+
+// Several suspects are never ranked: the ticket names them and says no
+// revert comes, and a ticket that recorded several as revertable (filed
+// before the rule) is refused at the revert step.
+func TestSeveralSuspectsAreNeverRevertedByGuess(t *testing.T) {
+	t.Run("the ticket", func(t *testing.T) {
+		f := newFixture(t)
+		recorded(t, f, redRaceRun, 2, "failure")
+		failedJobsAgain(t, f, redRaceRun, 2)
+		w, _ := newWatcher(t, f, &recordingGit{})
+		if err := w.HandleRun(context.Background(), redRaceRun); err != nil {
+			t.Fatal(err)
+		}
+		is := f.write("issue")
+		for _, want := range []string{
+			`"suspects":[3644,3655,3688],"revertable":false`,
+			"main-watch will NOT revert anything: 3 pull requests landed since the last green run (#3644, #3655, #3688)",
+		} {
+			if !strings.Contains(is, want) {
+				t.Errorf("the main-red ticket lacks %q:\n%s", want, is)
+			}
+		}
+	})
+	t.Run("the revert step", func(t *testing.T) {
+		f := newFixture(t)
+		redEpisode(t, f, []int{3644, 3655, 3688})
+		redMain(t, f)
+		git := &recordingGit{}
+		w, _ := newWatcher(t, f, git)
+		w.Now = func() time.Time { return time.Date(2026, 11, 25, 12, 39, 0, 0, time.UTC) }
+		if err := w.Sweep(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if len(git.reverts) != 0 {
+			t.Fatalf("reverted %v among three suspects", git.reverts)
+		}
+		if c := f.write("comment #7000"); !strings.Contains(c, "3 pull requests landed since the last green run") || !strings.Contains(c, "<!-- main-watch:revert-refused -->") {
+			t.Errorf("refusal:\n%s", c)
+		}
+	})
+}
+
+// A commit of the suspect range that names no pull request (a release, a
+// direct push) leaves the blame ambiguous: no revert of the lone suspect
+// pull request, on the ticket nor at the revert step.
+func TestACommitNamingNoPullRequestBlocksTheRevert(t *testing.T) {
+	t.Run("the ticket", func(t *testing.T) {
+		f := newFixture(t)
+		red := recorded(t, f, redMongoRun, 2, "failure")
+		failedJobsAgain(t, f, redMongoRun, 2)
+		f.compares["8f2068563d1024dd13c2cecbcd97f0aeb6c98576..."+red.HeadSHA] = []Commit{
+			{SHA: "ddb6f4de4000000000000000000000000000000a", Message: "chore: release v7.42.1"},
+			{SHA: red.HeadSHA, Message: "feat(models): default z.ai GLM to glm-5.4 (#3644)"},
+		}
+		w, _ := newWatcher(t, f, &recordingGit{})
+		if err := w.HandleRun(context.Background(), redMongoRun); err != nil {
+			t.Fatal(err)
+		}
+		is := f.write("issue")
+		for _, want := range []string{
+			`"suspects":[3644],"unattributed":["ddb6f4de4"],"revertable":false`,
+			"Commits naming no pull request: ddb6f4de4",
+			"the range since the last green run holds commit(s) ddb6f4de4, naming no pull request",
+		} {
+			if !strings.Contains(is, want) {
+				t.Errorf("the main-red ticket lacks %q:\n%s", want, is)
+			}
+		}
+	})
+	t.Run("the revert step", func(t *testing.T) {
+		f := newFixture(t)
+		is := redEpisode(t, f, []int{3688})
+		is.Body = strings.Replace(is.Body, `"revertable":true`, `"unattributed":["ddb6f4de4"],"revertable":true`, 1)
+		f.issues = []Issue{is}
+		redMain(t, f)
+		git := &recordingGit{}
+		w, _ := newWatcher(t, f, git)
+		w.Now = func() time.Time { return time.Date(2026, 11, 25, 12, 39, 0, 0, time.UTC) }
+		if err := w.Sweep(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if len(git.reverts) != 0 {
+			t.Fatalf("reverted %v beside a commit naming no pull request", git.reverts)
+		}
+		if c := f.write("comment #7000"); !strings.Contains(c, "ddb6f4de4, naming no pull request") {
+			t.Errorf("refusal:\n%s", c)
+		}
+	})
+}
+
+// The judgement of one run (the workflow_run event) ticks the revert clock:
+// a red episode four hours old is reverted on the next completed run of
+// main, without waiting for the schedule.
+func TestJudgingARunTicksTheRevertClock(t *testing.T) {
+	f := newFixture(t)
+	redEpisode(t, f, []int{3688})
+	redMain(t, f)
+	git := &recordingGit{}
+	w, out := newWatcher(t, f, git)
+	w.Now = func() time.Time { return time.Date(2026, 11, 25, 12, 39, 0, 0, time.UTC) }
+	if err := w.HandleRun(context.Background(), redRaceRun); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "already recorded on #7000") {
+		t.Errorf("the run is not judged first:\n%s", out)
+	}
+	if !slices.Equal(git.reverts, []string{"294110a7b4d4aa276f412b47a15a250e2ae25ec5 main-watch/revert-3688"}) {
+		t.Fatalf("reverts = %v after judging a run of a 4 h red episode, want #3688", git.reverts)
+	}
+}
+
+// fourHoursOn is the clock 4 h after the redEpisode's red run started.
+func fourHoursOn() time.Time { return time.Date(2026, 11, 25, 12, 39, 0, 0, time.UTC) }
+
+// mongoRedOn makes redMongoRun's red rerun land on head, with git's range
+// from its last heavy green run being commits: the main-red ticket it files
+// names the suspects those commits' subjects claim.
+func mongoRedOn(t *testing.T, f *fixtureGitHub, head string, commits []Commit) Run {
+	t.Helper()
+	red := recorded(t, f, redMongoRun, 2, "failure")
+	failedJobsAgain(t, f, redMongoRun, 2)
+	red.HeadSHA = head
+	f.runs[redMongoRun] = red
+	f.compares["8f2068563d1024dd13c2cecbcd97f0aeb6c98576..."+head] = commits
+	return red
+}
+
+// A `(#N)` in a subject is a claim: the revert step reads git's range again
+// and reverts the suspect only when the range is exactly its merge commit. A
+// direct push naming an older pull request, or a follow-up push naming the
+// suspect again, is refused, not reverted.
+func TestTheRevertStepRevertsOnlyTheRangesOneMergeCommit(t *testing.T) {
+	for name, tc := range map[string]struct {
+		head    string
+		commits []Commit
+		says    string
+	}{
+		"a direct push naming an older pull request": {
+			head:    "abcabcabcabcabcabcabcabcabcabcabcabcabca",
+			commits: []Commit{{SHA: "abcabcabcabcabcabcabcabcabcabcabcabcabca", Message: "fix(models): the z.ai fallback the review asked for on (#3644)"}},
+			says:    "holds 1 commit(s) (abcabcabc), not exactly #3644's merge commit d49ced5d4",
+		},
+		"a follow-up push naming the suspect again": {
+			head: "cdecdecdecdecdecdecdecdecdecdecdecdecdec",
+			commits: []Commit{
+				{SHA: "d49ced5d4a1e344c5fff0220f250577f53c41efb", Message: "feat(models): default z.ai GLM to glm-5.4 (#3644)"},
+				{SHA: "cdecdecdecdecdecdecdecdecdecdecdecdecdec", Message: "fix(models): restore the fallback order (#3644)"},
+			},
+			says: "holds 2 commit(s) (d49ced5d4, cdecdecde), not exactly #3644's merge commit d49ced5d4",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			red := mongoRedOn(t, f, tc.head, tc.commits)
+			git := &recordingGit{}
+			w, _ := newWatcher(t, f, git)
+			if err := w.HandleRun(context.Background(), redMongoRun); err != nil {
+				t.Fatal(err)
+			}
+			f.write("issue")
+			f.mainRuns = []Run{red}
+			f.writes = nil
+			w.Now = fourHoursOn
+			if err := w.Sweep(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if len(git.reverts) != 0 {
+				t.Fatalf("reverted %v: the range is not #3644's merge commit alone", git.reverts)
+			}
+			if c := f.write("comment #7001"); !strings.Contains(c, tc.says) || !strings.Contains(c, "<!-- main-watch:revert-refused -->") {
+				t.Errorf("the refusal does not say %q:\n%s", tc.says, c)
+			}
+		})
+	}
+}
+
+// A light episode a heavy run kept red is never reverted: its ticket names
+// the light failure's suspects, not those of the heavy failure, which reach
+// back to the last heavy green run.
+func TestAnEpisodeAHeavyRunKeptRedIsNotRevertedOnItsLightBlame(t *testing.T) {
+	f := newFixture(t)
+	weighedEpisode(t, f, []int{3688}, weightLight)
+	heavyRed := recorded(t, f, redRaceRun, 2, "failure")
+	failedJobsAgain(t, f, redRaceRun, 2)
+	f.mainRuns = []Run{heavyRed}
+	git := &recordingGit{}
+	w, _ := newWatcher(t, f, git)
+	if err := w.HandleRun(context.Background(), redRaceRun); err != nil {
+		t.Fatal(err)
+	}
+	f.writes = nil
+	f.mainRuns = []Run{lightGreen(t, f), heavyRed}
+	w.Now = fourHoursOn
+	if err := w.Sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(git.reverts) != 0 {
+		t.Fatalf("reverted %v on the light blame of an episode a heavy run kept red", git.reverts)
+	}
+	if c := f.write("comment #7000"); !strings.Contains(c, "a heavy run stayed red in this light episode") {
+		t.Errorf("the refusal does not say why:\n%s", c)
+	}
+}
+
+// dispatchedGreen is a green heavy workflow_dispatch run of main, started an
+// hour after the red rerun of redMain, under id.
+func dispatchedGreen(t *testing.T, f *fixtureGitHub, red Run, id int64) Run {
+	t.Helper()
+	d := red
+	d.ID, d.Attempt, d.Conclusion = id, 1, "success"
+	d.Event, d.RunNumber, d.CreatedAt = "workflow_dispatch", red.RunNumber+1, red.CreatedAt.Add(time.Hour)
+	f.runs[id] = d
+	heavy, err := f.Jobs(context.Background(), heavyGreenRun, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.jobsOf[fmt.Sprintf("%d/1", id)] = heavy
+	return d
+}
+
+// heavy-gate.sh counts a green workflow_dispatch run of main as a green heavy
+// run, so main-watch reads one as a green verdict: it closes a heavy episode
+// the clock would otherwise revert, behind a newer light green run. A
+// dispatch run is never judged itself: newer than main's red push run, it
+// does not stop its rerun.
+func TestAGreenDispatchRunIsAGreenVerdict(t *testing.T) {
+	t.Run("it closes a heavy episode", func(t *testing.T) {
+		f := newFixture(t)
+		weighedEpisode(t, f, []int{3688}, weightHeavy)
+		redMain(t, f)
+		red := f.mainRuns[0]
+		f.mainRuns = []Run{lightGreen(t, f), dispatchedGreen(t, f, red, 999), red}
+		git := &recordingGit{}
+		w, _ := newWatcher(t, f, git)
+		w.Now = fourHoursOn
+		if err := w.Sweep(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if len(git.reverts) != 0 {
+			t.Fatalf("reverted %v behind a green heavy dispatch run", git.reverts)
+		}
+		f.write("close #7000")
+	})
+	t.Run("it is never judged", func(t *testing.T) {
+		// A green rerun of a red dispatch run, main's newest run: judged, it
+		// would be a flake pass. The sweep judges main's newest push run.
+		f := newFixture(t)
+		red := recorded(t, f, redRaceRun, 1, "failure")
+		d := dispatchedGreen(t, f, red, 999)
+		first := d
+		first.Conclusion = "failure"
+		f.attempts["999/1"] = first
+		jobs, err := f.Jobs(context.Background(), redRaceRun, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.jobsOf["999/1"] = jobs
+		d.Attempt = 2
+		f.runs[999] = d
+		f.mainRuns = []Run{d, red}
+		w, _ := newWatcher(t, f, &recordingGit{})
+		w.ValidateQuarantine = func([]byte) error { return nil }
+		if err := w.Sweep(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.kinds(); !slices.Equal(got, []string{"rerun"}) {
+			t.Fatalf("writes = %v, want main's push run rerun and the dispatch run left alone", got)
+		}
+		f.write(fmt.Sprintf("rerun %d", redRaceRun))
+	})
+	t.Run("its red is no verdict", func(t *testing.T) {
+		// A red dispatch run newer than a green heavy dispatch run: the green
+		// one is the episode's verdict, and the episode closes.
+		f := newFixture(t)
+		weighedEpisode(t, f, []int{3688}, weightHeavy)
+		redMain(t, f)
+		red := f.mainRuns[0]
+		green := dispatchedGreen(t, f, red, 998)
+		d := dispatchedGreen(t, f, green, 999)
+		d.Conclusion = "failure"
+		f.runs[999] = d
+		f.mainRuns = []Run{d, green, red}
+		git := &recordingGit{}
+		w, _ := newWatcher(t, f, git)
+		w.Now = fourHoursOn
+		if err := w.Sweep(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if len(git.reverts) != 0 {
+			t.Fatalf("reverted %v on a red dispatch run newer than a green one", git.reverts)
+		}
+		f.write("close #7000")
+	})
+}
+
+// A sweep whose judgement of main's newest run fails still ticks the revert
+// clock: the judgement and the clock are independent.
+func TestAFailedJudgementInTheSweepStillTicksTheClock(t *testing.T) {
+	f := newFixture(t)
+	redEpisode(t, f, []int{3688})
+	redMain(t, f)
+	bad := f.mainRuns[0]
+	bad.ID, bad.RunNumber = 998, bad.RunNumber+1 // attempt 2 red: its jobs are no fixture, its judgement fails
+	f.runs[998] = bad
+	f.mainRuns = []Run{bad, f.mainRuns[0]}
+	git := &recordingGit{}
+	w, out := newWatcher(t, f, git)
+	w.Now = fourHoursOn
+	if err := w.Sweep(context.Background()); err == nil {
+		t.Fatal("the sweep hides the failed judgement")
+	}
+	if !slices.Equal(git.reverts, []string{"294110a7b4d4aa276f412b47a15a250e2ae25ec5 main-watch/revert-3688"}) {
+		t.Fatalf("reverts = %v after a failed judgement, want the clock to revert #3688; log:\n%s", git.reverts, out)
+	}
+}
+
+// The clock passes over a run whose jobs cannot be read, saying so, and reads
+// the next one rather than stopping.
+func TestTheClockPassesOverARunItCannotWeigh(t *testing.T) {
+	f := newFixture(t)
+	redEpisode(t, f, []int{3688})
+	redMain(t, f)
+	unweighable := f.mainRuns[0]
+	unweighable.ID, unweighable.RunNumber, unweighable.Attempt = 997, unweighable.RunNumber+1, 1 // no jobs fixture
+	f.runs[997] = unweighable
+	f.mainRuns = []Run{unweighable, f.mainRuns[0]}
+	git := &recordingGit{}
+	w, out := newWatcher(t, f, git)
+	w.Now = fourHoursOn
+	_ = w.Sweep(context.Background())
+	if !slices.Equal(git.reverts, []string{"294110a7b4d4aa276f412b47a15a250e2ae25ec5 main-watch/revert-3688"}) {
+		t.Fatalf("reverts = %v, want #3688 read past the unweighable run; log:\n%s", git.reverts, out)
+	}
+	if !strings.Contains(out.String(), "run 997 passed over: weigh run 997") {
+		t.Errorf("the pass-over is not said:\n%s", out)
+	}
+}
+
+// unprovenGreen is a green rerun (attempt 2) of a heavy run under id, whose
+// rerun skipped `race-shard (2)`, which attempt 1 failed: green, but no green
+// verdict.
+func unprovenGreen(t *testing.T, f *fixtureGitHub, id int64, number int, head string) Run {
+	t.Helper()
+	r := recorded(t, f, redRaceRun, 2, "success")
+	r.ID, r.RunNumber, r.HeadSHA = id, number, head
+	f.runs[id] = r
+	first := r
+	first.Attempt, first.Conclusion = 1, "failure"
+	f.attempts[fmt.Sprintf("%d/1", id)] = first
+	jobs, err := f.Jobs(context.Background(), redRaceRun, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.jobsOf[fmt.Sprintf("%d/1", id)] = jobs
+	rerunWithout(t, f, id, 2, "race-shard (2)", "skipped")
+	return r
+}
+
+// A green run whose rerun left a failed job unproven is no green verdict for
+// the suspect range: a heavy red's suspects start from the last proven heavy
+// green run behind it.
+func TestAnUnprovenGreenRunDoesNotStartTheSuspectRange(t *testing.T) {
+	f := newFixture(t)
+	red := recorded(t, f, redMongoRun, 2, "failure")
+	failedJobsAgain(t, f, redMongoRun, 2)
+	var listing struct {
+		Runs []Run `json:"workflow_runs"`
+	}
+	if err := f.load("main-runs.json", &listing); err != nil {
+		t.Fatal(err)
+	}
+	unproven := unprovenGreen(t, f, 555, 11520, "2222222222222222222222222222222222222222")
+	f.compares[unproven.HeadSHA+"..."+red.HeadSHA] = []Commit{}
+	f.mainRuns = append(listing.Runs, unproven)
+	w, _ := newWatcher(t, f, &recordingGit{})
+	if err := w.HandleRun(context.Background(), redMongoRun); err != nil {
+		t.Fatal(err)
+	}
+	if is := f.write("issue"); !strings.Contains(is, "Merged since the last heavy green run https://github.com/SocialGouv/iterion/actions/runs/45550686629 (commit 8f2068563): #3644") {
+		t.Errorf("the suspects do not start from the last proven heavy green run:\n%s", is)
+	}
+}
+
+// Nor is it the episode's verdict: the clock reads past it to the red run
+// and reverts once the episode is four hours old.
+func TestTheClockReadsPastAnUnprovenGreenRun(t *testing.T) {
+	f := newFixture(t)
+	redEpisode(t, f, []int{3688})
+	redMain(t, f)
+	red := f.mainRuns[0]
+	f.mainRuns = []Run{unprovenGreen(t, f, 556, red.RunNumber+1, "3333333333333333333333333333333333333333"), red}
+	git := &recordingGit{}
+	w, out := newWatcher(t, f, git)
+	w.Now = fourHoursOn
+	if err := w.Sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(git.reverts, []string{"294110a7b4d4aa276f412b47a15a250e2ae25ec5 main-watch/revert-3688"}) {
+		t.Fatalf("reverts = %v behind an unproven green run, want #3688; log:\n%s", git.reverts, out)
+	}
+}
+
+// The revert step refuses an unproven episode with its own reason, not the
+// generic one.
+func TestTheRevertStepSaysWhyAnUnprovenEpisodeIsNotReverted(t *testing.T) {
+	f := newFixture(t)
+	is := redEpisode(t, f, []int{3688})
+	is.Body = strings.Replace(is.Body, `"revertable":true`, `"revertable":false,"unproven":true`, 1)
+	f.issues = []Issue{is}
+	redMain(t, f)
+	git := &recordingGit{}
+	w, _ := newWatcher(t, f, git)
+	w.Now = fourHoursOn
+	if err := w.Sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(git.reverts) != 0 {
+		t.Fatalf("reverted %v on an unproven episode", git.reverts)
+	}
+	if c := f.write("comment #7000"); !strings.Contains(c, unprovenBlame) {
+		t.Errorf("the refusal does not give the unproven reason:\n%s", c)
+	}
+}
+
+// A green rerun that came back light, skipping the heavy legs attempt 1
+// failed, files a HEAVY episode: its failures are attempt 1's, which ran the
+// heavy layer, so only a heavy green run closes it.
+func TestAnUnprovenTicketIsWeighedByTheAttemptThatFailed(t *testing.T) {
+	f := newFixture(t)
+	recorded(t, f, redRaceRun, 2, "success")
+	rerunWithout(t, f, redRaceRun, 2, "race-shard (2)", "")
+	skippedMatrix(f, redRaceRun, 2, "race-shard")
+	w, _ := newWatcher(t, f, &recordingGit{})
+	if err := w.HandleRun(context.Background(), redRaceRun); err != nil {
+		t.Fatal(err)
+	}
+	if is := f.write("issue"); !strings.Contains(is, `"weight":"heavy"`) || !strings.Contains(is, "Merged since the last heavy green run") {
+		t.Errorf("the ticket of a light rerun of heavy failures is not heavy:\n%s", is)
 	}
 }

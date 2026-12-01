@@ -1,0 +1,148 @@
+{
+    "jobs": [
+        {
+            "conclusion": "success",
+            "html_url": "https://github.com/SocialGouv/iterion/actions/runs/46250977772/job/141308911168",
+            "id": 141308911168,
+            "name": "nats-conformance"
+        },
+        {
+            "conclusion": "success",
+            "html_url": "https://github.com/SocialGouv/iterion/actions/runs/46250977772/job/141308911341",
+            "id": 141308911341,
+            "name": "docs-build"
+        },
+        {
+            "conclusion": "success",
+            "html_url": "https://github.com/SocialGouv/iterion/actions/runs/46250977772/job/141308911353",
+            "id": 141308911353,
+            "name": "desktop-vet-cross (darwin)"
+        },
+        {
+            "conclusion": "success",
+            "html_url": "https://github.com/SocialGouv/iterion/actions/runs/46250977772/job/141308911364",
+            "id": 141308911364,
+            "name": "helm-lint"
+        },
+        {
+            "conclusion": "success",
+            "html_url": "https://github.com/SocialGouv/iterion/actions/runs/46250977772/job/141308911368",
+            "id": 141308911368,
+            "name": "test-unit (2)"
+        },
+        {
+            "conclusion": "success",
+            "html_url": "https://github.com/SocialGouv/iterion/actions/runs/46250977772/job/141308911376",
+            "id": 141308911376,
+            "name": "desktop-vet-linux"
+        },
+        {
+            "conclusion": "success",
+            "html_url": "https://github.com/SocialGouv/iterion/actions/runs/46250977772/job/141308911384",
+            "id": 141308911384,
+            "name": "test-unit (1)"
+        },
+        {
+            "conclusion": "success",
+            "html_url": "https://github.com/SocialGouv/iterion/actions/runs/46250977772/job/141308911406",
+            "id": 141308911406,
+            "name": "studio"
+        },
+        {
+            "conclusion": "success",
+            "html_url": "https://github.com/SocialGouv/iterion/actions/runs/46250977772/job/141308911417",
+            "id": 141308911417,
+            "name": "desktop-vet-cross (windows)"
+        },
+        {
+            "conclusion": "success",
+            "html_url": "https://github.com/SocialGouv/iterion/actions/runs/46250977772/job/141308911446",
+            "id": 141308911446,
+            "name": "test-native-exec"
+        },
+        {
+            "conclusion": "success",
+            "html_url": "https://github.com/SocialGouv/iterion/actions/runs/46250977772/job/141308911468",
+            "id": 141308911468,
+            "name": "docs-links"
+        },
+        {
+            "conclusion": "success",
+            "html_url": "https://github.com/SocialGouv/iterion/actions/runs/46250977772/job/141308911472",
+            "id": 141308911472,
+            "name": "brand"
+        },
+        {
+            "conclusion": "success",
+            "html_url": "https://github.com/SocialGouv/iterion/actions/runs/46250977772/job/141308911476",
+            "id": 141308911476,
+            "name": "govulncheck"
+        },
+        {
+            "conclusion": "success",
+            "html_url": "https://github.com/SocialGouv/iterion/actions/runs/46250977772/job/141308911529",
+            "id": 141308911529,
+            "name": "test-unit (0)"
+        },
+        {
+            "conclusion": "success",
+            "html_url": "https://github.com/SocialGouv/iterion/actions/runs/46250977772/job/141308911782",
+            "id": 141308911782,
+            "name": "heavy-gate"
+        },
+        {
+            "conclusion": "skipped",
+            "html_url": "https://github.com/SocialGouv/iterion/actions/runs/46250977772/job/141308970432",
+            "id": 141308970432,
+            "name": "mongo-conformance"
+        },
+        {
+            "conclusion": "skipped",
+            "html_url": "https://github.com/SocialGouv/iterion/actions/runs/46250977772/job/141308970588",
+            "id": 141308970588,
+            "name": "cloud-e2e"
+        },
+        {
+            "conclusion": "skipped",
+            "html_url": "https://github.com/SocialGouv/iterion/actions/runs/46250977772/job/141308970590",
+            "id": 141308970590,
+            "name": "test-e2e"
+        },
+        {
+            "conclusion": "skipped",
+            "html_url": "https://github.com/SocialGouv/iterion/actions/runs/46250977772/job/141308970811",
+            "id": 141308970811,
+            "name": "race-shard"
+        },
+        {
+            "conclusion": "success",
+            "html_url": "https://github.com/SocialGouv/iterion/actions/runs/46250977772/job/141309222902",
+            "id": 141309222902,
+            "name": "golangci"
+        },
+        {
+            "conclusion": "success",
+            "html_url": "https://github.com/SocialGouv/iterion/actions/runs/46250977772/job/141309222920",
+            "id": 141309222920,
+            "name": "vendor-check"
+        },
+        {
+            "conclusion": "success",
+            "html_url": "https://github.com/SocialGouv/iterion/actions/runs/46250977772/job/141309222970",
+            "id": 141309222970,
+            "name": "fmt-check"
+        },
+        {
+            "conclusion": "success",
+            "html_url": "https://github.com/SocialGouv/iterion/actions/runs/46250977772/job/141310351572",
+            "id": 141310351572,
+            "name": "race"
+        },
+        {
+            "conclusion": "success",
+            "html_url": "https://github.com/SocialGouv/iterion/actions/runs/46250977772/job/141313788985",
+            "id": 141313788985,
+            "name": "test"
+        }
+    ]
+}

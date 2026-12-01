@@ -22,7 +22,7 @@ const (
 	label = "main-watch"
 	// flakeEpic is the CI-health epic every flake ticket is filed under.
 	flakeEpic = 1410
-	// revertDelay is how long main stays red before its most recent suspect
+	// revertDelay is how long main stays red before its only suspect
 	// is reverted.
 	revertDelay = 4 * time.Hour
 	// quarantineFile is scripts/ci/testquarantine's list.
@@ -125,7 +125,10 @@ func (w *Watcher) eligible(r Run) error {
 	return nil
 }
 
-// HandleRun judges one run of the watched workflow by its id.
+// HandleRun judges one run of the watched workflow by its id, then ticks the
+// revert clock: each completed run on main moves the clock, so a red
+// episode's revert never waits on the schedule alone. A failed judgement
+// never skips the tick.
 func (w *Watcher) HandleRun(ctx context.Context, id int64) error {
 	run, err := w.GH.Run(ctx, id)
 	if err != nil {
@@ -134,7 +137,7 @@ func (w *Watcher) HandleRun(ctx context.Context, id int64) error {
 	if err := w.eligible(run); err != nil {
 		return fmt.Errorf("refused: %w", err)
 	}
-	return w.handle(ctx, run)
+	return errors.Join(w.handle(ctx, run), w.tick(ctx, run))
 }
 
 func (w *Watcher) handle(ctx context.Context, run Run) error {
@@ -713,12 +716,80 @@ func (w *Watcher) flakeTicket(ctx context.Context, issues []Issue, run Run, f jo
 // redState is what a main-red ticket records for the revert check, in its
 // body's marker: the facts it needs travel with the ticket.
 type redState struct {
-	Run        int64     `json:"run"`
-	SHA        string    `json:"sha"`
-	Since      time.Time `json:"since"`
-	GreenSHA   string    `json:"green_sha,omitempty"`
-	Suspects   []int     `json:"suspects"`
-	Revertable bool      `json:"revertable"`
+	Run      int64     `json:"run"`
+	SHA      string    `json:"sha"`
+	Since    time.Time `json:"since"`
+	GreenSHA string    `json:"green_sha,omitempty"`
+	Suspects []int     `json:"suspects"`
+	// Unattributed lists, by short sha, the commits of the suspect range
+	// that name no pull request (a release, a direct push): each one is a
+	// change no revert of a suspect undoes.
+	Unattributed []string `json:"unattributed,omitempty"`
+	Revertable   bool     `json:"revertable"`
+	// Weight is the red run's: weightLight or weightHeavy. A marker without
+	// it reads as heavy, the reading that never closes an episode early.
+	Weight string `json:"weight,omitempty"`
+	// Unproven says the red run's rerun concluded green without passing a
+	// job its first attempt failed: no change is known to have turned main
+	// red, so the episode is never reverted.
+	Unproven bool `json:"unproven,omitempty"`
+}
+
+// unprovenBlame is why an unproven episode is never reverted.
+const unprovenBlame = "this run concluded green and its failures are not proven, so no change is known to have turned main red."
+
+const (
+	weightLight = "light"
+	weightHeavy = "heavy"
+)
+
+// raceShard names a leg of the watched workflow's heavy layer: the job-name
+// predicate scripts/ci/heavy-gate.sh counts, which internal/ciguard ties to
+// the workflow's race-shard job.
+var raceShard = regexp.MustCompile(`^race-shard \([0-9]+\)$`)
+
+// heavyRan says whether a run attempt ran the heavy layer: at least one
+// `race-shard (N)` leg that did not skip. A light run lists its skipped
+// matrix job once, unexpanded, as `race-shard`, which names no leg. This is
+// heavy-gate.sh's predicate: what it decides heavy, main-watch reads heavy.
+func heavyRan(jobs []Job) bool {
+	return slices.ContainsFunc(jobs, func(j Job) bool {
+		return raceShard.MatchString(j.Name) && j.Conclusion != "skipped"
+	})
+}
+
+// heavy says whether run's latest attempt ran the heavy layer.
+func (w *Watcher) heavy(ctx context.Context, run Run) (bool, error) {
+	return w.heavyAt(ctx, run, run.Attempt)
+}
+
+// heavyAt says whether one attempt of run ran the heavy layer.
+func (w *Watcher) heavyAt(ctx context.Context, run Run, attempt int) (bool, error) {
+	jobs, err := w.GH.Jobs(ctx, run.ID, attempt)
+	if err != nil {
+		return false, fmt.Errorf("weigh run %d attempt %d: %w", run.ID, attempt, err)
+	}
+	return heavyRan(jobs), nil
+}
+
+// heavyRedMarker records, in a comment main-watch writes on a light
+// episode's ticket, that a heavy run stayed red in it: from then on the
+// episode is heavy.
+const heavyRedMarker = "<!-- main-watch:heavy-red -->"
+
+// episodeHeavy says whether only a heavy green run clears a red episode: its
+// red run was heavy (or its marker predates the weight), or a heavy run
+// stayed red in it since. A light green run never ran the heavy legs, so it
+// proves nothing about a heavy failure.
+func episodeHeavy(st redState, own []string) bool {
+	return st.Weight != weightLight || slices.ContainsFunc(own, func(c string) bool { return strings.Contains(c, heavyRedMarker) })
+}
+
+func weightOf(heavy bool) string {
+	if heavy {
+		return weightHeavy
+	}
+	return weightLight
 }
 
 var redMarker = regexp.MustCompile(`<!-- main-watch:red (\{.*?\}) -->`)
@@ -780,7 +851,7 @@ func (w *Watcher) regression(ctx context.Context, run Run, unproven []Job) error
 	if err != nil {
 		return err
 	}
-	ticket, _, open, err := redTicket(issues)
+	ticket, st, open, err := redTicket(issues)
 	if err != nil {
 		return err
 	}
@@ -797,7 +868,17 @@ func (w *Watcher) regression(ctx context.Context, run Run, unproven []Job) error
 		if err != nil {
 			return err
 		}
-		body := fmt.Sprintf("Still red on run %s (commit %s), %s.\n\n%s\nmain-watch: %s\n%s\n", run.HTMLURL, short(run.HeadSHA), still, failureList(fails), w.SelfURL, runMarker(run))
+		upgrade := ""
+		if !episodeHeavy(st, ownComments(comments)) {
+			isHeavy, err := w.heavyAt(ctx, run, attempt)
+			if err != nil {
+				return err
+			}
+			if isHeavy {
+				upgrade = "This run ran the heavy layer: from now on only a green run that runs it too closes this ticket, and main-watch reverts nothing for this episode, since the suspects of a heavy failure reach back to the last heavy green run and this ticket does not name them.\n" + heavyRedMarker + "\n"
+			}
+		}
+		body := fmt.Sprintf("Still red on run %s (commit %s), %s.\n\n%s\nmain-watch: %s\n%s\n%s", run.HTMLURL, short(run.HeadSHA), still, failureList(fails), w.SelfURL, runMarker(run), upgrade)
 		w.say("run %d: main still red, recorded on #%d", run.ID, ticket.Number)
 		return w.GH.Comment(ctx, ticket.Number, body)
 	}
@@ -805,9 +886,19 @@ func (w *Watcher) regression(ctx context.Context, run Run, unproven []Job) error
 	if err != nil {
 		return err
 	}
-	st := redState{Run: run.ID, SHA: run.HeadSHA, Since: run.CreatedAt, Suspects: []int{}}
+	isHeavy, err := w.heavyAt(ctx, run, attempt)
+	if err != nil {
+		return err
+	}
+	st = redState{Run: run.ID, SHA: run.HeadSHA, Since: run.CreatedAt, Suspects: []int{}, Weight: weightOf(isHeavy)}
+	// A heavy red's suspects start from the last green run that ran the
+	// heavy layer too: a light green run since never ran the failing legs.
+	kind := "green run"
+	if isHeavy {
+		kind = "heavy green run"
+	}
 	var suspects string
-	green, found, err := w.lastGreen(ctx, run)
+	green, found, err := w.lastGreen(ctx, run, isHeavy)
 	if err != nil {
 		return err
 	}
@@ -818,34 +909,39 @@ func (w *Watcher) regression(ctx context.Context, run Run, unproven []Job) error
 		}
 		st.GreenSHA = green.HeadSHA
 		st.Suspects = suspectPRs(commits)
-		suspects = fmt.Sprintf("Merged since the last green run %s (commit %s):", green.HTMLURL, short(green.HeadSHA))
+		st.Unattributed = unattributed(commits)
+		suspects = fmt.Sprintf("Merged since the last %s %s (commit %s):", kind, green.HTMLURL, short(green.HeadSHA))
 		for _, n := range st.Suspects {
 			suspects += fmt.Sprintf(" #%d", n)
 		}
 		if len(st.Suspects) == 0 {
 			suspects += " no pull request"
 		}
+		if len(st.Unattributed) > 0 {
+			suspects += fmt.Sprintf(". Commits naming no pull request: %s", strings.Join(st.Unattributed, ", "))
+		}
 	} else {
-		suspects = "No green run of main among the last completed ones: the suspects are unknown."
+		suspects = fmt.Sprintf("No %s of main among the last completed ones: the suspects are unknown.", kind)
 	}
 	testsNamed := slices.ContainsFunc(fails, func(f jobFailure) bool { return f.Package != "" })
 	hung := slices.ContainsFunc(fails, func(f jobFailure) bool { return f.Hang != "" })
+	blame := blameOf(found, testsNamed, hung, st)
 	// A run whose rerun concluded green never proves a change turned main
 	// red: its episode is never reverted, whatever a later run shows.
-	st.Revertable = len(unproven) == 0 && found && len(st.Suspects) > 0 && testsNamed
-	revert := fmt.Sprintf("If main is still red %s after this run started, main-watch opens a revert of the most recently merged suspect, with auto-merge armed.", revertDelay)
-	if !st.Revertable {
-		revert = "main-watch will NOT revert anything: "
-		switch {
-		case len(unproven) > 0:
-			revert += "this run concluded green and its failures are not proven, so no change is known to have turned main red."
-		case !testsNamed && hung:
-			revert += "a job hung and no failing test or package is named in the logs, so main-watch cannot tell which change to blame."
-		case !testsNamed:
-			revert += "no failing test or package is named in the logs (an infrastructure failure, twice), so no change is to blame."
-		default:
-			revert += "no suspect pull request is known."
-		}
+	if len(unproven) > 0 {
+		st.Unproven = true
+		blame = unprovenBlame
+	}
+	st.Revertable = blame == ""
+	revert := ""
+	if st.Revertable {
+		revert = fmt.Sprintf("If main is still red %s after this run started, main-watch opens a revert of #%d, the only change merged since the last %s, with auto-merge armed.", revertDelay, st.Suspects[0], kind)
+	} else {
+		revert = "main-watch will NOT revert anything: " + blame
+	}
+	closes := "This ticket closes itself on the next green run of main."
+	if isHeavy {
+		closes = "This run ran the heavy layer: this ticket closes itself on the next green run of main that runs it too. A light green run, which skips the heavy legs, does not close it."
 	}
 	state, err := json.Marshal(st)
 	if err != nil {
@@ -855,8 +951,8 @@ func (w *Watcher) regression(ctx context.Context, run Run, unproven []Job) error
 		return err
 	}
 	title := fmt.Sprintf("main red: 🧪 Tests failing on main since %s", short(run.HeadSHA))
-	body := fmt.Sprintf("Run %s %s.\n\n%s\n%s\n\n%s\n\nThis ticket closes itself on the next green run of main.\n\nOpened by main-watch: %s\n\n<!-- main-watch:red %s -->\n%s\n",
-		run.HTMLURL, why, failureList(fails), suspects, revert, w.SelfURL, state, runMarker(run))
+	body := fmt.Sprintf("Run %s %s.\n\n%s\n%s\n\n%s\n\n%s\n\nOpened by main-watch: %s\n\n<!-- main-watch:red %s -->\n%s\n",
+		run.HTMLURL, why, failureList(fails), suspects, revert, closes, w.SelfURL, state, runMarker(run))
 	is, err := w.GH.CreateIssue(ctx, title, body, []string{label})
 	if err != nil {
 		return err
@@ -885,7 +981,51 @@ func failureList(fails []jobFailure) string {
 	return b.String()
 }
 
+// blameOf says why a red episode's revert would be a guess, or "" when the
+// blame is unambiguous: a failing test is named and the suspect range holds
+// exactly one pull request and no other commit. Several suspects are never
+// ranked against each other (the most recent merge is not the likeliest
+// culprit: a train lands several pull requests at once, and a heavy red spans
+// every merge since the last heavy run), so main-watch hands them to a person.
+func blameOf(found, testsNamed, hung bool, st redState) string {
+	switch {
+	case !testsNamed && hung:
+		return "a job hung and no failing test or package is named in the logs, so main-watch cannot tell which change to blame."
+	case !testsNamed:
+		return "no failing test or package is named in the logs (an infrastructure failure, twice), so no change is to blame."
+	case !found:
+		return "no suspect pull request is known."
+	}
+	return rangeBlame(st)
+}
+
+// rangeBlame says why a suspect range names no single culprit, or "" when it
+// holds exactly one pull request and no commit outside one.
+func rangeBlame(st redState) string {
+	switch {
+	case len(st.Unattributed) > 0:
+		return fmt.Sprintf("the range since the last green run holds commit(s) %s, naming no pull request (a release or a direct push), so reverting a suspect may not undo the change that turned main red.", strings.Join(st.Unattributed, ", "))
+	case len(st.Suspects) == 0:
+		return "no suspect pull request is known."
+	case len(st.Suspects) > 1:
+		return fmt.Sprintf("%d pull requests landed since the last green run (%s), and main-watch cannot tell which one turned main red.", len(st.Suspects), suspectList(st.Suspects))
+	}
+	return ""
+}
+
 var prRef = regexp.MustCompile(`\(#([1-9][0-9]*)\)\s*$`)
+
+// unattributed lists, by short sha, the commits of a range whose subject
+// names no pull request.
+func unattributed(commits []Commit) []string {
+	var out []string
+	for _, c := range commits {
+		if !prRef.MatchString(strings.SplitN(c.Message, "\n", 2)[0]) {
+			out = append(out, short(c.SHA))
+		}
+	}
+	return out
+}
 
 // suspectPRs lists the pull requests a range of main's commits landed, each
 // once, from the `(#N)` a squash merge appends to its subject line. Commits
@@ -923,6 +1063,53 @@ func (w *Watcher) mainRuns(ctx context.Context) ([]Run, error) {
 	return out, nil
 }
 
+// witness says whether a run of main, listed by GH.MainRuns, is one main-watch
+// reads as a verdict on main: an eligible run, or a green workflow_dispatch
+// run of the watched workflow on main from this repository. scripts/ci/
+// heavy-gate.sh counts a green dispatch run as a green heavy run, so a heavy
+// episode it closes there is closed here too. A dispatch run is only read:
+// never rerun, never filed, and its red is no verdict (no rerun ever judged
+// it).
+func (w *Watcher) witness(r Run) bool {
+	if w.eligible(r) == nil {
+		return true
+	}
+	dispatched := r
+	dispatched.Event = "push"
+	return r.Event == "workflow_dispatch" && w.eligible(dispatched) == nil && r.Conclusion == "success"
+}
+
+// witnessRuns lists the runs of main witness accepts, whatever their
+// status, newest first by run number: the workflow's run number counts every
+// event's runs.
+func (w *Watcher) witnessRuns(ctx context.Context) ([]Run, error) {
+	all, err := w.GH.MainRuns(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []Run
+	for _, r := range all {
+		if w.witness(r) {
+			out = append(out, r)
+		}
+	}
+	slices.SortFunc(out, func(a, b Run) int { return b.RunNumber - a.RunNumber })
+	return out, nil
+}
+
+// provenGreen says whether a green run is a green verdict: its latest
+// attempt passed every job its first attempt failed (unproven lists none).
+func (w *Watcher) provenGreen(ctx context.Context, r Run) (bool, error) {
+	if r.Conclusion != "success" {
+		return false, nil
+	}
+	left, err := w.unproven(ctx, r)
+	if err != nil {
+		return false, err
+	}
+	return len(left) == 0, nil
+}
+
 // newerRun returns the newest eligible run of main started after run,
 // whatever its status: when there is one, run is not main's newest and is
 // never rerun, whatever the watched workflow's concurrency keying.
@@ -943,25 +1130,87 @@ func verdict(r Run) bool {
 	return r.Status == "completed" && (r.Conclusion == "success" || red(r.Conclusion))
 }
 
-// lastGreen is the newest green run of main started before run.
-func (w *Watcher) lastGreen(ctx context.Context, run Run) (Run, bool, error) {
-	runs, err := w.mainRuns(ctx)
+// lastGreen is the newest green verdict on main started before run (a green
+// run whose rerun left a failed job unproven is none); with heavyOnly, the
+// newest one that ran the heavy layer.
+func (w *Watcher) lastGreen(ctx context.Context, run Run, heavyOnly bool) (Run, bool, error) {
+	runs, err := w.witnessRuns(ctx)
 	if err != nil {
 		return Run{}, false, err
 	}
 	for _, r := range runs {
-		if verdict(r) && r.Conclusion == "success" && r.RunNumber < run.RunNumber {
-			return r, true, nil
+		if !verdict(r) || r.Conclusion != "success" || r.RunNumber >= run.RunNumber {
+			continue
 		}
+		proven, err := w.provenGreen(ctx, r)
+		if err != nil {
+			return Run{}, false, err
+		}
+		if !proven {
+			continue
+		}
+		if heavyOnly {
+			isHeavy, err := w.heavy(ctx, r)
+			if err != nil {
+				return Run{}, false, err
+			}
+			if !isHeavy {
+				continue
+			}
+		}
+		return r, true, nil
+	}
+	return Run{}, false, nil
+}
+
+// episodeVerdict is the newest run of runs that speaks for a red episode:
+// the newest that completed green or red, and for a heavy episode the newest
+// of those that ran the heavy layer — a light run since says nothing about
+// the heavy legs. A green run whose rerun left a failed job unproven is no
+// verdict, and a run whose jobs cannot be read is passed over, said in the
+// log: the clock reads the next one rather than stopping.
+func (w *Watcher) episodeVerdict(ctx context.Context, runs []Run, heavyOnly bool) (Run, bool, error) {
+	light := 0
+	for _, r := range runs {
+		if !verdict(r) {
+			continue
+		}
+		if r.Conclusion == "success" {
+			proven, err := w.provenGreen(ctx, r)
+			if err != nil {
+				w.say("run %d passed over: %v", r.ID, err)
+				continue
+			}
+			if !proven {
+				w.say("run %d passed over: green, but its rerun did not pass every job its first attempt failed, so main is not known green", r.ID)
+				continue
+			}
+		}
+		if heavyOnly {
+			isHeavy, err := w.heavy(ctx, r)
+			if err != nil {
+				w.say("run %d passed over: %v", r.ID, err)
+				continue
+			}
+			if !isHeavy {
+				light++
+				continue
+			}
+		}
+		if light > 0 {
+			w.say("%d newer light run(s) of main passed over: they skip the heavy layer, so they say nothing about a heavy red episode", light)
+		}
+		return r, true, nil
 	}
 	return Run{}, false, nil
 }
 
 // green closes the open main-red ticket when a run started no earlier than
-// the red one it records comes back green, and first closes every revert pull
-// request of the episode still open, armed or not: main is green without it.
-// A green rerun that left unproven a job its first attempt failed closes
-// nothing: main is not known green.
+// the red one it records comes back green — for a heavy episode, a run that
+// ran the heavy layer — and first closes every revert pull request of the
+// episode still open, armed or not: main is green without it. A green rerun
+// that left unproven a job its first attempt failed closes nothing: main is
+// not known green.
 func (w *Watcher) green(ctx context.Context, run Run) error {
 	issues, err := w.GH.OpenIssues(ctx)
 	if err != nil {
@@ -986,6 +1235,16 @@ func (w *Watcher) green(ctx context.Context, run Run) error {
 	comments, err := w.GH.Comments(ctx, ticket.Number)
 	if err != nil {
 		return err
+	}
+	if episodeHeavy(st, ownComments(comments)) {
+		isHeavy, err := w.heavy(ctx, run)
+		if err != nil {
+			return err
+		}
+		if !isHeavy {
+			w.say("run %d is green but light: it skipped the heavy layer, so it does not clear the heavy red episode #%d; a green run that runs the heavy layer does", run.ID, ticket.Number)
+			return nil
+		}
 	}
 	reverts, err := w.episodeReverts(ctx, ticket, st, comments)
 	if err != nil {
@@ -1051,6 +1310,26 @@ func (w *Watcher) episodeReverts(ctx context.Context, ticket Issue, st redState,
 	return slices.Compact(out), nil
 }
 
+// rangeIsOnly says why the range from the episode's last green run to its red
+// run is not exactly the suspect's merge commit, or "" when it is.
+func (w *Watcher) rangeIsOnly(ctx context.Context, st redState, suspect PullRequest) (string, error) {
+	if st.GreenSHA == "" {
+		return "the ticket records no green run, so the range of changes is unknown.", nil
+	}
+	commits, err := w.GH.Compare(ctx, st.GreenSHA, st.SHA)
+	if err != nil {
+		return "", err
+	}
+	shas := make([]string, len(commits))
+	for i, c := range commits {
+		shas[i] = short(c.SHA)
+	}
+	if len(commits) != 1 || commits[0].SHA != suspect.MergeCommitSHA {
+		return fmt.Sprintf("the range %s..%s holds %d commit(s) (%s), not exactly #%d's merge commit %s, so reverting #%d may not undo the change that turned main red.", short(st.GreenSHA), short(st.SHA), len(commits), strings.Join(shas, ", "), suspect.Number, short(suspect.MergeCommitSHA), suspect.Number), nil
+	}
+	return "", nil
+}
+
 // revertBranch is the branch revert pushes to undo a suspect.
 func revertBranch(suspect int) string {
 	return fmt.Sprintf("%srevert-%d", branchPrefix, suspect)
@@ -1074,41 +1353,44 @@ func unarmedMarker(n, events int) string {
 
 // Sweep is the scheduled pass. It judges main's newest run (a workflow_run
 // event main-watch missed is caught here, and judging a run twice changes
-// nothing), then reads main's newest verdict — the newest run that completed
-// green or red: green closes the red episode, red past revertDelay reverts.
-// It then watches the open quarantine pull requests: a failure of either
-// part never skips the other.
+// nothing), then ticks the revert clock. It then watches the open quarantine
+// pull requests: a failure of either part never skips the other.
 func (w *Watcher) Sweep(ctx context.Context) error {
 	return errors.Join(w.sweepMain(ctx), w.watchQuarantines(ctx))
 }
 
-// sweepMain judges main's newest run and verdict, and watches the arming of
-// the red episode's revert once the revert step ran.
+// sweepMain judges main's newest eligible run, then ticks the revert clock:
+// a failed judgement never skips the tick.
 func (w *Watcher) sweepMain(ctx context.Context) error {
-	runs, err := w.mainRuns(ctx)
+	runs, err := w.witnessRuns(ctx)
 	if err != nil {
 		return err
 	}
-	if len(runs) == 0 {
+	at := slices.IndexFunc(runs, func(r Run) bool { return w.eligible(r) == nil })
+	if at < 0 {
 		w.say("no run of %s on main", watchedPath)
 		return nil
 	}
-	newest := runs[0]
-	if err := w.handle(ctx, newest); err != nil {
+	return errors.Join(w.handle(ctx, runs[at]), w.clock(ctx, runs, runs[at]))
+}
+
+// tick runs the revert clock after the judgement of one run, so every
+// completed run of the watched workflow on main moves the clock, whether or
+// not the schedule fires.
+func (w *Watcher) tick(ctx context.Context, judged Run) error {
+	runs, err := w.witnessRuns(ctx)
+	if err != nil {
 		return err
 	}
-	at := slices.IndexFunc(runs, verdict)
-	if at < 0 {
-		w.say("no run of %s on main completed green or red", watchedPath)
-		return nil
-	}
-	latest := runs[at]
-	if latest.Conclusion == "success" {
-		if latest.ID == newest.ID {
-			return nil // handle closed the episode
-		}
-		return w.green(ctx, latest)
-	}
+	return w.clock(ctx, runs, judged)
+}
+
+// clock is the revert clock of the open red episode. It reads the episode's
+// verdict, the newest run that speaks for it (episodeVerdict): green closes
+// the episode, red past revertDelay reverts, and once the revert step ran it
+// watches the revert's arming. judged is the run handle just judged: its
+// green verdict is already handled.
+func (w *Watcher) clock(ctx context.Context, runs []Run, judged Run) error {
 	issues, err := w.GH.OpenIssues(ctx)
 	if err != nil {
 		return err
@@ -1122,6 +1404,25 @@ func (w *Watcher) sweepMain(ctx context.Context) error {
 		return err
 	}
 	own := ownComments(comments)
+	heavyOnly := episodeHeavy(st, own)
+	latest, found, err := w.episodeVerdict(ctx, runs, heavyOnly)
+	if err != nil {
+		return err
+	}
+	if !found {
+		kind := "run"
+		if heavyOnly {
+			kind = "heavy run"
+		}
+		w.say("#%d: no %s of %s on main completed green or red", ticket.Number, kind, watchedPath)
+		return nil
+	}
+	if latest.Conclusion == "success" {
+		if latest.ID == judged.ID {
+			return nil // handle judged this green run
+		}
+		return w.green(ctx, latest)
+	}
 	if slices.ContainsFunc(own, revertMarker.MatchString) {
 		w.say("#%d: the revert step already ran for this red episode", ticket.Number)
 		return w.watchReverts(ctx, ticket, own)
@@ -1130,7 +1431,7 @@ func (w *Watcher) sweepMain(ctx context.Context) error {
 		w.say("#%d: main red for %s, the revert waits until %s", ticket.Number, age.Round(time.Minute), revertDelay)
 		return nil
 	}
-	return w.revert(ctx, ticket, st)
+	return w.revert(ctx, ticket, st, own)
 }
 
 // watchReverts tells the red ticket, once per loss, that an open revert its
@@ -1325,9 +1626,23 @@ func mainWatchChange(pr PullRequest) bool {
 	return strings.HasPrefix(pr.Head.Ref, branchPrefix) || strings.HasPrefix(t, "revert") || strings.HasPrefix(pr.Head.Ref, "revert-")
 }
 
-func (w *Watcher) revert(ctx context.Context, ticket Issue, st redState) error {
-	if !st.Revertable {
-		return w.refuseRevert(ctx, ticket, "the red run named no failing test, or no suspect pull request is known.")
+// revert opens the revert of a red episode's lone suspect, own being the
+// comments main-watch wrote on its ticket. It refuses, on the ticket, every
+// episode whose blame is not one pull request proven to be the whole range
+// since the last green run.
+func (w *Watcher) revert(ctx context.Context, ticket Issue, st redState, own []string) error {
+	switch {
+	case st.Unproven:
+		return w.refuseRevert(ctx, ticket, unprovenBlame)
+	case st.Weight == weightLight && episodeHeavy(st, own):
+		return w.refuseRevert(ctx, ticket, "a heavy run stayed red in this light episode, and the suspects of a heavy failure reach back to the last heavy green run, which this ticket does not name: its light suspect alone is not known to be the culprit.")
+	case !st.Revertable:
+		return w.refuseRevert(ctx, ticket, "the red run named no failing test, or its suspects name no single culprit.")
+	}
+	// The ticket's own verdict is read again here, so a ticket filed before
+	// the single-culprit rule never reverts a guess either.
+	if why := rangeBlame(st); why != "" {
+		return w.refuseRevert(ctx, ticket, why)
 	}
 	var merged []PullRequest
 	var notPRs []int
@@ -1345,26 +1660,28 @@ func (w *Watcher) revert(ctx context.Context, ticket Issue, st redState) error {
 		}
 	}
 	// A `(#N)` naming an issue is a commit that landed outside a pull
-	// request: its landing time is unknown, so the most recent suspect is too.
+	// request: no pull request's revert undoes it.
 	if len(notPRs) > 0 {
 		verb := "is not a pull request"
 		if len(notPRs) > 1 {
 			verb = "are not pull requests"
 		}
-		return w.refuseRevert(ctx, ticket, fmt.Sprintf("%s %s: a commit landed outside one, and main-watch cannot rank it against the merged suspects.", suspectList(notPRs), verb))
+		return w.refuseRevert(ctx, ticket, fmt.Sprintf("%s %s: a commit landed outside one, and main-watch cannot revert it.", suspectList(notPRs), verb))
 	}
 	if len(merged) == 0 {
 		return w.refuseRevert(ctx, ticket, "none of the suspects is a merged pull request.")
 	}
-	// The most recent suspect by merge time, the number breaking a tie.
-	suspect := slices.MaxFunc(merged, func(a, b PullRequest) int {
-		if c := a.MergedAt.Compare(*b.MergedAt); c != 0 {
-			return c
-		}
-		return a.Number - b.Number
-	})
+	suspect := merged[0]
 	if mainWatchChange(suspect) {
-		return w.refuseRevert(ctx, ticket, fmt.Sprintf("the most recent suspect #%d is itself a revert or a main-watch change.", suspect.Number))
+		return w.refuseRevert(ctx, ticket, fmt.Sprintf("the only suspect #%d is itself a revert or a main-watch change.", suspect.Number))
+	}
+	// A `(#N)` in a subject is a claim anyone pushing to main can write: the
+	// range is read again from git, and the suspect is reverted only when it
+	// is that range's one commit.
+	if why, err := w.rangeIsOnly(ctx, st, suspect); err != nil {
+		return err
+	} else if why != "" {
+		return w.refuseRevert(ctx, ticket, why)
 	}
 	branch := revertBranch(suspect.Number)
 	// An earlier pass that opened and armed the revert, then failed to
@@ -1396,7 +1713,7 @@ func (w *Watcher) revert(ctx context.Context, ticket Issue, st redState) error {
 		return err
 	}
 	title := "revert: " + suspect.Title
-	body := fmt.Sprintf("Reverts #%d (%s).\n\nmain has been red for more than %s (#%d, first red run %d on %s), and #%d is the most recently merged of the pull requests that landed since the last green run (%s). Auto-merge armed (squash): it lands once its required checks pass. To keep #%d, fix main: main-watch closes this pull request on main's next green run.\n\nOpened by main-watch: %s\n",
+	body := fmt.Sprintf("Reverts #%d (%s).\n\nmain has been red for more than %s (#%d, first red run %d on %s), and #%d is the only change that landed since the last green run (%s). Auto-merge armed (squash): it lands once its required checks pass. To keep #%d, fix main: main-watch closes this pull request on main's next green run.\n\nOpened by main-watch: %s\n",
 		suspect.Number, short(suspect.MergeCommitSHA), revertDelay, ticket.Number, st.Run, short(st.SHA), suspect.Number, suspectList(st.Suspects), suspect.Number, w.SelfURL)
 	pr, err := w.GH.CreatePullRequest(ctx, branch, title, body)
 	if err != nil {
@@ -1411,7 +1728,7 @@ func (w *Watcher) revert(ctx context.Context, ticket Issue, st redState) error {
 	// marker never leaves it open on a green main.
 	if armErr := w.GH.EnableAutoMerge(ctx, pr); armErr != nil {
 		armErr = fmt.Errorf("arm auto-merge on the revert %s: %w", pr.HTMLURL, armErr)
-		body := fmt.Sprintf("Opened %s, reverting #%d, the most recently merged suspect, but main-watch could NOT arm its auto-merge: %v. A person takes it from here: merge it, or close it and fix main. main-watch closes it on main's next green run.\n\nmain-watch: %s\n%s\n", pr.HTMLURL, suspect.Number, armErr, w.SelfURL, revertOpenedMarker(pr.Number))
+		body := fmt.Sprintf("Opened %s, reverting #%d, the only suspect, but main-watch could NOT arm its auto-merge: %v. A person takes it from here: merge it, or close it and fix main. main-watch closes it on main's next green run.\n\nmain-watch: %s\n%s\n", pr.HTMLURL, suspect.Number, armErr, w.SelfURL, revertOpenedMarker(pr.Number))
 		if err := w.GH.Comment(ctx, ticket.Number, body); err != nil {
 			return errors.Join(armErr, fmt.Errorf("record the unarmed revert on #%d: %w", ticket.Number, err))
 		}
@@ -1428,7 +1745,7 @@ func (w *Watcher) revert(ctx context.Context, ticket Issue, st redState) error {
 // handed to a person.
 func (w *Watcher) recordRevert(ctx context.Context, ticket Issue, suspect, pr PullRequest) error {
 	if pr.MergedAt != nil {
-		if err := w.GH.Comment(ctx, ticket.Number, fmt.Sprintf("The revert %s of #%d, the most recently merged suspect, is merged.\n\nmain-watch: %s\n%s\n", pr.HTMLURL, suspect.Number, w.SelfURL, revertOpenedMarker(pr.Number))); err != nil {
+		if err := w.GH.Comment(ctx, ticket.Number, fmt.Sprintf("The revert %s of #%d, the only suspect, is merged.\n\nmain-watch: %s\n%s\n", pr.HTMLURL, suspect.Number, w.SelfURL, revertOpenedMarker(pr.Number))); err != nil {
 			return err
 		}
 		if err := w.GH.Comment(ctx, suspect.Number, fmt.Sprintf("main has been red for more than %s since this pull request landed (#%d): main-watch reverted it, and the revert %s is merged.\n\nmain-watch: %s\n", revertDelay, ticket.Number, pr.HTMLURL, w.SelfURL)); err != nil {
@@ -1446,14 +1763,14 @@ func (w *Watcher) recordRevert(ctx context.Context, ticket Issue, suspect, pr Pu
 		if a.lost() {
 			lost = unarmedMarker(pr.Number, a.events) + "\n"
 		}
-		body := fmt.Sprintf("Opened %s, reverting #%d, the most recently merged suspect, but its auto-merge is not armed (%s), and main-watch does not arm it again. A person takes it from here: merge it, or close it and fix main. main-watch closes it on main's next green run.\n\nmain-watch: %s\n%s\n%s", pr.HTMLURL, suspect.Number, a.note, w.SelfURL, revertOpenedMarker(pr.Number), lost)
+		body := fmt.Sprintf("Opened %s, reverting #%d, the only suspect, but its auto-merge is not armed (%s), and main-watch does not arm it again. A person takes it from here: merge it, or close it and fix main. main-watch closes it on main's next green run.\n\nmain-watch: %s\n%s\n%s", pr.HTMLURL, suspect.Number, a.note, w.SelfURL, revertOpenedMarker(pr.Number), lost)
 		if err := w.GH.Comment(ctx, ticket.Number, body); err != nil {
 			return err
 		}
 		w.say("#%d: recorded %s reverting #%d, NOT armed: handed to a person", ticket.Number, pr.HTMLURL, suspect.Number)
 		return nil
 	}
-	if err := w.GH.Comment(ctx, ticket.Number, fmt.Sprintf("Opened %s, reverting #%d, the most recently merged suspect.\n\nmain-watch: %s\n%s\n", pr.HTMLURL, suspect.Number, w.SelfURL, revertOpenedMarker(pr.Number))); err != nil {
+	if err := w.GH.Comment(ctx, ticket.Number, fmt.Sprintf("Opened %s, reverting #%d, the only suspect.\n\nmain-watch: %s\n%s\n", pr.HTMLURL, suspect.Number, w.SelfURL, revertOpenedMarker(pr.Number))); err != nil {
 		return err
 	}
 	how := "with auto-merge armed"

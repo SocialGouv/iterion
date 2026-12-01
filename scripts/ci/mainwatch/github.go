@@ -127,9 +127,9 @@ type GitHub interface {
 	Attempt(ctx context.Context, id int64, attempt int) (Run, error)
 	Jobs(ctx context.Context, id int64, attempt int) ([]Job, error)
 	JobLog(ctx context.Context, jobID int64) (string, error)
-	// MainRuns lists the newest push and schedule runs of the watched
-	// workflow on main, whatever their status or head repository: callers
-	// filter through eligible.
+	// MainRuns lists the newest push, schedule and workflow_dispatch runs
+	// of the watched workflow on main, whatever their status or head
+	// repository: callers filter through eligible or witness.
 	MainRuns(ctx context.Context) ([]Run, error)
 	Compare(ctx context.Context, base, head string) ([]Commit, error)
 	PullRequest(ctx context.Context, number int) (PullRequest, error)
@@ -300,16 +300,18 @@ func (c *restClient) JobLog(ctx context.Context, jobID int64) (string, error) {
 	return s, c.get(ctx, c.repoPath("/actions/jobs/%d/logs", jobID), &s)
 }
 
-// MainRuns reads the first page of push runs and of schedule runs (the
-// nightly), the newest 100 of each: a red episode older than that finds no
-// last green run, and its ticket says the suspects are unknown rather than
-// guessing them. The `branch` filter matches a run's head branch, which a
-// pull request from any fork's `main` also has, so the server is asked for
-// push and schedule runs by event: such pull request runs cannot fill a page.
-// A workflow_dispatch run is left out: main-watch.yml never receives one, so
-// the listing judges the same runs the event path does. A full page of push
-// runs is the window: nightlies older than its oldest run are dropped, so the
-// last-green lookup never reaches past push runs the page cut off.
+// MainRuns reads the first page of push runs, of schedule runs (the
+// nightly) and of workflow_dispatch runs, the newest 100 of each: a red
+// episode older than that finds no last green run, and its ticket says the
+// suspects are unknown rather than guessing them. The `branch` filter matches
+// a run's head branch, which a pull request from any fork's `main` also has,
+// so the server is asked for runs by event: such pull request runs cannot
+// fill a page. Dispatch runs are listed because scripts/ci/heavy-gate.sh
+// counts a green one as a green heavy run; main-watch reads them as green
+// verdicts only (witness), and never judges one. A full page of push runs is
+// the window: nightlies and dispatch runs older than its oldest run are
+// dropped, so the last-green lookup never reaches past push runs the page cut
+// off.
 func (c *restClient) MainRuns(ctx context.Context) ([]Run, error) {
 	list := func(event string) ([]Run, error) {
 		var v struct {
@@ -322,17 +324,19 @@ func (c *restClient) MainRuns(ctx context.Context) ([]Run, error) {
 	if err != nil {
 		return nil, err
 	}
-	nightly, err := list("schedule")
-	if err != nil {
-		return nil, err
-	}
 	oldest := 0
 	if len(push) == 100 {
 		oldest = slices.MinFunc(push, func(a, b Run) int { return a.RunNumber - b.RunNumber }).RunNumber
 	}
-	for _, r := range nightly {
-		if r.RunNumber >= oldest {
-			push = append(push, r)
+	for _, event := range []string{"schedule", "workflow_dispatch"} {
+		others, err := list(event)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range others {
+			if r.RunNumber >= oldest {
+				push = append(push, r)
+			}
 		}
 	}
 	return push, nil
