@@ -3,6 +3,25 @@
 Generated from Conventional Commits at each release. Older majors are archived
 under [docs/changelog/](https://github.com/SocialGouv/iterion/tree/main/docs/changelog).
 
+## [7.44.0](https://github.com/SocialGouv/iterion/compare/v7.43.1...v7.44.0) (2026-12-01)
+
+### Bug Fixes
+
+* **gate:** a run that leaves its merge-gate claim unanswered ends typed, and the reconciler names the verdict on the PR ([#3972](https://github.com/SocialGouv/iterion/issues/3972)) ([d35232e](https://github.com/SocialGouv/iterion/commit/d35232ebd3520e35fa154e5ca7e413611704283a)), closes [#3913](https://github.com/SocialGouv/iterion/issues/3913), references [iterion#3785](https://github.com/iterion/issues/3785) [#3909](https://github.com/SocialGouv/iterion/issues/3909)
+
+    <details><summary>why</summary>
+
+    A gating run whose verdict reached the pull request but whose merge-gate status did not ended `finished`, like a review that answered. The run list and the studio showed nothing, and the reconciler answered the claim with "review ended without a verdict" while the verdict sat in a comment beside it (iterion#3785, 2026-11-30 and 12-01: two `clean` verdicts, two red checks). #3909 removed the cause seen there; this is the net under any other.
+
+    </details>
+* **train:** the review door reads the record layouts descriptions write ([#3927](https://github.com/SocialGouv/iterion/issues/3927)) ([#3975](https://github.com/SocialGouv/iterion/issues/3975)) ([8d14b51](https://github.com/SocialGouv/iterion/commit/8d14b519e2d5d6326c3e26d2e45a9f671b8b9e1b)), closes [#3348](https://github.com/SocialGouv/iterion/issues/3348), references [#3928](https://github.com/SocialGouv/iterion/issues/3928) [#3334](https://github.com/SocialGouv/iterion/issues/3334) [#3348](https://github.com/SocialGouv/iterion/issues/3348)
+
+    <details><summary>why</summary>
+
+    The door counts a local loop only from the pull request's description (#3928). Replayed on the last 300 merged descriptions, 37 carry a record with N >= 1 and a model key; it read 35. Both misses had a rounds line that wraps, so the model line sat two lines away (#3334, #3348). The closing round's review also named a layout the reader refused, the colon after the bold (`**Adversarial-Rounds**: 2`).
+
+    </details>
+
 ## [7.43.1](https://github.com/SocialGouv/iterion/compare/v7.43.0...v7.43.1) (2026-12-01)
 
 ### Bug Fixes
