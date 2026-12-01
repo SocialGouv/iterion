@@ -246,6 +246,60 @@ func TestAnUnreadableADRHeaderFailsTheMap(t *testing.T) {
 			want:  "a relation written outside the grammar",
 		},
 		{
+			name:  "a no-break space after the one space before the status word",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: \u00a0Accepted\n" + adrSection},
+			file:  "docs/adr/002-b.md:3",
+			want:  "the status word must follow `- **Status**:` after one space",
+		},
+		{
+			name:  "a second status under stacked markers on a status continuation",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n  > - **Status**: Superseded\n" + adrSection},
+			file:  "docs/adr/002-b.md:4",
+			want:  "a status written outside the grammar",
+		},
+		{
+			name:  "a relation under stacked markers on a status continuation",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n  - > **Supersedes**: [ADR-009](009-gone.md)\n" + adrSection},
+			file:  "docs/adr/002-b.md:4",
+			want:  "a relation written outside the grammar",
+		},
+		{
+			name:  "an emphasised key followed by a dash and a link",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n\n**Supersedes** — [ADR-009](009-gone.md)\n" + adrSection},
+			file:  "docs/adr/002-b.md:5",
+			want:  "a relation written outside the grammar",
+		},
+		{
+			name:  "an emphasised key followed by a parenthesised link",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n\n**Superseded by** ([ADR-009](009-gone.md))\n" + adrSection},
+			file:  "docs/adr/002-b.md:5",
+			want:  "a relation written outside the grammar",
+		},
+		{
+			name:  "an emphasised key followed by a bare record number",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n\n**Superseded by** ADR-009\n" + adrSection},
+			file:  "docs/adr/002-b.md:5",
+			want:  "a relation written outside the grammar",
+		},
+		{
+			name:  "an emphasised key followed by a dash on a status continuation",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted (2026-12-01)\n  *Amended by* — [ADR-009](009-gone.md)\n" + adrSection},
+			file:  "docs/adr/002-b.md:4",
+			want:  "a relation written outside the grammar",
+		},
+		{
+			name:  "a relation key with words inside it",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n- **Superseded in part by**: [ADR-009](009-gone.md)\n" + adrSection},
+			file:  "docs/adr/002-b.md:4",
+			want:  "a relation written outside the grammar",
+		},
+		{
+			name:  "a relation key with a parenthesis inside it",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n- **Amended (in part) by**: [ADR-009](009-gone.md)\n" + adrSection},
+			file:  "docs/adr/002-b.md:4",
+			want:  "a relation written outside the grammar",
+		},
+		{
 			name:  "relation to a record that does not exist",
 			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n- **Amends**: [ADR-009](009-gone.md)\n" + adrSection},
 			file:  "docs/adr/002-b.md:4",
@@ -357,6 +411,9 @@ func TestARecordLinkAfterTheTargetsIsRefusedInEverySpelling(t *testing.T) {
 		"[ADR-009](https://github.com/SocialGouv/iterion/blob/main/docs/adr/009-gone.md)",
 		`<a href="009-gone.md">ADR-009</a>`,
 		`<a href=../adr/009-gone.md>ADR-009</a>`,
+		"\\`[ADR-009](009-gone.md)\\`",
+		"<https://github.com/SocialGouv/iterion/blob/main/docs/adr/009-gone.md>",
+		"https://github.com/SocialGouv/iterion/blob/main/docs/adr/009-gone.md",
 	} {
 		t.Run(link, func(t *testing.T) {
 			_, err := docsPages{}.Extract(writeDocsTree(t, map[string]string{
@@ -395,6 +452,14 @@ func TestHeaderProseThatIsNotAFieldReads(t *testing.T) {
 		{"a record link quoted in a code span of a relation note", amends + " — the `[x](004-d.md)` link form\n"},
 		{"a numbered page outside docs/adr linked in a relation note", amends + " — see [the plan](../plans/001-plan.md)\n"},
 		{"an identifier ending in status", "- **Status**: Accepted\n- **Code**: the `job_status: done` field\n"},
+		{"a relation key quoted in a code span of a header bullet", "- **Status**: Accepted\n- **Code**: the `supersedes:` key of `adr.yaml`\n"},
+		{"a relation key quoted in a code span of header prose", "- **Status**: Accepted\n\nThe `amended_by:` field of the record index is generated.\n"},
+		{"a status quoted in a code span of a header bullet", "- **Status**: Accepted\n- **Code**: the `Status: x` field of `adr.yaml`\n"},
+		{"a record link inside a code span that holds a backslash", amends + " — the `\\` char, then `[x](004-d.md)` quoted\n"},
+		{"another repository's record linked in a relation note", amends + " — after [MADR 0042](https://github.com/acme/handbook/blob/main/docs/adr/0042-use-madr.md)\n"},
+		{"another repository's record as a bare URL in a relation note", amends + " — after https://github.com/acme/handbook/blob/main/docs/adr/0042-use-madr.md\n"},
+		{"an amendment date field", "- **Status**: Accepted\n- **Amended**: 2026-11-14, by the intake lot of #3271\n"},
+		{"an emphasised status note naming an issue, not a record", "- **Status**: Accepted\n  **Superseded in part on 2026-12-01 by [#3757](https://github.com/SocialGouv/iterion/issues/3757):** the queue is gone.\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			first := "# ADR-001: A decision\n\n- **Status**: Accepted\n" + adrSection
@@ -409,6 +474,17 @@ func TestHeaderProseThatIsNotAFieldReads(t *testing.T) {
 				t.Fatalf("header prose was refused as a field: %v", err)
 			}
 		})
+	}
+}
+
+// The page's `# ` title is not a field: a relation's verb and a colon in it
+// read.
+func TestARelationVerbInTheTitleReads(t *testing.T) {
+	_, err := docsPages{}.Extract(writeDocsTree(t, map[string]string{
+		"docs/adr/002-b.md": "# ADR-002: What supersedes: the queue\n\n- **Status**: Accepted\n" + adrSection,
+	}))
+	if err != nil {
+		t.Fatalf("the title was refused as a field: %v", err)
 	}
 }
 

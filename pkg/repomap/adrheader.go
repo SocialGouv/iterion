@@ -5,8 +5,8 @@ import (
 	"path"
 	"regexp"
 	"strings"
-
-	"github.com/SocialGouv/iterion/internal/mdcode"
+	"unicode"
+	"unicode/utf8"
 )
 
 // The ADR header grammar (docs/adr/README.md, "Header grammar").
@@ -20,14 +20,17 @@ import (
 // alone names no record, and every relation is keyed on the file name.
 // Several targets are joined by `, `, ` and ` or `, and `, and a link after
 // one of them is read as a target. An inline link to a record's file anywhere
-// else in the bullet's paragraph — by name, `./`, or a path or URL through an
-// `adr/` directory, markdown or HTML — is refused, so a record the line names
-// is a record it checks; a link quoted in a code span is text, and
-// reference-style links and a later paragraph of the bullet are not read.
-// A status or a relation in any other spelling — another key spelling,
-// another marker, emphasis, inside a sentence — is refused. A `-` or `*`
-// bullet opening with a relation's verb is read as a relation; other prose
-// that merely opens with the verb is not a field.
+// else in the bullet's paragraph — by name, `./`, or a path through an
+// `adr/` directory, a URL of this repository through one, markdown, HTML or
+// a bare URL — is refused, so a record the line names is a record it checks;
+// a link quoted in a code span is text, and reference-style links and a
+// later paragraph of the bullet are not read.
+// A status or a relation in any other spelling — another key spelling, a key
+// with words inside it (`Superseded in part by`), another marker or several,
+// emphasis, inside a sentence — is refused; text quoted in a code span and
+// the page's `# ` title are not fields. A `-` or `*` bullet opening with a
+// relation's verb is read as a relation; other prose that merely opens with
+// the verb is not a field.
 //
 // Relations come in reciprocal pairs (Supersedes ↔ Superseded by, Amends ↔
 // Amended by): each side names the other, so a reader standing on either
@@ -91,10 +94,13 @@ var (
 	adrLinkSepRe = regexp.MustCompile(`^(, and |, | and )`)
 
 	// adrRecordLinkRe is an inline link to a record's file, anywhere in a
-	// line: a markdown destination — bare, `./`-prefixed, a path or URL
-	// through an `adr/` directory, in angle brackets or spaced, with a query,
-	// an anchor or a title, `.md` in any case — or an HTML `href`.
-	adrRecordLinkRe = regexp.MustCompile(`\]\(\s*<?` + adrRecordPathRe + `[?#)\s>]|(?i:href)\s*=\s*["']?` + adrRecordPathRe + `(?:["'?#>\s]|$)`)
+	// line: a markdown destination — bare, `./`-prefixed, a path through an
+	// `adr/` directory or a URL of this repository through one, in angle
+	// brackets or spaced, with a query, an anchor or a title, `.md` in any
+	// case — an HTML `href`, or a URL of this repository as an autolink or
+	// bare, which GitHub renders as a link.
+	adrRecordLinkRe = regexp.MustCompile(`\]\(\s*<?` + adrRecordPathRe + `[?#)\s>]|(?i:href)\s*=\s*["']?` + adrRecordPathRe + `(?:["'?#>\s]|$)|` +
+		adrRepoURLRe + `[^)\s>"']*/adr/` + adrRecordNameRe + `(?:[^A-Za-z0-9_/-]|$)`)
 
 	// adrStatusWordRe reads the status word at the start of a status value.
 	adrStatusWordRe = regexp.MustCompile(`^[A-Za-z]+`)
@@ -105,20 +111,27 @@ var (
 	// one.
 	adrStatusLikeRe = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_])[*_]*status[*_]*\s*:`)
 
-	// adrStatusLeadRe is a status declaration that opens its line, after a
-	// list or blockquote marker or none.
-	adrStatusLeadRe = regexp.MustCompile(`(?i)^(?:` + adrMarkerRe + `)?[*_]*\s*status[*_]*\s*:`)
+	// adrStatusLeadRe is a status declaration that opens its line, after
+	// list or blockquote markers or none.
+	adrStatusLeadRe = regexp.MustCompile(`(?i)^(?:` + adrMarkerRe + `)*[*_]*\s*status[*_]*\s*:`)
 
 	// adrRelationLikeRe is any other spelling of a relation line that opens
-	// its line: the key on a `-` or `*` bullet, where header fields live
-	// (`- Supersedes: x`, `- _Amends_ [x](y)`), or a key shaped as a field
-	// — an emphasised key followed by a colon or a link (`**Amends:** x`,
-	// `*Amends*: x`, `_Superseded by_ [x](y)`), a bare key followed by a
-	// colon (`Amends: x`) — alone or after a `+`, ordered-list or blockquote
-	// marker (`+ **Amends**: x`, `1. **Supersedes**: x`, `> Amends: x`).
-	// Prose that merely opens with the verb, emphasised, in a quote or a
-	// numbered item, is not a field.
-	adrRelationLikeRe = regexp.MustCompile(`(?i)^(?:[-*]\s+[*_]*\s*` + adrRelationKeyRe + `|(?:(?:\+|[0-9]+[.)]|>)\s+)?(?:[*_]+\s*` + adrRelationKeyRe + `[*_]*\s*(?::|\[)|` + adrRelationKeyRe + `[*_]*\s*:))`)
+	// its line, alone or after list or blockquote markers, stacked or not
+	// (`> - x`, `1. x`): the key on a `-` or `*` bullet, where header fields
+	// live (`- Supersedes: x`, `- _Amends_ [x](y)`), or a key shaped as a
+	// field — an emphasised key followed by a colon, a link, a parenthesis,
+	// a dash or a number (`**Amends:** x`, `*Amends*: x`,
+	// `_Superseded by_ [x](y)`, `**Supersedes** — [x](y)`,
+	// `**Amended by** ADR-9`), a bare key followed by a colon (`Amends: x`),
+	// or an emphasised `Superseded … by` or `Amended … by` key with words
+	// inside it, followed by a colon (`**Superseded in part by**: x`). An
+	// `Amended` key without `by` is free metadata, and prose that merely
+	// opens with the verb, emphasised, in a quote or a numbered item, is not
+	// a field.
+	adrRelationLikeRe = regexp.MustCompile(`(?i)^(?:` + adrMarkerRe + `)*(?:[-*]\s+[*_]*\s*` + adrRelationKeyRe +
+		`|[*_]+\s*` + adrRelationKeyRe + `[*_]*\s*(?::|\[|\(|[—–-]|adr-?[0-9]|[0-9])` +
+		`|` + adrRelationKeyRe + `[*_]*\s*:` +
+		`|[*_]+[^*_:\[]*\b(?:superseded|amended)\b[^*_:\[]*\bby[*_]*\s*:)`)
 
 	// adrRelationInlineRe is a relation declared inside a line, the key
 	// followed by a colon: `Date: 2026-10-06. Supersedes: [x](y).`.
@@ -136,9 +149,17 @@ const (
 	adrRelationKeyRe = `(?:supersedes|superseded[\s_-]*by|amends|amended[\s_-]*by)(?:\b|_)`
 
 	// adrRecordPathRe is a link destination naming a record's file: its
-	// name, `./` and the name, or a path or URL whose last directory is
-	// `adr/`.
-	adrRecordPathRe = `(?:\./|(?:[^)\s>"']*/)?adr/)?[0-9]{3,}-[^)\s/>?#"']*\.(?i:md)`
+	// name, `./` and the name, or a path or a URL of this repository whose
+	// last directory is `adr/`. Another repository's `docs/adr/` is not this
+	// tree's.
+	adrRecordPathRe = `(?:\./|(?:` + adrRepoURLRe + `[^)\s>"']*/|[^:)\s>"']*/)?adr/)?` + adrRecordNameRe
+
+	// adrRecordNameRe is a record's file name, `.md` in any case.
+	adrRecordNameRe = `[0-9]{3,}-[^)\s/>?#"']*\.(?i:md)`
+
+	// adrRepoURLRe opens a URL into this repository, on any host that serves
+	// it by owner and name (github.com, raw.githubusercontent.com).
+	adrRepoURLRe = `(?i:https?://[^/\s)>"']+/socialgouv/iterion/)`
 )
 
 // isADRFile reports whether a docs path is a decision record.
@@ -206,7 +227,9 @@ func (h *adrHeader) consume(n int, raw string) bool {
 	case h.readRelation(n, raw):
 		h.inRelation = true
 	default:
-		h.refuseMisspelled(n, line, true)
+		// The page's `# ` title is not a field: only a field opening it is
+		// read there.
+		h.refuseMisspelled(n, line, !strings.HasPrefix(raw, "# "))
 	}
 	h.inBullet = topBullet
 	return topBullet
@@ -215,12 +238,14 @@ func (h *adrHeader) consume(n int, raw string) bool {
 // refuseMisspelled refuses a header line that declares a status or a
 // relation outside the grammar: anywhere in the line when inline is set,
 // only as the line's opening field otherwise — a line continuing a bullet
-// is that bullet's prose, where "status:" may be quoted.
+// is that bullet's prose, where "status:" may be quoted. Text a code span
+// quotes is not a declaration.
 func (h *adrHeader) refuseMisspelled(n int, line string, inline bool) {
-	status, relation := adrStatusLeadRe.MatchString(line), adrRelationLikeRe.MatchString(line)
+	text := maskCodeSpans(line)
+	status, relation := adrStatusLeadRe.MatchString(text), adrRelationLikeRe.MatchString(text)
 	if inline {
-		status = adrStatusLikeRe.MatchString(line)
-		relation = relation || adrRelationInlineRe.MatchString(line)
+		status = adrStatusLikeRe.MatchString(text)
+		relation = relation || adrRelationInlineRe.MatchString(text)
 	}
 	switch {
 	case status:
@@ -312,22 +337,65 @@ func (h *adrHeader) readRelation(n int, raw string) bool {
 }
 
 // afterOneSpace reports whether a field's value opens with exactly one
-// space: none, two or a tab before the word is outside the grammar.
+// space: none, two, a tab or any other space (a no-break space) before the
+// word is outside the grammar.
 func afterOneSpace(value string) bool {
-	return strings.HasPrefix(value, " ") && strings.TrimLeft(value[1:], " \t") == value[1:]
+	if !strings.HasPrefix(value, " ") {
+		return false
+	}
+	r, _ := utf8.DecodeRuneInString(value[1:])
+	return !unicode.IsSpace(r)
 }
 
 // maskCodeSpans blanks a line's inline code spans, byte for byte: a link a
-// span quotes is text, as docsmap's reanchor reads it, not a link the
-// header makes.
+// span quotes is text, not a link the header makes. Spans are read as
+// CommonMark reads them: a backtick run opens a span closed by the next run
+// of the same width, a run with no closer is literal, and a backtick escaped
+// by a backslash opens nothing — so an escaped pair around a link hides no
+// link. Inside a span a backslash is literal.
 func maskCodeSpans(line string) string {
 	b := []byte(line)
-	for _, sp := range mdcode.Spans(line) {
-		for i := sp[0]; i < sp[1]; i++ {
-			b[i] = ' '
+	for i := 0; i < len(line); {
+		switch line[i] {
+		case '\\':
+			i += 2
+		case '`':
+			width := backtickRun(line, i)
+			end := -1
+			for j := i + width; j < len(line); {
+				if line[j] != '`' {
+					j++
+					continue
+				}
+				w := backtickRun(line, j)
+				if w == width {
+					end = j + w
+					break
+				}
+				j += w
+			}
+			if end < 0 {
+				i += width
+				continue
+			}
+			for k := i; k < end; k++ {
+				b[k] = ' '
+			}
+			i = end
+		default:
+			i++
 		}
 	}
 	return string(b)
+}
+
+// backtickRun is the width of the backtick run starting at i.
+func backtickRun(line string, i int) int {
+	j := i
+	for j < len(line) && line[j] == '`' {
+		j++
+	}
+	return j - i
 }
 
 func isADRStatus(word string) bool {
