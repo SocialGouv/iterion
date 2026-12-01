@@ -301,7 +301,7 @@ type Engine struct {
 	resumeClaimGuard func(ctx context.Context, run *store.Run) error
 	// onResumablePark is called after each failed_resumable write of the
 	// engine's own run (WithOnResumablePark).
-	onResumablePark func(ctx context.Context, code store.FailureCode)
+	onResumablePark func(ctx context.Context, code store.FailureCode, returned error)
 }
 
 // ActiveElapsed returns the monotonic active time consumed by the run
@@ -831,7 +831,7 @@ func (e *Engine) markFailedBestEffort(ctx context.Context, runID, phase string, 
 			time.Sleep(delay)
 		}
 		var changed bool
-		if changed, err = e.recordSetupOutcome(writeCtx, runID, status, remedy.Annotate(msg), code); err == nil {
+		if changed, err = e.recordSetupOutcome(writeCtx, runID, status, remedy.Annotate(msg), code, setupErrFrom(status, code, cause)); err == nil {
 			if changed {
 				// Only the writer that RECORDED the stop announces it: a
 				// declined CAS means a peer got there first with its own
@@ -874,12 +874,12 @@ func (e *Engine) markFailedBestEffort(ctx context.Context, runID, phase string, 
 // and owned by this engine, nothing competes for it, and the 3-attempt
 // retry above exists precisely because the store may be the thing that just
 // failed.
-func (e *Engine) recordSetupOutcome(ctx context.Context, runID string, status store.RunStatus, msg string, code store.FailureCode) (bool, error) {
+func (e *Engine) recordSetupOutcome(ctx context.Context, runID string, status store.RunStatus, msg string, code store.FailureCode, returned error) (bool, error) {
 	if status.IsTerminalResumable() {
 		changed, err := e.recordFailureStatusIf(ctx, runID, status, msg, code,
 			[]store.RunStatus{store.RunStatusRunning})
 		if changed && err == nil && status == store.RunStatusFailedResumable {
-			e.resumablePark(ctx, code)
+			e.resumablePark(ctx, code, returned)
 		}
 		return changed, err
 	}

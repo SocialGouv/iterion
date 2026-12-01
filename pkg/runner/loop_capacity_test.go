@@ -476,21 +476,21 @@ func TestCapacityParkHook_StartsTheHoldAtTheEnginePark(t *testing.T) {
 		store.FailureBudgetExceeded, store.FailureAmbiguousEffect, store.FailureDLQParked,
 		store.FailureUsageLimitBlocked, store.FailureExpressionFailed, store.FailureModelUnavailable,
 	} {
-		g.onResumablePark(context.Background(), code)
+		g.onResumablePark(context.Background(), code, nil)
 		if run := f.load(t); run.InCapacityTransit(time.Now()) {
 			t.Fatalf("a park acked on the spot (%s) started a transit", code)
 		}
 	}
 	last := f.r.newCapacityGuard(f.msg, 8, iterlog.Nop())
 	for _, code := range []store.FailureCode{store.FailureExecutionFailed, store.FailureInterrupted} {
-		last.onResumablePark(context.Background(), code)
+		last.onResumablePark(context.Background(), code, nil)
 		if run := f.load(t); run.InCapacityTransit(time.Now()) {
 			t.Fatalf("the last delivery's park (%s) started a transit nothing redelivers", code)
 		}
 	}
 	ledger := store.AsCredSlotStore(f.fs)
 	for _, code := range []store.FailureCode{store.FailureExecutionFailed, store.FailureTimeout, store.FailureInterrupted} {
-		g.onResumablePark(context.Background(), code)
+		g.onResumablePark(context.Background(), code, nil)
 		if run := f.load(t); !run.InCapacityTransit(time.Now()) {
 			t.Fatalf("after a %s park: run continuation=%q until=%v, want in transit from the engine's park", code, run.ContinuationState, run.ContinuationUntil)
 		}
@@ -725,7 +725,7 @@ func TestCapacityTransit_UntilIsNowPlusTheHold(t *testing.T) {
 	f.r.cfg.RedeliveryHoldTTL = 7 * time.Minute
 	g := f.r.newCapacityGuard(f.msg, 2, iterlog.Nop())
 	before := time.Now()
-	g.onResumablePark(context.Background(), store.FailureInterrupted)
+	g.onResumablePark(context.Background(), store.FailureInterrupted, nil)
 	after := time.Now()
 	run := f.load(t)
 	if run.ContinuationUntil == nil {
