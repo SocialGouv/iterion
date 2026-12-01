@@ -204,8 +204,10 @@ func forgeProseEnableRefusal(src string) string {
 	return m[1]
 }
 
-// forgeProseOffersPosture returns the Enable panel's own condition for
-// offering the merge-gate posture, which forge-integrations.md paraphrases.
+// forgeProseOffersPosture returns the enable plan's own condition for
+// offering the merge-gate posture (useRepoEnablePlan, behind the per-repo
+// settings of the add-to-repo drawer and the connect wizard), which
+// forge-integrations.md paraphrases.
 func forgeProseOffersPosture(src string) string {
 	return strings.TrimSpace(forgeProseBlock(src, "const offersPosture", ";"))
 }
@@ -220,7 +222,7 @@ func forgeProseExcludesIntegratedRepo(offers string) bool {
 const (
 	forgeProseTeamPage         = "studio/src/views/teams/TeamPage.tsx"
 	forgeProseIntegrationsPage = "studio/src/views/integrations/IntegrationsPage.tsx"
-	forgeProseEnablePanel      = "studio/src/views/teams/tabs/integrations/EnableRepoPanel.tsx"
+	forgeProseEnablePanel      = "studio/src/views/addToRepo/useRepoEnablePlan.ts"
 	forgeProseOrchestrator     = "pkg/forge/orchestrator.go"
 	forgeProseProvisionRoutes  = "pkg/server/forge_provisioning_routes.go"
 )

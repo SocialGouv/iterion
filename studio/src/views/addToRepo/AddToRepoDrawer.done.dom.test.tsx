@@ -1,25 +1,15 @@
 // @vitest-environment jsdom
-// The bind wizard ends on "Launch now". It launches the bot just bound the
-// way the session launches a bot (#3416): in cloud by name — a team's own bot
-// has no workspace path, and the step offered it no launch at all.
+// The add-to-repo flow ends on "Launch now". It launches the bot just added
+// the way the session launches a bot (#3416): in cloud by name — a team's own
+// bot has no workspace path.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Router } from "wouter";
+import { memoryLocation } from "wouter/memory-location";
 
 import type { BotEntryWithSchema } from "@/api/bots";
 import type { ForgeTeamRepo } from "@/api/forgeConnections";
-
-const search = "step=done&repo=c1%3A%3Aorg%2Fapi&bot=nestor";
-const navigate = vi.hoisted(() => vi.fn());
-
-vi.mock("wouter", async () => {
-  const actual = await vi.importActual<typeof import("wouter")>("wouter");
-  return {
-    ...actual,
-    useSearch: () => search,
-    useLocation: () => ["/integrations/bind", navigate],
-  };
-});
 
 const session = vi.hoisted(() => ({ role: "admin" }));
 vi.mock("@/auth/AuthContext", async () => {
@@ -49,6 +39,7 @@ vi.mock("@/api/forgeConnections", async () => {
         sync_issues_enabled: false,
       } as ForgeTeamRepo,
     ]),
+    listForgeConnections: vi.fn(async () => []),
   };
 });
 vi.mock("@/api/secrets", async () => {
@@ -58,7 +49,8 @@ vi.mock("@/api/secrets", async () => {
 
 import { useBotsStore } from "@/store/bots";
 import { useServerInfoStore } from "@/store/serverInfo";
-import BindBotWizard from "@/views/integrations/BindBotWizard";
+
+import AddToRepoDrawer from "./AddToRepoDrawer";
 
 // A team's own bot: stored, so the registry gives it no workspace path.
 const teamBot = {
@@ -70,12 +62,20 @@ const teamBot = {
   invocations: [{ kind: "forge", forge: { event: "merge_request" } }],
 } as unknown as BotEntryWithSchema;
 
-const renderWizard = () =>
+function renderDone() {
+  const loc = memoryLocation({
+    path: "/bots/nestor?add=1&addStep=done&repos=c1%3A%3Aorg%2Fapi",
+    record: true,
+  });
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <BindBotWizard />
+      <Router hook={loc.hook} searchHook={loc.searchHook}>
+        <AddToRepoDrawer mode="bot-first" teamID="t1" bot={teamBot} />
+      </Router>
     </QueryClientProvider>,
   );
+  return loc;
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -92,22 +92,36 @@ const heldReason = (el: HTMLElement | null) =>
     ? (document.getElementById(el.getAttribute("aria-describedby") ?? "")?.textContent ?? "")
     : "";
 
+const last = (h: string[] | undefined) => h?.[h.length - 1];
+
 afterEach(cleanup);
 
-describe("BindBotWizard — the done step's Launch now", () => {
-  it("opens the bound team bot's named launch form", async () => {
-    renderWizard();
+describe("AddToRepoDrawer — the done step", () => {
+  it("opens the added team bot's named launch form", async () => {
+    const loc = renderDone();
     const launch = (await screen.findByRole("button", { name: "Launch now Nestor" })) as HTMLButtonElement;
     expect(held(launch)).toBe(false);
     fireEvent.click(launch);
-    expect(navigate).toHaveBeenCalledWith("/runs/new?bot=nestor");
+    expect(last(loc.history)).toBe("/runs/new?bot=nestor");
   });
 
-  it("is held for a member, who may not read the bot's program", async () => {
+  it("holds Launch now for a member, who may not read the bot's program", async () => {
     session.role = "member";
-    renderWizard();
+    renderDone();
     const launch = (await screen.findByRole("button", { name: "Launch now Nestor" })) as HTMLButtonElement;
     expect(launch.disabled).toBe(false);
     expect(heldReason(launch)).toContain("`iterion remote runs launch --bot nestor`");
+  });
+
+  it("goes back to the bot's setup by closing the flow, keeping the page", async () => {
+    const loc = renderDone();
+    fireEvent.click(await screen.findByRole("button", { name: "Back to setup" }));
+    expect(last(loc.history)).toBe("/bots/nestor");
+  });
+
+  it("starts another round on the repo picker", async () => {
+    const loc = renderDone();
+    fireEvent.click(await screen.findByRole("button", { name: "Add to another repo" }));
+    expect(last(loc.history)).toBe("/bots/nestor?add=1&addStep=target");
   });
 });

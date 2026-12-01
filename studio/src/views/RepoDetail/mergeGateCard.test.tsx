@@ -199,7 +199,7 @@ describe("RepoDetail — the Merge gate card", () => {
     renderPage();
 
     // The page itself is up…
-    await screen.findByText("Bound bots");
+    await screen.findByRole("heading", { name: "Bots" });
     // …and offers no posture: no bot here posts a merge-gate status.
     expect(screen.queryByLabelText("Merge gate")).toBeNull();
   });

@@ -56,7 +56,7 @@ import {
 
 import { boundSweep } from "@/test/sweep";
 
-import { EnableRepoPanel } from "../integrations/EnableRepoPanel";
+import { RepoBotsSettings } from "./RepoBotsSettings";
 
 // The callers check below globs the source tree: the file runs under the
 // sweep bound (@/test/sweep).
@@ -235,7 +235,7 @@ async function mountCase(ic: IntegrationsCase, pc: PreviewCase) {
 
   render(
     <QueryClientProvider client={client}>
-      <EnableRepoPanel
+      <RepoBotsSettings
         teamID="t1"
         conn={conn}
         repoBots={[reviewBot, converseBot]}
@@ -292,7 +292,7 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
-describe("EnableRepoPanel — the guarantee, over the integrations × preview matrix", () => {
+describe("RepoBotsSettings — the guarantee, over the integrations × preview matrix", () => {
   for (const ic of INTEGRATIONS_CASES) {
     for (const pc of PREVIEW_CASES) {
       // What the invariant demands of THIS row, derived from the two states —
@@ -382,11 +382,11 @@ const SOURCES = import.meta.glob("/src/**/*.tsx", {
   eager: true,
 }) as Record<string, string>;
 
-/** Every `<EnableRepoPanel …/>` element of a source file, as raw text. */
+/** Every `<RepoBotsSettings …/>` element of a source file, as raw text. */
 function panelElements(src: string): string[] {
   const tags: string[] = [];
   for (let from = 0; ; ) {
-    const open = src.indexOf("<EnableRepoPanel", from);
+    const open = src.indexOf("<RepoBotsSettings", from);
     if (open === -1) return tags;
     const close = src.indexOf("/>", open);
     tags.push(src.slice(open, close === -1 ? src.length : close));
@@ -394,14 +394,14 @@ function panelElements(src: string): string[] {
   }
 }
 
-describe("EnableRepoPanel — what callers may hand it", () => {
+describe("RepoBotsSettings — what callers may hand it", () => {
   it("is rendered by callers this scan can see", () => {
     // A scan that found no caller would prove nothing about any of them.
     const callers = Object.entries(SOURCES)
       // Test files are the type checker's business (`tsc -b` is part of
       // `task studio:check`); this row is about the app's own wiring.
       .filter(([path]) => !/\.test\.tsx$/.test(path) && !path.includes("/__tests__/"))
-      .filter(([, src]) => src.includes("<EnableRepoPanel"));
+      .filter(([, src]) => src.includes("<RepoBotsSettings"));
     expect(callers.map(([path]) => path).sort()).toEqual([
       "/src/views/integrations/wizard/connect/ReposStep.tsx",
       "/src/views/teams/tabs/integrations/ConnectionCard.tsx",

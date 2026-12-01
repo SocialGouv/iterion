@@ -608,7 +608,6 @@ describe("source discipline", () => {
       "/src/views/Sitemap/index.tsx",
       "/src/views/Triggers/TriggerFamiliesExplainer.tsx",
       "/src/views/admin/users/UserDrawer.tsx",
-      "/src/views/integrations/BindBotWizard.tsx",
       "/src/views/orgs/OrgPage.tsx",
       "/src/views/teams/tabs/integrations/ConnectionCard.tsx",
       "/src/views/teams/tabs/integrations/GitHubAppLogoHint.tsx",

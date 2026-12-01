@@ -21,6 +21,7 @@ import {
 } from "@/views/integrations/wizard/connect/model";
 import ProviderStep from "@/views/integrations/wizard/connect/ProviderStep";
 import ReposStep from "@/views/integrations/wizard/connect/ReposStep";
+import { appendRepoToReturn, botOfReturnTo } from "@/views/addToRepo/model";
 import {
   useConnectWizard,
   type ConnectWizardNavigate,
@@ -30,7 +31,7 @@ import {
 // four short steps (Provider → Authorize → Repositories → Done), driven
 // straight off the URL query so a back-nav or an OAuth/App-install
 // round-trip resumes exactly where it left off. Everything the wizard
-// needs already lives in @/api/forgeConnections + EnableRepoPanel; this
+// needs already lives in @/api/forgeConnections + RepoBotsSettings; this
 // component only orchestrates them behind a single guided flow — the
 // per-step components and the state hook live in wizard/connect/.
 
@@ -180,6 +181,7 @@ function WizardInner({ teamID, q, navigate }: WizardInnerProps) {
             connections={connections}
             connectionID={connectedID}
             repoBots={repoBots}
+            preselectBot={botOfReturnTo(returnTo) ?? undefined}
             reloadConnections={reload}
             onError={setError}
             onDone={(enabled) => {
@@ -215,7 +217,17 @@ function WizardInner({ teamID, q, navigate }: WizardInnerProps) {
               returnTo
                 ? () => {
                     clearReturnTo();
-                    navigate(returnTo);
+                    // The add-to-repo flow that sent the operator here gets
+                    // the repo just connected back, selected.
+                    const repo = q.get("repo") ?? "";
+                    navigate(
+                      repo && connectedID
+                        ? appendRepoToReturn(
+                            returnTo,
+                            forgeTeamRepoKey({ connection_id: connectedID, repo_full_name: repo }),
+                          )
+                        : returnTo,
+                    );
                   }
                 : undefined
             }

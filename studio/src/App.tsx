@@ -49,7 +49,7 @@ const SettingsPage = lazy(() => import("@/views/account/SettingsPage"));
 const TeamPage = lazy(() => import("@/views/teams/TeamPage"));
 const IntegrationsPage = lazy(() => import("@/views/integrations/IntegrationsPage"));
 const ConnectRepoWizardView = lazy(() => import("@/views/integrations/ConnectRepoWizard"));
-const BindBotWizardView = lazy(() => import("@/views/integrations/BindBotWizard"));
+const BindRedirectView = lazy(() => import("@/views/addToRepo/BindRedirect"));
 const RepoDetailView = lazy(() => import("@/views/RepoDetail"));
 const OrgPage = lazy(() => import("@/views/orgs/OrgPage"));
 
@@ -751,7 +751,7 @@ function AuthedApp() {
           <Route path="/orgs/:id" component={OrgPage} />
           <Route path="/teams/:id" component={TeamPage} />
           <Route path="/integrations/connect" component={ConnectRepoWizardView} />
-          <Route path="/integrations/bind" component={BindBotWizardView} />
+          <Route path="/integrations/bind" component={BindRedirectView} />
           <Route path="/integrations" component={IntegrationsPage} />
           <Route path="/repos/:key">
             <ErrorBoundary area="Repository view">

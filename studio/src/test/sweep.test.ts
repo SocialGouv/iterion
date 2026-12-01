@@ -55,12 +55,12 @@ describe("whole-tree sweeps run under the sweep bound", () => {
 
   it("calls boundSweep() beside every raw glob of the source tree", () => {
     const globbing = allFiles.filter(([, src]) => TREE_GLOB.test(src));
-    // lostRuns.sweep.test.ts and EnableRepoPanel.guarantee.test.tsx glob the
+    // lostRuns.sweep.test.ts and RepoBotsSettings.guarantee.test.tsx glob the
     // tree themselves; a glob the pattern stopped seeing would empty this list.
     expect(globbing.map(([path]) => path)).toEqual(
       expect.arrayContaining([
         "/src/lib/lostRuns.sweep.test.ts",
-        "/src/views/teams/tabs/__tests__/EnableRepoPanel.guarantee.test.tsx",
+        "/src/views/addToRepo/RepoBotsSettings.guarantee.test.tsx",
       ]),
     );
     const unbound = globbing.filter(([path, src]) => !isBound(path, src)).map(([path]) => path);

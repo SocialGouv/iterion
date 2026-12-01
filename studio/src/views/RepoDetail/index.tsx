@@ -38,7 +38,8 @@ import { mergeGateEnabled } from "@/lib/mergeGate";
 import { useBotsStore } from "@/store/bots";
 import { useServerInfoStore } from "@/store/serverInfo";
 import BotLaunchLink from "@/views/Bots/BotLaunchLink";
-import { bindBotPath } from "@/views/integrations/wizard/bindModel";
+import AddToRepoDrawer from "@/views/addToRepo/AddToRepoDrawer";
+import { addQueryString } from "@/views/addToRepo/model";
 import { formatNextFire } from "@/views/Triggers/scheduleModel";
 import TriggerList from "@/views/Triggers/TriggerList";
 import LaunchVarsRefusalBanner from "@/views/RepoDetail/LaunchVarsRefusalBanner";
@@ -88,7 +89,7 @@ export default function RepoDetailView() {
       <div className="p-6">
         <EmptyState
           title="No connected repositories"
-          message="Connected repositories are a cloud feature — sign in to a cloud team to bind bots to a repo."
+          message="Connected repositories are a cloud feature — sign in to a cloud team to add bots to a repo."
         />
       </div>
     );
@@ -218,12 +219,12 @@ function RepoDetail({ repo, teamID }: { repo: ForgeTeamRepo; teamID: string }) {
     if (!integration) return;
     const remaining = integration.bot_ids.filter((b) => b !== botId);
     const ok = await confirm({
-      title: `Unbind ${botLabelFor(botId)}?`,
+      title: `Remove ${botLabelFor(botId)} from this repository?`,
       message:
         remaining.length > 0
-          ? `${botLabelFor(botId)} stops reacting to ${repo.repo_full_name}. The ${remaining.length === 1 ? "other bot stays" : `${remaining.length} other bots stay`} bound.`
+          ? `${botLabelFor(botId)} stops reacting to ${repo.repo_full_name}. The ${remaining.length === 1 ? "other bot stays" : `${remaining.length} other bots stay`}.`
           : `${botLabelFor(botId)} is the last bot on ${repo.repo_full_name} — this also removes the iterion webhook from the repository.`,
-      confirmLabel: "Unbind",
+      confirmLabel: "Remove",
       confirmVariant: "danger",
     });
     if (!ok) return;
@@ -333,10 +334,7 @@ function RepoDetail({ repo, teamID }: { repo: ForgeTeamRepo; teamID: string }) {
   const status = connectionStatusMeta(repo.connection_status);
   const events = integration?.events_normalized ?? [];
   const scheduleManageHref = `/triggers?tab=schedules&repo=${encodeURIComponent(repo.repo_full_name)}`;
-  const bindHref = bindBotPath({
-    repoKey: forgeTeamRepoKey(repo),
-    returnTo: repoDetailPath(repo),
-  });
+  const addHref = `${repoDetailPath(repo)}?${addQueryString("", {})}`;
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4">
@@ -398,15 +396,17 @@ function RepoDetail({ repo, teamID }: { repo: ForgeTeamRepo; teamID: string }) {
         />
       )}
 
-      {/* Bound bots */}
+      <AddToRepoDrawer mode="repo-first" teamID={teamID} repoKey={forgeTeamRepoKey(repo)} />
+
+      {/* Bots */}
       <Card flush>
         <header className="flex items-center justify-between border-b border-border-subtle px-4 py-2.5">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
-            Bound bots
+            Bots
           </h2>
-          <Link href={bindHref}>
+          <Link href={addHref}>
             <Button variant="primary" size="sm">
-              Bind a bot
+              Add bots
             </Button>
           </Link>
         </header>
@@ -424,7 +424,7 @@ function RepoDetail({ repo, teamID }: { repo: ForgeTeamRepo; teamID: string }) {
           <EmptyState
             message={
               <>
-                No bot is bound to this repository yet. Bind one so a{" "}
+                No bot works on this repository yet. Add one so a{" "}
                 {wording.long} or an issue can put it to work.
               </>
             }
@@ -457,7 +457,7 @@ function RepoDetail({ repo, teamID }: { repo: ForgeTeamRepo; teamID: string }) {
                         onClick={() => void unbind(id)}
                         disabled={action.busy}
                       >
-                        Unbind
+                        Remove
                       </Button>
                     )}
                   </div>

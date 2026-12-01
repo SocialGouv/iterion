@@ -1,6 +1,6 @@
 // Team-scoped scheduled bots (cloud) — REST client for
 // /api/teams/{id}/schedules. A schedule fires a bot on a cron against a
-// repo (repo_url); provisioning (EnableRepoPanel / the orchestrator)
+// repo (repo_url); provisioning (RepoBotsSettings / the orchestrator)
 // creates them, this client lets the studio list and manage them.
 
 import { guard404, request } from "./client";

@@ -76,7 +76,7 @@ packages:
     reads: [".release-it.mjs"]
     why: "tests read paths named literally in corpusreading_test.go"
   internal/docsguard:
-    reads: ["docs/**", "pkg/**/*.go", "internal/**/*.go", "cmd/**/*.go", "studio/src/views/teams/TeamPage.tsx", "studio/src/views/integrations/IntegrationsPage.tsx", "studio/src/views/teams/tabs/integrations/EnableRepoPanel.tsx", "bots/review-pr/**", "examples/review-merge-gate.bot", "README.md"]
+    reads: ["docs/**", "pkg/**/*.go", "internal/**/*.go", "cmd/**/*.go", "studio/src/views/teams/TeamPage.tsx", "studio/src/views/integrations/IntegrationsPage.tsx", "studio/src/views/addToRepo/useRepoEnablePlan.ts", "bots/review-pr/**", "examples/review-merge-gate.bot", "README.md"]
     why: "walks docs/, docs/adr and docs/diagrams, the Go sources of pkg/internal/cmd, the forge-enable studio views, and every target docs/references/dsl-authoring-probe.md names; plus paths named literally in adr_numbers_test.go"
   internal/envtrust:
     reads: ["**/*.go", "cmd/**", "internal/**", "pkg/**"]

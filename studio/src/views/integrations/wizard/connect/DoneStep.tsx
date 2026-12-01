@@ -92,7 +92,7 @@ export default function DoneStep({
       <div className="flex flex-wrap items-center gap-2">
         {onReturn && (
           <Button variant="primary" onClick={onReturn}>
-            {returnTo?.startsWith("/integrations/bind") ? "Continue binding" : "Continue"}
+            {returnTo?.startsWith("/bots/") ? "Continue adding the bot" : "Continue"}
           </Button>
         )}
         <Button variant={onReturn ? "secondary" : "primary"} onClick={onGoToRepos}>

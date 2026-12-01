@@ -2,7 +2,7 @@
 // useConnectWizard owns the wizard's data + navigation state: the
 // team's forge connections and OAuth apps, the URL-derived current
 // step, the returnTo round-trip mirror, and the repo-capable bot list
-// feeding EnableRepoPanel.
+// feeding RepoBotsSettings.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -17,7 +17,7 @@ import {
 import { errorMessage } from "@/lib/errorHints";
 import { isRepoCapable } from "@/lib/triggers";
 import { useBotsStore } from "@/store/bots";
-import { sanitizeReturnTo } from "@/views/integrations/wizard/bindModel";
+import { sanitizeReturnTo } from "@/views/addToRepo/model";
 
 import { CONNECT_RETURN_KEY, STEP_ORDER, withQuery, type Step } from "./model";
 
@@ -37,7 +37,7 @@ export function useConnectWizard(
   // Step mutations (PAT connect, App install, …) report their failures
   // through setError; fetch failures surface from the queries. One error
   // slot is exposed — a step error wins, and reload clears it. setError is
-  // also handed to shared children (EnableRepoPanel), which report the EMPTY
+  // also handed to shared children (RepoBotsSettings), which report the EMPTY
   // STRING when an attempt starts: that form takes the slot down.
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -118,7 +118,7 @@ export function useConnectWizard(
     navigate(withQuery(new URLSearchParams()));
   };
 
-  // Bot catalog — repo-capable bots feed EnableRepoPanel just like the
+  // Bot catalog — repo-capable bots feed RepoBotsSettings just like the
   // existing IntegrationsTab does.
   const allBots = useBotsStore((s) => s.bots);
   const botsWarning = useBotsStore((s) => s.error);

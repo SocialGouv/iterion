@@ -1,6 +1,6 @@
 // Extracted from ConnectRepoWizard.tsx to keep that file focused.
 // Step 3 — pick which repository to enable on the freshly-made
-// connection; EnableRepoPanel does the heavy lifting.
+// connection; RepoBotsSettings does the heavy lifting.
 
 import { useEffect, useMemo, useRef } from "react";
 
@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { InlineBanner } from "@/components/ui/InlineBanner";
 import { useCanManageTeam } from "@/hooks/useCanManageTeam";
-import { EnableRepoPanel } from "@/views/teams/tabs/integrations/EnableRepoPanel";
+import { RepoBotsSettings } from "@/views/addToRepo/RepoBotsSettings";
 import { WebhookBaseRow } from "@/views/teams/tabs/integrations/WebhookBaseRow";
 
 export interface ReposStepProps {
@@ -20,6 +20,9 @@ export interface ReposStepProps {
   connections: ForgeConnection[];
   connectionID: string;
   repoBots: BotEntryWithSchema[];
+  /** A bot to pre-tick — the bot whose add-to-repo flow sent the operator
+   *  here to connect a forge. */
+  preselectBot?: string;
   reloadConnections: () => Promise<void>;
   onError: (m: string) => void;
   onDone: (enabled?: { repo: string; connectionID: string; pending?: boolean }) => void;
@@ -31,6 +34,7 @@ export default function ReposStep({
   connections,
   connectionID,
   repoBots,
+  preselectBot,
   reloadConnections,
   onError,
   onDone,
@@ -109,10 +113,11 @@ export default function ReposStep({
         onError={onError}
       />
 
-      <EnableRepoPanel
+      <RepoBotsSettings
         teamID={teamID}
         conn={conn}
         repoBots={repoBots}
+        preselectBot={preselectBot}
         onDone={(enabled) => onDone(enabled)}
         onCancel={() => onDone()}
         onError={onError}
