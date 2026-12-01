@@ -3,6 +3,25 @@
 Generated from Conventional Commits at each release. Older majors are archived
 under [docs/changelog/](https://github.com/SocialGouv/iterion/tree/main/docs/changelog).
 
+## [7.43.1](https://github.com/SocialGouv/iterion/compare/v7.43.0...v7.43.1) (2026-12-01)
+
+### Bug Fixes
+
+* **retry-sweeper:** a parked inline-source cloud launch resumes on its recorded source ([#3896](https://github.com/SocialGouv/iterion/issues/3896)) ([#3910](https://github.com/SocialGouv/iterion/issues/3910)) ([0a70bcf](https://github.com/SocialGouv/iterion/commit/0a70bcf9d8189b1fdbfb1dcb580a47da3e41de56)), closes [#3923](https://github.com/SocialGouv/iterion/issues/3923), references [#3923](https://github.com/SocialGouv/iterion/issues/3923) [#3924](https://github.com/SocialGouv/iterion/issues/3924) [#3930](https://github.com/SocialGouv/iterion/issues/3930)
+
+    <details><summary>why</summary>
+
+    The retry sweeper resolved the program of a due retry without the source the launch recorded on the run. A launch that names no bot (a .bot uploaded at launch) has only that source to resume on, and a server pod cannot open the client's file path, so the sweeper abandoned the retry at its first due pass: "cloud mode: source or a catalog bot is required". The park's own message promised a resume by itself.
+
+    </details>
+* **runner:** the capacity hold starts at the engine's park for every park the queue redelivers ([#3898](https://github.com/SocialGouv/iterion/issues/3898)) ([#3911](https://github.com/SocialGouv/iterion/issues/3911)) ([e58e026](https://github.com/SocialGouv/iterion/commit/e58e026c763b88afe5bcb6b990ccdf0b01e79264)), references [#3922](https://github.com/SocialGouv/iterion/issues/3922) [#3925](https://github.com/SocialGouv/iterion/issues/3925) [#3925](https://github.com/SocialGouv/iterion/issues/3925)
+
+    <details><summary>why</summary>
+
+    The park hook started a run's capacity transit only for an interruption. A node's failure parks failed_resumable through the same engine write and is re-offered alike, but its transit was written only by the post-engine promote: between the two the run counted as a holder for nobody, and a launch admitted in that window took its place on a capped key. The redelivered run then found its place gone and was parked on CRED_SLOT_WAIT: the cap held, and the run waited for the retry sweeper.
+
+    </details>
+
 ## [7.43.0](https://github.com/SocialGouv/iterion/compare/v7.42.1...v7.43.0) (2026-12-01)
 
 ### Features
