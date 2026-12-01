@@ -815,6 +815,12 @@ func (r *gtRun) wantStop(t *testing.T, node string) {
 // would; every gate, the publish and the arming run for real.
 func (r *gtRun) audit(t *testing.T, verdict string) {
 	t.Helper()
+	r.auditTo(t, verdict, "done")
+}
+
+// auditTo is audit for a run expected to end at stop.
+func (r *gtRun) auditTo(t *testing.T, verdict, stop string) {
+	t.Helper()
 	r.wantStop(t, "security_audit")
 	safe := verdict != "hold_security"
 	r.stubs = map[string]map[string]any{
@@ -831,8 +837,8 @@ func (r *gtRun) audit(t *testing.T, verdict string) {
 		"commit_probe":   {"sha": "", "moved": false, "reason": "the workspace head did not move"},
 	}
 	r.drive(r.next, r.nextIn)
-	if r.stop != "done" {
-		t.Fatalf("the audit ended at %s (path %v)", r.stop, r.path)
+	if r.stop != stop {
+		t.Fatalf("the audit ended at %s (path %v), want %s", r.stop, r.path, stop)
 	}
 	if got := r.out["post_feedback"]["verdict"]; verdict != "clean" && got != verdict {
 		t.Fatalf("the audit published %v, want %s", got, verdict)
@@ -1255,6 +1261,14 @@ type gtForge struct {
 	how       string
 	recorded  []string
 	gitAuth   []string
+	// gateAnswer, when set, is what the publish endpoint says of the gate
+	// instead of posting it: the review lands, the status does not, and the
+	// server names what became of it (#3913).
+	gateAnswer map[string]any
+	// publish502, when set, is the body of a 502 the publish endpoint answers
+	// with: the review did not land, and the server says what became of the
+	// gate it posted before giving up on it.
+	publish502 map[string]any
 }
 
 func (f *gtForge) setRequired(contexts ...string) {
@@ -1538,15 +1552,26 @@ func (f *gtForge) publish(w http.ResponseWriter, raw []byte) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		f.t.Errorf("decode publish payload: %v", err)
 	}
+	if f.publish502 != nil {
+		w.WriteHeader(http.StatusBadGateway)
+		_ = json.NewEncoder(w).Encode(f.publish502)
+		return
+	}
 	n := len(f.reviews) + 1
 	url := reviewURL(n)
 	f.reviews = append(f.reviews, map[string]any{"id": n, "user": gtApp(), "body": p.Summary, "html_url": url,
 		"lastEditedAt": nil, "editor": nil})
 	res := map[string]any{"published": true, "review_url": url, "gate_posted": false}
-	if p.Gate != nil {
+	if p.Gate != nil && f.gateAnswer != nil {
+		for k, v := range f.gateAnswer {
+			res[k] = v
+		}
+	} else if p.Gate != nil {
 		pin, _ := p.Gate["audited_sha"].(string)
 		if pin != "" && !strings.HasPrefix(f.head, strings.ToLower(pin)) {
 			res["gate_error"] = "the head moved since the audit (audited " + pin + ", head is now " + f.head + ")"
+			// The server records the refusal for its reconciler, and says so.
+			res["gate_disposition"] = "refused"
 		} else {
 			state := "success"
 			if b, _ := p.Gate["blocking_count"].(float64); b > 0 {
@@ -1556,6 +1581,7 @@ func (f *gtForge) publish(w http.ResponseWriter, raw []byte) {
 			ctx, _ := p.Gate["context"].(string)
 			f.postLocked(f.head, ctx, state, forge.TruncateStatusDescription(note), url, gtApp())
 			res["gate_posted"], res["gate_state"], res["gate_sha"] = true, state, f.head
+			res["gate_disposition"] = "posted"
 		}
 	}
 	f.settle()

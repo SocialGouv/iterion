@@ -39,7 +39,7 @@ func TestReviewPRPublishHealthSeesALostGateOnEveryExit(t *testing.T) {
 			"findings_in_review": "0", "comments_sent": "0", "findings_reclassified": "0",
 			"review_url": "", "skipped_reason": "", "body_missing": "false", "fallback": "",
 			"gate_requested": "false", "gate_posted": "false", "gate_skipped_reason": "",
-			"evaluation": "false",
+			"gate_disposition": "", "evaluation": "false",
 		}
 		for k, v := range over {
 			vals[k] = v
@@ -48,6 +48,8 @@ func TestReviewPRPublishHealthSeesALostGateOnEveryExit(t *testing.T) {
 		for k, v := range vals {
 			rendered = strings.ReplaceAll(rendered, "{{input."+k+"}}", "'"+v+"'")
 		}
+		// A cloud run: the server's publish grant is bound.
+		rendered = strings.ReplaceAll(rendered, "{{vars.forge_publish_url}}", "'https://iterion.example/api/v1/forge/publish-review'")
 		if strings.Contains(rendered, "{{") {
 			t.Fatalf("unsubstituted ref left in the command: %s", firstRef(rendered))
 		}

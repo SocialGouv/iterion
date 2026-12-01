@@ -15,10 +15,10 @@ The bundles under `bots/`, then the skills they carry.
 | `arbitrate` | ⚖️ Grey Area | Judges the divergence cases a modernisation programme leaves blocked, by applying the target repository's own written arbitration doctrine… | 0.1.4 |
 | `assessment` | 🧭 Assessy | Assesses a repository at the START of a modernisation campaign and writes the contract the execution bot then carries out: the state of the… | 0.1.4 |
 | `bmady` | 🎭 Bmady | BMAD-METHOD-inspired agile delivery bot. | 0.1.5 |
-| `branch-improve-loop` | 🌿 Billy | Branch-scoped REVIEW-AND-IMPROVE campaign — one capable agent, its natural flow, minimal framing. | 1.10.0 |
+| `branch-improve-loop` | 🌿 Billy | Branch-scoped REVIEW-AND-IMPROVE campaign — one capable agent, its natural flow, minimal framing. | 1.11.0 |
 | `campaign` | 🧭 Campy | Supervises a WHOLE modernisation programme, lot after lot, by running the modernize bot as a subbot in a bounded loop — and holding the… | 0.1.4 |
 | `copilot` | 💬 Copi | Conversational iterion assistant. | 0.2.14 |
-| `dep-update-guard` | 💂 Vetty | Reactive security + alignment guard for automated dependency-update PRs (Dependabot / Renovate). | 2.13.2 |
+| `dep-update-guard` | 💂 Vetty | Reactive security + alignment guard for automated dependency-update PRs (Dependabot / Renovate). | 2.14.0 |
 | `devbox-setup` | 🥊 Devboxing | Bootstraps a reproducible dev environment for a repository. | 0.1.4 |
 | `docs-refresh` | 📚 Doki | Documentation alignment bot — one capable agent + a mission + truth gates only. | 3.8.0 |
 | `e2e-coverage` | 🕸️ Endy | Autonomous end-to-end coverage completion — one capable agent, its natural flow, minimal framing. | 0.6.0 |
@@ -26,7 +26,7 @@ The bundles under `bots/`, then the skills they carry.
 | `feature-dev` | 🛠️ Featurly | Autonomous end-to-end feature development — one capable agent, its natural flow, minimal framing. | 2.8.0 |
 | `feature-gap-fill` | 🧩 Fini | Gap-driven feature completer — one capable agent, its natural flow, minimal framing. | 2.5.0 |
 | `feed-watch` | 🔭 Vigie | Universal feed-watch + digest bot (Huginn-style veille pipeline as a single bot). | 1.8.0 |
-| `gitops-warden` | 🛡 Warden | GitOps merge gate. | 0.3.1 |
+| `gitops-warden` | 🛡 Warden | GitOps merge gate. | 0.4.0 |
 | `golden-master` | 🪞 Goldy | Builds a behavioural non-regression net for an EXISTING application, and PROVES it is not blind. | 0.2.0 |
 | `instrument` | 📡 Obsy | Observability instrumentation campaign — one capable agent wires a repo for error tracking and standardized logs, one verified semantic… | 0.3.0 |
 | `issue-triage` | 🏷️ Right Direction | Lightweight single-shot card triage. | 0.2.3 |
@@ -35,9 +35,9 @@ The bundles under `bots/`, then the skills they carry.
 | `product-docs` | 🧭 Prody | Functional documentation bot — one capable agent writes and maintains the BUSINESS-AUDIENCE documentation of a product ("what it does for… | 1.6.0 |
 | `revi-converse` | 💬 Revi (converse) | Conversational sibling of Revi (review-pr). | 0.2.1 |
 | `review-env` | 🌐 Green Room | Deploys the CURRENT workspace's already-CI-published image to the operator-attached platform and hands back a LIVE https URL — a real… | 0.1.4 |
-| `review-pr` | 🔎 Revi | Read-only cross-family code reviewer. | 0.11.2 |
+| `review-pr` | 🔎 Revi | Read-only cross-family code reviewer. | 0.12.0 |
 | `rgaa-audit` | ♿ Acci | RGAA 4.1.2 / WCAG 2.2 AA accessibility audit (read-only) on the ultra11y engine. | 3.4.0 |
-| `rgaa-review` | 🤝 Inclusion | Read-only RGAA 4.1.2 accessibility review of a pull request, scoped to its diff so it costs a few criteria, not a whole audit. | 0.1.0 |
+| `rgaa-review` | 🤝 Inclusion | Read-only RGAA 4.1.2 accessibility review of a pull request, scoped to its diff so it costs a few criteria, not a whole audit. | 0.2.0 |
 | `sec-audit-deps` | 📦 Depsy | Universal supply-chain malware auditor. | 0.1.5 |
 | `sec-audit-source` | 🛡️ Seki | Universal source-code security auditor. | 0.1.11 |
 | `secured-renovacy` | ⬆️ Renovacy | Multi-stack agentic dependency upgrade pipeline. | 0.3.6 |

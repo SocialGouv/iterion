@@ -149,18 +149,27 @@ func TestReviewPRPublishHealthMapsBodyMissing(t *testing.T) {
 // does: substituted into the command and executed by sh -c.
 func runReviewPRPublishHealth(t *testing.T, refs map[string]string) (bool, string) {
 	t.Helper()
+	res := runReviewPRPublishHealthOutput(t, refs)
+	degraded, _ := res["degraded"].(bool)
+	banner, _ := res["banner"].(string)
+	return degraded, banner
+}
+
+// runReviewPRPublishHealthOutput is runReviewPRPublishHealth's whole output.
+func runReviewPRPublishHealthOutput(t *testing.T, refs map[string]string) map[string]any {
+	t.Helper()
 	out, err := exec.Command("sh", "-c", renderReviewPRBodyHealthNode(t, "publish_health", refs)).Output()
 	if err != nil {
 		t.Fatalf("publish_health failed: %v (out %q)", err, out)
 	}
-	var res struct {
-		Degraded bool   `json:"degraded"`
-		Banner   string `json:"banner"`
-	}
+	var res map[string]any
 	if err := json.Unmarshal(out, &res); err != nil {
 		t.Fatalf("output is not publish_health_output JSON: %v (%q)", err, out)
 	}
-	return res.Degraded, res.Banner
+	if _, ok := res["degraded"].(bool); !ok {
+		t.Fatalf("publish_health_output carries no degraded flag: %q", out)
+	}
+	return res
 }
 
 // The forge refuses inline anchors routinely (a line outside the diff hunk, a
@@ -342,6 +351,13 @@ func runReviewPRPublishChain(t *testing.T, c publishChain) (publishChainRequest,
 // pr_gate's total_findings, and runs publish_health on the result.
 func runReviewPRHealthOverEdge(t *testing.T, published map[string]any, gateTotal string) (bool, string) {
 	t.Helper()
+	return runReviewPRPublishHealth(t, reviewPRHealthRefsOverEdge(t, published, gateTotal))
+}
+
+// reviewPRHealthRefsOverEdge is publish_health's input as the compiled
+// publish_review -> publish_health edge maps it.
+func reviewPRHealthRefsOverEdge(t *testing.T, published map[string]any, gateTotal string) map[string]string {
+	t.Helper()
 	u := unittest.Whole(unit.LoadDir("review-pr/main.bot"))
 	if u.Merged == nil {
 		t.Fatalf("review-pr: the bundle did not parse: %v", u.Diagnostics)
@@ -376,7 +392,7 @@ func runReviewPRHealthOverEdge(t *testing.T, published map[string]any, gateTotal
 	if !seen {
 		t.Fatal("no publish_review -> publish_health edge")
 	}
-	return runReviewPRPublishHealth(t, healthRefs)
+	return healthRefs
 }
 
 // The fold has to travel from the publish endpoint's answer to publish_health

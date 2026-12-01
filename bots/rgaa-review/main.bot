@@ -392,6 +392,10 @@ schema publish_output:
   gate_requested: bool
   gate_posted: bool
   gate_skipped_reason: string
+  ## gate_disposition: what the iterion server says became of the status:
+  ## posted | deferred | superseded | refused | failed ('' when the server
+  ## was not reached, or no status was asked for).
+  gate_disposition: string
 
 schema publish_health_input:
   pr_url: string
@@ -405,10 +409,18 @@ schema publish_health_input:
   gate_requested: bool
   gate_posted: bool
   gate_skipped_reason: string
+  gate_disposition: string
 
 schema publish_health_output:
   degraded: bool
   banner: string
+  ## gate_outcome: how the status this run asked for ended, read by the run's
+  ## last edges. '' = posted, held or answered by the server, or none asked
+  ## for; 'status_not_posted' = the review landed and its status did not;
+  ## 'nothing_published' = neither did. gate_reason: the cause, then where
+  ## the review is: the message the run's failure carries.
+  gate_outcome: string
+  gate_reason: string
 
 ## ─── Agent ────────────────────────────────────────────────────────────
 
@@ -941,7 +953,7 @@ tool publish_review:
     // stdout, written synchronously, then exit.
     const L = { out: (o) => { fs.writeSync(1, JSON.stringify(o)); process.exit(0); } };
     const emit = (o) => {
-      const base = { published: false, forge: "unknown", review_url: "", comments_posted: 0, comments_sent: commentsSent, findings_in_review: findingsInReview, blocking: blocking, findings: handoff, total_findings: handoff.length, questions: "", fallback: "", body_missing: false, skipped_reason: "", summary: "", gate_requested: false, gate_posted: false, gate_skipped_reason: "" };
+      const base = { published: false, forge: "unknown", review_url: "", comments_posted: 0, comments_sent: commentsSent, findings_in_review: findingsInReview, blocking: blocking, findings: handoff, total_findings: handoff.length, questions: "", fallback: "", body_missing: false, skipped_reason: "", summary: "", gate_requested: false, gate_posted: false, gate_skipped_reason: "", gate_disposition: "" };
       L.out(Object.assign(base, o));
     };
 
@@ -1066,7 +1078,15 @@ tool publish_review:
       try {
         const resp = await fetch(PUB_URL, { method: "POST", headers: { "Content-Type": "application/json", "X-Iterion-Run": PUB_TOKEN }, body: JSON.stringify(payload), signal: AbortSignal.timeout(120000) });
         const body = await resp.text();
-        if (!resp.ok) emit({ skipped_reason: "forge publish endpoint HTTP " + resp.status + ": " + body.slice(0, 500), summary: "deterministic publish FAILED: the iterion forge-publish endpoint refused the request (HTTP " + resp.status + ").", gate_requested: GATE_ENABLED, gate_skipped_reason: "forge publish endpoint HTTP " + resp.status });
+        if (!resp.ok) {
+          // The 502 of a review that did not land still says what became of
+          // the status: the server posts it before giving up on the review,
+          // and a status it posted, or holds, is not one this run lost.
+          let answered = {};
+          try { answered = JSON.parse(body) || {}; } catch (e) { answered = {}; }
+          if (typeof answered !== "object" || Array.isArray(answered)) answered = {};
+          emit({ skipped_reason: "forge publish endpoint HTTP " + resp.status + ": " + body.slice(0, 500), summary: "deterministic publish FAILED: the iterion forge-publish endpoint refused the request (HTTP " + resp.status + ").", gate_requested: GATE_ENABLED, gate_posted: answered.gate_posted === true, gate_disposition: text(answered.gate_disposition), gate_skipped_reason: text(answered.gate_error) || ("forge publish endpoint HTTP " + resp.status) });
+        }
         try { res = JSON.parse(body); } catch (e) { res = {}; }
       } catch (e) {
         emit({ skipped_reason: "forge publish endpoint unreachable: " + String(e && e.message || e).slice(0, 300), summary: "deterministic publish FAILED: could not reach the iterion forge-publish endpoint.", gate_requested: GATE_ENABLED, gate_skipped_reason: "forge publish endpoint unreachable" });
@@ -1077,7 +1097,7 @@ tool publish_review:
       let s = "posted " + posted + " inline comment(s) of " + comments.length + " via the iterion forge-publish endpoint.";
       if (res.gate_posted === true) s += " status " + GATE_CONTEXT + "=" + text(res.gate_state) + " on " + text(res.gate_sha).slice(0, 12) + ".";
       else if (text(res.gate_error)) s += " status NOT posted: " + text(res.gate_error) + ".";
-      emit({ published: res.published === true, forge: text(res.provider) || "unknown", review_url: text(res.review_url), comments_posted: posted, fallback: fallback, body_missing: res.body_missing === true, summary: s, gate_requested: GATE_ENABLED, gate_posted: res.gate_posted === true, gate_skipped_reason: text(res.gate_error) });
+      emit({ published: res.published === true, forge: text(res.provider) || "unknown", review_url: text(res.review_url), comments_posted: posted, fallback: fallback, body_missing: res.body_missing === true, summary: s, gate_requested: GATE_ENABLED, gate_posted: res.gate_posted === true, gate_skipped_reason: text(res.gate_error), gate_disposition: text(res.gate_disposition) });
     })();
   language: js
   input: publish_input
@@ -1118,10 +1138,27 @@ tool publish_health:
     }
     const banner = banners.join(" ");
     fs.writeSync(2, banner + "\n");
+    // The run's own end says whether the status it asked for was answered:
+    // the edges after this node type it GATE_STATUS_NOT_POSTED or
+    // VERDICT_NOT_PUBLISHED. A status the server holds (deferred) or answers
+    // (superseded; refused, which its reconciler answers with its own
+    // diagnosis) is not this run's to type: a head that moved while the review
+    // ran is the ordinary case, never a failure.
+    const answeredElsewhere = ["deferred", "superseded", "refused"].includes(text({{input.gate_disposition}}).trim());
+    // A run without the server's publish grant (a local run) holds no claim:
+    // nothing answers or relaunches it, and the banner above already says
+    // what did not land.
+    const claimed = text({{vars.forge_publish_url}}).trim() !== "";
+    let gateOutcome = "", gateReason = "";
+    if (pr && gateMissing && !answeredElsewhere && claimed) {
+      const cause = text({{input.gate_skipped_reason}}) || "no reason recorded";
+      if (published) { gateOutcome = "status_not_posted"; gateReason = cause + "; the review is in " + (reviewUrl || "the pull request"); }
+      else { gateOutcome = "nothing_published"; gateReason = cause + "; no review landed either (" + (skipped || "no reason recorded") + ")"; }
+    }
     // Named like the run library's printer (L.out): one JSON object on
     // stdout, written synchronously, then exit.
     const L = { out: (o) => { fs.writeSync(1, JSON.stringify(o)); process.exit(0); } };
-    L.out({ degraded: degraded, banner: banner });
+    L.out({ degraded: degraded, banner: banner, gate_outcome: gateOutcome, gate_reason: gateReason });
   language: js
   input: publish_health_input
   output: publish_health_output
@@ -1156,6 +1193,22 @@ fail unexpected_refusal:
   description: "a tool node refused with a code the graph does not route"
   code: UNEXPECTED_REFUSAL
   message: "a node refused with an unrouted code: {{outputs.static_audit.fail_code}}{{outputs.worklist.fail_code}}{{outputs.fold.fail_code}} — {{outputs.static_audit.reason}}{{outputs.worklist.reason}}{{outputs.fold.reason}}"
+
+## A run that asked for its status and did not get it posted, typed on the
+## RUN. The status is advisory, but the server's gate reconciler answers its
+## context all the same — with a status that says the review is on the pull
+## request when the code says so — and the run list reads `failure_code`.
+## Terminal: a resume re-reads the same publish answer.
+fail gate_status_not_posted:
+  description: "the review landed on the pull request, but its status did not"
+  code: GATE_STATUS_NOT_POSTED
+  message: "{{outputs.publish_health.gate_reason}}"
+
+## Neither the review nor the status reached the pull request.
+fail verdict_not_published:
+  description: "neither the review nor its status reached the pull request"
+  code: VERDICT_NOT_PUBLISHED
+  message: "{{outputs.publish_health.gate_reason}}"
 
 ## ─── Workflow ─────────────────────────────────────────────────────────
 workflow rgaa_review:
@@ -1336,6 +1389,13 @@ workflow rgaa_review:
     gate_requested: "{{outputs.publish_review.gate_requested}}",
     gate_posted: "{{outputs.publish_review.gate_posted}}",
     gate_skipped_reason: "{{outputs.publish_review.gate_skipped_reason}}",
+    gate_disposition: "{{outputs.publish_review.gate_disposition}}",
   }
+
+  ## The status claim left unanswered, typed on the run (publish_health says
+  ## which). Everything else ends as before.
+  publish_health -> gate_status_not_posted when "outputs.publish_health.gate_outcome == 'status_not_posted'"
+
+  publish_health -> verdict_not_published when "outputs.publish_health.gate_outcome == 'nothing_published'"
 
   publish_health -> done

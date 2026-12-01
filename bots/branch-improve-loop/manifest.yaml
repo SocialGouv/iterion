@@ -1,7 +1,7 @@
 name: branch-improve-loop
 display_name: Billy
 icon: 🌿
-version: 1.10.0
+version: 1.11.0
 ## 1.10.0 — every route is a literal (ADR-169, #2699): the
 ## `${ITERION_VIBE_*}` dials that read the model, backend, provider and
 ## effort from the process environment are gone, each replaced by the

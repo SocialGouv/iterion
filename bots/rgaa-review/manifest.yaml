@@ -1,7 +1,7 @@
 name: rgaa-review
 display_name: Inclusion
 icon: 🤝
-version: 0.1.0
+version: 0.2.0
 ## 0.1.0 — first release. An RGAA accessibility review of a pull request,
 ## scoped to its diff: the pinned ultra11y engine audits the changed
 ## interface files only (`audit --since`), its worklist is restricted to the

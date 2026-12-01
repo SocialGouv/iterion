@@ -1,7 +1,7 @@
 name: dep-update-guard
 display_name: Vetty
 icon: 💂
-version: 2.13.2
+version: 2.14.0
 ## 2.13.2 — the verify is sized to the sandbox and scoped to what the bump
 ## reaches (#3884). Live on iterion#3785 (run 01a21d43): a verify.sh
 ## mirroring CI with GOMAXPROCS=16 was OOM-killed (exit 137) in a 2-CPU /

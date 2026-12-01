@@ -352,6 +352,7 @@ func TestGateReconcile_SyntheticMarker(t *testing.T) {
 		{"review died (budget exceeded: duration…) — push again or comment the bot's command to re-run", true},
 		{gateDLQDescription, true},
 		{gateDLQDescriptionReplay, true},
+		{gateNotPostedDescription("no forge publish grant (local run)"), true},
 		{"no blocking findings (≥high); 4 total", false},
 		{"supply-chain audit clean; nothing left to align, build verified", false},
 		{"", false},
@@ -714,5 +715,70 @@ func TestGateReconcile_ReviewDyingUnderAConverseLaunchIsRepaired(t *testing.T) {
 	}
 	if gc.last.TargetURL != "https://iterion.test"+deeplink.StudioBase+"/runs/"+runID {
 		t.Errorf("the repair points at %q, want the run that owed the verdict", gc.last.TargetURL)
+	}
+}
+
+// A bot whose verdict reached the pull request but whose status did not ends
+// on GATE_STATUS_NOT_POSTED, and the claim its launch posted is answered with
+// a status that says the verdict is THERE. The generic "review ended without
+// a verdict" would send the reader to re-run a review already answered on the
+// page; and the status is synthetic, so the auto-fix lane does not read a
+// `clean` verdict's lost status as a red verdict to fix.
+func TestGateReconcile_AVerdictWhoseStatusWasNotPostedSaysTheVerdictIsOnThePR(t *testing.T) {
+	gc := &listingGateClient{fakeGateClient: fakeGateClient{headSHA: "deadbeef"}}
+	s, runID := gateReconcileFixture(t, gatingInputs(), gc)
+	run, err := s.cfg.Store.LoadRun(context.Background(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.Status = store.RunStatusFailed
+	run.FailureCode = gateStatusNotPostedFailureCode
+	run.Error = "no forge publish grant (local run) - a run token cannot post a commit status; " +
+		"verdict clean, in https://github.com/o/r/pull/1#issuecomment-1"
+	if err := s.cfg.Store.SaveRun(context.Background(), run); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.reconcileGateForRunID(context.Background(), runID, gateTriggerEvent); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	if gc.setCalls != 1 {
+		t.Fatalf("posted %d statuses, want 1 — the launch's claim is still unanswered", gc.setCalls)
+	}
+	got := gc.last.Description
+	if !strings.HasPrefix(got, gateNotPostedDescriptionPrefix) || !strings.HasSuffix(got, gateNotPostedRemedy) {
+		t.Errorf("description = %q, want the verdict-on-the-PR form with its remedy intact", got)
+	}
+	if !strings.Contains(got, "no forge publish grant") {
+		t.Errorf("description = %q, want the bot's reason", got)
+	}
+	if got == gateInterruptedDescription || strings.HasPrefix(got, gateDiedDescriptionPrefix) {
+		t.Errorf("description = %q — the review did not die and its verdict exists", got)
+	}
+	if n := utf8.RuneCountInString(got); n > 140 {
+		t.Errorf("description is %d runes — a forge truncates at 140 and the remedy is the part that must survive", n)
+	}
+	if !isSyntheticGateInterruption(got) {
+		t.Errorf("description %q is not recognized as synthetic — the auto-fix lane would read it as a red verdict", got)
+	}
+}
+
+// The reason gives way to the 140-rune budget on a rune boundary; the prefix
+// and the remedy never do. A blank reason still names itself.
+func TestGateNotPostedDescription_BoundsTheReasonNotTheRemedy(t *testing.T) {
+	long := strings.Repeat("é", 300)
+	for _, reason := range []string{long, "", "short"} {
+		got := gateNotPostedDescription(reason)
+		if !utf8.ValidString(got) {
+			t.Fatalf("description is not valid UTF-8: %q", got)
+		}
+		if n := utf8.RuneCountInString(got); n > 140 {
+			t.Errorf("reason %q: description is %d runes, want ≤ 140", reason[:min(len(reason), 12)], n)
+		}
+		if !strings.HasPrefix(got, gateNotPostedDescriptionPrefix) || !strings.HasSuffix(got, gateNotPostedRemedy) {
+			t.Errorf("reason %q: description = %q lost its frame", reason[:min(len(reason), 12)], got)
+		}
+	}
+	if got := gateNotPostedDescription(""); !strings.Contains(got, "no reason recorded") {
+		t.Errorf("blank reason: description = %q, want it to say so", got)
 	}
 }
