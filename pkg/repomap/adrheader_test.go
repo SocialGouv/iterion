@@ -114,6 +114,18 @@ func TestAnUnreadableADRHeaderFailsTheMap(t *testing.T) {
 			want:  "a relation written outside the grammar",
 		},
 		{
+			name:  "relation as a plain bullet with a colon",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n- Supersedes: [ADR-001](001-a.md)\n" + adrSection},
+			file:  "docs/adr/002-b.md:4",
+			want:  "a relation written outside the grammar",
+		},
+		{
+			name:  "relation as a bare key with a colon",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n\nAmends: [ADR-001](001-a.md)\n" + adrSection},
+			file:  "docs/adr/002-b.md:5",
+			want:  "a relation written outside the grammar",
+		},
+		{
 			name:  "relation to a record that does not exist",
 			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n- **Amends**: [ADR-009](009-gone.md)\n" + adrSection},
 			file:  "docs/adr/002-b.md:4",
@@ -124,6 +136,44 @@ func TestAnUnreadableADRHeaderFailsTheMap(t *testing.T) {
 			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n- **Amends**: [ADR-001](001-a.md)\n" + adrSection},
 			file:  "docs/adr/002-b.md:4",
 			want:  "but docs/adr/001-a.md has no `- **Amended by**: [ADR-NNN](002-b.md)` line",
+		},
+		{
+			name: "the second target of a line, joined by a comma, does not name back",
+			pages: map[string]string{
+				"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n- **Amends**: [ADR-003](003-c.md), [ADR-004](004-d.md)\n" + adrSection,
+				"docs/adr/003-c.md": "# ADR-003\n\n- **Status**: Accepted\n- **Amended by**: [ADR-002](002-b.md)\n" + adrSection,
+				"docs/adr/004-d.md": "# ADR-004\n\n- **Status**: Accepted\n" + adrSection,
+			},
+			file: "docs/adr/002-b.md:4",
+			want: "Amends 004-d.md, but docs/adr/004-d.md has no",
+		},
+		{
+			name: "the last target of a line, after an Oxford comma, does not exist",
+			pages: map[string]string{
+				"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n- **Amends**: [ADR-003](003-c.md), [ADR-004](004-d.md), and [ADR-009](009-gone.md)\n" + adrSection,
+				"docs/adr/003-c.md": "# ADR-003\n\n- **Status**: Accepted\n- **Amended by**: [ADR-002](002-b.md)\n" + adrSection,
+				"docs/adr/004-d.md": "# ADR-004\n\n- **Status**: Accepted\n- **Amended by**: [ADR-002](002-b.md)\n" + adrSection,
+			},
+			file: "docs/adr/002-b.md:4",
+			want: "Amends 009-gone.md, which is not a record in docs/adr",
+		},
+		{
+			name: "a record named after the targets, past a separator the grammar does not read",
+			pages: map[string]string{
+				"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n- **Amends**: [ADR-003](003-c.md); [ADR-009](009-gone.md)\n" + adrSection,
+				"docs/adr/003-c.md": "# ADR-003\n\n- **Status**: Accepted\n- **Amended by**: [ADR-002](002-b.md)\n" + adrSection,
+			},
+			file: "docs/adr/002-b.md:4",
+			want: "Amends names a record after its targets",
+		},
+		{
+			name: "a record named on a line continuing a relation",
+			pages: map[string]string{
+				"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n- **Amends**: [ADR-003](003-c.md),\n  [ADR-009](009-gone.md)\n" + adrSection,
+				"docs/adr/003-c.md": "# ADR-003\n\n- **Status**: Accepted\n- **Amended by**: [ADR-002](002-b.md)\n" + adrSection,
+			},
+			file: "docs/adr/002-b.md:5",
+			want: "a record link on a line continuing a relation",
 		},
 		{
 			name:  "Superseded with no successor",
@@ -160,17 +210,24 @@ func TestAnUnreadableADRHeaderFailsTheMap(t *testing.T) {
 	}
 }
 
-// The whole grammar, read: notes after the word, continuation lines, several
-// targets on one line, both reciprocal pairs, a Superseded record — and the
-// header metadata never becomes the page's opening sentence.
+// The whole grammar, read: notes after the word, continuation lines (one
+// quoting a `status:` field, one opening with a relation's verb), header
+// prose wrapped onto a relation's verb, several targets on one line, both
+// reciprocal pairs, a Superseded record — and the header metadata never
+// becomes the page's opening sentence.
 func TestTheADRGrammarReadsAWellFormedCorpus(t *testing.T) {
 	root := writeDocsTree(t, map[string]string{
 		"docs/adr/README.md": "# Architecture decision records\n\nThe index.\n",
 		"docs/adr/001-a.md": "# ADR-001: First\n\n- **Status**: Superseded (2026-12-01) — see\n  the record that replaced it\n" +
-			"- **Superseded by**: [ADR-003](003-c.md)\n- **Code**: [x.go](../../x.go)\n  (`Symbol`),\n" + adrSection,
-		"docs/adr/002-b.md": "# ADR-002: Second\n\nDate: 2026-11-30.\n- **Status**: Accepted\n- **Amended by**: [ADR-003](003-c.md) (in part)\n" + adrSection,
+			"- **Superseded by**: [ADR-003](003-c.md)\n- **Code**: [x.go](../../x.go)\n  (`Symbol`), where the API's status: field stays,\n" +
+			"  amended by hand.\n" + adrSection,
+		"docs/adr/002-b.md": "# ADR-002: Second\n\nDate: 2026-11-30.\n- **Status**: Accepted (2026-07-03).\n  Amends the improve-loop lineage of ADR-055.\n" +
+			"- **Amended by**: [ADR-003](003-c.md) (in part)\n- **Amended by**: [ADR-004](004-d.md)\n" + adrSection,
 		"docs/adr/003-c.md": "# ADR-003: Third\n\n- **Status**: Proposed. Lands with its PR.\n" +
 			"- **Supersedes**: [ADR-001](001-a.md)\n- **Amends**: [ADR-002](002-b.md) — its clause 2\n" + adrSection,
+		"docs/adr/004-d.md": "# ADR-004: Fourth\n\n- **Status**: Accepted\n- **Amends**: [ADR-002](002-b.md), and [ADR-005](005-e.md)\n\n" +
+			"This record keeps ADR-002 in force and\namends its deferral only.\n" + adrSection,
+		"docs/adr/005-e.md": "# ADR-005: Fifth\n\n- **Status**: Accepted\n- **Amended by**: [ADR-004](004-d.md)\n" + adrSection,
 	})
 	out, err := docsPages{}.Extract(root)
 	if err != nil {
@@ -178,15 +235,16 @@ func TestTheADRGrammarReadsAWellFormedCorpus(t *testing.T) {
 	}
 	for _, want := range []string{
 		"| ADR-001: First | Because of the reason. | Superseded (2026-12-01) — see |",
-		"| ADR-002: Second | Date: 2026-11-30. | Accepted |",
+		"| ADR-002: Second | Date: 2026-11-30. | Accepted (2026-07-03). |",
 		"| ADR-003: Third | Because of the reason. | Proposed. |",
+		"| ADR-004: Fourth | This record keeps ADR-002 in force and | Accepted |",
 		"| Architecture decision records | The index. | — |",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing row cells %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "the record that replaced it") || strings.Contains(out, "(`Symbol`)") {
+	if strings.Contains(out, "the record that replaced it") || strings.Contains(out, "(`Symbol`)") || strings.Contains(out, "improve-loop") {
 		t.Fatalf("a header bullet's continuation became a page's opening sentence:\n%s", out)
 	}
 }

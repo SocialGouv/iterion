@@ -16,6 +16,8 @@ import (
 // `- **<Relation>**: [ADR-NNN](NNN-slug.md)`, whose targets open the line as
 // links to a record's FILE: eight ADR numbers are used twice, so a number
 // alone names no record, and every relation is keyed on the file name.
+// Several targets are joined by `, `, ` and ` or `, and `; a record link
+// anywhere else in a relation bullet is refused, so no target goes unchecked.
 //
 // Relations come in reciprocal pairs (Supersedes ↔ Superseded by, Amends ↔
 // Amended by): each side names the other, so a reader standing on either
@@ -76,7 +78,10 @@ var (
 	adrLinkRe = regexp.MustCompile(`^\[[^\]]*\]\(([^)\s#]*)(#[^)\s]*)?\)`)
 
 	// adrLinkSepRe joins the links of a relation value that names several.
-	adrLinkSepRe = regexp.MustCompile(`^(, | and )`)
+	adrLinkSepRe = regexp.MustCompile(`^(, and |, | and )`)
+
+	// adrRecordLinkRe is a link to a record's file, anywhere in a line.
+	adrRecordLinkRe = regexp.MustCompile(`\]\([0-9]{3,}-[^)\s/]*\.md[#)]`)
 
 	// adrStatusWordRe reads the status word at the start of a status value.
 	adrStatusWordRe = regexp.MustCompile(`^[A-Za-z]+`)
@@ -88,9 +93,11 @@ var (
 	// adrStatusLeadRe is a status declaration that opens its line.
 	adrStatusLeadRe = regexp.MustCompile(`(?i)^(?:[-*]\s+)?\**\s*status\**\s*:`)
 
-	// adrRelationLikeRe is any other spelling of a relation line:
-	// `**Amends:** x`, `- **Amended by** [x](y): z`, `- Supersedes: x`.
-	adrRelationLikeRe = regexp.MustCompile(`(?i)^(?:[-*]\s+)?\**\s*(supersedes|superseded\s+by|amends|amended\s+by)\b`)
+	// adrRelationLikeRe is any other spelling of a relation line, shaped as
+	// a field — a bullet or bold before the key, or a colon after it:
+	// `**Amends:** x`, `- **Amended by** [x](y): z`, `- Supersedes: x`,
+	// `Amends: x`. Prose that merely opens with the verb is not a field.
+	adrRelationLikeRe = regexp.MustCompile(`(?i)^(?:(?:[-*]\s+\**|\*\*)\s*(?:supersedes|superseded\s+by|amends|amended\s+by)\b|(?:supersedes|superseded\s+by|amends|amended\s+by)\**\s*:)`)
 )
 
 // isADRFile reports whether a docs path is a decision record.
@@ -111,8 +118,9 @@ type adrHeader struct {
 	relations  map[adrRelation][]adrTarget
 	problems   []string
 
-	done     bool // the first `## ` section has been reached
-	inBullet bool // the previous line belongs to a top-level header bullet
+	done       bool // the first `## ` section has been reached
+	inBullet   bool // the previous line belongs to a top-level header bullet
+	inRelation bool // that bullet is a relation line
 }
 
 func newADRHeader(rel string) *adrHeader {
@@ -136,7 +144,7 @@ func (h *adrHeader) consume(n int, raw string) bool {
 		return false
 	}
 	if line == "" {
-		h.inBullet = false
+		h.inBullet, h.inRelation = false, false
 		return false
 	}
 	topBullet := strings.HasPrefix(raw, "- ") || strings.HasPrefix(raw, "* ")
@@ -145,12 +153,17 @@ func (h *adrHeader) consume(n int, raw string) bool {
 		// may be quoted; only a line that OPENS as a field is a misspelled
 		// one.
 		h.refuseMisspelled(n, line, adrStatusLeadRe)
+		if h.inRelation && adrRecordLinkRe.MatchString(line) {
+			h.refuse(n, "a record link on a line continuing a relation — every target opens the relation line, joined by `, `, ` and ` or `, and `")
+		}
 		return true
 	}
+	h.inRelation = false
 	switch {
 	case strings.HasPrefix(raw, adrStatusPrefix):
 		h.readStatus(n, strings.TrimPrefix(raw, adrStatusPrefix))
 	case h.readRelation(n, raw):
+		h.inRelation = true
 	default:
 		h.refuseMisspelled(n, line, adrStatusLikeRe)
 	}
@@ -237,6 +250,11 @@ func (h *adrHeader) readRelation(n int, raw string) bool {
 		if len(targets) == 0 {
 			h.refuse(n, "%s names no record — its value opens with `[ADR-NNN](NNN-slug.md)` (numbers are used twice, the file name is the key)",
 				string(rel))
+			return true
+		}
+		if adrRecordLinkRe.MatchString(rest) {
+			h.refuse(n, "%s names a record after its targets (%q) — every target opens the line, joined by `, `, ` and ` or `, and `",
+				string(rel), clip(rest))
 			return true
 		}
 		h.relations[rel] = append(h.relations[rel], targets...)

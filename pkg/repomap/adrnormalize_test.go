@@ -14,9 +14,12 @@ import (
 // The ADR corpus was written in five status spellings before the header
 // grammar existed. normalizeADRCorpus is the mechanical rewrite that brought
 // it into the grammar: run once with -normalize-adr-headers, it rewrote the
-// headers in place; run without it, it asserts the committed corpus is its
-// fixed point, so a record merged in a legacy spelling is named here as well
-// as by the map's refusal.
+// headers in place, explicit edits included; run without it, it asserts the
+// committed corpus is the fixed point of its generic rules (the status
+// rewrite and the reciprocal fill), so a record merged in a legacy spelling
+// is named here as well as by the map's refusal. The explicit edits are
+// replayed only when migrating: the records they touched have moved on since,
+// as any record may.
 //
 //	go test ./pkg/repomap/ -run TestTheADRCorpusIsTheNormalizersFixedPoint -args -normalize-adr-headers
 var normalizeADRHeaders = flag.Bool("normalize-adr-headers", false,
@@ -44,8 +47,8 @@ var adrLegacyStatusWords = map[string]string{
 	"arbitrated": "Accepted",
 }
 
-// adrHeaderEdit is one record no generic rule reads. It applies once: its old
-// text is replaced, or its new text is already there.
+// adrHeaderEdit is one record no generic rule reads. When migrating it
+// applies once: its old text is replaced, or its new text is already there.
 type adrHeaderEdit struct {
 	file, old, new, why string
 }
@@ -99,7 +102,8 @@ var adrHeaderEdits = []adrHeaderEdit{
 }
 
 // normalizeADRStatusValue writes one status value in the grammar: an opening
-// bold span is unwrapped, the word mapped, the note after it kept.
+// bold span is unwrapped, a word outside the grammar mapped, the note after
+// it kept. A word already in the grammar stays as written.
 func normalizeADRStatusValue(value string) (string, error) {
 	if strings.HasPrefix(value, "**") {
 		end := strings.Index(value[2:], "**")
@@ -109,6 +113,9 @@ func normalizeADRStatusValue(value string) (string, error) {
 		value = value[2:2+end] + value[4+end:]
 	}
 	word := adrStatusWordRe.FindString(value)
+	if isADRStatus(word) {
+		return adrStatusPrefix + " " + value, nil
+	}
 	mapped, ok := adrLegacyStatusWords[strings.ToLower(word)]
 	if !ok {
 		return "", fmt.Errorf("status word %q has no mapping into %v", word, adrStatuses)
@@ -292,12 +299,16 @@ func readADRCorpus(t *testing.T, dir string) map[string]string {
 	return corpus
 }
 
-func TestTheADRCorpusIsTheNormalizersFixedPoint(t *testing.T) {
-	dir := filepath.Join("..", "..", "docs", "adr")
-	corpus := readADRCorpus(t, dir)
-	normalized, err := normalizeADRCorpus(corpus, adrHeaderEdits)
+// normalizeADRCorpusChanges normalizes a corpus — with the explicit edits
+// only when migrating — and lists the records the rewrite changed.
+func normalizeADRCorpusChanges(corpus map[string]string, migrating bool) (map[string]string, []string, error) {
+	var edits []adrHeaderEdit
+	if migrating {
+		edits = adrHeaderEdits
+	}
+	normalized, err := normalizeADRCorpus(corpus, edits)
 	if err != nil {
-		t.Fatal(err)
+		return nil, nil, err
 	}
 	var changed []string
 	for file, text := range normalized {
@@ -306,6 +317,16 @@ func TestTheADRCorpusIsTheNormalizersFixedPoint(t *testing.T) {
 		}
 	}
 	sort.Strings(changed)
+	return normalized, changed, nil
+}
+
+func TestTheADRCorpusIsTheNormalizersFixedPoint(t *testing.T) {
+	dir := filepath.Join("..", "..", "docs", "adr")
+	corpus := readADRCorpus(t, dir)
+	normalized, changed, err := normalizeADRCorpusChanges(corpus, *normalizeADRHeaders)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if *normalizeADRHeaders {
 		t.Logf("%d records, status forms before: %v", len(corpus), adrStatusFormCounts(corpus))
 		for _, file := range changed {
@@ -322,6 +343,32 @@ func TestTheADRCorpusIsTheNormalizersFixedPoint(t *testing.T) {
 	}
 }
 
+// The corpus moves on under the grammar: a record turned Deprecated, a
+// Superseded / Superseded by pair, and later edits to the headers the
+// migration's explicit edits touched are all fixed points, not refusals.
+func TestTheFixedPointAcceptsEveryGrammarValidEdit(t *testing.T) {
+	corpus := readADRCorpus(t, filepath.Join("..", "..", "docs", "adr"))
+	edit := func(file, old, new string) {
+		t.Helper()
+		if !strings.Contains(corpus[file], old) {
+			t.Fatalf("%s does not hold %q", file, old)
+		}
+		corpus[file] = strings.Replace(corpus[file], old, new, 1)
+	}
+	edit("065-dedicated-cli-agent-backend.md", "- **Status**: Accepted", "- **Status**: Deprecated")
+	edit("002-editor-runview-separation.md", "- **Status**: Accepted", "- **Status**: Proposed")
+	edit("123-run-bundle-dek-in-envelope.md", "P4-b / D13).", "P4-b / D13; implemented).")
+	corpus["998-old.md"] = "# ADR-998\n\n- **Status**: Superseded (2026-12-01)\n- **Superseded by**: [ADR-999](999-new.md)\n\n## Context\n"
+	corpus["999-new.md"] = "# ADR-999\n\n- **Status**: Accepted\n- **Supersedes**: [ADR-998](998-old.md)\n\n## Context\n"
+	_, changed, err := normalizeADRCorpusChanges(corpus, false)
+	if err != nil {
+		t.Fatalf("a grammar-valid corpus is refused by the fixed-point check: %v", err)
+	}
+	if len(changed) > 0 {
+		t.Fatalf("a grammar-valid corpus is rewritten: %v", changed)
+	}
+}
+
 // Each legacy spelling the corpus carried comes out in the grammar, and the
 // map's own reader then reads it.
 func TestTheNormalizerWritesEveryLegacyStatusFormInTheGrammar(t *testing.T) {
@@ -334,6 +381,7 @@ func TestTheNormalizerWritesEveryLegacyStatusFormInTheGrammar(t *testing.T) {
 		{"**Status:** Accepted (2026-09-17)", "- **Status**: Accepted (2026-09-17)"},
 		{"- **Status**: Arbitrated (2026-10-02 — the operator's decisions)", "- **Status**: Accepted (2026-10-02 — the operator's decisions)"},
 		{"- **Status**: Proposed", "- **Status**: Proposed"},
+		{"- **Status**: Deprecated (2026-12-01)", "- **Status**: Deprecated (2026-12-01)"},
 	} {
 		t.Run(tc.in, func(t *testing.T) {
 			got, err := normalizeADRStatus("# ADR-001: A decision\n\n" + tc.in + "\n\n## Context\n\nBecause.\n")

@@ -61,10 +61,11 @@ until the header is fixed.
   - **Amended by**: [ADR-NNN](NNN-slug.md)
   ```
 
-  The value opens with links to the records' **files**, separated by `, ` or
-  ` and `; a note may follow. A relation is keyed on the file name, never on
-  the number: the numbers below are used twice, so `ADR-098` alone names no
-  record.
+  The value opens with links to the records' **files**, separated by `, `,
+  ` and ` or `, and `; a note may follow, and it holds no link to a record
+  (nor does a line continuing the bullet), so every target named is checked.
+  A relation is keyed on the file name, never on the number: the numbers
+  below are used twice, so `ADR-098` alone names no record.
 - **Relations are reciprocal.** `Supersedes` pairs with `Superseded by`, and
   `Amends` with `Amended by`: when one record names another, the other names
   it back, so a reader on either side finds the link.
