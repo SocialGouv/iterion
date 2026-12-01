@@ -409,8 +409,8 @@ witness, and a deterministic workflow,
 | red on attempt 1 | reruns the failed jobs, once, only if it is `main`'s newest run (push or nightly): a rerun joins the concurrency group and could cancel a newer run, so an older red run is left to the newer one, which main-watch names |
 | green on the rerun, every job that failed on attempt 1 a `success` on it: a **flake** | a `flaky:` ticket per failing test under epic #1410, or a comment on the open one (a person's `flaky:` ticket naming the package and the test counts), and one pull request adding the rows to `scripts/ci/test-quarantine.tsv`, auto-merge armed once with the squash method — never again once it lost its arming (disabled by a person or GitHub) |
 | red on the rerun, or green with a job that failed on attempt 1 not a `success` on it (skipped, absent, or anything else): a **regression** | one `main red` ticket naming the failing tests (attempt 1's, for a green rerun that did not pass them) and the pull requests merged since the last green run — for a heavy red, the last green **heavy** run; such a green rerun is no green verdict either, so it closes nothing, and its ticket is never revertable: no change is known to have turned `main` red |
-| still red 4 h after the red run started | when the range since that green run is exactly one commit, the squash merge of one pull request: a revert **proposal** — a pull request reverting it that main-watch never arms, a person merges or closes it — and a comment on the original (never for a ticket a green rerun opened, a ticket with no recorded weight, nor a light episode a heavy run kept red); a proposal whose record failed is recorded by the next pass as it stands — open (the original told), merged by a person (the step done, the original told), closed unmerged (refused) |
-| green, every job that failed on attempt 1 a `success` (a flake pass that fails still lets it close the episode); for a heavy episode, a green **heavy** run | every revert proposal of the episode still open closes (named on the ticket, or found by its suspect's `main-watch/revert-N` branch), then the `main red` ticket closes |
+| still red 4 h after the red run started | when the range since that green run is exactly one commit, the squash merge of one pull request: a revert **proposal** — a pull request reverting it that main-watch never arms, a person merges or closes it — and a comment on the original (never for a ticket a green rerun opened, a ticket with no recorded weight, nor a light episode a heavy run kept red); a proposal whose record failed is recorded by the next pass as it stands — open (the original told), merged by a person (the step done, the original told), closed unmerged (refused) — an open or merged one before any refusal reason is read (a heavy run that kept the light episode red since included), so no refusal is written beside it |
+| green, every job that failed on attempt 1 a `success` (a flake pass that fails still lets it close the episode); for a heavy episode, a green **heavy** run | every revert proposal of the episode still open closes (named on the ticket, or found by its suspect's `main-watch/revert-N` branch), then the `main red` ticket closes; an open `main-watch/revert-*` proposal of this repository that no open `main red` ticket claims (its ticket closed by hand) closes once `main`'s newest run and its newest heavy run are both green verdicts |
 
 Failing tests are read from the failed jobs' logs (`--- FAIL` lines, and the
 tests a `-timeout` panic lists). A job that failed with no FAIL line is
@@ -437,7 +437,12 @@ checkout and Go only, so the row would redden it instead.
 `scripts/ci/heavy-gate.sh`'s predicate (a light run lists `race-shard` once,
 skipped). A red episode is heavy when its red run was (for a green rerun that
 did not pass its failures, the attempt that failed), when a heavy run stayed
-red in it since, or when its ticket predates the weight. Only a green heavy run
+red in it since, or when its ticket predates the weight. A heavy run stayed
+red when its rerun did, or when its green rerun left a failure unproven; a run
+red on its first attempt only, never rerun because a newer run judges `main`,
+is not confirmed and does not count. main-watch reads it from the marker it
+writes on the ticket, and from `main`'s runs themselves while its run listing
+still holds that run, so a marker whose comment failed to post still counts. Only a green heavy run
 closes a heavy episode: a light green run skipped the legs that failed. Its
 suspects start from the last green heavy run, and the revert clock reads the
 newest heavy run, passing over the light runs since and over a red run whose
