@@ -3,11 +3,13 @@
 package store
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
 	"github.com/gofrs/flock"
+	"golang.org/x/sys/windows"
 )
 
 // fileLock is an exclusive LockFileEx lock on an open handle — the Windows
@@ -54,4 +56,11 @@ func lockFile(path, label string) (RunLock, error) {
 		return nil, fmt.Errorf("store: %s is locked by another process", label)
 	}
 	return &fileLock{fl: fl}, nil
+}
+
+// lockFileHeld reports a removal refused by an open lock handle: gofrs opens
+// the lock file without FILE_SHARE_DELETE, so deleting it while held fails
+// with a sharing violation.
+func lockFileHeld(err error) bool {
+	return errors.Is(err, windows.ERROR_SHARING_VIOLATION)
 }

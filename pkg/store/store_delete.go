@@ -115,27 +115,55 @@ func (s *FilesystemRunStore) deleteRunContent(ctx context.Context, id string) er
 	} else if err != nil {
 		return fmt.Errorf("store: check deletion marker for %s: %w", id, err)
 	}
-	// Remove everything EXCEPT the marker.
+	// Remove everything EXCEPT the marker. A lock file its holder still has
+	// open stays beside the marker until PruneDeletionMarkers takes the
+	// directory: it is empty, and the tombstone already stops every writer.
+	if _, err := removeRunEntries(dir); err != nil {
+		return fmt.Errorf("store: delete run %s: %w", id, err)
+	}
+	return nil
+}
+
+// errLockFileHeld marks a removal refused because the lock file's holder
+// still has it open: Windows does not delete a file whose LockFileEx handle
+// does not share delete. Unix unlinks a held flock file, so it never occurs
+// there.
+var errLockFileHeld = errors.New("store: lock file held by its holder")
+
+// removeRunEntry removes one entry of a run directory, wrapping
+// errLockFileHeld when a held lock refuses it. Tests replace it to stand in
+// for a held lock on platforms that unlink one.
+var removeRunEntry = func(path string) error {
+	err := os.RemoveAll(path)
+	if err != nil && lockFileHeld(err) {
+		return fmt.Errorf("%w: %w", errLockFileHeld, err)
+	}
+	return err
+}
+
+// removeRunEntries removes every entry of a run directory except the
+// deletion marker. A lock file whose holder still has it open stays, and is
+// reported through held; any other failure is an error.
+func removeRunEntries(dir string) (held bool, err error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return fmt.Errorf("store: delete run %s: %w", id, err)
+		return false, err
 	}
 	for _, e := range entries {
 		if e.Name() == deletionMarkerName {
 			continue
 		}
-		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
-			// A lock file someone still holds cannot be removed on Windows
-			// (LockFileEx keeps its handle open). It is empty and the
-			// tombstone already stops every writer, so it stays beside the
-			// marker until PruneDeletionMarkers takes the directory.
-			if isLockFileName(e.Name()) && !e.IsDir() {
-				continue
-			}
-			return fmt.Errorf("store: delete run %s content %s: %w", id, e.Name(), err)
+		err := removeRunEntry(filepath.Join(dir, e.Name()))
+		if err == nil {
+			continue
 		}
+		if isLockFileName(e.Name()) && !e.IsDir() && errors.Is(err, errLockFileHeld) {
+			held = true
+			continue
+		}
+		return held, fmt.Errorf("content %s: %w", e.Name(), err)
 	}
-	return nil
+	return held, nil
 }
 
 // readDeletionMarkerTenant distinguishes live runs from both legacy and
@@ -157,7 +185,7 @@ func (s *FilesystemRunStore) readDeletionMarkerTenant(id string) (string, bool, 
 }
 
 // isLockFileName reports the run directory's lock files: .lock (LockRun)
-// and .<name>.lock (the write and answer locks).
+// and .<name>.lock (such as .worktree-lifecycle.lock).
 func isLockFileName(name string) bool {
 	return name == ".lock" || (strings.HasPrefix(name, ".") && strings.HasSuffix(name, ".lock"))
 }
@@ -230,6 +258,16 @@ func (s *FilesystemRunStore) pruneDeletionMarker(ctx context.Context, id string,
 	}
 	if err := s.checkDeletionHeaderLocked(ctx, id); err != nil {
 		return false, err
+	}
+	// Empty the directory before its marker goes: a lock file still held
+	// keeps the tombstone whole (the marker still refuses every writer), and
+	// a later prune reaps it once the holder lets go.
+	held, err := removeRunEntries(dir)
+	if err != nil {
+		return false, fmt.Errorf("store: reap tombstone %s: %w", id, err)
+	}
+	if held {
+		return false, nil
 	}
 	if err := os.RemoveAll(dir); err != nil {
 		return false, fmt.Errorf("store: reap tombstone %s: %w", id, err)

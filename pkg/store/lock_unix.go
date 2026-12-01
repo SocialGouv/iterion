@@ -47,3 +47,6 @@ func lockFile(path, label string) (RunLock, error) {
 	}
 	return &flockLock{f: f}, nil
 }
+
+// lockFileHeld is false on Unix: a held flock file unlinks like any other.
+func lockFileHeld(error) bool { return false }

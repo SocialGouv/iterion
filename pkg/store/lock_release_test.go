@@ -2,9 +2,12 @@ package store
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // Deleting a run whose lock is still held (a runner releasing it, a
@@ -57,4 +60,99 @@ func TestLockFile_ReleasedWhileItsFileIsOpenElsewhere(t *testing.T) {
 		t.Fatalf("lock after Unlock = %v, want it free", err)
 	}
 	_ = again.Unlock()
+}
+
+// holdLockFileAt makes removeRunEntry refuse path as a held lock does on
+// Windows (Unix unlinks a held flock file, so it is staged here). The
+// returned func lets the holder go.
+func holdLockFileAt(t *testing.T, path string, refusal error) (release func()) {
+	t.Helper()
+	orig := removeRunEntry
+	removeRunEntry = func(p string) error {
+		if p == path {
+			return refusal
+		}
+		return orig(p)
+	}
+	release = func() { removeRunEntry = orig }
+	t.Cleanup(release)
+	return release
+}
+
+// tombstoneWithLockFile deletes run id and leaves an empty .lock beside its
+// marker, as a delete under a held LockRun does on Windows.
+func tombstoneWithLockFile(t *testing.T, s *FilesystemRunStore, id string) string {
+	t.Helper()
+	if err := os.MkdirAll(s.runDir(id), dirPerm); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.runDir(id), "run.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.deleteRunContent(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(s.runDir(id), ".lock")
+	if err := os.WriteFile(lockPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return lockPath
+}
+
+// A tombstone whose lock is still held keeps its marker through a prune, and
+// the prune goes on to the other tombstones; the next prune after the holder
+// lets go reaps it.
+func TestPruneDeletionMarkers_KeepsATombstoneWhoseLockIsHeld(t *testing.T) {
+	s, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockPath := tombstoneWithLockFile(t, s, "a")
+	tombstoneWithLockFile(t, s, "b")
+	release := holdLockFileAt(t, lockPath, fmt.Errorf("remove %s: %w", lockPath, errLockFileHeld))
+	n, err := s.PruneDeletionMarkers(context.Background(), time.Now().Add(time.Hour))
+	if err != nil || n != 1 {
+		t.Fatalf("prune with a held lock = (%d, %v), want (1, nil)", n, err)
+	}
+	if _, err := os.Stat(filepath.Join(s.runDir("a"), deletionMarkerName)); err != nil {
+		t.Fatalf("the held tombstone lost its marker: %v", err)
+	}
+	if !s.runDeleted("a") {
+		t.Fatal("run a is no longer reported deleted while its lock is held")
+	}
+	if _, err := os.Stat(s.runDir("b")); !os.IsNotExist(err) {
+		t.Fatalf("tombstone b survived the prune (stat err=%v)", err)
+	}
+	release()
+	n, err = s.PruneDeletionMarkers(context.Background(), time.Now().Add(time.Hour))
+	if err != nil || n != 1 {
+		t.Fatalf("prune after release = (%d, %v), want (1, nil)", n, err)
+	}
+	if _, err := os.Stat(s.runDir("a")); !os.IsNotExist(err) {
+		t.Fatalf("tombstone a survived the prune after release (stat err=%v)", err)
+	}
+}
+
+// Only a held lock is left behind: any other failure to remove a lock file
+// is the delete's error.
+func TestDeleteRunContent_ReportsALockFileItCannotRemove(t *testing.T) {
+	s, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(s.runDir("r1"), ".lock")
+	if err := os.MkdirAll(s.runDir("r1"), dirPerm); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lockPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.runDir("r1"), "run.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	holdLockFileAt(t, lockPath, &os.PathError{Op: "remove", Path: lockPath, Err: os.ErrPermission})
+	err = s.deleteRunContent(context.Background(), "r1")
+	if !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("deleteRunContent with an unremovable lock file = %v, want the permission error", err)
+	}
 }
