@@ -532,7 +532,7 @@ func TestMainRedForFourHoursProposesTheRevertOfTheOnlySuspect(t *testing.T) {
 		t.Fatalf("revert #8001: auto-merge %v, timeline %v: a proposal is never armed", pr.AutoMerge != nil, f.history[8001])
 	}
 	pr := f.write("pr main-watch/revert-3688 revert: ci: run race/e2e legs")
-	for _, want := range []string{"Reverts #3688", "A revert PROPOSAL: main-watch does not arm it, a person merges it or closes it.", "#3688 is the only change that landed since the last heavy green run: the range 8f2068563..d49ced5d4 holds its merge commit alone.", "While it is open, main-watch closes it on the green run that closes #7000; if a person closes #7000 first, it stays open for a person to close.", "One commit in the range does not prove it the culprit: an environment red, a date or an external service also turns main red. Check that #3688 can affect the failing tests before merging."} {
+	for _, want := range []string{"Reverts #3688", "A revert PROPOSAL: main-watch does not arm it, a person merges it or closes it.", "#3688 is the only change that landed since the last heavy green run: the range 8f2068563..d49ced5d4 holds its merge commit alone.", "While it is open, main-watch closes it on the green run that closes #7000. If a person closes #7000 first, it stays open until a person closes it, or until main-watch closes it on the green run that closes a later `main red` ticket naming #3688 among its suspects.", "One commit in the range does not prove it the culprit: an environment red, a date or an external service also turns main red. Check that #3688 can affect the failing tests before merging."} {
 		if !strings.Contains(pr, want) {
 			t.Errorf("the revert body lacks %q:\n%s", want, pr)
 		}
@@ -1331,10 +1331,10 @@ func TestARevertWhoseRecordFailedIsRecordedByTheNextSweep(t *testing.T) {
 		t.Fatalf("writes = %v, want the ticket and the suspect told, nothing armed", got)
 	}
 	c := f.write("comment #7000")
-	if strings.Contains(c, "revert-refused") || !strings.Contains(c, revertOpenedMarker(8001)) || !strings.Contains(c, "Opened https://github.com/SocialGouv/iterion/pull/8001, a revert proposal of #3688") {
+	if strings.Contains(c, "revert-refused") || !strings.Contains(c, revertOpenedMarker(8001)) || !strings.Contains(c, "Recorded https://github.com/SocialGouv/iterion/pull/8001, an open revert proposal of #3688, the only suspect, that main-watch opened on an earlier pass: for this ticket, whose record of it failed, or for an earlier ticket naming #3688.") || strings.Contains(c, "Opened") {
 		t.Errorf("the ticket does not record the revert proposal:\n%s", c)
 	}
-	if s := f.write("comment #3688"); strings.Contains(s, "not armed") || !strings.Contains(s, "and does not arm it: a person merges it or closes it") || !strings.Contains(s, "main-watch closes the revert on the green run that closes #7000; if a person closes #7000 first, the revert stays open for a person to close.") {
+	if s := f.write("comment #3688"); strings.Contains(s, "not armed") || !strings.Contains(s, "#7000 records https://github.com/SocialGouv/iterion/pull/8001, the open revert proposal of this pull request that main-watch opened earlier, and does not arm it: a person merges it or closes it") || !strings.Contains(s, "While it is open, main-watch closes it on the green run that closes #7000. If a person closes #7000 first, it stays open until a person closes it, or until main-watch closes it on the green run that closes a later `main red` ticket naming #3688 among its suspects.") {
 		t.Errorf("the suspect is not told of the revert proposal:\n%s", s)
 	}
 	if len(git.reverts) != 1 {
@@ -2547,7 +2547,7 @@ func TestTheUpgradeCommentAfterAProposalSaysItStands(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := f.write("comment #7000")
-	if strings.Contains(c, "proposes no revert") || strings.Contains(c, "proposed no revert") || !strings.Contains(c, "main-watch already opened #8001, the revert proposal of this episode's light suspect, and opens no other") {
+	if strings.Contains(c, "proposes no revert") || strings.Contains(c, "proposed no revert") || !strings.Contains(c, "A revert proposal of this ticket's light suspect already exists, #8001, which main-watch opened, and main-watch opens no other") {
 		t.Errorf("the upgrade comment misstates the open proposal:\n%s", c)
 	}
 }
@@ -2669,7 +2669,7 @@ func TestAnUpgradeAfterAFailedRecordNamesAndRecordsTheOpenProposal(t *testing.T)
 			record = c.Body
 		}
 	}
-	if !strings.Contains(upgrade, "main-watch already opened #8001, the revert proposal of this episode's light suspect, and opens no other") {
+	if !strings.Contains(upgrade, "A revert proposal of this ticket's light suspect already exists, #8001, which main-watch opened, and main-watch opens no other") {
 		t.Errorf("the upgrade comment does not name the open proposal:\n%s", upgrade)
 	}
 	if refusal != "" || record == "" {
@@ -2846,7 +2846,7 @@ func TestAReopenedProposalIsNotALaterEpisodes(t *testing.T) {
 			t.Fatal(err)
 		}
 		c := f.write("comment #7000")
-		if !strings.Contains(c, revertRefusedMarker) || !strings.Contains(c, "the earlier revert of #3688, https://github.com/SocialGouv/iterion/pull/8001, was closed by main-watch and reopened by a person") || strings.Contains(c, revertOpenedMarker(8001)) {
+		if !strings.Contains(c, revertRefusedMarker) || !strings.Contains(c, "the earlier revert of #3688, https://github.com/SocialGouv/iterion/pull/8001, is open and carries main-watch's closing marker of a ticket's green run: it is a person's, and main-watch opens no other.") || strings.Contains(c, revertOpenedMarker(8001)) {
 			t.Errorf("the ticket does not refuse naming the reopened proposal:\n%s", c)
 		}
 		if len(git.reverts) != 0 {
@@ -2860,7 +2860,7 @@ func TestAReopenedProposalIsNotALaterEpisodes(t *testing.T) {
 		if f.pulls[8001].State != "open" || slices.Contains(f.kinds(), "close-pr") {
 			t.Fatalf("the later ticket's green closed the reopened #8001: writes %v", f.kinds())
 		}
-		if c := f.write("comment #7000"); !strings.Contains(c, "which a person reopened after main-watch closed it, stays open") {
+		if c := f.write("comment #7000"); !strings.Contains(c, "The revert https://github.com/SocialGouv/iterion/pull/8001, which main-watch marked closed for another ticket, is open: it stays open for a person.") {
 			t.Errorf("the closing comment does not say the reopened proposal stays open:\n%s", c)
 		}
 	})
@@ -2996,7 +2996,7 @@ func TestAGreenTicketLeavesAProposalAPersonReopenedOpen(t *testing.T) {
 	if f.pulls[8001].State != "open" || slices.Contains(f.kinds(), "close-pr") {
 		t.Fatalf("closed the reopened proposal #8001: writes %v", f.kinds())
 	}
-	if c := f.write("comment #7000"); !strings.Contains(c, "The revert https://github.com/SocialGouv/iterion/pull/8001, which a person reopened after main-watch closed it, stays open.") {
+	if c := f.write("comment #7000"); !strings.Contains(c, "The revert https://github.com/SocialGouv/iterion/pull/8001, which main-watch marked closed for another ticket, is open: it stays open for a person.") {
 		t.Errorf("the closing ticket comment does not say the reopened proposal stays open:\n%s", c)
 	}
 	f.write("close #7000")
@@ -3018,7 +3018,42 @@ func TestAProposalWhoseTicketAPersonClosedStaysOpen(t *testing.T) {
 	if f.pulls[8001].State != "open" || len(f.writes) != 0 {
 		t.Fatalf("a proposal whose ticket a person closed: state %q, writes %v", f.pulls[8001].State, f.kinds())
 	}
-	if c := f.comments[7000][len(f.comments[7000])-1].Body; !strings.Contains(c, "if a person closes #7000 first, it stays open for a person to close") {
+	if c := f.comments[7000][len(f.comments[7000])-1].Body; !strings.Contains(c, "While it is open, main-watch closes it on the green run that closes #7000. If a person closes #7000 first, it stays open until a person closes it, or until main-watch closes it on the green run that closes a later `main red` ticket naming #3688 among its suspects.") {
 		t.Errorf("the ticket's record does not say a hand-closed ticket leaves the proposal open:\n%s", c)
+	}
+}
+
+// A later ticket of the same single suspect, past four hours, records the
+// open proposal main-watch opened for an earlier ticket a person closed by
+// hand: as one opened on an earlier pass, never as one it opened now, and it
+// closes that proposal on its own green run.
+func TestALaterTicketRecordsAnEarlierTicketsProposalWithoutClaimingToOpenIt(t *testing.T) {
+	f := newFixture(t)
+	weighedEpisode(t, f, []int{3688}, weightHeavy)
+	orphanProposal(f)
+	redMain(t, f)
+	git := &recordingGit{}
+	w, _ := newWatcher(t, f, git)
+	w.Now = fourHoursOn
+	if err := w.Sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(git.reverts) != 0 {
+		t.Fatalf("reverts = %v: the open proposal is recorded, not opened again", git.reverts)
+	}
+	c := f.write("comment #7000")
+	if strings.Contains(c, "Opened") || !strings.Contains(c, "Recorded https://github.com/SocialGouv/iterion/pull/8001, an open revert proposal of #3688, the only suspect, that main-watch opened on an earlier pass") || !strings.Contains(c, revertOpenedMarker(8001)) {
+		t.Errorf("the ticket's record claims to have opened the proposal:\n%s", c)
+	}
+	if s := f.write("comment #3688"); strings.Contains(s, "proposes its revert") || !strings.Contains(s, "#7000 records https://github.com/SocialGouv/iterion/pull/8001") {
+		t.Errorf("the suspect is told a new proposal:\n%s", s)
+	}
+	f.writes = nil
+	f.mainRuns = []Run{recorded(t, f, redRaceRun, 1, "success")}
+	if err := w.HandleRun(context.Background(), redRaceRun); err != nil {
+		t.Fatal(err)
+	}
+	if f.pulls[8001].State != "closed" {
+		t.Fatalf("#8001 after the later ticket's green: %q, writes %v", f.pulls[8001].State, f.kinds())
 	}
 }
