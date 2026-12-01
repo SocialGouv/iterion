@@ -626,6 +626,10 @@ func TestLandInfersNothingFromMainsShape(t *testing.T) {
 	if len(rep.Landed) != 0 || !slices.Equal(rep.Uncertain, []int{1}) {
 		t.Fatalf("landed %+v uncertain %v — want nothing credited from main's shape", rep.Landed, rep.Uncertain)
 	}
+	// lot.json keeps the review the uncertain landing rested on.
+	if want := "#1 is UNCERTAIN (the review it would land on: revi/review success on " + short(prs[0].HeadSHA) + ")"; !strings.Contains(rep.Unlanded, want) {
+		t.Fatalf("unlanded %q, want %q", rep.Unlanded, want)
+	}
 }
 
 // An ungated squash GitHub made behind an error is still a landing GitHub
@@ -806,6 +810,7 @@ func TestLandRefusesAPullRequestWithoutReviewEvidence(t *testing.T) {
 		{"pending", []CommitStatus{{ID: 7, Context: reviContext, State: "pending"}}, "", "revi/review pending"},
 		{"failure", []CommitStatus{{ID: 7, Context: reviContext, State: "failure"}, {ID: 8, Context: "vetty/review", State: "success"}}, "", "revi/review failure"},
 		{"zero rounds", nil, "Fixes a typo.\n\nAdversarial-Rounds: 0 (trivial: typo)\nAdversarial-Model: claude-opus-5", "revi/review absent"},
+		{"one round", nil, "Fixes a bug.\n\nAdversarial-Rounds: 1\nAdversarial-Model: claude-opus-5-5", "revi/review absent"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, prs := goldenConflictLot(t)
@@ -847,14 +852,17 @@ func TestLandAcceptsALoopRecordedInTheDescription(t *testing.T) {
 	if err := lander(f, gh).Land(context.Background(), rep); err != nil {
 		t.Fatalf("a loop recorded in the description was refused: %v", err)
 	}
-	if len(rep.Landed) != 1 || rep.Landed[0].Review != "local adversarial loop, 2 round(s)" || !strings.Contains(gh.bodies[1], "review: local adversarial loop, 2 round(s))") {
-		t.Fatalf("landed %+v, body:\n%s\nwant the local loop recorded as the evidence", rep.Landed, gh.bodies[1])
+	want := "local adversarial loop, 2 round(s), model claude-opus-5"
+	if len(rep.Landed) != 1 || rep.Landed[0].Review != want || !strings.Contains(gh.bodies[1], "review: "+want+")") {
+		t.Fatalf("landed %+v, body:\n%s\nwant the local loop and its model recorded as the evidence", rep.Landed, gh.bodies[1])
 	}
 }
 
 // The train's resolution pushed onto #2's branch carries no status: the
 // landing rests on the evidence of the author's head the train gated, and
-// never reads a status anywhere else.
+// never reads a status anywhere else. Right before each merge the gated
+// head's status is read again (#1), except once the train updated the branch
+// (#2): Revi reacting to the train's own push must not stop the landing.
 func TestLandReadsReviewOnTheGatedHeadAcrossABranchUpdate(t *testing.T) {
 	f, prs := goldenConflictLot(t)
 	rep := greenLot(t, f, prs)
@@ -868,8 +876,8 @@ func TestLandReadsReviewOnTheGatedHeadAcrossABranchUpdate(t *testing.T) {
 	if len(rep.Landed) != 2 || !rep.Landed[1].UpdatedBranch || rep.Landed[1].Review != "revi/review success on "+short(prs[1].HeadSHA) {
 		t.Fatalf("landed %+v, want #2 landed through a branch update on the evidence of %s", rep.Landed, short(prs[1].HeadSHA))
 	}
-	if want := []string{prs[0].HeadSHA, prs[1].HeadSHA}; !slices.Equal(gh.statusReads, want) {
-		t.Fatalf("statuses read on %v, want only the gated heads %v", gh.statusReads, want)
+	if want := []string{prs[0].HeadSHA, prs[1].HeadSHA, prs[0].HeadSHA}; !slices.Equal(gh.statusReads, want) {
+		t.Fatalf("statuses read on %v, want the gated heads at pre-flight, then #1's again before its merge and #2's not again after its branch update: %v", gh.statusReads, want)
 	}
 }
 
@@ -892,6 +900,67 @@ func TestLandOverrideLandsAndRecordsTheReason(t *testing.T) {
 	}
 	if !strings.Contains(gh.bodies[1], "review: revi/review success on "+short(prs[0].HeadSHA)+")") || strings.Contains(gh.bodies[1], "OVERRIDE") {
 		t.Fatalf("#1's body:\n%s\nwant its own green Revi, no override", gh.bodies[1])
+	}
+	// The comment on the pull request names the override too.
+	if !strings.Contains(gh.comments[2], "review: OVERRIDE (incident fix: Revi down)") || strings.Contains(gh.comments[1], "OVERRIDE") || !strings.Contains(gh.comments[1], "review: revi/review success on "+short(prs[0].HeadSHA)) {
+		t.Fatalf("comments %v — want #2's naming the override, #1's its green Revi", gh.comments)
+	}
+}
+
+// The evidence is read at pre-flight and again right before each merge: a
+// record removed from #2's description, or a newer Revi failure on #2's gated
+// head, after #1 landed stops the landing before #2 — a partial landing that
+// says so — unless the operator's override covers it, which #2's landing
+// then records.
+func TestLandRereadsTheEvidenceRightBeforeEachMerge(t *testing.T) {
+	record := "Adds c.\n\nAdversarial-Rounds: 2\nAdversarial-Model: claude-opus-5-5"
+	for _, tc := range []struct {
+		name     string
+		body     string         // #2's description at pre-flight
+		statuses []CommitStatus // on #2's gated head at pre-flight
+		change   func(gh *fakeGitHub, head string)
+		override string
+	}{
+		{"record removed", record, []CommitStatus{{ID: 3, Context: reviContext, State: "failure"}}, func(gh *fakeGitHub, _ string) {
+			pr := gh.prs[2]
+			pr.Body = "Adds c."
+			gh.prs[2] = pr
+		}, ""},
+		{"newer Revi failure", "Adds c.", []CommitStatus{{ID: 3, Context: reviContext, State: "success"}}, func(gh *fakeGitHub, head string) {
+			gh.statuses[head] = append(gh.statuses[head], CommitStatus{ID: 9, Context: reviContext, State: "failure"})
+		}, ""},
+		{"newer Revi failure, overridden", "Adds c.", []CommitStatus{{ID: 3, Context: reviContext, State: "success"}}, func(gh *fakeGitHub, head string) {
+			gh.statuses[head] = append(gh.statuses[head], CommitStatus{ID: 9, Context: reviContext, State: "failure"})
+		}, "revi flaky"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, map[string]string{"a.txt": "a\n"})
+			prs := []PR{f.pr(1, map[string]string{"b.txt": "b\n"}), f.pr(2, map[string]string{"c.txt": "c\n"})}
+			prs[1].Body = tc.body
+			rep := greenLot(t, f, prs)
+			gh := newFakeGitHub(t, f, prs)
+			gh.statuses[prs[1].HeadSHA] = tc.statuses
+			gh.afterMerge = func(n int) {
+				if n == 1 {
+					tc.change(gh, prs[1].HeadSHA)
+				}
+			}
+			l := lander(f, gh)
+			l.ReviewOverride = tc.override
+			err := l.Land(context.Background(), rep)
+			if tc.override != "" {
+				if err != nil || fmt.Sprint(gh.merges) != "[1 2]" || !strings.HasPrefix(rep.Landed[1].Review, "OVERRIDE (revi flaky), revi/review failure on "+short(prs[1].HeadSHA)) {
+					t.Fatalf("err %v, merges %v, landed %+v — want #2 landed on the override, recorded", err, gh.merges, rep.Landed)
+				}
+				return
+			}
+			if err == nil || !errors.Is(err, errPartial) || !strings.Contains(err.Error(), "stopped before #2: its review evidence no longer holds") || fmt.Sprint(gh.merges) != "[1]" {
+				t.Fatalf("err %v, merges %v — want #2 stopped before its merge, the landing partial", err, gh.merges)
+			}
+			if len(rep.Landed) != 1 || !strings.Contains(rep.Unlanded, "no longer holds") {
+				t.Fatalf("landed %+v, unlanded %q — want #1 alone landed and the stop recorded", rep.Landed, rep.Unlanded)
+			}
+		})
 	}
 }
 
@@ -939,50 +1008,62 @@ func TestNewestStateIsTheGreatestID(t *testing.T) {
 	}
 }
 
-func TestLoopRounds(t *testing.T) {
+func TestLoopRecord(t *testing.T) {
 	for _, tc := range []struct {
-		msg  string
-		want int
+		msg    string
+		want   int
+		models []string
 	}{
-		{"fix: x\n\nAdversarial-Rounds: 3 local (announced 3, ceiling 5)\nAdversarial-Model: claude-opus-5[1m]", 3},
-		{"* feat: a\n\n  Adversarial-Rounds: 1\n  Adversarial-Model: gpt-6-sol\n\n* fix: b\n\nCo-Authored-By: x <x@example.com>", 1},
-		{"- adversarial-rounds: 4\n- adversarial-model: kimi", 4},
-		{"Adversarial-Rounds: 0 (trivial: typo)\nAdversarial-Model: claude-opus-5", 0},
-		{"Adversarial-Rounds: 3 local", 0},
-		{"Adversarial-Model: claude-opus-5", 0},
-		{"Adversarial-Rounds: 0 (trivial)\nAdversarial-Rounds: 2\nAdversarial-Model: m", 2},
-		{"the doc says Adversarial-Rounds: 2 and Adversarial-Model: m inline", 0},
+		{"fix: x\n\nAdversarial-Rounds: 3 local (announced 3, ceiling 5)\nAdversarial-Model: claude-opus-5[1m]", 3, []string{"claude-opus-5[1m]"}},
+		{"* feat: a\n\n  Adversarial-Rounds: 1\n  Adversarial-Model: gpt-6-sol\n\n* fix: b\n\nCo-Authored-By: x <x@example.com>", 1, []string{"gpt-6-sol"}},
+		{"- adversarial-rounds: 4\n- adversarial-model: kimi", 4, []string{"kimi"}},
+		{"Adversarial-Rounds: 0 (trivial: typo)\nAdversarial-Model: claude-opus-5", 0, nil},
+		{"Adversarial-Rounds: 3 local", 0, nil},
+		{"Adversarial-Model: claude-opus-5", 0, nil},
+		{"Adversarial-Rounds: 0 (trivial)\nAdversarial-Rounds: 2\nAdversarial-Model: m", 2, []string{"m"}},
+		{"the doc says Adversarial-Rounds: 2 and Adversarial-Model: m inline", 0, nil},
 		// The one-line forms merged pull request descriptions use.
-		{"Summary.\n\nAdversarial-Rounds: 2 · Adversarial-Model: claude-opus-5-5", 2},
-		{"- Adversarial-Rounds: 2. Adversarial-Model: claude-opus-5-5.", 2},
+		{"Summary.\n\nAdversarial-Rounds: 2 · Adversarial-Model: claude-opus-5-5", 2, []string{"claude-opus-5-5"}},
+		{"- Adversarial-Rounds: 2. Adversarial-Model: claude-opus-5-5.", 2, []string{"claude-opus-5-5"}},
 		// Markdown a description writes the record in.
-		{"> Adversarial-Rounds: 2\n> Adversarial-Model: claude-opus-5-5", 2},
-		{"**Adversarial-Rounds:** 2\n**Adversarial-Model:** claude-opus-5-5", 2},
-		{"1. Adversarial-Rounds: 2\n2. Adversarial-Model: claude-opus-5-5", 2},
-		{"Adversarial-Rounds: 2\n**Adversarial-Model:**", 0},
-		{"See 1. Adversarial-Rounds: 2 in the notes. Adversarial-Model: m", 0},
+		{"> Adversarial-Rounds: 2\n> Adversarial-Model: claude-opus-5-5", 2, []string{"claude-opus-5-5"}},
+		{"**Adversarial-Rounds:** 2\n**Adversarial-Model:** claude-opus-5-5", 2, []string{"claude-opus-5-5"}},
+		{"1. Adversarial-Rounds: 2\n2. Adversarial-Model: claude-opus-5-5", 2, []string{"claude-opus-5-5"}},
+		{"Adversarial-Rounds: 2\n**Adversarial-Model:**", 0, nil},
+		{"See 1. Adversarial-Rounds: 2 in the notes. Adversarial-Model: m", 0, nil},
 		// The model must sit beside the rounds: same line, or the line just
 		// before or after; a model key further away is prose.
-		{"Adversarial-Model: claude-opus-5-5\nAdversarial-Rounds: 2", 2},
-		{"Adversarial-Rounds: 2\r\nAdversarial-Model: claude-opus-5-5\r\n", 2},
-		{"Adversarial-Rounds: 2\n\n\nAdversarial-Model: claude-opus-5-5", 0},
-		{"- Adversarial-Rounds: 2 is now the floor for a train landing.\n\nThe door also reads the `Adversarial-Model:` trailer.", 0},
-		// A model of none names nobody.
-		{"Adversarial-Rounds: 2\nAdversarial-Model: none", 0},
-		{"Adversarial-Rounds: 2 · Adversarial-Model: N/A", 0},
-		{"Adversarial-Rounds: 2\nAdversarial-Model: -", 0},
+		{"Adversarial-Model: claude-opus-5-5\nAdversarial-Rounds: 2", 2, []string{"claude-opus-5-5"}},
+		{"Adversarial-Rounds: 2\r\nAdversarial-Model: claude-opus-5-5\r\n", 2, []string{"claude-opus-5-5"}},
+		{"Adversarial-Rounds: 2\n\n\nAdversarial-Model: claude-opus-5-5", 0, nil},
+		{"- Adversarial-Rounds: 2 is now the floor for a train landing.\n\nThe door also reads the `Adversarial-Model:` trailer.", 0, nil},
+		// A model of none names nobody, however it is decorated, and the
+		// placeholder the refusal writes names nobody either.
+		{"Adversarial-Rounds: 2\nAdversarial-Model: none", 0, nil},
+		{"Adversarial-Rounds: 2 · Adversarial-Model: N/A", 0, nil},
+		{"Adversarial-Rounds: 2\nAdversarial-Model: -", 0, nil},
+		{"Adversarial-Rounds: 2\nAdversarial-Model: none.", 0, nil},
+		{"Adversarial-Rounds: 2\nAdversarial-Model: `none`", 0, nil},
+		{"Adversarial-Rounds: 2\nAdversarial-Model: (none)", 0, nil},
+		{"Adversarial-Rounds: 2\nAdversarial-Model: —", 0, nil},
+		{"Adversarial-Rounds: 2\nAdversarial-Model: –", 0, nil},
+		{"Adversarial-Rounds: 2\nAdversarial-Model: <model>", 0, nil},
+		// A decorated model still names one, without its decoration.
+		{"Adversarial-Rounds: 2\nAdversarial-Model: `claude-opus-5-5`", 2, []string{"claude-opus-5-5"}},
 		// The colon after the bold, the layout descriptions also write.
-		{"**Adversarial-Rounds**: 2\n**Adversarial-Model**: claude-opus-5-5", 2},
-		{"**Adversarial-Rounds**: 2 · **Adversarial-Model**: claude-opus-5-5", 2},
+		{"**Adversarial-Rounds**: 2\n**Adversarial-Model**: claude-opus-5-5", 2, []string{"claude-opus-5-5"}},
+		{"**Adversarial-Rounds**: 2 · **Adversarial-Model**: claude-opus-5-5", 2, []string{"claude-opus-5-5"}},
 		// A rounds line that wraps, or a blank line between the two, is one
 		// record (#3334, #3348).
-		{"Adversarial-Rounds: 3 local rounds (4 reviewers, then the fix diff\nre-attacked by one)\nAdversarial-Model: claude-opus-5-5 (effort xhigh)", 3},
-		{"Adversarial-Rounds: 2\n\nAdversarial-Model: claude-opus-5-5", 2},
+		{"Adversarial-Rounds: 3 local rounds (4 reviewers, then the fix diff\nre-attacked by one)\nAdversarial-Model: claude-opus-5-5 (effort xhigh)", 3, []string{"claude-opus-5-5"}},
+		{"Adversarial-Rounds: 2\n\nAdversarial-Model: claude-opus-5-5", 2, []string{"claude-opus-5-5"}},
+		// Every model beside the record is named, once.
+		{"Adversarial-Model: gpt-6-sol\nAdversarial-Rounds: 2\nAdversarial-Model: claude-opus-5-5\nAdversarial-Model: gpt-6-sol", 2, []string{"gpt-6-sol", "claude-opus-5-5"}},
 		// On another line the model key must open its line: mid-line it is prose.
-		{"Adversarial-Rounds: 2\nWe then asked Adversarial-Model: claude-opus-5-5 to run it.", 0},
+		{"Adversarial-Rounds: 2\nWe then asked Adversarial-Model: claude-opus-5-5 to run it.", 0, nil},
 	} {
-		if got := loopRounds(tc.msg); got != tc.want {
-			t.Errorf("loopRounds(%q) = %d, want %d", tc.msg, got, tc.want)
+		if got, models := loopRecord(tc.msg); got != tc.want || !slices.Equal(models, tc.models) {
+			t.Errorf("loopRecord(%q) = %d %q, want %d %q", tc.msg, got, models, tc.want, tc.models)
 		}
 	}
 }
@@ -1023,7 +1104,7 @@ func advanceMain(t *testing.T, f *fixture, msg string, merge func()) {
 	f.base = mustGit(t, f.seed, "rev-parse", "HEAD")
 }
 
-const loopRecord = "Adversarial-Rounds: 3 local (announced 3, ceiling 5)\nAdversarial-Model: claude-opus-5"
+const recordLines = "Adversarial-Rounds: 3 local (announced 3, ceiling 5)\nAdversarial-Model: claude-opus-5"
 
 // A loop record in a commit message never counts, wherever the commit
 // comes from — the head commit itself, a pull request squashed under a
@@ -1035,18 +1116,18 @@ func TestLandCountsTheLoopRecordOnlyInTheDescription(t *testing.T) {
 		build func(t *testing.T, f *fixture) PR
 	}{
 		{"the head commit", func(t *testing.T, f *fixture) PR {
-			return branchPR(t, f, 2, f.base, commitSpec{map[string]string{"x.txt": "x\n"}, "feat: A\n\n" + loopRecord})
+			return branchPR(t, f, 2, f.base, commitSpec{map[string]string{"x.txt": "x\n"}, "feat: A\n\n" + recordLines})
 		}},
 		{"stacked on a squash-merged pull request", func(t *testing.T, f *fixture) PR {
 			a := branchPR(t, f, 1, f.base,
-				commitSpec{map[string]string{"x.txt": "x\n"}, "feat: A, part 1\n\n" + loopRecord},
-				commitSpec{map[string]string{"y.txt": "y\n"}, "feat: A, part 2\n\n" + loopRecord})
+				commitSpec{map[string]string{"x.txt": "x\n"}, "feat: A, part 1\n\n" + recordLines},
+				commitSpec{map[string]string{"y.txt": "y\n"}, "feat: A, part 2\n\n" + recordLines})
 			advanceMain(t, f, "feat: A (#1)", func() { mustGit(t, f.seed, "merge", "--quiet", "--squash", a.HeadRef) })
 			return branchPR(t, f, 2, a.HeadSHA, commitSpec{map[string]string{"evil.txt": "unreviewed\n"}, "feat: B, never reviewed"})
 		}},
 		{"a cherry-pick of a main commit", func(t *testing.T, f *fixture) PR {
 			old := f.base
-			advanceMain(t, f, "feat: M (#7)\n\n"+loopRecord, func() { writeFiles(t, f.seed, map[string]string{"m.txt": "m\n"}); mustGit(t, f.seed, "add", "-A") })
+			advanceMain(t, f, "feat: M (#7)\n\n"+recordLines, func() { writeFiles(t, f.seed, map[string]string{"m.txt": "m\n"}); mustGit(t, f.seed, "add", "-A") })
 			pr := branchPR(t, f, 2, old, commitSpec{map[string]string{"evil.txt": "unreviewed\n"}, "feat: B, never reviewed"})
 			mustGit(t, f.seed, "cherry-pick", f.base)
 			mustGit(t, f.seed, "push", "--quiet", "--force", "origin", "HEAD:refs/heads/"+pr.HeadRef)
@@ -1059,7 +1140,7 @@ func TestLandCountsTheLoopRecordOnlyInTheDescription(t *testing.T) {
 				f := newFixture(t, map[string]string{"a.txt": "a\n"})
 				pr := tc.build(t, f)
 				if inDescription {
-					pr.Body = "Adds B.\n\n" + loopRecord
+					pr.Body = "Adds B.\n\n" + recordLines
 				}
 				prs := []PR{pr}
 				rep := greenLot(t, f, prs)
@@ -1072,7 +1153,7 @@ func TestLandCountsTheLoopRecordOnlyInTheDescription(t *testing.T) {
 					}
 					return
 				}
-				if err != nil || len(rep.Landed) != 1 || rep.Landed[0].Review != "local adversarial loop, 3 round(s)" {
+				if err != nil || len(rep.Landed) != 1 || rep.Landed[0].Review != "local adversarial loop, 3 round(s), model claude-opus-5" {
 					t.Fatalf("err %v, landed %+v — want #2 landed on the description's record", err, rep.Landed)
 				}
 			})
@@ -1087,9 +1168,67 @@ func TestLandRefusesAnOverrideReasonThatLooksLikeAFlag(t *testing.T) {
 	for _, reason := range []string{"-dry-run", "-id"} {
 		err := dispatch(context.Background(), []string{"land", "-override-review", reason, "-id", "t-test"}, io.Discard, io.Discard)
 		var ee exitError
-		if !errors.As(err, &ee) || ee.code != 2 || !strings.Contains(err.Error(), fmt.Sprintf("-override-review %q looks like a flag", reason)) {
+		if !errors.As(err, &ee) || ee.code != 2 || !strings.Contains(err.Error(), fmt.Sprintf("invalid value %q for flag -override-review: %q looks like a flag", reason, reason)) {
 			t.Fatalf("reason %s: err %v, want a usage error (exit 2) naming the flag-like reason", reason, err)
 		}
+	}
+}
+
+// Once the train updated #2's branch its gated head's status is not read
+// again, but its description is: a record removed after the pre-flight
+// still stops the landing before #2.
+func TestLandRereadsTheDescriptionAfterABranchUpdate(t *testing.T) {
+	f, prs := goldenConflictLot(t)
+	prs[1].Body = "Adds c.\n\nAdversarial-Rounds: 2\nAdversarial-Model: claude-opus-5-5"
+	rep := greenLot(t, f, prs)
+	if len(rep.Steps[1].Regenerated) == 0 {
+		t.Fatal("fixture: #2's step regenerated nothing, the test needs a branch update")
+	}
+	gh := newFakeGitHub(t, f, prs)
+	gh.statuses[prs[1].HeadSHA] = []CommitStatus{{ID: 3, Context: reviContext, State: "failure"}}
+	gh.afterMerge = func(n int) {
+		if n == 1 {
+			pr := gh.prs[2]
+			pr.Body = "Adds c."
+			gh.prs[2] = pr
+		}
+	}
+	err := lander(f, gh).Land(context.Background(), rep)
+	if err == nil || !errors.Is(err, errPartial) || !strings.Contains(err.Error(), "stopped before #2: its review evidence no longer holds (the loop record its description held at pre-flight is gone") || fmt.Sprint(gh.merges) != "[1]" {
+		t.Fatalf("err %v, merges %v — want #2 stopped before its merge on its removed record", err, gh.merges)
+	}
+	if len(rep.BranchUpdates) != 1 || !strings.Contains(err.Error(), "branches already carrying the train's resolution: #2") {
+		t.Fatalf("branch updates %+v, err %v — want #2's updated branch named in the stop", rep.BranchUpdates, err)
+	}
+}
+
+// -override-review given twice is refused, whatever the values: the flag
+// package keeps the last one, so `-override-review -dry-run -override-review
+// "revi down"` would check only "revi down". A reason carrying one of land's
+// own flags as a word is refused too; a reason opening with a dash and a
+// space is text.
+func TestLandOverrideReasonIsOneReasonGivenOnce(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-override-review", "revi down", "-override-review", "incident", "-id", "t-test"}, `given twice ("revi down", then "incident")`},
+		{[]string{"-override-review", "-dry-run", "-override-review", "revi down", "-id", "t-test"}, `"-dry-run" looks like a flag`},
+		{[]string{"-override-review", "revi down -dry-run", "-id", "t-test"}, "carries -dry-run, a flag of land"},
+		{[]string{"-override-review", "revi down --id=t2", "-id", "t-test"}, "carries --id=t2, a flag of land"},
+	} {
+		err := dispatch(context.Background(), append([]string{"land"}, tc.args...), io.Discard, io.Discard)
+		var ee exitError
+		if !errors.As(err, &ee) || ee.code != 2 || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("land %q: err %v, want a usage error (exit 2) saying %q", tc.args, err, tc.want)
+		}
+	}
+	// A dash and a space opens text, not a flag: land goes on and reads the
+	// train (absent here).
+	err := dispatch(context.Background(), []string{"land", "-override-review", "- revi down, see #1", "-id", "t-test"}, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "lot.json") || strings.Contains(err.Error(), "override-review") {
+		t.Fatalf("err %v, want the reason accepted and the missing lot.json named", err)
 	}
 }
 
@@ -1114,10 +1253,32 @@ func TestARefusalSaysARecordDidNotRead(t *testing.T) {
 	for _, tc := range []struct{ description, want string }{
 		{"Fix.\n\nAdversarial-Rounds: 2\n\n\n\nAdversarial-Model: claude-opus-5-5", "a loop record in its description that does not read"},
 		{"Fix, no loop.", "no local loop in its description"},
+		{"Fix.\n\nAdversarial-Rounds: 1\nAdversarial-Model: claude-opus-5-5", "a local loop of 1 round in its description: a single round is below the parity bar"},
 	} {
-		evidence, ok, err := l.reviewEvidence(context.Background(), "abc1234567890", tc.description)
-		if err != nil || ok || !strings.Contains(evidence, tc.want) {
-			t.Errorf("reviewEvidence(%q) = %q, %v, %v; want a refusal saying %q", tc.description, evidence, ok, err, tc.want)
+		r, err := l.readReview(context.Background(), "abc1234567890", tc.description)
+		if err != nil || r.ok || !strings.Contains(r.text, tc.want) {
+			t.Errorf("readReview(%q) = %+v, %v; want a refusal saying %q", tc.description, r, err, tc.want)
 		}
+	}
+}
+
+// The door counts a description record from two rounds, the parity bar: a
+// single round is refused unless Revi is green on the gated head.
+func TestASingleRoundIsBelowTheBar(t *testing.T) {
+	const head = "abc1234567890"
+	gh := &fakeGitHub{t: t, statuses: map[string][]CommitStatus{}}
+	l := &Lander{GH: gh}
+	one := "Fix.\n\nAdversarial-Rounds: 1\nAdversarial-Model: claude-opus-5-5"
+	if r, err := l.readReview(context.Background(), head, one); err != nil || r.ok {
+		t.Fatalf("a one-round record with no Revi: %+v, %v — want it refused", r, err)
+	}
+	gh.statuses[head] = []CommitStatus{{ID: 2, Context: reviContext, State: "success"}}
+	if r, err := l.readReview(context.Background(), head, one); err != nil || !r.ok || !r.revi {
+		t.Fatalf("a one-round record with Revi green: %+v, %v — want it landing on Revi", r, err)
+	}
+	two := "Fix.\n\nAdversarial-Rounds: 2\nAdversarial-Model: claude-opus-5-5"
+	gh.statuses[head] = nil
+	if r, err := l.readReview(context.Background(), head, two); err != nil || !r.ok || r.text != "local adversarial loop, 2 round(s), model claude-opus-5-5" {
+		t.Fatalf("a two-round record: %+v, %v — want it counted, its model named", r, err)
 	}
 }

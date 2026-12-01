@@ -168,9 +168,10 @@ falsifiable, not a decoration: a `3` that no journal line backs is the next
 round's finding.
 
 **The train reads the description.** `task ci:train -- land` counts a loop
-only where the pull request's description records these two lines; a commit
-trailer does not count there (git can lend a commit to another branch), so
-copy them into the description too.
+only where the pull request's description records these two lines, from
+`Adversarial-Rounds: 2` up — the bar below, so a single round does not open
+it; a commit trailer does not count there (git can lend a commit to another
+branch), so copy them into the description too.
 
 ## Where the loop meets the gate
 

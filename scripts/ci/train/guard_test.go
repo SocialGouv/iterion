@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -249,5 +251,84 @@ func TestALandedLotIsNotUnsaidByAFailedCleanup(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "landed, but its worktree stays") || !strings.Contains(out.String(), "clean -id t1") {
 		t.Fatalf("stderr %q, want the warning with the clean command", out.String())
+	}
+}
+
+// fakeGhAPI puts on PATH a gh that answers `gh api <path>` with the file
+// answers[path] and fails on any other call.
+func fakeGhAPI(t *testing.T, answers map[string]string) {
+	t.Helper()
+	bin, dir := t.TempDir(), t.TempDir()
+	for path, body := range answers {
+		name := strings.NewReplacer("/", "_", "?", "_", "&", "_", "=", "_").Replace(path)
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := `#!/usr/bin/env bash
+f="$FAKE_GH_DIR/$(printf '%s' "$2" | tr '/?&=' '____')"
+if [ "$1" = api ] && [ "$#" -eq 2 ] && [ -f "$f" ]; then exec cat "$f"; fi
+echo "fake gh: no answer for $*" >&2
+exit 1
+`
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_GH_DIR", dir)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func pullJSON(t *testing.T, n int, body any) string {
+	t.Helper()
+	b, err := json.Marshal(map[string]any{
+		"number": n, "title": "change", "body": body, "state": "open", "draft": false, "changed_files": 0, "merged": false,
+		"user": map[string]any{"login": "someone"}, "base": map[string]any{"ref": "main"},
+		"head": map[string]any{"ref": "pr", "sha": "abc1234567890", "repo": map[string]any{"full_name": "o/r"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// The door's production readers, through gh: the pull request's description
+// (a record body, and GitHub's "body": null) and every page of a commit's
+// statuses — Revi's newest status sits on the second page here.
+func TestGhReadsTheDescriptionAndEveryStatusPage(t *testing.T) {
+	const sha = "abc1234567890"
+	record := "Adds b.\r\n\r\n**Adversarial-Rounds**: 2\r\n**Adversarial-Model**: claude-opus-5-5\r\n"
+	var page1 []CommitStatus
+	for i := 1; i <= 100; i++ {
+		page1 = append(page1, CommitStatus{ID: int64(i), Context: reviContext, State: "success"})
+	}
+	p1, _ := json.Marshal(page1)
+	p2, _ := json.Marshal([]CommitStatus{{ID: 150, Context: reviContext, State: "failure"}, {ID: 160, Context: "vetty/review", State: "success"}})
+	fakeGhAPI(t, map[string]string{
+		"repos/o/r/pulls/7":                                          pullJSON(t, 7, record),
+		"repos/o/r/pulls/7/files?per_page=100&page=1":                "[]",
+		"repos/o/r/pulls/8":                                          pullJSON(t, 8, nil),
+		"repos/o/r/pulls/8/files?per_page=100&page=1":                "[]",
+		"repos/o/r/commits/" + sha + "/statuses?per_page=100&page=1": string(p1),
+		"repos/o/r/commits/" + sha + "/statuses?per_page=100&page=2": string(p2),
+	})
+	ctx := context.Background()
+	gh := ghCLI{Repo: "o/r"}
+	pr, err := gh.PullRequest(ctx, 7)
+	if err != nil || pr.Body != record {
+		t.Fatalf("#7: body %q, err %v — want the description as GitHub serves it", pr.Body, err)
+	}
+	if pr8, err := gh.PullRequest(ctx, 8); err != nil || pr8.Body != "" {
+		t.Fatalf("#8: body %q, err %v — want an empty description for a null body", pr8.Body, err)
+	}
+	statuses, err := gh.CommitStatuses(ctx, sha)
+	if err != nil || len(statuses) != 102 || newestState(statuses, reviContext) != "failure" {
+		t.Fatalf("%d statuses, newest %q, err %v — want both pages read and Revi's newest a failure", len(statuses), newestState(statuses, reviContext), err)
+	}
+	l := &Lander{GH: gh}
+	if r, err := l.readReview(ctx, sha, pr.Body); err != nil || !r.ok || r.text != "local adversarial loop, 2 round(s), model claude-opus-5-5" {
+		t.Fatalf("#7 read through gh: %+v, %v — want its description's loop counted", r, err)
+	}
+	if r, err := l.readReview(ctx, sha, ""); err != nil || r.ok || !strings.HasPrefix(r.text, fmt.Sprintf("%s failure on %s", reviContext, short(sha))) {
+		t.Fatalf("#8 read through gh: %+v, %v — want Revi's newest failure, read on the second page", r, err)
 	}
 }
