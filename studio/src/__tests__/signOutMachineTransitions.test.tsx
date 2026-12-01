@@ -61,6 +61,7 @@ import { cancelScheduledRefresh, SIGN_OUT_PENDING_KEY } from "@/api/client";
 import { readRecord, heldnessOf, stopLoop, SESSION_RENEWED_AT_KEY, type SignOutRecord } from "@/api/signOutMachine";
 import { useServerInfoStore } from "@/store/serverInfo";
 import type { ServerInfo } from "@/api/types";
+import { aLiveExpiry } from "@/test/time";
 
 const account = {
   user: { id: "u", email: "r@example.test", status: "active", is_super_admin: false },
@@ -70,7 +71,7 @@ const account = {
 
 interface Row { lineage: string; revoked: boolean }
 
-const SESSION_EXPIRES_AT = "2026-12-01T00:00:00.000Z";
+const SESSION_EXPIRES_AT = aLiveExpiry();
 
 let jar: { refresh: string | null; access: string | null };
 let liveAccess: Set<string>;
@@ -716,14 +717,15 @@ describe("sign out everywhere, cleanup failed (the 503 signout_cleanup_failed co
 // the acknowledge, not a retry that would answer "none" without a wire call.
 describe("the /auth/me bound and the degraded wire", () => {
   it("the /auth/me answer's bound lands in the record and in the notice", async () => {
+    const bound = aLiveExpiry();
     logoutMode = "500";
-    meExpiresAt = "2027-06-01T00:00:00.000Z";
+    meExpiresAt = bound;
     render(app());
     await screen.findByRole("heading", { name: "Requested run review-123" }, { timeout: 8000 });
     screen.getByRole("button", { name: "Sign out" }).click();
     await screen.findByText("Sign-out not confirmed", {}, { timeout: 8000 });
-    expect(storedRecord()?.expires_at).toBe("2027-06-01T00:00:00.000Z");
-    expect(document.body.textContent).toContain("until 2027-06-01T00:00:00.000Z");
+    expect(storedRecord()?.expires_at).toBe(bound);
+    expect(document.body.textContent).toContain(`until ${bound}`);
   }, 30000);
 
   it("today's wire names no bound: the delivery-resolved record stands and offers the acknowledge, not a dead retry", async () => {
