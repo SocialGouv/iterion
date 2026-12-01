@@ -32,10 +32,21 @@ func TestExtendedLengthPath(t *testing.T) {
 
 // A short relative name is long once resolved against a deep working
 // directory: os measures the absolute path, and so must fsyncDir.
+//
+// The working directory is built to an exact length so the verdict does not
+// depend on the host's TEMP: at windowsMaxDirPath-2 bytes it is itself below
+// the threshold and within SetCurrentDirectory's MAX_PATH-2 limit, while the
+// absolute form of "rel" (4 bytes more) is past it and must be prefixed.
 func TestExtendedLengthPath_MeasuresARelativePathFromTheWorkingDirectory(t *testing.T) {
-	cwd := t.TempDir()
-	for len(cwd) < 240 {
-		cwd = filepath.Join(cwd, strings.Repeat("c", 40))
+	const cwdLen = windowsMaxDirPath - 2
+	base := t.TempDir()
+	pad := cwdLen - len(base) - 1
+	if pad < 1 {
+		t.Skipf("temp dir is %d bytes, no room for a %d-byte working directory", len(base), cwdLen)
+	}
+	cwd := filepath.Join(base, strings.Repeat("c", pad))
+	if len(cwd) != cwdLen {
+		t.Fatalf("working directory is %d bytes, want %d", len(cwd), cwdLen)
 	}
 	if err := os.MkdirAll(cwd, 0o700); err != nil {
 		t.Fatal(err)
