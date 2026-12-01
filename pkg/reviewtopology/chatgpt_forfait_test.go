@@ -11,24 +11,24 @@ import (
 	"github.com/SocialGouv/iterion/pkg/secrets"
 )
 
-// The ChatGPT forfait is read from the credential — the openai row's ChatGPT
-// login — never from the codex CLI: the CLI is a harness, the subscription is
-// what claw's chatgpt_forfait path spends.
+// The ChatGPT forfait is read from the credential — the openai row, which
+// detect marks available on a ChatGPT login — never from the codex CLI: the
+// CLI is a harness. The discriminating case is the codex row available with
+// no openai credential; the other cases pin the gpt family the login and the
+// key keep.
 func TestChatGPTForfaitIsTheLoginNotTheCodexCLI(t *testing.T) {
 	cases := []struct {
-		name        string
-		rep         detect.Report
-		wantForfait bool
-		want        FamilySet
+		name string
+		rep  detect.Report
+		want FamilySet
 	}{
 		{
 			name: "a ChatGPT login without the codex CLI backs gpt",
 			rep: detect.Report{
 				Backends:  []detect.BackendStatus{{Name: detect.BackendCodex}},
-				Providers: []detect.ProviderStatus{{Name: "openai", Available: true, ChatGPTOAuth: true}},
+				Providers: []detect.ProviderStatus{{Name: "openai", Available: true}},
 			},
-			wantForfait: true,
-			want:        FamilySet{FamilyGPT: true},
+			want: FamilySet{FamilyGPT: true},
 		},
 		{
 			name: "the codex CLI without a ChatGPT login backs nothing",
@@ -39,30 +39,17 @@ func TestChatGPTForfaitIsTheLoginNotTheCodexCLI(t *testing.T) {
 			want: FamilySet{},
 		},
 		{
-			name: "the codex CLI beside an OPENAI_API_KEY is a key, not the forfait",
+			name: "the codex CLI beside an openai credential backs gpt",
 			rep: detect.Report{
 				Backends:  []detect.BackendStatus{{Name: detect.BackendCodex, Available: true, BinaryFound: true, Auth: detect.AuthOAuth}},
 				Providers: []detect.ProviderStatus{{Name: "openai", Available: true}},
 			},
 			want: FamilySet{FamilyGPT: true},
 		},
-		{
-			name: "the codex CLI and a ChatGPT login keep the forfait",
-			rep: detect.Report{
-				Backends:  []detect.BackendStatus{{Name: detect.BackendCodex, Available: true, BinaryFound: true, Auth: detect.AuthOAuth}},
-				Providers: []detect.ProviderStatus{{Name: "openai", Available: true, ChatGPTOAuth: true}},
-			},
-			wantForfait: true,
-			want:        FamilySet{FamilyGPT: true},
-		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			inv := InventoryFromReport(tc.rep)
-			if inv.facts.chatGPTForfait != tc.wantForfait {
-				t.Errorf("chatGPTForfait = %v, want %v", inv.facts.chatGPTForfait, tc.wantForfait)
-			}
-			assertFamilies(t, inv.Families(), tc.want)
+			assertFamilies(t, InventoryFromReport(tc.rep).Families(), tc.want)
 		})
 	}
 }
@@ -79,11 +66,7 @@ func TestCloudInventoryReadsTheOAuthKinds(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(string(tc.kind), func(t *testing.T) {
-			inv := InventoryFromCredentialNames(nil, []string{string(tc.kind)})
-			if got := inv.facts.chatGPTForfait; got != (tc.kind == secrets.OAuthKindCodex) {
-				t.Errorf("chatGPTForfait = %v for kind %q", got, tc.kind)
-			}
-			assertFamilies(t, inv.Families(), tc.want)
+			assertFamilies(t, InventoryFromCredentialNames(nil, []string{string(tc.kind)}).Families(), tc.want)
 		})
 	}
 }

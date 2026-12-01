@@ -14,9 +14,10 @@ import (
 // The fold (operator decision): {anthropic, zai} are the SAME family
 // "claude" — there is no true cross-family verification between them — and
 // {openai} is "gpt". A subscription backs the family of its vendor (the
-// Claude forfait backs claude, the ChatGPT forfait backs gpt), read from the
-// credential itself — never from which harness CLI the host installed. Cloud
-// providers (foundry/bedrock/vertex) do not participate.
+// Claude forfait backs claude, the ChatGPT forfait backs gpt). The ChatGPT
+// forfait is read from the credential — the openai row on a host, the sealed
+// codex OAuth kind in the cloud — never from the codex CLI. Cloud providers
+// (foundry/bedrock/vertex) do not participate.
 
 // FamilyInventory is the fact set about the review families on one launch
 // surface: what a build read (a host detection report, or a run's sealed
@@ -31,8 +32,8 @@ type routeFacts struct {
 	claudeForfait  bool // claude_code OAuth (the claude forfait)
 	anthropicKey   bool
 	zaiKey         bool
-	openaiCred     bool // OPENAI_API_KEY or the ChatGPT forfait
-	chatGPTForfait bool // a ChatGPT subscription login (claw's chatgpt_forfait)
+	openaiCred     bool // OPENAI_API_KEY, or on a host the ChatGPT login too
+	chatGPTForfait bool // a sealed ChatGPT subscription (the codex OAuth kind)
 }
 
 // Families derives the folded family set the plan-review pair and
@@ -49,9 +50,10 @@ func (inv FamilyInventory) Families() FamilySet {
 }
 
 // InventoryFromReport builds the inventory from a host detection report.
-// The ChatGPT forfait is the openai row's ChatGPT login
-// (ProviderStatus.ChatGPTOAuth): a host with the login and no codex CLI
-// holds it, a host with the CLI and no such login does not.
+// The gpt family is the openai provider row alone: detect marks it available
+// on OPENAI_API_KEY or on a ChatGPT-mode login in the Codex auth.json, with
+// or without a codex CLI. The codex backend row — the CLI plus any auth.json —
+// is a harness, not a credential, and is not read.
 func InventoryFromReport(rep detect.Report) FamilyInventory {
 	var f routeFacts
 	for _, b := range rep.Backends {
@@ -70,7 +72,6 @@ func InventoryFromReport(rep detect.Report) FamilyInventory {
 			f.zaiKey = true
 		case "openai":
 			f.openaiCred = true
-			f.chatGPTForfait = p.ChatGPTOAuth
 		}
 	}
 	return FamilyInventory{facts: f}
