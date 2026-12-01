@@ -3256,8 +3256,9 @@ func (r *Runner) executeRun(ctx context.Context, msg *queue.RunMessage, usageOut
 		}
 	}
 	if capacity := capacityGuardFrom(ctx); capacity != nil {
-		// The claim proves the places on the document it claims from, and an
-		// interruption starts the transit at the engine's own park write.
+		// The claim proves the places on the document it claims from, and a park
+		// the queue will redeliver starts the transit at the engine's own park
+		// write.
 		engineOpts = append(engineOpts, runtime.WithResumeClaimGuard(capacity.claimGuard), runtime.WithOnResumablePark(capacity.onResumablePark))
 	}
 	if msg.Resume != nil && msg.Resume.ReceiptID != "" {

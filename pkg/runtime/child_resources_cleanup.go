@@ -67,9 +67,14 @@ func (e *Engine) recordResourceRestoreFailure(ctx context.Context, runID string,
 	defer cancel()
 	remedy := setupFailureRemedy(cause, store.FailureResourceRestore)
 	err := e.recordFailureStatus(ctx, runID, store.RunStatusFailedResumable, remedy.Annotate(cause.Error()), store.FailureResourceRestore)
-	if err != nil && e.logger != nil {
-		e.logger.Error("runtime: could not record resource restoration failure for %s: %v (cause: %v)", runID, err, cause)
+	returned := &RuntimeError{Code: ErrCodeResourceRestore, Message: "resource restoration failed", Cause: errors.Join(cause, err)}
+	if err != nil {
+		if e.logger != nil {
+			e.logger.Error("runtime: could not record resource restoration failure for %s: %v (cause: %v)", runID, err, cause)
+		}
+	} else {
+		e.resumablePark(ctx, store.FailureResourceRestore, returned)
 	}
 	e.emitSetupFailure(ctx, runID, "resource restoration", store.RunStatusFailedResumable, cause.Error(), store.FailureResourceRestore, remedy)
-	return &RuntimeError{Code: ErrCodeResourceRestore, Message: "resource restoration failed", Cause: errors.Join(cause, err)}
+	return returned
 }

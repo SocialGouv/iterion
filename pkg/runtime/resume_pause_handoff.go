@@ -51,10 +51,12 @@ func (e *Engine) parkResumePauseHandoff(ctx context.Context, r *store.Run, cause
 	defer cancel()
 	const reason = "resume pause handoff did not complete"
 	changed, err := s.ParkResumePauseHandoff(writeCtx, r.ID, r.ResumePauseHandoff.ID, reason, e.resumePauseBudget)
+	returned := errors.Join(cause, err)
 	if changed {
+		e.resumablePark(writeCtx, store.FailureInterrupted, returned)
 		e.emitSetupFailure(writeCtx, r.ID, "resume pause handoff", store.RunStatusFailedResumable, reason, store.FailureInterrupted, Remedy{})
 	}
-	return errors.Join(cause, err)
+	return returned
 }
 
 func (e *Engine) reclaimResumePauseHandoff(ctx context.Context, r *store.Run, next *store.ResumePauseHandoff) (bool, error) {

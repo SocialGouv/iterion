@@ -460,30 +460,55 @@ func TestCapacityEnd_RestoresWhatTheTransitReplaced(t *testing.T) {
 	}
 }
 
-// The engine's park starts the hold: an interruption the queue will redeliver
-// puts the run in transit at the park itself, so an admission during the
-// runner's post-engine steps keeps it as a holder. Not on the last delivery,
-// not for another code. Red when the hook writes nothing.
+// The engine's park starts the hold: a park the queue will redeliver — an
+// interruption, a node's failure or timeout — puts the run in transit at the
+// park itself, so an admission during the runner's post-engine steps keeps it
+// as a holder. A node's failure is re-offered like an interruption: in prod a
+// newcomer took a failing run's place in the seconds its teardown lasted
+// (#3898). Not on the last delivery, not for a park the runner acks on the
+// spot. A delivery that finally acks ends the transit it started. Red when
+// the hook is narrowed back to interruptions, when it holds an acked park, or
+// when an acked delivery leaves its transit behind.
 func TestCapacityParkHook_StartsTheHoldAtTheEnginePark(t *testing.T) {
 	f := newGuardFixture(t, "cap-hook", store.FailureInterrupted, "")
 	g := f.r.newCapacityGuard(f.msg, 2, iterlog.Nop())
-	g.onResumablePark(context.Background(), store.FailureExecutionFailed)
-	if run := f.load(t); run.InCapacityTransit(time.Now()) {
-		t.Fatal("a non-interruption park started a transit")
+	for _, code := range []store.FailureCode{
+		store.FailureBudgetExceeded, store.FailureAmbiguousEffect, store.FailureDLQParked,
+		store.FailureUsageLimitBlocked, store.FailureExpressionFailed, store.FailureModelUnavailable,
+	} {
+		g.onResumablePark(context.Background(), code, nil)
+		if run := f.load(t); run.InCapacityTransit(time.Now()) {
+			t.Fatalf("a park acked on the spot (%s) started a transit", code)
+		}
 	}
 	last := f.r.newCapacityGuard(f.msg, 8, iterlog.Nop())
-	last.onResumablePark(context.Background(), store.FailureInterrupted)
-	if run := f.load(t); run.InCapacityTransit(time.Now()) {
-		t.Fatal("the last delivery's park started a transit nothing redelivers")
-	}
-	g.onResumablePark(context.Background(), store.FailureInterrupted)
-	if run := f.load(t); !run.InCapacityTransit(time.Now()) {
-		t.Fatalf("run continuation=%q until=%v, want in transit from the engine's park", run.ContinuationState, run.ContinuationUntil)
+	for _, code := range []store.FailureCode{store.FailureExecutionFailed, store.FailureInterrupted} {
+		last.onResumablePark(context.Background(), code, nil)
+		if run := f.load(t); run.InCapacityTransit(time.Now()) {
+			t.Fatalf("the last delivery's park (%s) started a transit nothing redelivers", code)
+		}
 	}
 	ledger := store.AsCredSlotStore(f.fs)
-	credSlotRunFS(t, f.fs, "cap-hook-newcomer")
-	if adm, err := ledger.ReserveCredSlot(idCtx(), capFP, "cap-hook-newcomer", 1); err != nil || adm.Granted {
-		t.Fatalf("an admission during the post-engine steps: %+v %v, want refused — the parked run holds its place", adm, err)
+	for _, code := range []store.FailureCode{store.FailureExecutionFailed, store.FailureTimeout, store.FailureInterrupted} {
+		g.onResumablePark(context.Background(), code, nil)
+		if run := f.load(t); !run.InCapacityTransit(time.Now()) {
+			t.Fatalf("after a %s park: run continuation=%q until=%v, want in transit from the engine's park", code, run.ContinuationState, run.ContinuationUntil)
+		}
+		newcomer := "cap-hook-newcomer-" + string(code)
+		credSlotRunFS(t, f.fs, newcomer)
+		if adm, err := ledger.ReserveCredSlot(idCtx(), capFP, newcomer, 1); err != nil || adm.Granted {
+			t.Fatalf("an admission during the post-engine steps of a %s park: %+v %v, want refused — the parked run holds its place", code, adm, err)
+		}
+	}
+
+	// The delivery ends without a redelivery: the transit it started ends with it.
+	g.endUnlessRedelivered(false)
+	if run := f.load(t); run.InCapacityTransit(time.Now()) {
+		t.Fatalf("an acked delivery left the run in transit (continuation=%q until=%v)", run.ContinuationState, run.ContinuationUntil)
+	}
+	credSlotRunFS(t, f.fs, "cap-hook-newcomer-after-ack")
+	if adm, err := ledger.ReserveCredSlot(idCtx(), capFP, "cap-hook-newcomer-after-ack", 1); err != nil || !adm.Granted {
+		t.Fatalf("an admission after the delivery was acked: %+v %v, want granted — the park holds nothing", adm, err)
 	}
 }
 
@@ -700,7 +725,7 @@ func TestCapacityTransit_UntilIsNowPlusTheHold(t *testing.T) {
 	f.r.cfg.RedeliveryHoldTTL = 7 * time.Minute
 	g := f.r.newCapacityGuard(f.msg, 2, iterlog.Nop())
 	before := time.Now()
-	g.onResumablePark(context.Background(), store.FailureInterrupted)
+	g.onResumablePark(context.Background(), store.FailureInterrupted, nil)
 	after := time.Now()
 	run := f.load(t)
 	if run.ContinuationUntil == nil {

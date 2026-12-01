@@ -13,6 +13,7 @@ import (
 	iterlog "github.com/SocialGouv/iterion/pkg/log"
 	"github.com/SocialGouv/iterion/pkg/queue"
 	"github.com/SocialGouv/iterion/pkg/retrypolicy"
+	"github.com/SocialGouv/iterion/pkg/runtime"
 	"github.com/SocialGouv/iterion/pkg/runview"
 	"github.com/SocialGouv/iterion/pkg/store"
 )
@@ -469,12 +470,36 @@ func (g *capacityGuard) claimGuard(ctx context.Context, run *store.Run) error {
 	return nil
 }
 
-// onResumablePark is the engine's park hook (runtime.WithOnResumablePark): an
-// interruption the queue will redeliver starts the transit at the engine's own
-// park write, so the run holds its places through the runner's post-engine
-// steps. The post-engine promote writes it again and stays the authority.
-func (g *capacityGuard) onResumablePark(ctx context.Context, code store.FailureCode) {
-	if code != store.FailureInterrupted || g.maxDeliver <= 0 || g.delivered >= g.maxDeliver {
+// engineParkIsAckedOnTheSpot reports whether the runner ends the delivery of
+// an engine park without handing it back to the queue. The verdict is the
+// runner's own reading of the error the engine returns for the park
+// (classifyExecResult; the code alone where the engine returns nothing more):
+// a deterministic failure, a spent budget, a deliberate `fail` node, a trust
+// refusal are acked; an interruption, a node's failure or timeout is
+// re-offered, so the queue redelivers it. A provider usage window is read
+// before the classifier, by the usage-window road, which arms the retry and
+// acks: it counts as acked here. A run whose usage-window policy is off is
+// re-offered instead, without a hold from this hook.
+func engineParkIsAckedOnTheSpot(code store.FailureCode, returned error) bool {
+	if code == store.FailureUsageLimitBlocked {
+		return true
+	}
+	if returned == nil {
+		returned = &runtime.RuntimeError{Code: code}
+	}
+	return !isNakAction(classifyExecResult(returned, "").action)
+}
+
+// onResumablePark is the engine's park hook (runtime.WithOnResumablePark): a
+// park the queue will redeliver starts the transit at the engine's own park
+// write, so the run holds its places through the runner's post-engine steps
+// (a workspace export, a run-files drain: seconds, more when they fail). The
+// post-engine promote writes it again and stays the authority. The hook reads
+// the error the engine returns for the park, not the delivery's final
+// verdict: a park it held that the delivery then acks has its transit ended
+// by endUnlessRedelivered, so the hold never outlives the delivery.
+func (g *capacityGuard) onResumablePark(ctx context.Context, code store.FailureCode, returned error) {
+	if engineParkIsAckedOnTheSpot(code, returned) || g.maxDeliver <= 0 || g.delivered >= g.maxDeliver {
 		return
 	}
 	sctx, cancel := g.storeCtx(ctx)

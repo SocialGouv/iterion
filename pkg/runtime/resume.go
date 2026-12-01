@@ -2430,7 +2430,7 @@ func (e *Engine) parkResumeSandboxFailure(ctx context.Context, runID string, cp 
 		}
 		return fmt.Errorf("%w: sandbox start: %v", ErrRunCancelled, sbErr)
 	}
-	if err := e.recordFailureResumable(writeCtx, runID, cp, remedy.Annotate(msg), code); err != nil {
+	if err := e.recordFailureResumable(writeCtx, runID, cp, remedy.Annotate(msg), code, sandboxStartErr(code, sbErr)); err != nil {
 		if isRunValueFormatRefusal(err) || errors.Is(err, errCorrectionOwnershipLost) {
 			return err
 		}
@@ -2465,6 +2465,12 @@ func (e *Engine) parkResumeSandboxFailure(ctx context.Context, runID string, cp 
 	} else {
 		e.emitSetupFailure(writeCtx, runID, "sandbox start", status, msg, code, remedy)
 	}
+	return sandboxStartErr(code, sbErr)
+}
+
+// sandboxStartErr is the error a resume returns for a sandbox that did not
+// start, by the code its park recorded.
+func sandboxStartErr(code store.FailureCode, sbErr error) error {
 	if code == store.FailureInterrupted {
 		return fmt.Errorf("%w: sandbox start: %v", ErrRunInterrupted, sbErr)
 	}

@@ -70,19 +70,24 @@ func (e *Engine) recordedFailureText(msg string) string {
 // is one chokepoint instead of a guard repeated at nine call sites, and
 // TestEngineSweep_EveryRecordedFailureTextIsScrubbed keeps the tenth from
 // writing around it.
-func (e *Engine) recordFailureResumable(ctx context.Context, runID string, cp *store.Checkpoint, msg string, code store.FailureCode) error {
+//
+// returned is the error the engine returns for this park (nil where it
+// carries nothing beyond code): the park hook reads it as the engine's caller
+// will (WithOnResumablePark).
+func (e *Engine) recordFailureResumable(ctx context.Context, runID string, cp *store.Checkpoint, msg string, code store.FailureCode, returned error) error {
 	if err := e.store.FailRunResumable(ctx, runID, cp, e.recordedFailureText(msg), code); err != nil {
 		return err
 	}
-	e.resumablePark(ctx, code)
+	e.resumablePark(ctx, code, returned)
 	return nil
 }
 
 // resumablePark tells the caller of WithOnResumablePark that the engine just
-// wrote failed_resumable on its own run, with the code it wrote.
-func (e *Engine) resumablePark(ctx context.Context, code store.FailureCode) {
+// wrote failed_resumable on its own run, with the code it wrote and the error
+// it returns for that park.
+func (e *Engine) resumablePark(ctx context.Context, code store.FailureCode, returned error) {
 	if e.onResumablePark != nil {
-		e.onResumablePark(ctx, code)
+		e.onResumablePark(ctx, code, returned)
 	}
 }
 

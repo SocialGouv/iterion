@@ -249,6 +249,17 @@ func (e *Engine) resumableFailAnchor(rs *runState, failNodeID string) (anchor, r
 // anchored on the GUARD, not on the fail node — see resumableFailAnchor.
 // Falls back to a plain checkpoint-less failure if the write fails.
 func (e *Engine) failRunDeliberate(rs *runState, nodeID string, outcome failNodeOutcome) error {
+	returned := &RuntimeError{
+		Code:    outcome.code,
+		Message: outcome.reason,
+		NodeID:  nodeID,
+		// The sentinel is what tells a CLOUD runner this failure is a
+		// decision, not a fault: the code alone is bot-defined, so no
+		// allow-list can recognise it, and a redelivery re-runs the same
+		// guard against the same inputs to the same verdict. See
+		// ErrDeliberateFailure.
+		Cause: ErrDeliberateFailure,
+	}
 	anchor := nodeID
 	persist := e.recordFailureTerminal
 	if outcome.resumable {
@@ -263,7 +274,9 @@ func (e *Engine) failRunDeliberate(rs *runState, nodeID string, outcome failNode
 		} else {
 			anchor = guard
 			e.captureFailureBoundary(rs, nodeID)
-			persist = e.recordFailureResumable
+			persist = func(ctx context.Context, runID string, cp *store.Checkpoint, msg string, code store.FailureCode) error {
+				return e.recordFailureResumable(ctx, runID, cp, msg, code, returned)
+			}
 		}
 	}
 	cp := buildCheckpoint(rs, anchor)
@@ -286,17 +299,7 @@ func (e *Engine) failRunDeliberate(rs *runState, nodeID string, outcome failNode
 	if err := e.emit(rs.ctx, rs.runID, store.EventRunFailed, nodeID, data); err != nil {
 		e.logger.Warn("failed to emit run_failed event: %v", err)
 	}
-	return &RuntimeError{
-		Code:    outcome.code,
-		Message: outcome.reason,
-		NodeID:  nodeID,
-		// The sentinel is what tells a CLOUD runner this failure is a
-		// decision, not a fault: the code alone is bot-defined, so no
-		// allow-list can recognise it, and a redelivery re-runs the same
-		// guard against the same inputs to the same verdict. See
-		// ErrDeliberateFailure.
-		Cause: ErrDeliberateFailure,
-	}
+	return returned
 }
 
 // failRunWithCheckpoint marks a run as failed_resumable with a checkpoint,
@@ -315,7 +318,7 @@ func (e *Engine) publishFailureWithCheckpoint(writeCtx context.Context, rs *runS
 	e.captureFailureBoundary(rs, nodeID)
 	cp := buildCheckpoint(rs, nodeID)
 	if storeErr := writes.Do(func(c context.Context) error {
-		return e.recordFailureResumable(c, rs.runID, cp, reason, ErrCodeExecutionFailed)
+		return e.recordFailureResumable(c, rs.runID, cp, reason, ErrCodeExecutionFailed, nil)
 	}); storeErr != nil {
 		e.logger.Error("failed to persist resumable failure: %v", storeErr)
 		return writes.Do(func(c context.Context) error { return e.failRun(c, rs.runID, nodeID, reason) })
@@ -386,7 +389,7 @@ func (e *Engine) publishFailureErrWithCheckpoint(writeCtx context.Context, rs *r
 		cp := buildCheckpoint(rs, nodeID)
 		remedy := RemedyOf(rtErr)
 		if storeErr := writes.Do(func(c context.Context) error {
-			return e.recordFailureResumable(c, rs.runID, cp, remedy.Annotate(rtErr.Message), rtErr.Code)
+			return e.recordFailureResumable(c, rs.runID, cp, remedy.Annotate(rtErr.Message), rtErr.Code, rtErr)
 		}); storeErr != nil {
 			e.logger.Error("failed to persist resumable failure: %v", storeErr)
 			return writes.Do(func(c context.Context) error { return e.failRunErr(c, rs.runID, nodeID, origErr) })
@@ -460,8 +463,9 @@ func (e *Engine) handleContextDoneWithDetail(rs *runState, nodeID string, ctxErr
 	if errors.Is(ctxErr, context.Canceled) {
 		if errors.Is(context.Cause(rs.ctx), ErrRunInterrupted) {
 			reason := withDetail(fmt.Sprintf("interrupted at node %s (resumable)", nodeID))
+			returned := fmt.Errorf("%w: at node %s", ErrRunInterrupted, nodeID)
 			if err := writes.Do(func(c context.Context) error {
-				return e.recordFailureResumable(c, rs.runID, cp, reason, store.FailureInterrupted)
+				return e.recordFailureResumable(c, rs.runID, cp, reason, store.FailureInterrupted, returned)
 			}); err != nil {
 				e.logger.Error("failed to persist resumable interruption: %v", err)
 				return writes.Result(writes.Do(func(c context.Context) error { return e.failRun(c, rs.runID, nodeID, reason) }))
@@ -471,7 +475,7 @@ func (e *Engine) handleContextDoneWithDetail(rs *runState, nodeID string, ctxErr
 			}); err != nil {
 				e.logger.Warn("failed to emit run_failed event: %v", err)
 			}
-			return writes.Result(fmt.Errorf("%w: at node %s", ErrRunInterrupted, nodeID))
+			return writes.Result(returned)
 		}
 		// A missing checkpoint remains best-effort for operator cancellation, but
 		// an authority refusal prevents every subsequent callback in this sequence.
@@ -512,8 +516,9 @@ func (e *Engine) handleContextDoneWithDetail(rs *runState, nodeID string, ctxErr
 		return writes.Result(fmt.Errorf("%w: interrupted at node %s", ErrRunCancelled, nodeID))
 	}
 	reason := withDetail(fmt.Sprintf("timeout: %s", ctxErr.Error()))
+	returned := &RuntimeError{Code: ErrCodeTimeout, Message: reason, NodeID: nodeID}
 	if err := writes.Do(func(c context.Context) error {
-		return e.recordFailureResumable(c, rs.runID, cp, reason, ErrCodeTimeout)
+		return e.recordFailureResumable(c, rs.runID, cp, reason, ErrCodeTimeout, returned)
 	}); err != nil {
 		e.logger.Error("failed to persist resumable failure: %v", err)
 		return writes.Result(writes.Do(func(c context.Context) error { return e.failRun(c, rs.runID, nodeID, reason) }))
@@ -523,7 +528,7 @@ func (e *Engine) handleContextDoneWithDetail(rs *runState, nodeID string, ctxErr
 	}); err != nil {
 		e.logger.Warn("failed to emit run_failed event: %v", err)
 	}
-	return writes.Result(&RuntimeError{Code: ErrCodeTimeout, Message: reason, NodeID: nodeID})
+	return writes.Result(returned)
 }
 
 // wrapContextErr wraps a context error for branch-level reporting. The
