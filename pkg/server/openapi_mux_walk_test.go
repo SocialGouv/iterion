@@ -2,6 +2,9 @@ package server
 
 import (
 	"context"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -345,31 +348,119 @@ func TestTheRecorderProbeBites(t *testing.T) {
 	}
 }
 
-// The router is reachable only through the recording mux: every mux of the
-// package's non-test sources is built by newRecordingMux, so no registrar
-// can mount a pattern the inventory and the walk do not see.
+// muxEscapes names every reach, in one parsed source file, past the
+// recording mux: a selector on the unexported router field (the
+// `s.mux.router.HandleFunc(...)` shape) and any use of net/http's own mux —
+// its type or its constructor, called or not, under whatever name the file
+// imports net/http by. The check is structural (go/ast), so a comment or a
+// string never trips it and no spelling slips past it.
+func muxEscapes(fset *token.FileSet, f *ast.File) []string {
+	httpNames := map[string]bool{}
+	for _, imp := range f.Imports {
+		if imp.Path.Value != `"net/http"` {
+			continue
+		}
+		name := "http"
+		if imp.Name != nil {
+			name = imp.Name.Name
+		}
+		if name == "." {
+			return []string{fset.Position(imp.Pos()).String() + ": dot-imports net/http — its mux is reachable unqualified"}
+		}
+		httpNames[name] = true
+	}
+	var out []string
+	ast.Inspect(f, func(n ast.Node) bool {
+		sel, ok := n.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		switch {
+		case sel.Sel.Name == "router":
+			out = append(out, fset.Position(sel.Sel.Pos()).String()+": reaches the recording mux's router")
+		case sel.Sel.Name == "ServeMux" || sel.Sel.Name == "NewServeMux":
+			if id, ok := sel.X.(*ast.Ident); ok && httpNames[id.Name] {
+				out = append(out, fset.Position(sel.Sel.Pos()).String()+": uses net/http's "+sel.Sel.Name)
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// The router is reachable only through the recording mux: no non-test
+// source of the package but route_recorder.go names the router field or
+// net/http's mux, so no registrar can mount a pattern the inventory and the
+// walk do not see.
 func TestEveryServerMuxIsARecordingMux(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatalf("read the server package: %v", err)
 	}
+	fset := token.NewFileSet()
 	read := 0
 	for _, e := range entries {
 		name := e.Name()
-		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || name == "route_recorder.go" {
 			continue
 		}
-		raw, err := os.ReadFile(name) // #nosec G304 -- the package's own directory listing
+		f, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
 		if err != nil {
-			t.Fatalf("read %s: %v", name, err)
+			t.Fatalf("parse %s: %v", name, err)
 		}
 		read++
-		code := witnessLineComments.ReplaceAllString(string(raw), "")
-		if name != "route_recorder.go" && strings.Contains(code, "http.NewServeMux(") {
-			t.Errorf("%s builds an *http.ServeMux of its own — its routes escape the recording mux, the REST inventory and the mux walk; build it with newRecordingMux and mount through its ServeMux registrar", name)
+		for _, escape := range muxEscapes(fset, f) {
+			t.Errorf("%s — a route mounted there escapes the recording mux's tables, the REST inventory and the mux walk; mount through newRecordingMux's Handle/HandleFunc or its ServeMux registrar", escape)
 		}
 	}
 	if read < 100 {
 		t.Fatalf("read %d source file(s) of the server package — the guard went blind", read)
+	}
+}
+
+// The escape scan must name each spelling of a mount past the recorder and
+// stay silent on the recording mux's own registrars.
+func TestTheMuxEscapeScanBites(t *testing.T) {
+	const clean = `package server
+import "net/http"
+func (s *Server) ok() {
+	s.mux.HandleFunc("GET /api/a", nil)
+	s.mux.ServeMux.HandleFunc("GET /api/b", nil) // http.NewServeMux() in a comment
+	_ = "s.mux.router.Handle"
+	var _ http.Handler
+}
+`
+	cases := []struct{ name, body, want string }{
+		{"the router field", `s.mux.router.HandleFunc("GET /api/hidden", nil)`, "reaches the recording mux's router"},
+		{"the constructor", `_ = http.NewServeMux()`, "uses net/http's NewServeMux"},
+		{"the constructor as a value", `f := http.NewServeMux; _ = f`, "uses net/http's NewServeMux"},
+		{"new of the type", `_ = new(http.ServeMux)`, "uses net/http's ServeMux"},
+		{"a composite literal", `_ = &http.ServeMux{}`, "uses net/http's ServeMux"},
+		{"an aliased import", `_ = nethttp.NewServeMux()`, "uses net/http's NewServeMux"},
+	}
+	scan := func(src string) []string {
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, "probe.go", src, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatalf("parse the probe: %v\n%s", err, src)
+		}
+		return muxEscapes(fset, f)
+	}
+	if got := scan(clean); len(got) > 0 {
+		t.Fatalf("the recording mux's own registrars reddened: %v", got)
+	}
+	for _, c := range cases {
+		src := strings.Replace(clean, "\tvar _ http.Handler\n", "\tvar _ http.Handler\n\t"+c.body+"\n", 1)
+		if c.name == "an aliased import" {
+			src = strings.Replace(src, `import "net/http"`, `import nethttp "net/http"`, 1)
+			src = strings.Replace(src, "var _ http.Handler", "var _ nethttp.Handler", 1)
+		}
+		got := scan(src)
+		if len(got) != 1 || !strings.Contains(got[0], c.want) {
+			t.Errorf("%s: want one escape containing %q, got %v", c.name, c.want, got)
+		}
+	}
+	if got := scan("package server\nimport . \"net/http\"\nvar _ = NewServeMux\n"); len(got) != 1 || !strings.Contains(got[0], "dot-imports net/http") {
+		t.Errorf("a dot-import: want one escape naming it, got %v", got)
 	}
 }

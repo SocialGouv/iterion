@@ -9,7 +9,9 @@ import (
 
 // recordingMux is the ONE routing table of the server, and the choke point
 // every registration crosses: the *http.ServeMux that serves requests is
-// unexported, so a pattern cannot be mounted without being recorded. It
+// unexported, and TestEveryServerMuxIsARecordingMux refuses any other source
+// of the package that names this router field or builds an *http.ServeMux
+// of its own, so a pattern cannot be mounted without being recorded. It
 // keeps two tables over the same router:
 //
 //   - the PUBLISHED table, filled through Handle/HandleFunc — the source of
