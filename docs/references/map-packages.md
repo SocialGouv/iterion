@@ -277,6 +277,9 @@ One row per package of this module, excluding vendored and generated trees. The 
 | `pkg/marketplace` | the hosted bot registry that sits on top of pkg/botinstall. | `Store` |
 | `pkg/memlimit` | derives the Go GC's memory limit from the container's cgroup ceiling at startup (#2693), so the collector works harder as the pod nears its limit… | — |
 | `pkg/memory` | provides the per-workspace iterion memory tree at ~/.iterion/projects/<encoded-workdir>/memory/<scope>/. | — |
+| `pkg/migrate` | the data-migration runner: every persisted-data migration is a registered Step of one runner, and a ledger records what each step counted, changed… | `Ledger`, `Step` |
+| `pkg/migrate/epoch` | the persistence epoch this binary carries: the ordered steps `iterion migrate epoch` runs and the boot floor checks, and the capabilities the binary… | — |
+| `pkg/migrate/migratetest` | the contract suite of pkg/migrate: the ledger contract both twins pass, the runner contract run on each backend, and the kill -9 witness of a… | `Backend`, `Records` |
 | `pkg/modelcatalog` | crosses the four sources that together answer "which models can I actually use here": 	model.KnownModelSpecs() — what iterion knows about (curated… | — |
 | `pkg/modelprefs` | persists an operator's chosen model/backend/effort for a long-lived surface, so the choice survives the surface rather than being re-made every time… | `Store` |
 | `pkg/notify` | delivers run-completion webhooks — a generic "this run reached a terminal state, here is its final answer" callback POSTed to a URL supplied at… | — |

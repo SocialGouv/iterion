@@ -1,0 +1,89 @@
+# Migration runner — `iterion migrate epoch` and the boot floor
+
+**Read it when** you add a persisted-data migration, run one against a store,
+or a server refuses to boot on its migration ledger.
+
+Every data migration is a registered **step** of one runner
+([`pkg/migrate`](../../../pkg/migrate/migrate.go)), never a one-off script and
+never a backfill hidden in `EnsureSchema`. A ledger records, per step, what
+was counted, applied and verified. In v7.x the step list
+([`pkg/migrate/epoch`](../../../pkg/migrate/epoch/epoch.go)) is **empty**: the
+runner ships dormant and the boot floor is a no-op on every deployment.
+
+## The step contract
+
+A step implements `migrate.Step`:
+
+| Method | Receives | Contract |
+|---|---|---|
+| `Census` | `Source`, read-only | fingerprint of the snapshot read + count of records to change; writes nothing |
+| `Apply` | `Target`, writable; `expected` | refuses (`CountMismatchError`) when the live count is not `expected`; idempotent |
+| `Verify` | `Source`, read-only | records still to change; 0 = done |
+| `Requirements` | — | compiled capabilities `Apply` needs; `Boot` = the floor waits for it |
+
+The read-only `Source` carries an `fs.FS` confined to the store root (every
+file opened read-only) or a `ReadDB` that exposes reads only and refuses an
+aggregation ending in `$out`/`$merge` (`ErrReadOnly`). A step that reaches
+around its handle is a review defect. Fingerprint with `migrate.NewFingerprint`
+over the records in a stable order. A new handle a step needs (fleet registry,
+queue, blob) is a new field of `Source`/`Target`, wired by the CLI.
+
+## What the runner guarantees
+
+- `--apply` re-takes the census first: a different fingerprint is refused
+  (`ErrSnapshotMoved`), a different count too (`ErrCountMismatch`), and the
+  `censused → applying` transition is a compare-and-swap on the entry's
+  revision, state and census fingerprint (`ErrLedgerConflict` to a racer).
+- A step with no census is refused (`ErrNoCensus`); so is one whose
+  capability the binary does not compile in (`ErrCapabilityMissing`).
+- An apply that fails or is killed leaves the entry `applying`. `--apply`
+  then refuses (`ErrInterrupted`); `--resume` re-censuses what is left, takes
+  the apply over with a new token and finishes it. Witness: a helper process
+  killed with SIGKILL mid-apply, on both stores (`KillMidApply`).
+- Applying an applied step with nothing left is a no-op recorded as
+  `apply-noop`; records to change again are refused (`ErrDrift`) until a new
+  census.
+- `--resume` does not lease: a previous apply still alive fails its next
+  ledger swap, but both may write meanwhile — steps are idempotent for that.
+
+## The ledger — two twins, one contract
+
+| Store | Ledger | Written |
+|---|---|---|
+| filesystem | `<store root>/schema_migrations.json` (`format: 1`) | under `schema_migrations.json.lock`, atomic rename |
+| Mongo | `schema_migrations` collection, `_id` = step id | insert / filtered replace |
+
+Both pass `migratetest.LedgerContract`; the runner contract and the kill
+witness run on both (`pkg/migrate` for the filesystem, `pkg/store/mongo` for
+Mongo — the package CI's `mongo-conformance` job already runs). A missing file
+or collection is an empty ledger, and nothing creates either until a step
+records something.
+
+## Running it
+
+```
+iterion migrate epoch --census   # count + fingerprint, read-only on records
+iterion migrate epoch --apply    # apply in order, verify each at zero
+iterion migrate epoch --resume   # --apply, continuing an interrupted step
+iterion migrate epoch --verify   # exit non-zero unless all applied at zero
+```
+
+`--step <id>` (repeatable) narrows the run. The store is the Mongo database
+when `ITERION_MODE=cloud` (the pod's full environment, as for `migrate orgs`),
+else the filesystem store of the working directory or `--store-dir`.
+`--json` prints `{mode, backend, location, steps, unknown, error}`. A cloud
+census opens the database without the store's `EnsureSchema`.
+
+## The boot floor
+
+The cloud server reads the ledger right after connecting to Mongo
+(`enforceMigrationFloor`, `cmd/iterion/migrate_floor.go`) and refuses to boot
+when an entry is `applying`/`applied` for a step this binary does not know (a
+newer binary migrated the store), was applied under a capability it does not
+compile in, carries a state it does not know, or when a `Boot` step is not
+applied. A `censused` entry of an unknown step passes: a newer binary's census
+rehearsal must not stop the running fleet.
+
+**Escape hatch:** `iterion server --skip-migration-floor` boots anyway and
+logs each overridden refusal (`migration floor skipped`). Local mode and the
+runner pods do not check the floor.
