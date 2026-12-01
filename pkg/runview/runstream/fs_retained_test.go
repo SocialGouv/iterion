@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/SocialGouv/iterion/pkg/store"
+	"github.com/SocialGouv/iterion/pkg/store/storetest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -15,11 +16,8 @@ import (
 func fsRetainedBirth(t *testing.T, st *store.FilesystemRunStore, f store.ValueFormat, p store.RunDataProtocol) (context.Context, *store.Run) {
 	t.Helper()
 	ctx := t.Context()
-	if e := store.RequireRunDataStorage(p); e != nil {
-		if p == store.IncarnationRunData && errors.Is(e, store.ErrRunDataCapability) {
-			t.Skip("strict storage admission disabled")
-		}
-		t.Fatal(e)
+	if p == store.IncarnationRunData {
+		storetest.RequireIncarnation(t)
 	}
 	r, e := st.CreateRunWithValueFormat(ctx, store.RunCreateSpec{ID: "r", WorkflowName: "wf", Format: f, DataProtocol: p})
 	if e != nil {

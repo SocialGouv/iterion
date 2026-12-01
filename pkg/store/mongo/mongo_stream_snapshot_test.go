@@ -2,9 +2,9 @@ package mongo
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"github.com/SocialGouv/iterion/pkg/store"
+	"github.com/SocialGouv/iterion/pkg/store/storetest"
 	"go.mongodb.org/mongo-driver/v2/event"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -15,11 +15,7 @@ import (
 )
 
 func TestMongoStreamSnapshotRetainsOriginalBirth(t *testing.T) {
-	if e := store.RequireRunDataStorage(store.IncarnationRunData); errors.Is(e, store.ErrRunDataCapability) {
-		t.Skip("incarnation storage admission is closed")
-	} else if e != nil {
-		t.Fatal(e)
-	}
+	storetest.RequireIncarnation(t)
 	for _, f := range []store.ValueFormat{1, 2} {
 		for _, mode := range []string{"range", "size"} {
 			t.Run(fmt.Sprintf("%d/%s", f, mode), func(t *testing.T) {

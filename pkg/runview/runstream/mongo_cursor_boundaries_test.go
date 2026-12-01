@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/SocialGouv/iterion/pkg/store"
+	"github.com/SocialGouv/iterion/pkg/store/storetest"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"math"
 	"strings"
@@ -28,12 +29,7 @@ func TestCursorMongoPublicMaxLifecycle(t *testing.T) {
 				protocol := store.HistoricalRunData
 				if strings.HasPrefix(kind, "strict") {
 					protocol = store.IncarnationRunData
-					if e := store.RequireRunDataStorage(protocol); e != nil {
-						if errors.Is(e, store.ErrRunDataCapability) {
-							t.Skip("admission OFF")
-						}
-						t.Fatal(e)
-					}
+					storetest.RequireIncarnation(t)
 				}
 				bound, r := resolvedBirth(t, st, ctx, f, protocol)
 				if _, e := st.AppendEvent(bound, r.ID, store.Event{Type: store.EventNodeStarted}); e != nil {

@@ -15,6 +15,7 @@ import (
 	"github.com/SocialGouv/iterion/pkg/store"
 	"github.com/SocialGouv/iterion/pkg/store/blob"
 	mongostore "github.com/SocialGouv/iterion/pkg/store/mongo"
+	"github.com/SocialGouv/iterion/pkg/store/storetest"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
@@ -47,7 +48,7 @@ func resolvedMongoFixture(t *testing.T) (*mongostore.Store, context.Context) {
 	t.Helper()
 	uri := os.Getenv("ITERION_TEST_MONGO_URI")
 	if uri == "" {
-		t.Skip("requires local Mongo replica-set fixture")
+		storetest.MissingInfrastructure(t, "ITERION_TEST_MONGO_URI")
 	}
 	ctx := store.WithIdentity(t.Context(), "stream-tenant", "reader")
 	st, err := mongostore.New(ctx, mongostore.Config{URI: uri, Database: fmt.Sprintf("stream_resolved_%d", time.Now().UnixNano()), Blob: resolvedSourceBlob{}, RunFilesScratchDir: filepath.Join(t.TempDir(), "scratch")})
@@ -119,12 +120,7 @@ func TestMongoResolvedReplayTailAndSourceClose(t *testing.T) {
 		for _, format := range []store.ValueFormat{1, 2} {
 			t.Run(fmt.Sprintf("p%d-f%d", protocol, format), func(t *testing.T) {
 				if protocol == store.IncarnationRunData {
-					if err := store.RequireRunDataStorage(protocol); err != nil {
-						if !errors.Is(err, store.ErrRunDataCapability) {
-							t.Fatal(err)
-						}
-						t.Skip("incarnation admission OFF")
-					}
+					storetest.RequireIncarnation(t)
 				}
 				st, ctx := resolvedMongoFixture(t)
 				bound, r := resolvedBirth(t, st, ctx, format, protocol)
@@ -290,12 +286,7 @@ func TestMongoResolvedPureLifetimeAndErrors(t *testing.T) {
 // its strict parent disappears, without replacing the observation on retry.
 func TestMongoResolvedMissingOriginalStops(t *testing.T) {
 	t.Parallel()
-	if err := store.RequireRunDataStorage(store.IncarnationRunData); err != nil {
-		if !errors.Is(err, store.ErrRunDataCapability) {
-			t.Fatal(err)
-		}
-		t.Skip("incarnation admission OFF")
-	}
+	storetest.RequireIncarnation(t)
 	for _, format := range []store.ValueFormat{1, 2} {
 		t.Run(fmt.Sprint(format), func(t *testing.T) {
 			st, ctx := resolvedMongoFixture(t)

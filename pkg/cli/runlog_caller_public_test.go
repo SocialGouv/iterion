@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/SocialGouv/iterion/pkg/cli"
 	"github.com/SocialGouv/iterion/pkg/store"
+	"github.com/SocialGouv/iterion/pkg/store/storetest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,9 +19,7 @@ func TestReviewR53CLIPersistsOriginalLog(t *testing.T) {
 				t.Run(fmt.Sprintf("p%d/f%d/resume%v", protocol, format, resume), func(t *testing.T) {
 					hermeticSandbox(t)
 					if protocol == 1 {
-						if e := store.RequireRunDataStorage(protocol); e != nil {
-							t.Skip("admission OFF")
-						}
+						storetest.RequireIncarnation(t)
 					}
 					ctx := store.WithIdentity(context.Background(), "log-team", "log-owner")
 					d := t.TempDir()

@@ -117,6 +117,103 @@ tasks:
     cmds:
       - go test -race -timeout "${ITERION_TEST_TIMEOUT:-1200s}" ./...
 
+  test:exact:
+    desc: "The iterion_exact qualification lane, unit leg (ADR-181 D9): every package with an admission-gated test, compiled with the tag that admits protocol 1, then the skip census (internal/ciguard TestExactLaneSkipCensus) refusing any admission or service skip. Needs ITERION_TEST_MONGO_URI (a replica set) and ITERION_TEST_NATS_URI (JetStream): under the tag a missing service fails, never skips. Owed by every Exact PR until a CI job runs it; docs/agents/engine/run-value-formats.md, Qualification lane"
+    deps: [templates:dispatch-bots]
+    cmds:
+      - task: test:exact:run
+
+  test:exact:race:
+    desc: "test:exact under the race detector: the same packages, the same tag, the same skip census"
+    deps: [templates:dispatch-bots]
+    cmds:
+      - task: test:exact:run
+        vars:
+          EXACT_RACE: -race
+
+  test:exact:run:
+    internal: true
+    vars:
+      # The lane's packages, in two invocations. internal/ciguard
+      # TestExactLanePackagesAreComplete derives the set from the tree (a Go
+      # file referencing a lane helper, or an iterion_exact build constraint)
+      # and holds the union of both lists to it.
+      EXACT_PACKAGES: ./pkg/cli ./pkg/dispatcher ./pkg/runner ./pkg/runtime ./pkg/runview ./pkg/runview/runstream ./pkg/store ./pkg/store/storetest
+      # The Mongo store harness runs alone afterwards, as in CI's
+      # mongo-conformance job: its transactions and change streams saturate a
+      # shared mongod and starve the suites beside it; sharing one, it runs
+      # past its 20-minute budget.
+      EXACT_ALONE_PACKAGES: ./pkg/store/mongo
+    preconditions:
+      - sh: '[ -n "${ITERION_TEST_MONGO_URI:-}" ] && [ -n "${ITERION_TEST_NATS_URI:-}" ]'
+        msg: "the iterion_exact lane runs its Mongo and NATS suites instead of skipping them: export ITERION_TEST_MONGO_URI (a replica set) and ITERION_TEST_NATS_URI (JetStream); recipe in docs/agents/engine/run-value-formats.md, Qualification lane"
+    cmds:
+      - |
+        # go-task runs a block under errexit: a red invocation must still
+        # reach the next one and the census.
+        set +e
+        out=$(mktemp -d "${TMPDIR:-/tmp}/iterion-exact-lane.XXXXXX")
+        # Each stream goes to a file and its exit code is read on the next
+        # line: never a pipe on a gate command.
+        go test -tags iterion_exact -count=1 -json {{.EXACT_RACE}} -timeout "${ITERION_TEST_TIMEOUT:-1200s}" {{.EXACT_PACKAGES}} > "$out/lane.json" 2> "$out/lane.stderr"
+        shared=$?
+        go test -tags iterion_exact -count=1 -json {{.EXACT_RACE}} -timeout "${ITERION_TEST_TIMEOUT:-1800s}" {{.EXACT_ALONE_PACKAGES}} > "$out/alone.json" 2> "$out/alone.stderr"
+        alone=$?
+        lane=0
+        [ "$shared" -eq 0 ] && [ "$alone" -eq 0 ] || lane=1
+        go test -count=1 -v -run '^TestExactLaneSkipCensus$' ./internal/ciguard -args -exact-census="$out/lane.json,$out/alone.json" -exact-census-lane > "$out/census.log" 2>&1
+        census=$?
+        # A census that skipped or matched no test exits 0 too: only its own
+        # PASS line is a verdict.
+        [ "$census" -ne 0 ] || grep -q '^--- PASS: TestExactLaneSkipCensus ' "$out/census.log" || census=3
+        echo "test:exact: go test exits $shared and $alone (alone: {{.EXACT_ALONE_PACKAGES}}), skip census exit $census; streams and census under $out" >&2
+        if [ "$lane" -ne 0 ]; then
+          jq -r 'select(.Action == "fail" and .Test != null) | "  FAIL \(.Package) \(.Test)"' "$out/lane.json" "$out/alone.json" | sort -u >&2
+          cat "$out/lane.stderr" "$out/alone.stderr" >&2
+        fi
+        if [ "$census" -ne 0 ]; then
+          cat "$out/census.log" >&2
+        fi
+        [ "$lane" -eq 0 ] && [ "$census" -eq 0 ]
+
+  test:exact:mongo:
+    desc: "The iterion_exact lane's mongo-conformance leg (ADR-181 D9): CI's mongo-conformance job through its local member (scripts/ci/mongo-conformance.sh, invocations read from the job, its own replica set), compiled with -tags=iterion_exact through GOFLAGS, then the skip census over each invocation's log. Needs docker and ITERION_TEST_NATS_URI (JetStream). Exit 2 = the member refused: nothing was tested"
+    preconditions:
+      - sh: '[ -n "${ITERION_TEST_NATS_URI:-}" ]'
+        msg: "the iterion_exact lane runs its NATS suites instead of skipping them: export ITERION_TEST_NATS_URI (JetStream); recipe in docs/agents/engine/run-value-formats.md, Qualification lane"
+    cmds:
+      - |
+        # go-task runs a block under errexit: a red conformance run must still
+        # reach the census.
+        set +e
+        out=$(mktemp -d "${TMPDIR:-/tmp}/iterion-exact-mongo.XXXXXX")
+        GOFLAGS="${GOFLAGS:+$GOFLAGS }-tags=iterion_exact" ITERION_CI_GATE_EVIDENCE="$out" bash scripts/ci/mongo-conformance.sh
+        conformance=$?
+        if [ "$conformance" -eq 2 ]; then
+          echo "test:exact:mongo: the conformance member refused (exit 2): nothing was tested" >&2
+          exit 2
+        fi
+        # The job's invocations log go test -v text: test2json turns each into
+        # the stream the census reads.
+        streams=""
+        for log in "$out"/mongo-conformance.[0-9]*.log; do
+          [ -f "$log" ] || continue
+          go tool test2json < "$log" > "$log.json"
+          streams="${streams:+$streams,}$log.json"
+        done
+        if [ -z "$streams" ]; then
+          echo "test:exact:mongo: no invocation log under $out to census" >&2
+          exit 1
+        fi
+        go test -count=1 -v -run '^TestExactLaneSkipCensus$' ./internal/ciguard -args -exact-census="$streams" > "$out/census.log" 2>&1
+        census=$?
+        [ "$census" -ne 0 ] || grep -q '^--- PASS: TestExactLaneSkipCensus ' "$out/census.log" || census=3
+        echo "test:exact:mongo: conformance exit $conformance, skip census exit $census; evidence $out" >&2
+        if [ "$census" -ne 0 ]; then
+          cat "$out/census.log" >&2
+        fi
+        [ "$conformance" -eq 0 ] && [ "$census" -eq 0 ]
+
   test:e2e:
     desc: Run end-to-end tests
     deps: [templates:dispatch-bots]

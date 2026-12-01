@@ -69,9 +69,7 @@ func TestCheckpointContextTransitionsPreserveCaller(t *testing.T) {
 	}
 }
 func TestAttachmentTombstoneContextRejectsMissingAndWrongBinding(t *testing.T) {
-	if e := RequireRunDataStorage(IncarnationRunData); e != nil {
-		t.Skip(e)
-	}
+	requireIncarnation(t)
 	for _, f := range []ValueFormat{1, 2} {
 		s, c := checkpointBindingFixture(t, f, 1)
 		if e := os.WriteFile(filepath.Join(s.Root(), "runs", "r", deletionMarkerName), []byte("deleted"), 0600); e != nil {

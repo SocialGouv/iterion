@@ -8,6 +8,7 @@ import (
 	"github.com/SocialGouv/iterion/pkg/store"
 	"github.com/SocialGouv/iterion/pkg/store/blob"
 	mongostore "github.com/SocialGouv/iterion/pkg/store/mongo"
+	"github.com/SocialGouv/iterion/pkg/store/storetest"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -45,7 +46,7 @@ func runtimeBoundaryExactFixture(t *testing.T) (*mongostore.Store, context.Conte
 	t.Helper()
 	uri := os.Getenv("ITERION_TEST_MONGO_URI")
 	if uri == "" {
-		t.Skip("requires local Mongo replica set")
+		storetest.MissingInfrastructure(t, "ITERION_TEST_MONGO_URI")
 	}
 	ctx := store.WithIdentity(t.Context(), "runtime-boundary", "reader")
 	st, e := mongostore.New(ctx, mongostore.Config{URI: uri, Database: fmt.Sprintf("runtime_boundary_%d", time.Now().UnixNano()), Blob: runtimeBoundaryBlob{}, RunFilesScratchDir: filepath.Join(t.TempDir(), "scratch")})
@@ -357,10 +358,10 @@ func TestMongoResolvedWatchFirstBoundaryExact(t *testing.T) {
 		for _, f := range []store.ValueFormat{1, 2} {
 			t.Run(fmt.Sprintf("protocol%d/format%d", protocol, f), func(t *testing.T) {
 				st, base := runtimeBoundaryExactFixture(t)
-				r, e := st.CreateRunWithValueFormat(base, store.RunCreateSpec{ID: "r", WorkflowName: "wf", Format: f, DataProtocol: protocol})
-				if protocol == 1 && errors.Is(e, store.ErrRunDataCapability) {
-					t.Skip("protocol-one admission is OFF")
+				if protocol == store.IncarnationRunData {
+					storetest.RequireIncarnation(t)
 				}
+				r, e := st.CreateRunWithValueFormat(base, store.RunCreateSpec{ID: "r", WorkflowName: "wf", Format: f, DataProtocol: protocol})
 				if e != nil {
 					t.Fatal(e)
 				}

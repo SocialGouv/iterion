@@ -1,7 +1,6 @@
 package store
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,7 +8,7 @@ import (
 )
 
 func TestIncarnationNamespaceRejectsSymlinkAncestors(t *testing.T) {
-	requireIncarnationPayloadStorage(t)
+	requireIncarnation(t)
 	for depth := 0; depth < 4; depth++ {
 		t.Run(fmt.Sprint(depth), func(t *testing.T) {
 			s, e := New(t.TempDir())
@@ -50,7 +49,7 @@ func TestIncarnationNamespaceRejectsSymlinkAncestors(t *testing.T) {
 	}
 }
 func TestIncarnationInboxFileSymlinkAndCounters(t *testing.T) {
-	requireIncarnationPayloadStorage(t)
+	requireIncarnation(t)
 	for _, format := range []ValueFormat{LegacyValueFormat, ExactValueFormat} {
 		t.Run(fmt.Sprint(format), func(t *testing.T) {
 			s, e := New(t.TempDir())
@@ -124,7 +123,7 @@ func TestIncarnationInboxFileSymlinkAndCounters(t *testing.T) {
 	}
 }
 func TestIncarnationPayloadHandleCannotReopenReplacedPath(t *testing.T) {
-	requireIncarnationPayloadStorage(t)
+	requireIncarnation(t)
 	s, e := New(t.TempDir())
 	if e != nil {
 		t.Fatal(e)
@@ -172,7 +171,7 @@ func TestIncarnationPayloadHandleCannotReopenReplacedPath(t *testing.T) {
 	}
 }
 func TestIncarnationAtomicSnapshotKeepsRetainedDirectory(t *testing.T) {
-	requireIncarnationPayloadStorage(t)
+	requireIncarnation(t)
 	s, e := New(t.TempDir())
 	if e != nil {
 		t.Fatal(e)
@@ -232,7 +231,7 @@ func TestIncarnationAtomicSnapshotKeepsRetainedDirectory(t *testing.T) {
 	}
 }
 func TestIncarnationNestedToolBlobIsolation(t *testing.T) {
-	requireIncarnationPayloadStorage(t)
+	requireIncarnation(t)
 	for depth := 0; depth < 2; depth++ {
 		t.Run(fmt.Sprint(depth), func(t *testing.T) {
 			s, e := New(t.TempDir())
@@ -290,7 +289,7 @@ func TestIncarnationNestedToolBlobIsolation(t *testing.T) {
 	}
 }
 func TestIncarnationEventsAndCheckpointStayScoped(t *testing.T) {
-	requireIncarnationPayloadStorage(t)
+	requireIncarnation(t)
 	for _, format := range []ValueFormat{LegacyValueFormat, ExactValueFormat} {
 		t.Run(fmt.Sprint(format), func(t *testing.T) {
 			s, e := New(t.TempDir())
@@ -371,18 +370,5 @@ func TestIncarnationEventsAndCheckpointStayScoped(t *testing.T) {
 				t.Fatal("outside changed", e)
 			}
 		})
-	}
-}
-
-// The production fence stays closed until all storage domains are qualified.
-// The dormant lifecycle is qualified through a test-only admission overlay;
-// after activation these tests run normally without an override.
-func requireIncarnationPayloadStorage(t *testing.T) {
-	t.Helper()
-	if err := RequireRunDataStorage(IncarnationRunData); err != nil {
-		if !errors.Is(err, ErrRunDataCapability) {
-			t.Fatal(err)
-		}
-		t.Skip("incarnation payload admission is not enabled")
 	}
 }

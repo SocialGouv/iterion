@@ -5,6 +5,7 @@ import (
 	"fmt"
 	iterlog "github.com/SocialGouv/iterion/pkg/log"
 	"github.com/SocialGouv/iterion/pkg/store"
+	"github.com/SocialGouv/iterion/pkg/store/storetest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,9 +19,7 @@ func TestReviewR53DispatcherLogIOFailureDisposition(t *testing.T) {
 				t.Run(fmt.Sprintf("p%d/f%d/resume%v", protocol, format, resume), func(t *testing.T) {
 					t.Setenv("ITERION_SANDBOX_DEFAULT", "none")
 					if protocol == 1 {
-						if e := store.RequireRunDataStorage(protocol); e != nil {
-							t.Skip("admission OFF")
-						}
+						storetest.RequireIncarnation(t)
 					}
 					ctx := store.WithIdentity(context.Background(), "log-team", "log-owner")
 					d := t.TempDir()

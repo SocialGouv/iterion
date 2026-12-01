@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/SocialGouv/iterion/pkg/store"
+	"github.com/SocialGouv/iterion/pkg/store/storetest"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -212,11 +213,8 @@ func TestReaderOriginSourcesLifecycle(t *testing.T) {
 		for _, p := range []store.RunDataProtocol{0, 1} {
 			for _, f := range []store.ValueFormat{1, 2} {
 				t.Run(fmt.Sprintf("%s/p%d-f%d", backend, p, f), func(t *testing.T) {
-					if e := store.RequireRunDataStorage(p); e != nil {
-						if p == 1 && errors.Is(e, store.ErrRunDataCapability) {
-							t.Skip("admission OFF")
-						}
-						t.Fatal(e)
+					if p == store.IncarnationRunData {
+						storetest.RequireIncarnation(t)
 					}
 					var st readerLifecycleStore
 					var src Source

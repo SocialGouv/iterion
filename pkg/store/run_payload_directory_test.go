@@ -11,7 +11,7 @@ import (
 
 func directoryFixture(t *testing.T, format ValueFormat) (*FilesystemRunStore, context.Context) {
 	t.Helper()
-	requireIncarnationPayloadStorage(t)
+	requireIncarnation(t)
 	s, e := New(t.TempDir())
 	if e != nil {
 		t.Fatal(e)

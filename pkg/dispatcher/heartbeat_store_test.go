@@ -269,9 +269,7 @@ func TestHeartbeatStoreHidesNoCapabilityTheEngineProbes(t *testing.T) {
 
 func TestHeartbeatStoreRunFilesGrantOpensOriginalScope(t *testing.T) {
 	t.Parallel()
-	if err := store.RequireRunDataStorage(store.IncarnationRunData); err != nil {
-		t.Skip(err)
-	}
+	storetest.RequireIncarnation(t)
 	base, err := store.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

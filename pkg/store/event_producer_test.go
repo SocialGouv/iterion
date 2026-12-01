@@ -139,11 +139,8 @@ func TestFilesystemAppendObservedParentAndProjection(t *testing.T) {
 	for _, protocol := range []RunDataProtocol{0, 1} {
 		for _, format := range []ValueFormat{1, 2} {
 			t.Run(fmt.Sprintf("p%d-f%d", protocol, format), func(t *testing.T) {
-				if e := RequireRunDataStorage(protocol); e != nil {
-					if protocol == 1 && errors.Is(e, ErrRunDataCapability) {
-						t.Skip("admission OFF")
-					}
-					t.Fatal(e)
+				if protocol == IncarnationRunData {
+					requireIncarnation(t)
 				}
 				st, e := New(t.TempDir())
 				if e != nil {
