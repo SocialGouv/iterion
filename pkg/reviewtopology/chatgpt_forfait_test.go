@@ -13,8 +13,9 @@ import (
 
 // The ChatGPT forfait is read from the credential — the openai row, which
 // detect marks available on a ChatGPT login — never from the codex CLI: the
-// CLI is a harness. The report cannot tell a login from a key: that the login
-// alone makes the openai row available is detect's to prove
+// CLI is a harness. InventoryFromReport does not read which credential the
+// openai row carries (its Source): that the login alone makes the row
+// available is detect's to prove
 // (TestOpenAIRowIsTheCredentialNotTheCodexCLI). The discriminating case here
 // is the codex row available with no openai credential; the other cases pin
 // the gpt family an available openai row keeps.
