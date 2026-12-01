@@ -1,6 +1,6 @@
 # ADR-173 — Experimental delivery mode: the merge queue gates on the light layer, the heavy layer runs on `main` and every night
 
-- **Status**: Accepted — the operator decided it on 2026-11-25 (#3691); the ruleset half (`race` and `mongo-conformance` out of ruleset 18857412) was applied the same day, the workflow half lands with this record.
+- **Status**: Accepted — the operator decided it on 2026-11-25 (#3691); the ruleset half (`race` and `mongo-conformance` out of ruleset 18857412) was applied the same day, the workflow half lands with this record. **Superseded in part on 2026-12-01 by [#3757](https://github.com/SocialGouv/iterion/issues/3757):** `main` has no merge queue any more, so a pull request gates on its own light checks; the heavy layer, its compensation and the exit criteria stand, main-watch now proposes a revert without arming it ([merge policy](../merge-policy.md#main-watch-a-red-main-is-rerun-quarantined-or-reverted)), and the exit's `merge_group` half has no queue to return to.
 - **Date**: 2026-11-25
 - **Deciders**: jo (the decision), Claude (the workflow and its guards)
 - **Relates to**: [ADR-105](105-ci-build-cache-on-the-org-runners.md) (the scale set the queue runs on) · [ADR-137](137-local-gate-hermetic-by-default.md) (the local gate a direct landing owes)
@@ -46,6 +46,8 @@ The mode ends — `race` and `mongo-conformance` return to the ruleset, and `mer
 The operator reviews these at each retrospective, from `gh run list --workflow tests.yml --branch main` (events `push` and `schedule`) and the history of `scripts/ci/test-quarantine.tsv`.
 
 Ending the mode is one decision in two places, never two: the ruleset names `race` and `mongo-conformance` again, and `tests.yml` puts the heavy legs back in `merge_group`. A held check named by the ruleset while the queue still skips its work would pass on a check that never ran.
+
+*(Superseded in part by [#3757](https://github.com/SocialGouv/iterion/issues/3757): since 2026-12-01 `main` has no merge queue, so there is no `merge_group` run to put the heavy legs back in. How the mode ends without a queue is decided when an exit criterion holds.)*
 
 ## Consequences
 
