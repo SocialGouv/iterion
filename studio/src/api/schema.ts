@@ -4445,6 +4445,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/server/maintenance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GET /api/server/maintenance
+         * @description Any signed-in user. The maintenance fence as the studio banner shows it: fence_launches, and while it is armed the instant it was armed (since) and the operator's reason. Never who armed it. 503 when the maintenance record cannot be read — admission refuses new launches then too.
+         */
+        get: operations["getServerMaintenance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/teams": {
         parameters: {
             query?: never;
@@ -9543,6 +9563,12 @@ export interface components {
         loginReq: {
             email: string;
             password: string;
+        };
+        maintenanceNotice: {
+            fence_launches: boolean;
+            reason?: string;
+            /** Format: date-time */
+            since?: string;
         };
         maintenanceRequest: {
             fence_launches?: boolean;
@@ -17456,6 +17482,40 @@ export interface operations {
         responses: {
             /** @description Response */
             default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getServerMaintenance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["maintenanceNotice"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The maintenance record could not be read */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

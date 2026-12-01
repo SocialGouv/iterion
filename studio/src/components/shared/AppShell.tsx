@@ -5,6 +5,7 @@ import { useLocation } from "wouter";
 import Sidebar from "./Sidebar";
 import ContextualHeaderBar from "./ContextualHeaderBar";
 import MainSpinner from "./MainSpinner";
+import MaintenanceBanner from "./MaintenanceBanner";
 import { useAssistantReservedWidthPx } from "@/components/ChatDock/AssistantProvider";
 import { useUIStore } from "@/store/ui";
 
@@ -21,7 +22,8 @@ interface AppShellProps {
 //
 // Focus mode: when useUIStore.expanded is true (editor canvas-only
 // mode), the chrome is dropped entirely — including the "Skip to
-// main content" link, since there's nothing to skip past.
+// main content" link, since there's nothing to skip past. The
+// maintenance banner is not chrome: it shows in both modes.
 export default function AppShell({ children }: AppShellProps) {
   const expanded = useUIStore((s) => s.expanded);
   const [location] = useLocation();
@@ -43,10 +45,13 @@ export default function AppShell({ children }: AppShellProps) {
     // applies here too.
     return (
       <div
-        className="h-screen w-screen bg-surface-0 text-fg-default"
+        className="h-screen w-screen flex flex-col bg-surface-0 text-fg-default"
         style={dockedWidth ? { paddingRight: dockedWidth } : undefined}
       >
-        <Suspense fallback={<MainSpinner />}>{children}</Suspense>
+        <MaintenanceBanner />
+        <div className="flex-1 min-h-0">
+          <Suspense fallback={<MainSpinner />}>{children}</Suspense>
+        </div>
       </div>
     );
   }
@@ -64,6 +69,7 @@ export default function AppShell({ children }: AppShellProps) {
       </a>
       <Sidebar />
       <div className="flex-1 min-w-0 flex flex-col">
+        <MaintenanceBanner />
         <ContextualHeaderBar />
         <main id="main-content" className="flex-1 min-h-0 overflow-hidden">
           <div key={viewKey} className="h-full min-h-0 animate-fade-in-opacity">

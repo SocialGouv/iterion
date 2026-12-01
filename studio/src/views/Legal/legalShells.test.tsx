@@ -2,6 +2,7 @@
 import { Suspense } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
@@ -42,14 +43,18 @@ describe("the role shells carry the legal links", () => {
     it(`${name} links the configured documents at their root address`, async () => {
       useServerInfoStore.setState({ info: CONFIGURED });
       const loc = memoryLocation({ path: "/studio" });
+      // The shells mount the maintenance banner, a query consumer: the app
+      // root provides the client, so the test does too.
       render(
-        <Router hook={loc.hook}>
-          <Router base="/studio">
-            <Suspense fallback={null}>
-              <Shell />
-            </Suspense>
+        <QueryClientProvider client={new QueryClient()}>
+          <Router hook={loc.hook}>
+            <Router base="/studio">
+              <Suspense fallback={null}>
+                <Shell />
+              </Suspense>
+            </Router>
           </Router>
-        </Router>,
+        </QueryClientProvider>,
       );
       const nav = await screen.findByRole("navigation", { name: "Informations légales" });
       const link = Array.from(nav.querySelectorAll("a")).find((a) => a.textContent === "Mentions légales");

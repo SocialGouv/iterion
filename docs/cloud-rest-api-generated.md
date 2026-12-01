@@ -618,6 +618,7 @@ registered by `board_forge.go`, `local_secrets_routes.go`, `notifications_routes
 | Method | Path | Auth | Spec |
 |---|---|---|---|
 | `GET` | `/api/server/info` | open | yes |
+| `GET` | `/api/server/maintenance` | session | yes |
 
 ## `/api/sources` family
 

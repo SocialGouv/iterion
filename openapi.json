@@ -6994,6 +6994,24 @@
         ],
         "type": "object"
       },
+      "maintenanceNotice": {
+        "properties": {
+          "fence_launches": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fence_launches"
+        ],
+        "type": "object"
+      },
       "maintenanceRequest": {
         "properties": {
           "fence_launches": {
@@ -16455,6 +16473,34 @@
           }
         },
         "summary": "GET /api/server/info",
+        "tags": [
+          "server"
+        ]
+      }
+    },
+    "/api/server/maintenance": {
+      "get": {
+        "description": "Any signed-in user. The maintenance fence as the studio banner shows it: fence_launches, and while it is armed the instant it was armed (since) and the operator's reason. Never who armed it. 503 when the maintenance record cannot be read — admission refuses new launches then too.",
+        "operationId": "getServerMaintenance",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/maintenanceNotice"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "503": {
+            "description": "The maintenance record could not be read"
+          }
+        },
+        "summary": "GET /api/server/maintenance",
         "tags": [
           "server"
         ]

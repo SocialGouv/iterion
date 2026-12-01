@@ -9,6 +9,7 @@ import { InlineBanner } from "@/components/ui/InlineBanner";
 import MainSpinner from "@/components/shared/MainSpinner";
 import { useAuth } from "@/auth/AuthContext";
 import { rootRoute } from "@/lib/scope";
+import MaintenanceBanner from "@/components/shared/MaintenanceBanner";
 import { LegalLinks } from "@/views/Legal/LegalLinks";
 
 const MarketplaceView = lazy(() => import("@/views/Marketplace"));
@@ -39,6 +40,7 @@ export default function RestrictedShell() {
           </Button>
         </div>
       </header>
+      <MaintenanceBanner />
 
       <div className="border-b border-border-subtle px-4 py-3 sm:px-6">
         <InlineBanner
