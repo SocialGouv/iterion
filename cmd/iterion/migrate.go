@@ -98,6 +98,8 @@ func init() {
 	migrateOrgsCmd.Flags().BoolVar(&migrateOrgsOpts.reverse, "reverse", false, "Undo a prior backfill (delete migrated orgs, unlink teams)")
 	migrateCmd.AddCommand(migrateOrgsCmd)
 
+	migrateCmd.AddCommand(migrateEpochCmd)
+
 	rootCmd.AddCommand(migrateCmd)
 }
 

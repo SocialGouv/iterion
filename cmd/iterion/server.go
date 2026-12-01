@@ -454,6 +454,9 @@ func runServer(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("server: build mongo store: %w", err)
 	}
 	defer closeCloudStoreWithTimeout(st)
+	if err := enforceMigrationFloor(rootCtx, st.DB(), logger); err != nil {
+		return err
+	}
 
 	// Prometheus registry: built early so cloudpublisher + runstream
 	// + the run-console WS handler all share the same registry.
