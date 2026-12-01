@@ -9,6 +9,8 @@
 ##   - output.summary non vide et de longueur raisonnable
 ##   - input_tokens dans EventLLMStepFinished >= un seuil eleve
 
+dsl: 2
+
 vars:
   workspace_dir: string = "${PROJECT_DIR}"
 

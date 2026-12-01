@@ -4,6 +4,8 @@
 ## Primitives exercées : agent, judge, tool, done, fail, boucle bornée, publish, session fresh/inherit, tools.
 ## Chemin nominal : diagnose -> plan -> act -> run_ci -> verify -> done ou reboucle.
 
+dsl: 2
+
 vars:
   workspace_dir: string = "${PROJECT_DIR}"
 

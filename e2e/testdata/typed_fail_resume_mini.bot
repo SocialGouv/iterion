@@ -9,6 +9,8 @@
 ## The readout is which nodes execute on the resume: the guard again (now
 ## taking its `else` edge) and `implement`, never `plan_exhausted`.
 
+dsl: 2
+
 schema gauge:
   cap: float
   exhausted: bool

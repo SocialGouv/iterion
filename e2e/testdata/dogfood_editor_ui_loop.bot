@@ -73,6 +73,8 @@
 ##                            header that POSTs /api/runs/{id}/pause'
 ## ─────────────────────────────────────────────────────────────────
 
+dsl: 2
+
 vars:
   workspace_dir: string = "${PROJECT_DIR}"
   feature_prompt: string

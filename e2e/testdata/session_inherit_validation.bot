@@ -16,6 +16,8 @@
 ## Tache deliberement triviale : ecrire "42" dans result.txt. Le but est de
 ## valider le wiring, pas la qualite de l'implementation.
 
+dsl: 2
+
 vars:
   workspace_dir: string = "${PROJECT_DIR}"
 

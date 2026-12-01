@@ -15,6 +15,8 @@
 ##     --var head_ref="HEAD" \
 ##     --var review_rules="- Code lisible et maintenable\n- Pas de failles de securite\n- Tests presents pour les nouveaux comportements\n- Pas de regression de performance\n- Nommage coherent avec le reste du codebase"
 
+dsl: 2
+
 vars:
   workspace_dir: string = "${PROJECT_DIR}"
 
@@ -294,7 +296,7 @@ workflow pr_review_fix:
   vars:
     base_ref: string = "origin/main"
     head_ref: string = "HEAD"
-    review_rules: string = "- Code lisible et maintenable\n- Pas de failles de securite\n- Tests presents pour les nouveaux comportements\n- Pas de regression de performance\n- Nommage coherent avec le reste du codebase"
+    review_rules: string = "- Code lisible et maintenable\\n- Pas de failles de securite\\n- Tests presents pour les nouveaux comportements\\n- Pas de regression de performance\\n- Nommage coherent avec le reste du codebase"
 
   entry: context_builder
 

@@ -5,6 +5,8 @@
 ## rewind_resume_test.go with the scenario stub: no LLM, no sandbox, no
 ## tools.
 
+dsl: 2
+
 schema note:
   value: string
 

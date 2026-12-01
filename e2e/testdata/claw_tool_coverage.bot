@@ -40,6 +40,8 @@
 ## Couverture attendue : chaque tool déclaré est appelé ; les neuf team_*,
 ## cron_* et lsp le sont aussi, et chacun reçoit le refus typé.
 
+dsl: 2
+
 mcp_server testsrv:
   transport: stdio
   command: "${ITERION_MCP_TEST_BINARY}"

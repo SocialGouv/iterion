@@ -6,6 +6,8 @@
 ## store. The defaults are deliberately recognisable ("default-*") so a
 ## preset that never reached the run is visible, not merely absent.
 
+dsl: 2
+
 vars:
   target: string = "default-target"
   mode: string = "default-mode"

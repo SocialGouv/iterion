@@ -14,6 +14,8 @@
 ## view — so it is the one ref that also proves whose view the snapshot was
 ## taken from.
 
+dsl: 2
+
 schema seed_out:
   value: string
   items: json

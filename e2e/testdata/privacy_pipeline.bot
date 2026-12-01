@@ -16,6 +16,8 @@
 ##   4. The vault file at <store>/runs/<run-id>/pii_vault.json holds
 ##      the placeholder→value mapping.
 
+dsl: 2
+
 schema redacted_out:
   redacted: string
 

@@ -2,6 +2,8 @@
 ## a pending async question that is never answered must bound the wait
 ## at `timeout:` (the no-silent-infinity invariant) and fail the run.
 
+dsl: 2
+
 schema num:
   n: int
 

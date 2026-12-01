@@ -6,6 +6,8 @@
 ## slot and one durable checkpoint. `iterion validate` warns (C249) and still
 ## compiles the workflow — the shape has always been accepted.
 
+dsl: 2
+
 schema region_in:
   region: string
 

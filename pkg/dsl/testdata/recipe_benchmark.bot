@@ -4,6 +4,8 @@
 ## Primitives exercées : router fan_out_all, join wait_all, agent, judge, done, publish, session fresh.
 ## Note : chaque branche exécute un workflow complet isolé ; le join agrège les métriques.
 
+dsl: 2
+
 vars:
   workspace_dir: string = "${PROJECT_DIR}"
 

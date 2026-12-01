@@ -6,6 +6,8 @@
 ## from those events alone — it never re-runs anything — so a stub-driven run
 ## produces exactly the data an operator's real run would.
 
+dsl: 2
+
 schema draft:
   content: string
 

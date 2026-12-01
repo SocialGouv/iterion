@@ -1,3 +1,5 @@
+dsl: 2
+
 schema note:
   value: string
 

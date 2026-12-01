@@ -10,6 +10,8 @@
 ## task.ReasoningEffort -> opts.ProviderOptions["reasoning_effort"]
 ## -> req.ReasoningEffort -> JSON body fonctionne.
 
+dsl: 2
+
 vars:
   question: string
 

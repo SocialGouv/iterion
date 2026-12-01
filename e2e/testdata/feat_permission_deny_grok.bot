@@ -6,6 +6,8 @@
 ## always-approve, and step 1 of its authorization pipeline is the PreToolUse
 ## hook. If that ever regresses the sentinel below appears and this test fails.
 
+dsl: 2
+
 schema out:
   ran_bash: bool
   note: string

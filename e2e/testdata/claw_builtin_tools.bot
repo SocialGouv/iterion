@@ -12,6 +12,8 @@
 ##   2. Le test asserte que les tools ont ete reellement appeles
 ##      (>= 1 write_file, >= 1 bash, et le fichier final existe).
 
+dsl: 2
+
 vars:
   workspace_dir: string = "${PROJECT_DIR}"
 

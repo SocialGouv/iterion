@@ -9,6 +9,8 @@
 ## input.image_path, un PNG uni rouge. L'agent doit appeler read_image
 ## et rapporter la couleur qu'il voit.
 
+dsl: 2
+
 vars:
   image_path: string = ""
 

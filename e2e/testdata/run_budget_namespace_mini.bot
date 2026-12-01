@@ -8,6 +8,8 @@
 ## two tails ran is the readout: resolve `run.cost_usd` or `run.max_cost_usd`
 ## to nil and the guard silently falls to the `else` arm.
 
+dsl: 2
+
 schema note:
   value: string
 

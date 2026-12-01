@@ -3,6 +3,8 @@
 ## inputs, its per-node model overrides and its cost estimate. NEVER
 ## executed by the suite — only rendered, so no credential is needed.
 
+dsl: 2
+
 vars:
   target_branch: string = "main"
   mission: string

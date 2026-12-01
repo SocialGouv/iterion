@@ -3,6 +3,8 @@
 ## the historical form puts on the run (terminal `failed`, FAIL_NODE, and
 ## the wording operator greps key on).
 
+dsl: 2
+
 schema gauge:
   ok: bool
 

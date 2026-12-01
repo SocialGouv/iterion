@@ -4,6 +4,8 @@
 ## running it. The test asserts the node runs cleanly with compress on
 ## (skipped when no rewriter binary is present).
 
+dsl: 2
+
 tool compress_probe:
   compress: on
   ## No `cd`: see feat_worktree.bot -- the node already runs in the run

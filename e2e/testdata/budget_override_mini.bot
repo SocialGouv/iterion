@@ -6,6 +6,8 @@
 ## written cannot finish. Whether the run converges is therefore a
 ## direct readout of whether the CLI override reached the workflow.
 
+dsl: 2
+
 schema note:
   value: string
 

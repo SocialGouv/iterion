@@ -3,6 +3,8 @@
 ## Cas d'usage : baseline de performance, comparaison coût/qualité avec les variantes multi-modèles.
 ## Primitives exercées : agent, judge, human, done, fail, boucle bornée, publish, session fresh/inherit, tools.
 
+dsl: 2
+
 vars:
   workspace_dir: string = "${PROJECT_DIR}"
 

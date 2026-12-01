@@ -9,6 +9,8 @@
 ## own publish hook), so covering only the agent would leave the two kinds this
 ## contract actually depends on unasserted.
 
+dsl: 2
+
 prompt emit_findings:
   Emit a finding set.
 

@@ -3,6 +3,8 @@
 ## must have its bash tool-call refused by the gate (the anti-prompt-
 ## injection boundary), then adapt and report ran_bash=false.
 
+dsl: 2
+
 schema out:
   ran_bash: bool
   note: string

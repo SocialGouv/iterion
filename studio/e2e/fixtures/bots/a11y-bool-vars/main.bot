@@ -3,6 +3,8 @@
 ## SC 2.5.8 candidate violation. Rendered by e2e/a11y/target-size.spec.ts
 ## only, NEVER executed, so no credential is needed.
 
+dsl: 2
+
 vars:
   flag: bool
   mission: string

@@ -5,6 +5,8 @@
 ## and a topology-aware `stop`. Exercised by review_topology_test.go with
 ## the scenario stub in both mono and dual — no LLM, no sandbox, no tools.
 
+dsl: 2
+
 schema verdict:
   approved: bool
   family: string

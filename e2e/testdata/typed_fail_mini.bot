@@ -9,6 +9,8 @@
 ## and continue", so making the operator re-pay the phase already completed
 ## would defeat the guard.
 
+dsl: 2
+
 schema gauge:
   pct: int
   exhausted: bool
