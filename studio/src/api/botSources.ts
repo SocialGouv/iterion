@@ -74,18 +74,30 @@ export interface BotSourceView extends BotSourceFull {
   warnings?: string[];
 }
 
-// importBotSource uploads a .botz archive (zip or tar.gz) into the team store
-// under `slug`, through the same compile the editor's writes pass. An existing
-// slug is refused (409) unless `replace` is set. The browser types the
-// multipart body itself (apiRequest leaves FormData's Content-Type alone).
+// What importBotSource sends: a .botz archive (zip or tar.gz) as the `file`
+// part, or a folder as one `files` part per file, named by its path under the
+// folder. Contents go as raw bytes: the server's bundle reader decides what a
+// bundle contains and refuses a non-UTF-8 file by name.
+export type BotSourceUpload =
+  | { kind: "archive"; file: File }
+  | { kind: "folder"; entries: Array<{ path: string; file: File }> };
+
+// importBotSource uploads a bundle into the team store under `slug`, through
+// the same compile the editor's writes pass. An existing slug is refused
+// (409) unless `replace` is set. The browser types the multipart body itself
+// (apiRequest leaves FormData's Content-Type alone).
 export function importBotSource(
   teamID: string,
   slug: string,
-  file: File,
+  upload: BotSourceUpload,
   opts: { replace?: boolean } = {},
 ): Promise<BotSourceView> {
   const form = new FormData();
-  form.append("file", file);
+  if (upload.kind === "archive") {
+    form.append("file", upload.file);
+  } else {
+    for (const e of upload.entries) form.append("files", e.file, e.path);
+  }
   if (opts.replace) form.append("replace", "true");
   return apiRequest<BotSourceView>(`${base(teamID)}/${encodeURIComponent(slug)}/import`, {
     method: "POST",

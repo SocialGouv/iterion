@@ -5,12 +5,16 @@ import type { BotEntryWithSchema } from "@/api/bots";
 import TestRunPane from "@/components/Runs/TestRunPane";
 import { useHeaderSlot } from "@/components/shared/useHeaderSlot";
 import { Button, EmptyState, InlineBanner, Spinner } from "@/components/ui";
+import { useAuth } from "@/auth/AuthContext";
 import { useBotsStore } from "@/store/bots";
 import { useServerInfoStore } from "@/store/serverInfo";
 import { useAssistantPageContext } from "@/lib/chatDock/pageContext";
 
 import { botLaunchFile } from "../botPaths";
 import { useBotLaunch } from "../useBotLaunch";
+import AddToRepoDrawer from "@/views/addToRepo/AddToRepoDrawer";
+
+import UploadBotDialog from "../UploadBotDialog";
 import ActionsRow from "./ActionsRow";
 import AutomationsCard from "./AutomationsCard";
 import { ConfigSharesCard } from "./ConfigSharesCard";
@@ -19,6 +23,8 @@ import MetadataCard from "./MetadataCard";
 import PresetsCard from "./PresetsCard";
 import RecentRunsCard from "./RecentRunsCard";
 import SecretBindingsCard from "./SecretBindingsCard";
+import SetupChecklist from "./setup/SetupChecklist";
+import { useBotSetup } from "./setup/useBotSetup";
 import VarsCard from "./VarsCard";
 
 /**
@@ -98,6 +104,14 @@ function BotHome({ entry }: { entry: BotEntryWithSchema }) {
   const launchFile = botLaunchFile(entry);
   const { launch, formRefusal } = useBotLaunch(entry);
   const [testOpen, setTestOpen] = useState(false);
+  const [replaceSlug, setReplaceSlug] = useState<string | null>(null);
+  const { activeTeamID } = useAuth();
+  const teamID = activeTeamID ?? "";
+  // In cloud with a team, the bot is the hub: the setup checklist absorbs
+  // where it is wired (repositories, triggers, secrets). Local mode keeps
+  // the page as it is.
+  const hub = serverInfo?.mode === "cloud" && !!teamID;
+  const setupQuery = useBotSetup(hub ? teamID : "", entry.name);
   const assistantContext = useMemo(
     () => ({
       title: entry.display_name?.trim() || entry.name,
@@ -124,7 +138,11 @@ function BotHome({ entry }: { entry: BotEntryWithSchema }) {
 
   const main = (
     <>
-      <IdentityHeader entry={entry} />
+      <IdentityHeader
+        entry={entry}
+        teamBot={hub && entry.origin === "tenant"}
+        attentionCount={hub && setupQuery.data ? setupQuery.data.attention_count : 0}
+      />
       <ActionsRow
         entry={entry}
         launch={launch}
@@ -138,15 +156,37 @@ function BotHome({ entry }: { entry: BotEntryWithSchema }) {
           {entry.schema_error}
         </InlineBanner>
       )}
+      {hub && (
+        <SetupChecklist
+          entry={entry}
+          teamID={teamID}
+          launchFile={launchFile}
+          canTest={!!launch}
+          testOpen={testOpen}
+          onToggleTest={() => setTestOpen((v) => !v)}
+          onReplace={setReplaceSlug}
+        />
+      )}
       <MetadataCard entry={entry} />
-      <AutomationsCard entry={entry} />
+      {!hub && <AutomationsCard entry={entry} />}
       <VarsCard entry={entry} />
       {entry.presets && (entry.presets.entries?.length ?? 0) > 0 && (
         <PresetsCard entry={entry} />
       )}
       <RecentRunsCard botName={entry.name} />
-      {serverInfo?.mode === "cloud" && <SecretBindingsCard botName={entry.name} />}
+      {serverInfo?.mode === "cloud" && !hub && <SecretBindingsCard botName={entry.name} />}
       {serverInfo?.config_shares_enabled && <ConfigSharesCard entry={entry} />}
+      {hub && <AddToRepoDrawer mode="bot-first" teamID={teamID} bot={entry} />}
+      {hub && (
+        <UploadBotDialog
+          open={replaceSlug !== null}
+          onOpenChange={(o) => {
+            if (!o) setReplaceSlug(null);
+          }}
+          teamID={teamID}
+          fixedSlug={replaceSlug ?? undefined}
+        />
+      )}
     </>
   );
 

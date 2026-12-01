@@ -19,7 +19,7 @@ export function DeliveriesDrawer({
   onClose,
 }: {
   teamID: string;
-  webhook: WebhookConfig;
+  webhook: Pick<WebhookConfig, "id" | "name">;
   onClose: () => void;
 }) {
   return (

@@ -26,13 +26,20 @@ export function HiddenFileInput({
   inputRef,
   accept,
   onChange,
+  directory = false,
 }: {
   /** The ref the driving button clicks. */
   inputRef: RefObject<HTMLInputElement | null>;
   /** `accept` attribute value, e.g. ".botz". */
   accept: string;
   onChange: (event: ChangeEvent<HTMLInputElement>) => void;
+  /** Pick a whole folder (every file under it, with its relative path in
+   *  `webkitRelativePath`) instead of one file. */
+  directory?: boolean;
 }) {
+  // `webkitdirectory` is not in React's typed attribute set; the DOM takes it
+  // as a plain attribute.
+  const dirAttrs: Record<string, string> = directory ? { webkitdirectory: "", directory: "" } : {};
   return (
     <input
       ref={inputRef}
@@ -42,6 +49,8 @@ export function HiddenFileInput({
       aria-hidden="true"
       tabIndex={-1}
       onChange={onChange}
+      multiple={directory || undefined}
+      {...dirAttrs}
     />
   );
 }
