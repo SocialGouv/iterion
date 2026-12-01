@@ -381,7 +381,7 @@ func availability(report detect.Report, surface, specProvider, modelID, credProv
 				backends = append(backends, name)
 			}
 		}
-		// codex has no arm: deprecated (C030), never auto-selected. A ChatGPT
+		// codex has no arm: deprecated, never auto-selected. A ChatGPT
 		// subscription needs none — claw's openai provider spends it, and
 		// detect's openai row is available on that login alone.
 	}

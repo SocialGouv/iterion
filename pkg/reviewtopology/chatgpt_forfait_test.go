@@ -13,9 +13,11 @@ import (
 
 // The ChatGPT forfait is read from the credential — the openai row, which
 // detect marks available on a ChatGPT login — never from the codex CLI: the
-// CLI is a harness. The discriminating case is the codex row available with
-// no openai credential; the other cases pin the gpt family the login and the
-// key keep.
+// CLI is a harness. The report cannot tell a login from a key: that the login
+// alone makes the openai row available is detect's to prove
+// (TestOpenAIRowIsTheCredentialNotTheCodexCLI). The discriminating case here
+// is the codex row available with no openai credential; the other cases pin
+// the gpt family an available openai row keeps.
 func TestChatGPTForfaitIsTheLoginNotTheCodexCLI(t *testing.T) {
 	cases := []struct {
 		name string
@@ -23,7 +25,7 @@ func TestChatGPTForfaitIsTheLoginNotTheCodexCLI(t *testing.T) {
 		want FamilySet
 	}{
 		{
-			name: "a ChatGPT login without the codex CLI backs gpt",
+			name: "an available openai row without the codex CLI backs gpt",
 			rep: detect.Report{
 				Backends:  []detect.BackendStatus{{Name: detect.BackendCodex}},
 				Providers: []detect.ProviderStatus{{Name: "openai", Available: true}},
@@ -31,7 +33,7 @@ func TestChatGPTForfaitIsTheLoginNotTheCodexCLI(t *testing.T) {
 			want: FamilySet{FamilyGPT: true},
 		},
 		{
-			name: "the codex CLI without a ChatGPT login backs nothing",
+			name: "the codex CLI without an openai credential backs nothing",
 			rep: detect.Report{
 				Backends:  []detect.BackendStatus{{Name: detect.BackendCodex, Available: true, BinaryFound: true, Auth: detect.AuthOAuth}},
 				Providers: []detect.ProviderStatus{{Name: "openai"}},
