@@ -16,8 +16,11 @@ import (
 // `- **<Relation>**: [ADR-NNN](NNN-slug.md)`, whose targets open the line as
 // links to a record's FILE: eight ADR numbers are used twice, so a number
 // alone names no record, and every relation is keyed on the file name.
-// Several targets are joined by `, `, ` and ` or `, and `; a record link
-// anywhere else in a relation bullet is refused, so no target goes unchecked.
+// Several targets are joined by `, `, ` and ` or `, and `, and a link after
+// one of them is read as a target. An inline link to a record's file anywhere
+// else in the bullet's paragraph is refused, so a record the line names is a
+// record it checks; reference-style links and a later paragraph of the bullet
+// are not read.
 //
 // Relations come in reciprocal pairs (Supersedes ↔ Superseded by, Amends ↔
 // Amended by): each side names the other, so a reader standing on either
@@ -80,8 +83,10 @@ var (
 	// adrLinkSepRe joins the links of a relation value that names several.
 	adrLinkSepRe = regexp.MustCompile(`^(, and |, | and )`)
 
-	// adrRecordLinkRe is a link to a record's file, anywhere in a line.
-	adrRecordLinkRe = regexp.MustCompile(`\]\([0-9]{3,}-[^)\s/]*\.md[#)]`)
+	// adrRecordLinkRe is an inline link to a record's file, anywhere in a
+	// line: bare, `./`-prefixed or in angle brackets, with an anchor or a
+	// title, `.md` in any case.
+	adrRecordLinkRe = regexp.MustCompile(`\]\(<?(?:\./)?[0-9]{3,}-[^)\s/>]*\.(?i:md)[#)\s>]`)
 
 	// adrStatusWordRe reads the status word at the start of a status value.
 	adrStatusWordRe = regexp.MustCompile(`^[A-Za-z]+`)
@@ -94,11 +99,17 @@ var (
 	adrStatusLeadRe = regexp.MustCompile(`(?i)^(?:[-*]\s+)?\**\s*status\**\s*:`)
 
 	// adrRelationLikeRe is any other spelling of a relation line, shaped as
-	// a field — a bullet or bold before the key, or a colon after it:
-	// `**Amends:** x`, `- **Amended by** [x](y): z`, `- Supersedes: x`,
-	// `Amends: x`. Prose that merely opens with the verb is not a field.
-	adrRelationLikeRe = regexp.MustCompile(`(?i)^(?:(?:[-*]\s+\**|\*\*)\s*(?:supersedes|superseded\s+by|amends|amended\s+by)\b|(?:supersedes|superseded\s+by|amends|amended\s+by)\**\s*:)`)
+	// a field — a bullet or emphasis before the key, or a colon after it,
+	// emphasis around the key included: `**Amends:** x`,
+	// `- **Amended by** [x](y): z`, `- Supersedes: x`, `Amends: x`,
+	// `*Amends*: x`, `_Superseded by_ x`. Prose that merely opens with the
+	// verb is not a field.
+	adrRelationLikeRe = regexp.MustCompile(`(?i)^(?:[-*]\s+[*_]*\s*` + adrRelationKeyRe + `|[*_]+\s*` + adrRelationKeyRe + `|[*_]*` + adrRelationKeyRe + `[*_]*\s*:)`)
 )
+
+// adrRelationKeyRe is a relation key as a word: `_` ends it too, so an
+// emphasised key (`_Amends_`) is one.
+const adrRelationKeyRe = `(?:supersedes|superseded\s+by|amends|amended\s+by)(?:\b|_)`
 
 // isADRFile reports whether a docs path is a decision record.
 func isADRFile(rel string) bool { return adrFileRe.MatchString(rel) }
@@ -235,7 +246,7 @@ func (h *adrHeader) readRelation(n int, raw string) bool {
 				break
 			}
 			if !adrTargetFileRe.MatchString(m[1]) {
-				h.refuse(n, "%s target %q is not a record's file name in docs/adr — numbers are used twice, a relation names the FILE (`NNN-slug.md`)",
+				h.refuse(n, "%s target %q is not a record's file name in docs/adr — a link opening the value or following `, `, ` and ` or `, and ` is a target, and numbers are used twice, so a relation names the FILE (`NNN-slug.md`)",
 					string(rel), m[1])
 				return true
 			}

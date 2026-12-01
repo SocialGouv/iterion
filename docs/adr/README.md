@@ -62,8 +62,12 @@ until the header is fixed.
   ```
 
   The value opens with links to the records' **files**, separated by `, `,
-  ` and ` or `, and `; a note may follow, and it holds no link to a record
-  (nor does a line continuing the bullet), so every target named is checked.
+  ` and ` or `, and `; a link after one of these separators is read as a
+  target, so a note that follows opens otherwise (` — `, a parenthesis). An
+  inline link to a record's file anywhere else in the bullet's paragraph —
+  the note or a line continuing the bullet — is refused, so a record the
+  line names is a record it checks. Reference-style links and a later
+  paragraph of the bullet are not read: targets never go there.
   A relation is keyed on the file name, never on the number: the numbers
   below are used twice, so `ADR-098` alone names no record.
 - **Relations are reciprocal.** `Supersedes` pairs with `Superseded by`, and

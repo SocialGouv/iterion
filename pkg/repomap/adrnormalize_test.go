@@ -18,8 +18,9 @@ import (
 // committed corpus is the fixed point of its generic rules (the status
 // rewrite and the reciprocal fill), so a record merged in a legacy spelling
 // is named here as well as by the map's refusal. The explicit edits are
-// replayed only when migrating: the records they touched have moved on since,
-// as any record may.
+// replayed only when migrating, and the records they touched move on as any
+// record may: an edit whose record holds neither its old nor its new text is
+// skipped when that record reads under the grammar, and refused otherwise.
 //
 //	go test ./pkg/repomap/ -run TestTheADRCorpusIsTheNormalizersFixedPoint -args -normalize-adr-headers
 var normalizeADRHeaders = flag.Bool("normalize-adr-headers", false,
@@ -48,7 +49,8 @@ var adrLegacyStatusWords = map[string]string{
 }
 
 // adrHeaderEdit is one record no generic rule reads. When migrating it
-// applies once: its old text is replaced, or its new text is already there.
+// applies once: its old text is replaced, its new text is already there, or
+// the record has moved on and reads under the grammar.
 type adrHeaderEdit struct {
 	file, old, new, why string
 }
@@ -164,7 +166,14 @@ func normalizeADRCorpus(corpus map[string]string, edits []adrHeaderEdit) (map[st
 			out[e.file] = strings.Replace(text, e.old, e.new, 1)
 		case e.new == "" || strings.Contains(text, e.new):
 		default:
-			return nil, fmt.Errorf("edit for %s (%s) matches neither its old nor its new text", e.file, e.why)
+			row, err := readDocRowFrom(strings.NewReader(text), "docs/adr/"+e.file)
+			if err != nil {
+				return nil, err
+			}
+			if len(row.ADR.problems) > 0 {
+				return nil, fmt.Errorf("edit for %s (%s) matches neither its old nor its new text, and the record does not read under the grammar:\n  %s",
+					e.file, e.why, strings.Join(row.ADR.problems, "\n  "))
+			}
 		}
 	}
 	files := make([]string, 0, len(out))
@@ -343,29 +352,57 @@ func TestTheADRCorpusIsTheNormalizersFixedPoint(t *testing.T) {
 	}
 }
 
-// The corpus moves on under the grammar: a record turned Deprecated, a
-// Superseded / Superseded by pair, and later edits to the headers the
-// migration's explicit edits touched are all fixed points, not refusals.
+// The corpus moves on under the grammar: a record turned Deprecated or
+// Proposed, a status note edited after the date sentence, and a Superseded /
+// Superseded by pair are all fixed points, not refusals.
 func TestTheFixedPointAcceptsEveryGrammarValidEdit(t *testing.T) {
-	corpus := readADRCorpus(t, filepath.Join("..", "..", "docs", "adr"))
-	edit := func(file, old, new string) {
-		t.Helper()
-		if !strings.Contains(corpus[file], old) {
-			t.Fatalf("%s does not hold %q", file, old)
-		}
-		corpus[file] = strings.Replace(corpus[file], old, new, 1)
+	corpus := map[string]string{
+		"995-proposed.md":   "# ADR-995\n\n- **Status**: Proposed\n\n## Context\n",
+		"996-moved-on.md":   "# ADR-996\n\nDate: 2026-10-06.\n- **Status**: Accepted (operator decision, P4-b / D13; implemented).\n\n## Context\n",
+		"997-deprecated.md": "# ADR-997\n\n- **Status**: Deprecated (2026-12-01)\n\n## Context\n",
+		"998-old.md":        "# ADR-998\n\n- **Status**: Superseded (2026-12-01)\n- **Superseded by**: [ADR-999](999-new.md)\n\n## Context\n",
+		"999-new.md":        "# ADR-999\n\n- **Status**: Accepted\n- **Supersedes**: [ADR-998](998-old.md)\n\n## Context\n",
 	}
-	edit("065-dedicated-cli-agent-backend.md", "- **Status**: Accepted", "- **Status**: Deprecated")
-	edit("002-editor-runview-separation.md", "- **Status**: Accepted", "- **Status**: Proposed")
-	edit("123-run-bundle-dek-in-envelope.md", "P4-b / D13).", "P4-b / D13; implemented).")
-	corpus["998-old.md"] = "# ADR-998\n\n- **Status**: Superseded (2026-12-01)\n- **Superseded by**: [ADR-999](999-new.md)\n\n## Context\n"
-	corpus["999-new.md"] = "# ADR-999\n\n- **Status**: Accepted\n- **Supersedes**: [ADR-998](998-old.md)\n\n## Context\n"
 	_, changed, err := normalizeADRCorpusChanges(corpus, false)
 	if err != nil {
 		t.Fatalf("a grammar-valid corpus is refused by the fixed-point check: %v", err)
 	}
 	if len(changed) > 0 {
 		t.Fatalf("a grammar-valid corpus is rewritten: %v", changed)
+	}
+}
+
+// Migrating over a corpus that has moved on: an edit whose record no longer
+// holds its old or new text is skipped when the record reads under the
+// grammar, so the run still rewrites the record merged in a legacy spelling;
+// the same edit over a record the grammar cannot read is refused.
+func TestTheMigrationSkipsAnEditWhoseRecordMovedOnUnderTheGrammar(t *testing.T) {
+	edits := []adrHeaderEdit{{
+		file: "010-moved-on.md",
+		old:  "Date: 2026-10-06. Status: accepted (operator decision).\n",
+		new:  "Date: 2026-10-06.\n- **Status**: Accepted (operator decision).\n",
+		why:  "the status is inline in the date sentence",
+	}}
+	legacy := "# ADR-011\n\n- Status: proposed — superseded in part on 2026-12-01\n\n## Context\n"
+	corpus := map[string]string{
+		"010-moved-on.md": "# ADR-010\n\nDate: 2026-10-06.\n- **Status**: Accepted (operator decision; implemented).\n\n## Context\n",
+		"011-legacy.md":   legacy,
+	}
+	out, err := normalizeADRCorpus(corpus, edits)
+	if err != nil {
+		t.Fatalf("an edit whose record moved on under the grammar stops the migration: %v", err)
+	}
+	if out["010-moved-on.md"] != corpus["010-moved-on.md"] {
+		t.Fatalf("the moved-on record was rewritten:\n%s", out["010-moved-on.md"])
+	}
+	if want := "# ADR-011\n\n- **Status**: Proposed — superseded in part on 2026-12-01\n\n## Context\n"; out["011-legacy.md"] != want {
+		t.Fatalf("the legacy record is not rewritten:\n%s", out["011-legacy.md"])
+	}
+
+	corpus["010-moved-on.md"] = "# ADR-010\n\nDate: 2026-10-07. Status: accepted (operator decision).\n\n## Context\n"
+	_, err = normalizeADRCorpus(corpus, edits)
+	if err == nil || !strings.Contains(err.Error(), "the record does not read under the grammar") {
+		t.Fatalf("an edit over a record the grammar cannot read is not refused: %v", err)
 	}
 }
 

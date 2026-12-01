@@ -126,6 +126,30 @@ func TestAnUnreadableADRHeaderFailsTheMap(t *testing.T) {
 			want:  "a relation written outside the grammar",
 		},
 		{
+			name:  "relation key in italic with a colon",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n*Amends*: [ADR-001](001-a.md)\n" + adrSection},
+			file:  "docs/adr/002-b.md:4",
+			want:  "a relation written outside the grammar",
+		},
+		{
+			name:  "relation key in bold italic with a colon",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n***Supersedes***: [ADR-001](001-a.md)\n" + adrSection},
+			file:  "docs/adr/002-b.md:4",
+			want:  "a relation written outside the grammar",
+		},
+		{
+			name:  "relation key in italic with no colon",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n*Superseded by* [ADR-001](001-a.md)\n" + adrSection},
+			file:  "docs/adr/002-b.md:4",
+			want:  "a relation written outside the grammar",
+		},
+		{
+			name:  "relation key in underscore italic on a bullet",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n- _Amends_ [ADR-001](001-a.md)\n" + adrSection},
+			file:  "docs/adr/002-b.md:4",
+			want:  "a relation written outside the grammar",
+		},
+		{
 			name:  "relation to a record that does not exist",
 			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n- **Amends**: [ADR-009](009-gone.md)\n" + adrSection},
 			file:  "docs/adr/002-b.md:4",
@@ -167,6 +191,15 @@ func TestAnUnreadableADRHeaderFailsTheMap(t *testing.T) {
 			want: "Amends names a record after its targets",
 		},
 		{
+			name: "a doc link after a separator is read as a target",
+			pages: map[string]string{
+				"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n- **Amends**: [ADR-003](003-c.md), and [the guide](../guide.md) explains why\n" + adrSection,
+				"docs/adr/003-c.md": "# ADR-003\n\n- **Status**: Accepted\n- **Amended by**: [ADR-002](002-b.md)\n" + adrSection,
+			},
+			file: "docs/adr/002-b.md:4",
+			want: "a link opening the value or following `, `, ` and ` or `, and ` is a target",
+		},
+		{
 			name: "a record named on a line continuing a relation",
 			pages: map[string]string{
 				"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n- **Amends**: [ADR-003](003-c.md),\n  [ADR-009](009-gone.md)\n" + adrSection,
@@ -205,6 +238,30 @@ func TestAnUnreadableADRHeaderFailsTheMap(t *testing.T) {
 			}
 			if strings.Contains(err.Error(), "docs/adr/001-a.md:") {
 				t.Fatalf("the readable record was refused too:\n%v", err)
+			}
+		})
+	}
+}
+
+// A record link after a relation's targets is refused in every inline
+// spelling, so no target the line names goes unchecked: each spelling is
+// its own case, against a target that does not exist.
+func TestARecordLinkAfterTheTargetsIsRefusedInEverySpelling(t *testing.T) {
+	for _, link := range []string{
+		"[ADR-009](009-gone.md)",
+		"[ADR-009](009-gone.md#x)",
+		"[ADR-009](./009-gone.md)",
+		"[ADR-009](<009-gone.md>)",
+		`[ADR-009](009-gone.md "title")`,
+		"[ADR-009](009-gone.MD)",
+	} {
+		t.Run(link, func(t *testing.T) {
+			_, err := docsPages{}.Extract(writeDocsTree(t, map[string]string{
+				"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n- **Amends**: [ADR-003](003-c.md); " + link + "\n" + adrSection,
+				"docs/adr/003-c.md": "# ADR-003\n\n- **Status**: Accepted\n- **Amended by**: [ADR-002](002-b.md)\n" + adrSection,
+			}))
+			if err == nil || !strings.Contains(err.Error(), "docs/adr/002-b.md:4: Amends names a record after its targets") {
+				t.Fatalf("a record link after the targets went unchecked: %v", err)
 			}
 		})
 	}
