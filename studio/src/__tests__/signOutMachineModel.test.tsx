@@ -129,7 +129,7 @@ beforeEach(() => {
     }
     if (path === "/api/auth/login" && method === "POST") {
       serverOpensASession("PW");
-      return json({ user: account.user, active_org_id: "o1", active_team_id: "t1", active_role: "member", expires_at: "2026-12-01T00:00:00.000Z" });
+      return json({ user: account.user, active_org_id: "o1", active_team_id: "t1", active_role: "member", expires_at: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString() });
     }
     if (path === "/api/auth/refresh") {
       const row = sent.refresh ? rows.get(sent.refresh) : undefined;

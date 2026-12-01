@@ -70,7 +70,10 @@ const account = {
 
 interface Row { lineage: string; revoked: boolean }
 
-const SESSION_EXPIRES_AT = "2026-12-01T00:00:00.000Z";
+// The held session expires a year from now: the machine compares this
+// instant with the clock, so a fixed date turns the suite red the day it
+// passes.
+const SESSION_EXPIRES_AT = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
 
 let jar: { refresh: string | null; access: string | null };
 let liveAccess: Set<string>;
