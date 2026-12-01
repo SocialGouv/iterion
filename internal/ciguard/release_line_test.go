@@ -90,6 +90,7 @@ func TestTheReleaseLineRefAdmitsMainAndReleaseLinesOnly(t *testing.T) {
 	for _, tc := range []struct {
 		name                    string
 		event, workflowRef, ref string
+		locale                  string // the caller's LC_ALL, when not C
 		wantBranch              string
 		wantCode                int
 		wantLog                 string
@@ -99,6 +100,10 @@ func TestTheReleaseLineRefAdmitsMainAndReleaseLinesOnly(t *testing.T) {
 		{name: "a line above ten is a line", event: "workflow_dispatch", workflowRef: fromMain, ref: "release/v12", wantBranch: "release/v12"},
 		{name: "an automatic run ignores the ref input", event: "workflow_run", workflowRef: fromMain, ref: "release/v7", wantBranch: "main", wantLog: "is a dispatch's and is ignored"},
 		{name: "an automatic run without input releases main", event: "workflow_run", workflowRef: fromMain, ref: "", wantBranch: "main"},
+		{name: "a four-digit line is a line", event: "workflow_dispatch", workflowRef: fromMain, ref: "release/v9999", wantBranch: "release/v9999"},
+		{name: "a five-digit line is refused", event: "workflow_dispatch", workflowRef: fromMain, ref: "release/v10000", wantCode: 1},
+		{name: "a line number past the integer range is refused", event: "workflow_dispatch", workflowRef: fromMain, ref: "release/v9223372036854775808", wantCode: 1},
+		{name: "a non-ASCII digit is refused under a UTF-8 locale", event: "workflow_dispatch", workflowRef: fromMain, ref: "release/v\uff17", locale: "en_US.UTF-8", wantCode: 1},
 		{name: "a feature branch is refused", event: "workflow_dispatch", workflowRef: fromMain, ref: "feature/x", wantCode: 1, wantLog: "the ref input is feature/x"},
 		{name: "an empty ref is refused", event: "workflow_dispatch", workflowRef: fromMain, ref: "", wantCode: 1},
 		{name: "a full ref is refused", event: "workflow_dispatch", workflowRef: fromMain, ref: "refs/heads/release/v7", wantCode: 1},
@@ -114,9 +119,13 @@ func TestTheReleaseLineRefAdmitsMainAndReleaseLinesOnly(t *testing.T) {
 		{name: "an unknown event is unusable", event: "push", workflowRef: fromMain, ref: "main", wantCode: 2, wantLog: "release-line-ref: EVENT is 'push'"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := runLineScript(t, releaseLineRefScript, "", map[string]string{
+			env := map[string]string{
 				"EVENT": tc.event, "WORKFLOW_REF": tc.workflowRef, "INPUT_REF": tc.ref,
-			})
+			}
+			if tc.locale != "" {
+				env["LC_ALL"] = tc.locale
+			}
+			r := runLineScript(t, releaseLineRefScript, "", env)
 			if r.code != tc.wantCode {
 				t.Fatalf("exit %d, want %d (output %v)\nlog: %s", r.code, tc.wantCode, r.output, r.log)
 			}
@@ -140,13 +149,17 @@ func TestTheReleaseLineRefAdmitsMainAndReleaseLinesOnly(t *testing.T) {
 
 // TestTheLatestReleaseIsTheNewestMajorsStableRelease holds the one predicate
 // the GitHub release (release-it's makeLatest, softprops' make_latest) and
-// the images' `:latest` read: a release below a stable tag of a higher major
-// is a maintenance release, never the latest; a prerelease never is either.
+// the images' `:latest` read: a release below any stable tag — a higher
+// major, or a higher minor or patch of its own major — is never the latest;
+// a prerelease never is either.
 //
 // Mutations seen red (one line of scripts/ci/release-line-latest.sh each):
-//   - the higher-major branch answering latest=true: "a v7 hotfix once v8
+//   - the higher-tag branch answering latest=true: "a v7 hotfix once v8
 //     exists" is published as the latest;
 //   - the numeric compare turned into a string compare: "v9 below v10"
+//     is published as the latest;
+//   - semver_cmp comparing the major alone (the loop stopped after the
+//     first component): "a hotfix below a newer release of its own major"
 //     is published as the latest.
 func TestTheLatestReleaseIsTheNewestMajorsStableRelease(t *testing.T) {
 	const lsRemote = "1111111111111111111111111111111111111111\trefs/tags/v7.43.1\n" +
@@ -158,13 +171,21 @@ func TestTheLatestReleaseIsTheNewestMajorsStableRelease(t *testing.T) {
 		wantCode            int
 		wantLog             string
 	}{
-		{name: "a v7 hotfix once v8 exists is not the latest", version: "7.43.2", tags: lsRemote, wantLatest: "false", wantLog: "v8 is released, above v7"},
+		{name: "a v7 hotfix once v8 exists is not the latest", version: "7.43.2", tags: lsRemote, wantLatest: "false", wantLog: "v8.0.0 is released, above v7.43.2"},
 		{name: "a leading v reads the same", version: "v7.43.2", tags: lsRemote, wantLatest: "false"},
 		{name: "a v7 hotfix while v8 is only pending is the latest", version: "7.43.2", tags: "v7.43.1\n", wantLatest: "true"},
 		{name: "a v7 hotfix below a v8 prerelease is the latest", version: "7.43.2", tags: "v7.43.1\nv8.0.0-rc.1\n", wantLatest: "true"},
 		{name: "a release of the newest major is the latest", version: "8.0.1", tags: lsRemote, wantLatest: "true"},
 		{name: "the major itself is the latest", version: "8.0.0", tags: "v7.43.1\n", wantLatest: "true"},
 		{name: "v9 below v10 is not the latest — the compare is numeric", version: "9.4.1", tags: "refs/tags/v9.4.0\nrefs/tags/v10.0.0\n", wantLatest: "false"},
+		{name: "a hotfix below a newer release of its own major is not the latest", version: "7.43.2", tags: "v7.43.1\nv7.44.0\n", wantLatest: "false", wantLog: "v7.44.0 is released, above v7.43.2"},
+		{name: "an older patch of the newest major is not the latest", version: "8.0.0", tags: "v8.0.0\nv8.1.0\n", wantLatest: "false"},
+		{name: "the minor compare is numeric too", version: "7.9.5", tags: "v7.10.0\n", wantLatest: "false"},
+		{name: "the patch compare is numeric too", version: "7.10.9", tags: "v7.10.10\n", wantLatest: "false"},
+		{name: "a re-run of the newest release is still the latest", version: "8.1.0", tags: "v8.0.0\nv8.1.0\n", wantLatest: "true"},
+		{name: "a release above every tag is the latest", version: "7.44.1", tags: "v7.43.1\nv7.44.0\n", wantLatest: "true"},
+		{name: "a stable release above its own prerelease is the latest", version: "8.0.0", tags: "v7.43.1\nv8.0.0-rc.1\n", wantLatest: "true"},
+		{name: "numbers past the integer range compare whole", version: "99999999999999999998.9.9", tags: "v99999999999999999999.0.0\n", wantLatest: "false"},
 		{name: "a prerelease is never the latest", version: "8.0.0-rc.1", tags: "v7.43.1\n", wantLatest: "false", wantLog: "prerelease"},
 		{name: "peeled lines are ignored", version: "7.43.2", tags: "abc\trefs/tags/v7.43.1^{}\n", wantLatest: "true"},
 		{name: "no tag at all: the first release is the latest", version: "1.0.0", tags: "", wantLatest: "true"},
@@ -209,6 +230,8 @@ func TestEachReleaseCaseEndsWhereTheLineSays(t *testing.T) {
 			current: "7.43.1", recommended: "7.43.2", version: "7.43.2", tags: v8Tags, wantBranch: "release/v7", wantLatest: "false"},
 		{name: "dispatch release/v7 + patch before v8 exists -> the latest", event: "workflow_dispatch", ref: "release/v7", input: "patch",
 			current: "7.43.1", recommended: "7.43.2", version: "7.43.2", tags: "v7.43.1\n", wantBranch: "release/v7", wantLatest: "true"},
+		{name: "dispatch release/v7 + patch on a line cut below v7.44.0 -> not the latest", event: "workflow_dispatch", ref: "release/v7", input: "patch",
+			current: "7.43.1", recommended: "7.43.2", version: "7.43.2", tags: "v7.43.1\nv7.44.0\n", wantBranch: "release/v7", wantLatest: "false"},
 		{name: "dispatch release/v7 + 8.0.0 -> refused", event: "workflow_dispatch", ref: "release/v7", input: "8.0.0",
 			current: "7.43.1", recommended: "", version: "8.0.0", tags: "v7.43.1\n", wantRefusedBy: "hold"},
 		{name: "dispatch release/v7 + minor over a breaking commit -> refused", event: "workflow_dispatch", ref: "release/v7", input: "minor",
@@ -314,6 +337,9 @@ func TestTheVersionWorkflowReleasesTheValidatedBranch(t *testing.T) {
 	if !strings.Contains(line.Run, "bash scripts/ci/release-line-ref.sh") || !strings.Contains(line.Run, `>> "$GITHUB_OUTPUT"`) {
 		t.Errorf("the line step does not append scripts/ci/release-line-ref.sh's answer to $GITHUB_OUTPUT:\n%s", line.Run)
 	}
+	if !strings.Contains(line.Run, `cp scripts/ci/release-major-hold.sh scripts/ci/release-line-latest.sh "${RUNNER_TEMP}/release-guards/"`) {
+		t.Errorf("the line step does not copy main's release guards before the tip step leaves main:\n%s", line.Run)
+	}
 	for envVar, expression := range map[string]string{
 		"EVENT":        "${{ github.event_name }}",
 		"WORKFLOW_REF": "${{ github.ref }}",
@@ -342,7 +368,7 @@ func TestTheVersionWorkflowReleasesTheValidatedBranch(t *testing.T) {
 	}
 
 	latest := steps[at[latestStepID]]
-	for _, want := range []string{"--release-version --ci", "git ls-remote --tags --refs origin 'v*'", "bash scripts/ci/release-line-latest.sh", `>> "$GITHUB_OUTPUT"`} {
+	for _, want := range []string{"--release-version --ci", "git ls-remote --tags --refs origin 'v*'", `bash "${RUNNER_TEMP}/release-guards/release-line-latest.sh"`, `>> "$GITHUB_OUTPUT"`} {
 		if !strings.Contains(latest.Run, want) {
 			t.Errorf("the latest step does not run %q:\n%s", want, latest.Run)
 		}
@@ -409,6 +435,87 @@ func TestTheTipStepMovesToTheReleasedBranch(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestTheLineIsJudgedByMainsGuards runs version.yml's own line, tip, major
+// and latest step texts in order over a clone whose origin carries a
+// release/v7 line that edited both guards: its hold always answers release,
+// its latest predicate always answers true. The line step copies the guards
+// while the checkout is main, so the major and latest steps judge the line
+// with main's definitions — a breaking commit on the line is refused, and a
+// hotfix below v8 is not the latest — whatever the line's tree says.
+//
+// Mutations seen red (one line of .github/workflows/version.yml each):
+//   - the major step running the tree's `bash scripts/ci/release-major-hold.sh`:
+//     "the line's breaking commit is refused" releases;
+//   - the latest step running the tree's `bash scripts/ci/release-line-latest.sh`:
+//     "a hotfix below v8 is not the latest" answers true.
+func TestTheLineIsJudgedByMainsGuards(t *testing.T) {
+	origin := gittest.SourceRepo(t)
+	commit(t, origin, "chore: the release machinery", map[string]string{
+		"scripts/ci/release-line-ref.sh":    string(mustRead(t, releaseLineRefScript)),
+		"scripts/ci/release-major-hold.sh":  string(mustRead(t, majorHoldScript)),
+		"scripts/ci/release-line-latest.sh": string(mustRead(t, releaseLineLatestScript)),
+	})
+	gittest.Run(t, origin, "tag", "v7.43.1")
+	gittest.Run(t, origin, "checkout", "-q", "-b", "release/v7")
+	commit(t, origin, "chore: the line edits its guards", map[string]string{
+		"scripts/ci/release-major-hold.sh":  "#!/usr/bin/env bash\necho LINE TREE HOLD >&2\necho verdict=release\n",
+		"scripts/ci/release-line-latest.sh": "#!/usr/bin/env bash\ncat >/dev/null\necho LINE TREE LATEST >&2\necho latest=true\n",
+	})
+	commit(t, origin, "feat!: a breaking change on the line", map[string]string{"api.go": "package main\n"})
+	gittest.Run(t, origin, "checkout", "-q", "main")
+	commit(t, origin, "feat!: the major", map[string]string{"major.go": "package main\n"})
+	gittest.Run(t, origin, "tag", "v8.0.0")
+
+	work := filepath.Join(t.TempDir(), "work")
+	gittest.Run(t, filepath.Dir(work), "clone", "-q", origin, work)
+	runnerTemp := t.TempDir()
+	// pnpm stands in for `pnpm release-it … --release-version --ci`: it
+	// prints the version the test names, the way release-it prints the one
+	// it computes.
+	stubs := t.TempDir()
+	writeFiles(t, stubs, map[string]string{"pnpm": "#!/usr/bin/env bash\nprintf '%s\\n' \"$STUB_VERSION\"\n"})
+	if err := os.Chmod(filepath.Join(stubs, "pnpm"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	line := runReleaseStep(t, lineStepID, work, map[string]string{
+		"EVENT": "workflow_dispatch", "WORKFLOW_REF": "refs/heads/main", "INPUT_REF": "release/v7", "RUNNER_TEMP": runnerTemp,
+	})
+	if line.code != 0 || line.output["branch"] != "release/v7" {
+		t.Fatalf("the line step exited %d with branch %q\nlog: %s", line.code, line.output["branch"], line.log)
+	}
+	tip := runReleaseStep(t, tipStepID, work, map[string]string{"EVENT": "workflow_dispatch", "BRANCH": "release/v7"})
+	if tip.code != 0 {
+		t.Fatalf("the tip step exited %d\nlog: %s", tip.code, tip.log)
+	}
+	if got := gittest.Run(t, work, "rev-parse", "--abbrev-ref", "HEAD"); got != "release/v7" {
+		t.Fatalf("the tip step left HEAD on %q, want release/v7 — the guards below must face the line's tree", got)
+	}
+
+	t.Run("the line's breaking commit is refused", func(t *testing.T) {
+		r := runReleaseStep(t, majorStepID, work, map[string]string{
+			"EVENT": "workflow_dispatch", "INPUT": "patch", "RUNNER_TEMP": runnerTemp, "STUB_VERSION": "8.0.0",
+		}, stubs)
+		if r.code != 1 || r.output["verdict"] != "" {
+			t.Fatalf("the major step exited %d with verdict %q, want main's hold refusing the line's breaking commit\nlog: %s", r.code, r.output["verdict"], r.log)
+		}
+		if !strings.Contains(r.log, "release/v7 carries a breaking change") || strings.Contains(r.log, "LINE TREE HOLD") {
+			t.Errorf("the verdict is not main's hold's:\n%s", r.log)
+		}
+	})
+	t.Run("a hotfix below v8 is not the latest", func(t *testing.T) {
+		r := runReleaseStep(t, latestStepID, work, map[string]string{
+			"RELEASE_VERSION": "patch", "RUNNER_TEMP": runnerTemp, "STUB_VERSION": "7.43.2",
+		}, stubs)
+		if r.code != 0 {
+			t.Fatalf("the latest step exited %d\nlog: %s", r.code, r.log)
+		}
+		if got := r.output["latest"]; got != "false" || strings.Contains(r.log, "LINE TREE LATEST") {
+			t.Errorf("latest=%q from the line's predicate, want main's false\nlog: %s", got, r.log)
+		}
+	})
 }
 
 // workflowStep is a step of release.yml or _build-image.yml as these guards

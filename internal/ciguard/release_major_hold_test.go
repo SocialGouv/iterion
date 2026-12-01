@@ -297,7 +297,7 @@ func TestTheMajorHoldCutsAMajorOnlyOnItsExactVersion(t *testing.T) {
 				"CURRENT": "7.33.0", "RECOMMENDED": "",
 			},
 			wantCode: 1,
-			wantLog:  "release/v7 ships v7.x only — received '8.0.0'",
+			wantLog:  "release/v7 ships v7.x only — received 8.0.0;",
 		},
 		{
 			name: "the word 'major' on release/v7 is refused",
@@ -368,7 +368,7 @@ func TestTheMajorHoldCutsAMajorOnlyOnItsExactVersion(t *testing.T) {
 				"CURRENT": "7.33.0", "RECOMMENDED": "7.33.1",
 			},
 			wantCode: 1,
-			wantLog:  "received ref 'feature/x'",
+			wantLog:  "received ref feature/x",
 		},
 		{
 			name: "a release/ ref that is not release/vN is refused",
@@ -378,6 +378,72 @@ func TestTheMajorHoldCutsAMajorOnlyOnItsExactVersion(t *testing.T) {
 			},
 			wantCode: 1,
 			wantLog:  "main and release/vN lines only",
+		},
+		// A number past bash's integer range makes `[ -ne ]` / `[ -gt ]` fail,
+		// and a failing test inside an `if` reads as false: each of these
+		// released before the compares became string equalities and bounds.
+		{
+			name: "a line number past the integer range is refused, not compared",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "release/v9223372036854775808", "INPUT": "10.0.0",
+				"CURRENT": "8.0.0", "RECOMMENDED": "8.0.1",
+			},
+			wantCode: 1,
+			wantLog:  "main and release/vN lines only",
+		},
+		{
+			name: "a five-digit line is refused",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "release/v10000", "INPUT": "patch",
+				"CURRENT": "10000.0.0", "RECOMMENDED": "10000.0.1",
+			},
+			wantCode: 1,
+			wantLog:  "main and release/vN lines only",
+		},
+		{
+			name: "a non-ASCII digit is not a line, whatever the caller's locale",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "release/v\uff17", "INPUT": "8.0.0",
+				"CURRENT": "7.33.0", "RECOMMENDED": "", "LC_ALL": "en_US.UTF-8",
+			},
+			wantCode: 1,
+			wantLog:  "main and release/vN lines only",
+		},
+		{
+			name: "an explicit version past the integer range on a line is refused",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "release/v7", "INPUT": "9223372036854775808.0.0",
+				"CURRENT": "7.33.0", "RECOMMENDED": "",
+			},
+			wantCode: 1,
+			wantLog:  "release/v7 ships v7.x only",
+		},
+		{
+			name: "an explicit version past the integer range on main is refused",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "main", "INPUT": "99999999999999999999.0.0",
+				"CURRENT": "7.33.0", "RECOMMENDED": "7.33.1",
+			},
+			wantCode: 1,
+			wantLog:  "claims a version above v7",
+		},
+		{
+			name: "a CURRENT past nine digits is unusable",
+			facts: map[string]string{
+				"EVENT": "workflow_run", "REF": "main", "INPUT": "",
+				"CURRENT": "9223372036854775808.0.0", "RECOMMENDED": "",
+			},
+			wantCode: 2,
+			wantLog:  "expected a bare X.Y.Z version",
+		},
+		{
+			name: "a multi-line input is shown quoted, never as a line of its own",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "release/v7", "INPUT": "x\n::warning title=forged::injected",
+				"CURRENT": "7.33.0", "RECOMMENDED": "7.33.1",
+			},
+			wantCode: 1,
+			wantLog:  `received $'x\n::warning title=forged::injected'`,
 		},
 		// Facts that cannot support a verdict are refused, not guessed.
 		{
@@ -436,6 +502,11 @@ func TestTheMajorHoldCutsAMajorOnlyOnItsExactVersion(t *testing.T) {
 			if tc.wantCode == 1 && !strings.Contains(log, "::error::") {
 				t.Errorf("a refusal without an ::error:: annotation reads as a crashed step, not a decision\nlog: %s", log)
 			}
+			for _, line := range strings.Split(log, "\n") {
+				if strings.HasPrefix(line, "::warning") {
+					t.Errorf("the input started a log line of its own (%q): the runner would read it as a workflow command", line)
+				}
+			}
 			if tc.wantCode == 2 && !strings.Contains(log, "release-major-hold:") {
 				t.Errorf("the refusal does not name itself on stderr: %q", log)
 			}
@@ -486,7 +557,7 @@ func TestTheReleaseAsksTheMajorHoldBeforeReleaseIt(t *testing.T) {
 	if !strings.Contains(releaseIf, "steps.major.outputs.verdict == 'release'") {
 		t.Errorf("release-it's condition does not read the major hold's verdict — a hold nobody listens to skips releases for nothing or cuts the one it refused")
 	}
-	if !strings.Contains(major.Run, "scripts/ci/release-major-hold.sh") {
+	if !strings.Contains(major.Run, `bash "${RUNNER_TEMP}/release-guards/release-major-hold.sh"`) {
 		t.Errorf("the major hold step does not run %s — the verdict would be inline again, and this harness would exercise a file nothing calls", majorHoldScript)
 	}
 	if !strings.Contains(major.Run, `>> "$GITHUB_OUTPUT"`) {

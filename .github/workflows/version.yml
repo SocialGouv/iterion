@@ -36,8 +36,11 @@ name: 🏷️ Version
 # line never cuts a major. The decision lives in
 # scripts/ci/release-major-hold.sh, exercised by
 # internal/ciguard/release_major_hold_test.go; this file only gathers the
-# facts. A release of a line below a higher major is published as not the
-# latest (scripts/ci/release-line-latest.sh). internal/ciguard/release_test.go
+# facts. A release below an existing stable release (a line's, once the
+# higher major exists) is published as not the latest
+# (scripts/ci/release-line-latest.sh). Both guards run as main's copies,
+# taken before the run moves to the released branch, whatever that branch's
+# own tree carries. internal/ciguard/release_test.go
 # pins the automatic rule, internal/ciguard/release_line_test.go the line.
 on:
   workflow_dispatch:
@@ -122,7 +125,11 @@ jobs:
         # main on an automatic run; on a dispatch, the `ref` input once it
         # is exactly main or release/vN — refused otherwise, before any git
         # command reads it. The input reaches the script through env, never
-        # through an expression in `run:`.
+        # through an expression in `run:`. While the checkout is still main,
+        # the step also copies the release guards (the major hold, the latest
+        # predicate) out of the tree: the tip step moves to the released
+        # branch, and a line's own copy of a guard is a file nobody reviewed
+        # on main — the major and latest steps run main's copies.
         id: line
         env:
           EVENT: ${{ github.event_name }}
@@ -131,6 +138,8 @@ jobs:
         run: |
           set -euo pipefail
           bash scripts/ci/release-line-ref.sh >> "$GITHUB_OUTPUT"
+          mkdir -p "${RUNNER_TEMP}/release-guards"
+          cp scripts/ci/release-major-hold.sh scripts/ci/release-line-latest.sh "${RUNNER_TEMP}/release-guards/"
 
       - name: Release only after a green heavy run
         # The job's condition admitted a Tests run of main that succeeded; this
@@ -303,8 +312,9 @@ jobs:
         # breaking change is refused. The decision and its exit codes live in
         # scripts/ci/release-major-hold.sh, exercised by
         # internal/ciguard/release_major_hold_test.go — this step only
-        # gathers the facts from the tree release-it will release, and a
-        # verdict other than release skips release-it below.
+        # gathers the facts from the tree release-it will release, runs
+        # main's copy of the script (taken by the line step), and a verdict
+        # other than release skips release-it below.
         id: major
         if: steps.changes.outputs.has_changes == 'true'
         env:
@@ -317,15 +327,17 @@ jobs:
           CURRENT="${CURRENT#v}"
           RECOMMENDED="$(pnpm release-it --release-version --ci)"
           export REF CURRENT RECOMMENDED
-          bash scripts/ci/release-major-hold.sh >> "$GITHUB_OUTPUT"
+          bash "${RUNNER_TEMP}/release-guards/release-major-hold.sh" >> "$GITHUB_OUTPUT"
 
-      - name: Publish as the latest release only from the newest major
-        # A release of a release/vN line cut once a higher major exists must
-        # not become GitHub's "Latest release": every reader of "latest" (the
-        # releases page, /releases/latest, install scripts) would go back a
-        # major. The decision is scripts/ci/release-line-latest.sh's, over
-        # the exact version release-it is about to cut and origin's tags;
-        # release-it below passes it as --github.makeLatest.
+      - name: Publish as the latest release only above every stable release
+        # A release below an existing stable release — a release/vN line's
+        # once a higher major exists — must not become GitHub's "Latest
+        # release": every reader of "latest" (the releases page,
+        # /releases/latest, install scripts) would go back to an older build.
+        # The decision is scripts/ci/release-line-latest.sh's, over
+        # the exact version release-it is about to cut and origin's tags, in
+        # main's copy taken by the line step; release-it below passes it as
+        # --github.makeLatest.
         id: latest
         if: steps.changes.outputs.has_changes == 'true' && steps.major.outputs.verdict == 'release'
         env:
@@ -335,7 +347,7 @@ jobs:
           VERSION="$(pnpm release-it ${RELEASE_VERSION:+"$RELEASE_VERSION"} --release-version --ci)"
           export VERSION
           tags="$(git ls-remote --tags --refs origin 'v*')"
-          printf '%s\n' "$tags" | bash scripts/ci/release-line-latest.sh >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$tags" | bash "${RUNNER_TEMP}/release-guards/release-line-latest.sh" >> "$GITHUB_OUTPUT"
 
       - name: Run release-it
         if: steps.changes.outputs.has_changes == 'true' && steps.major.outputs.verdict == 'release'

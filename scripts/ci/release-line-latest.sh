@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Is this release the repository's latest? A release of a maintenance line
-# (release/vN) cut after a higher major exists must not become GitHub's
-# "Latest release", nor move the images' `:latest` tag: both would send every
-# reader of "latest" back to the older major.
+# (release/vN) cut after a higher major exists, or any release below an
+# existing stable one, must not become GitHub's "Latest release", nor move
+# the images' `:latest` tag: both would send every reader of "latest" back to
+# an older build.
 #
 # Callers, one predicate:
 #   - .github/workflows/version.yml, before release-it creates the GitHub
@@ -15,10 +16,11 @@
 #
 # The rule: VERSION is the latest unless it is a prerelease (GitHub never
 # marks one latest, and an image's `:latest` is a stable release) or a stable
-# v* tag of a HIGHER major exists. Within one major the releases are cut in
-# order — the release/vN line exists only once main is held for N+1 and cuts
-# no N.x of its own — so the release being cut is that major's newest. The
-# compare is numeric: v10 is above v9.
+# vX.Y.Z tag ABOVE it exists — a higher major, or a higher minor or patch of
+# its own major (a line cut from an older commit, a re-run for an older tag).
+# A tag equal to VERSION is the release itself, re-run: still the latest. The
+# compare is numeric per component, at any length: v10 is above v9, 7.44.0
+# above 7.43.2.
 #
 # Input:
 #   VERSION  the version being released, X.Y.Z or X.Y.Z-<prerelease>, with
@@ -37,6 +39,8 @@
 #
 # Exit code: 0 with an answer, 2 when VERSION is not a version.
 set -euo pipefail
+# [0-9] is ASCII digits only in the C locale.
+export LC_ALL=C
 
 say() { printf '%s\n' "$*" >&2; }
 
@@ -56,21 +60,54 @@ if [ -z "$version" ]; then
   exit 0
 fi
 
-if [[ ! "$version" =~ ^([0-9]+)\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+if [[ ! "$version" =~ ^([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
   unusable "VERSION is $(printf '%q' "${VERSION:-}"), expected X.Y.Z or X.Y.Z-<prerelease>"
 fi
-major="${BASH_REMATCH[1]}"
+core="${BASH_REMATCH[1]}"
 prerelease="${BASH_REMATCH[2]}"
+
+# num_cmp <a> <b> — prints -1, 0 or 1 for two digit strings compared as
+# whole numbers of any length: leading zeros dropped, then the longer is
+# greater, then the C-locale string order decides. No arithmetic, so no
+# integer range to overflow.
+num_cmp() {
+  local a="${1#"${1%%[!0]*}"}" b="${2#"${2%%[!0]*}"}"
+  if [ "${#a}" -ne "${#b}" ]; then
+    [ "${#a}" -gt "${#b}" ] && echo 1 || echo -1
+  elif [ "$a" = "$b" ]; then
+    echo 0
+  elif [[ "$a" > "$b" ]]; then
+    echo 1
+  else
+    echo -1
+  fi
+}
+
+# semver_cmp <X.Y.Z> <X.Y.Z> — the first non-equal component decides.
+semver_cmp() {
+  local -a a b
+  local i c
+  IFS=. read -r -a a <<<"$1"
+  IFS=. read -r -a b <<<"$2"
+  for i in 0 1 2; do
+    c="$(num_cmp "${a[$i]}" "${b[$i]}")"
+    if [ "$c" != 0 ]; then
+      echo "$c"
+      return
+    fi
+  done
+  echo 0
+}
 
 higher=""
 while IFS= read -r line || [ -n "$line" ]; do
   name="${line##*[[:space:]]}"
   name="${name#refs/tags/}"
-  if [[ "$name" =~ ^v([0-9]+)\.[0-9]+\.[0-9]+$ ]]; then
-    # 10#: a numeric compare that also reads a leading zero as decimal.
-    if (( 10#${BASH_REMATCH[1]} > 10#$major )); then
-      if [ -z "$higher" ] || (( 10#${BASH_REMATCH[1]} > 10#${higher#v} )); then
-        higher="v${BASH_REMATCH[1]}"
+  if [[ "$name" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+    tag="${BASH_REMATCH[1]}"
+    if [ "$(semver_cmp "$tag" "$core")" = 1 ]; then
+      if [ -z "$higher" ] || [ "$(semver_cmp "$tag" "${higher#v}")" = 1 ]; then
+        higher="v${tag}"
       fi
     fi
   fi
@@ -82,9 +119,9 @@ if [ -n "$prerelease" ]; then
   exit 0
 fi
 if [ -n "$higher" ]; then
-  say "release-line-latest: ${higher} is released, above v${major} — v${version} is a maintenance release, not the latest"
+  say "release-line-latest: ${higher} is released, above v${version} — v${version} is not the latest release"
   printf 'latest=false\n'
   exit 0
 fi
-say "release-line-latest: no stable tag above v${major} — v${version} is the latest release"
+say "release-line-latest: no stable tag above v${version} — v${version} is the latest release"
 printf 'latest=true\n'

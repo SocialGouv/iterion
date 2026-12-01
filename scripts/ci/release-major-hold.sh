@@ -59,6 +59,9 @@
 # and release-it is skipped), 2 when the facts cannot support any verdict —
 # a hold that answers on a guess releases on a guess.
 set -euo pipefail
+# [0-9] is ASCII digits only in the C locale: under a UTF-8 locale bash's
+# regex also matches other scripts' digits, which no numeric compare reads.
+export LC_ALL=C
 
 say() { printf '%s\n' "$*" >&2; }
 
@@ -73,13 +76,19 @@ unusable() {
   exit 2
 }
 
-VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+$'
+# Every number is at most nine digits: bash's `[ -gt ]` fails on a number
+# past its integer range, and inside an `if` that failure reads as false —
+# a compare that silently answers "not greater" releases.
+VERSION_RE='^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$'
 
 event="${EVENT:-}"
 ref="${REF:-}"
 input="${INPUT:-}"
 current="${CURRENT:-}"
 recommended="${RECOMMENDED:-}"
+# The input as the log shows it: shell-quoted, so a newline in operator text
+# cannot start a line the runner would read as a workflow command.
+shown="$(printf '%q' "$input")"
 
 case "$event" in
   workflow_run|workflow_dispatch) ;;
@@ -90,7 +99,7 @@ printf '%s' "$current" | grep -Eq "$VERSION_RE" || unusable "CURRENT is '${curre
 [ -z "$recommended" ] || printf '%s' "$recommended" | grep -Eq "$VERSION_RE" || unusable "RECOMMENDED is '${recommended}', expected a bare X.Y.Z version or empty"
 case "$event" in
   workflow_run)
-    [ -z "$input" ] || unusable "EVENT is $event, which carries no version input, but INPUT is '${input}'"
+    [ -z "$input" ] || unusable "EVENT is $event, which carries no version input, but INPUT is ${shown}"
     ;;
 esac
 
@@ -104,11 +113,13 @@ if [ -n "$recommended" ] && [ "${recommended%%.*}" -gt "$major" ]; then
   held=true
 fi
 
-# A release/vN maintenance line: patch and minor of vN, never a major.
-if [[ "$ref" =~ ^release/v([1-9][0-9]*)$ ]]; then
+# A release/vN maintenance line: patch and minor of vN, never a major. Its
+# compares are string equalities of canonical numbers (no leading zero on
+# either side), so an unexpected value is unequal and refused.
+if [[ "$ref" =~ ^release/v([1-9][0-9]{0,3})$ ]]; then
   line="${BASH_REMATCH[1]}"
   [ "$event" = workflow_dispatch ] || refuse "${ref} is released by an operator's dispatch only — an automatic run releases main"
-  if [ "$major" -ne "$line" ]; then
+  if [ "$major" != "$line" ]; then
     refuse "${ref} ships v${line}.x only, but its last release is v${current} — the line was cut from the wrong commit"
   fi
   if [ "$held" = true ]; then
@@ -119,8 +130,8 @@ if [[ "$ref" =~ ^release/v([1-9][0-9]*)$ ]]; then
     major) refuse "${ref} never cuts a major: it ships v${line}.x fixes, and v${next}.0.0 is cut from main" ;;
     *)
       leading="${input%%.*}"
-      if [[ ! "$leading" =~ ^[0-9]+$ ]] || [ "$leading" -ne "$line" ]; then
-        refuse "${ref} ships v${line}.x only — received '${input}'; dispatch patch, minor or an explicit ${line}.x.y"
+      if [ "$leading" != "$line" ]; then
+        refuse "${ref} ships v${line}.x only — received ${shown}; dispatch patch, minor or an explicit ${line}.x.y"
       fi
       ;;
   esac
@@ -128,7 +139,7 @@ if [[ "$ref" =~ ^release/v([1-9][0-9]*)$ ]]; then
   exit 0
 fi
 
-[ "$ref" = main ] || refuse "the release hold answers main and release/vN lines only — received ref '${ref}'"
+[ "$ref" = main ] || refuse "the release hold answers main and release/vN lines only — received ref $(printf '%q' "$ref")"
 
 case "$event" in
   workflow_run)
@@ -157,8 +168,9 @@ leading="${input%%.*}"
 case "$leading" in
   ''|*[!0-9]*) ;;
   *)
-    if [ "$leading" -gt "$major" ]; then
-      refuse "a major is cut by dispatching exactly ${next}.0.0 — received '${input}' claims a version above v${major}"
+    # Past nine digits the number is above any major and beyond `-gt`.
+    if [ "${#leading}" -gt 9 ] || [ "$leading" -gt "$major" ]; then
+      refuse "a major is cut by dispatching exactly ${next}.0.0 — received ${shown} claims a version above v${major}"
     fi
     ;;
 esac
@@ -167,6 +179,6 @@ esac
 # major, an empty input (the recommended bump) — would ship the pending
 # breaking changes under the old major.
 if [ "$held" = true ]; then
-  refuse "main is held for v${next}: a patch or minor cut from main would ship its breaking changes under v${major}. Dispatch version ${next}.0.0 to cut the major, or release the fix from release/v${major} — received '${input}'"
+  refuse "main is held for v${next}: a patch or minor cut from main would ship its breaking changes under v${major}. Dispatch version ${next}.0.0 to cut the major, or release the fix from release/v${major} — received ${shown}"
 fi
 printf 'verdict=release\n'

@@ -15,7 +15,8 @@
 #     run of main) releases main, whatever else is set — the maintenance
 #     line ships only on an operator's dispatch;
 #   - a dispatch releases its `ref` input when it is exactly `main` or
-#     `release/vN` (N a positive whole number without leading zeros), and is
+#     `release/vN` (N a positive whole number of at most four digits, without
+#     leading zeros — the line number the hold compares), and is
 #     refused otherwise — an empty input, a tag, a sha, `refs/heads/…`, a
 #     feature branch, anything carrying more than that one shape;
 #   - a dispatch must run the workflow definition of main (`--ref main`): the
@@ -36,6 +37,9 @@
 # Exit code: 0 with a branch, 1 when the request is refused, 2 when the facts
 # cannot support any answer.
 set -euo pipefail
+# [0-9] is ASCII digits only in the C locale: under a UTF-8 locale bash's
+# regex also matches other scripts' digits.
+export LC_ALL=C
 
 say() { printf '%s\n' "$*" >&2; }
 
@@ -72,7 +76,7 @@ if [ "$workflow_ref" != "refs/heads/main" ]; then
   refuse "dispatch this workflow from main (gh workflow run version.yml --ref main -f ref=<branch>) — it was dispatched from $(printf '%q' "$workflow_ref"); the ref input picks the line to release"
 fi
 
-if [ "$input" = "main" ] || [[ "$input" =~ ^release/v[1-9][0-9]*$ ]]; then
+if [ "$input" = "main" ] || [[ "$input" =~ ^release/v[1-9][0-9]{0,3}$ ]]; then
   printf 'branch=%s\n' "$input"
   exit 0
 fi

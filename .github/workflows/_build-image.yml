@@ -282,12 +282,13 @@ jobs:
       - name: Compute lowercase image ref
         run: echo "IMAGE_REF=$(echo '${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ inputs.image-name }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
 
-      # `:latest` follows the newest major's stable release only. A v* tag
-      # reads scripts/ci/release-line-latest.sh — the predicate the GitHub
-      # release reads too — over origin's tags, so a release/vN maintenance
-      # tag cut once a higher major exists, or a prerelease, leaves `:latest`
-      # where it is; a branch build never moves it. The flavor is explicit:
-      # metadata-action's default (latest=auto) tags every v* tag `:latest`.
+      # `:latest` follows the newest stable release only. A v* tag reads
+      # scripts/ci/release-line-latest.sh — the predicate the GitHub release
+      # reads too — over origin's tags, so a tag below a stable release (a
+      # release/vN maintenance tag cut once a higher major exists), or a
+      # prerelease, leaves `:latest` where it is; a branch build never moves
+      # it. The flavor is explicit: metadata-action's default (latest=auto)
+      # tags every v* tag `:latest`.
       - name: Checkout the release-line predicate
         if: ${{ startsWith(github.ref, 'refs/tags/v') }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
