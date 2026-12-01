@@ -22,3 +22,8 @@ github.com/SocialGouv/iterion/pkg/server	TestAssistantWatchSweep_K3HandoverThrou
 github.com/SocialGouv/iterion/pkg/runview	TestAlertsOfASuccessorNeverReachAPredecessorsStream	#3624
 github.com/SocialGouv/iterion/pkg/runview	TestAlertRotationReregistersTheSuccessor	#3624
 github.com/SocialGouv/iterion/pkg/runview	TestAlertEpochEndRetiredQueueAndResume	#3624
+github.com/SocialGouv/iterion/pkg/eventbus	TestBusSubscribeCancelSharedBudget/nats-async	#3893
+github.com/SocialGouv/iterion/pkg/runview	TestSubbotLeaseRefreshesDuringPreparation	#3899
+github.com/SocialGouv/iterion/pkg/claw/hooks	TestRunPreToolUseCancelPropagatesToShellHook	#3902
+github.com/SocialGouv/iterion/pkg/runtime	TestARaiseIsDrainedWhenAnUndecidedEndMeetsTheBudgetDeadline	#3903
+github.com/SocialGouv/iterion/pkg/dispatcher	TestShutdown_DrainIsBoundedByOneCardsBudgets	#3907

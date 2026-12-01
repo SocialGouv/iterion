@@ -123,6 +123,78 @@ func TakeServerMintedSecretVarsFromEnv() map[string]string {
 	return out
 }
 
+// recordedMintedLaunchVar is the value a run's record holds under a
+// server-minted launch var name, and whether it is one to replay: a blank (a
+// withdrawn grant, or a value that is no string, which reads as one here) and
+// the read surfaces' mask are not.
+func recordedMintedLaunchVar(r *Run, name string) (string, bool) {
+	v, _ := r.Inputs[name].(string)
+	if strings.TrimSpace(v) == "" || v == RedactedLaunchVar {
+		return "", false
+	}
+	return v, true
+}
+
+// MintedLaunchVarsOfRun returns the server-minted launch vars a run's record
+// holds, as the strings an executor's launch vars take: the bearer and the
+// endpoints it is presented to.
+//
+// A resume hands its executor no launch vars: the runner builds them from a
+// message that carries none, and the CLI and the run service pass none. The
+// engine re-resolves the run's other inputs from the record, but a minted one
+// reaches a tool process only through the executor's own vars — the guard
+// serves the bearer to an authored command from there, and scopes it to the
+// endpoints named beside it. A resumed run that reads them nowhere else
+// cannot post its gate status: built with no launch var, the executor's guard
+// holds no bearer to serve, and a seeded one it inlines on a tool process's
+// command line.
+//
+// Only the record handed in is read. A caller that already holds launch vars
+// replays them through ReplayMintedLaunchVars, which keeps its own.
+func MintedLaunchVarsOfRun(r *Run) map[string]string {
+	if r == nil {
+		return nil
+	}
+	var out map[string]string
+	for _, name := range ServerMintedLaunchVars {
+		v, ok := recordedMintedLaunchVar(r, name)
+		if !ok {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]string, len(ServerMintedLaunchVars))
+		}
+		out[name] = v
+	}
+	return out
+}
+
+// ReplayMintedLaunchVars returns the executor's launch vars holding every
+// server-minted launch var of the run's record. One the vars already carry
+// stays as it is: a launch message is the authority over its own vars, and the
+// resume of a launch delivery keeps what that delivery says. vars is never
+// mutated — the result is a new map when anything is added, vars itself
+// otherwise.
+func ReplayMintedLaunchVars(vars map[string]string, r *Run) map[string]string {
+	var out map[string]string
+	for name, v := range MintedLaunchVarsOfRun(r) {
+		if _, carries := vars[name]; carries {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]string, len(vars)+len(ServerMintedLaunchVars))
+			for k, existing := range vars {
+				out[k] = existing
+			}
+		}
+		out[name] = v
+	}
+	if out == nil {
+		return vars
+	}
+	return out
+}
+
 // IsServerMintedSecretVar reports whether name is one of ServerMintedSecretVars.
 func IsServerMintedSecretVar(name string) bool {
 	for _, n := range ServerMintedSecretVars {

@@ -45,8 +45,9 @@ import {
   signOutRequested,
   type SignOutRecord,
 } from "@/api/signOutMachine";
+import { aLiveExpiry } from "@/test/time";
 
-const FED_BOUND = "2027-06-01T00:00:00.000Z";
+const FED_BOUND = aLiveExpiry();
 
 const stored = (): SignOutRecord | null => {
   const raw = localStorage.getItem(SIGN_OUT_PENDING_KEY);

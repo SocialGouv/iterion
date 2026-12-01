@@ -23,7 +23,16 @@ import (
 // line with two lines of context, or a job's last 25 lines when it has none —
 // byte for byte, ANSI escapes and timestamps included. None of these runs was
 // ever rerun: a scenario that needs a second attempt states it with
-// fixtureGitHub.attempts and .jobsOf, on top of the recorded first one.
+// fixtureGitHub.attempts and .jobsOf, on top of the recorded first one. A run
+// restated green on attempt n with no jobs stated for that attempt reads as
+// GitHub lists a green rerun of the failed jobs: attempt 1's jobs, each one
+// that failed, timed out or was cancelled now a success.
+//
+// The jobs of three green runs were recorded on 2026-12-01 the same way, to
+// weigh them: 45550686629 and 45466940149, heavy (every `race-shard (N)` leg
+// ran), the last green runs before the red ones above, and 46250977772, a
+// light push run (heavy-gate decided light: `race-shard` is listed once,
+// skipped), started 2026-11-29, whose run is recorded too.
 
 // fixtureGitHub serves the recorded reads and records every write.
 type fixtureGitHub struct {
@@ -40,6 +49,7 @@ type fixtureGitHub struct {
 	notPulls map[int]bool             // numbers that are issues: 404 on pulls/N
 	byHead   map[string]int           // pull request number by head branch
 	mainRuns []Run                    // override of testdata/main-runs.json
+	compares map[string][]Commit      // "<base>...<head>" overrides of testdata/compare
 	list     string                   // the quarantine list on main
 	history  map[int][]AutoMergeEvent // the auto-merge timeline of each pull request
 	subs     map[int][]int64          // the sub-issue ids of each issue
@@ -82,7 +92,7 @@ func newFixture(t *testing.T) *fixtureGitHub {
 		t: t, runs: map[int64]Run{}, attempts: map[string]Run{}, jobsOf: map[string][]Job{},
 		comments: map[int][]Comment{}, branches: map[string]bool{}, onBranch: map[string]string{},
 		pulls: map[int]PullRequest{}, notPulls: map[int]bool{}, byHead: map[string]int{}, failOnce: map[string]error{}, failAll: map[string]error{},
-		history: map[int][]AutoMergeEvent{}, subs: map[int][]int64{},
+		history: map[int][]AutoMergeEvent{}, subs: map[int][]int64{}, compares: map[string][]Commit{},
 		list: string(list), next: 7001,
 	}
 }
@@ -120,9 +130,23 @@ func (f *fixtureGitHub) Attempt(ctx context.Context, id int64, n int) (Run, erro
 	return Run{}, fmt.Errorf("no attempt %d of run %d in the fixture", n, id)
 }
 
-func (f *fixtureGitHub) Jobs(_ context.Context, id int64, n int) ([]Job, error) {
+func (f *fixtureGitHub) Jobs(ctx context.Context, id int64, n int) ([]Job, error) {
 	if js, ok := f.jobsOf[fmt.Sprintf("%d/%d", id, n)]; ok {
 		return js, nil
+	}
+	if r, ok := f.runs[id]; ok && n > 1 && r.Attempt == n && r.Conclusion == "success" {
+		first, err := f.Jobs(ctx, id, 1)
+		if err != nil {
+			return nil, err
+		}
+		rerun := slices.Clone(first)
+		for i, j := range rerun {
+			switch j.Conclusion {
+			case "failure", "timed_out", "cancelled":
+				rerun[i].Conclusion = "success"
+			}
+		}
+		return rerun, nil
 	}
 	var v struct {
 		Jobs []Job `json:"jobs"`
@@ -149,6 +173,9 @@ func (f *fixtureGitHub) MainRuns(context.Context) ([]Run, error) {
 }
 
 func (f *fixtureGitHub) Compare(_ context.Context, base, head string) ([]Commit, error) {
+	if cs, ok := f.compares[base+"..."+head]; ok {
+		return cs, nil
+	}
 	var v struct {
 		Commits []struct {
 			SHA    string `json:"sha"`

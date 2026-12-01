@@ -5,20 +5,34 @@
 //   - red then green on the rerun, a FLAKE: a `flaky:` ticket per failing test
 //     (under the CI-health epic, or appended to the open one) and one pull
 //     request adding their rows to scripts/ci/test-quarantine.tsv, auto-merge
-//     armed — only for tests of a job that skips that list; a job that failed
+//     armed (squash) — only for tests of a job that skips that list; a job that failed
 //     with no go test FAIL line is infrastructure and gets nothing;
 //   - red again on the rerun, a REGRESSION: one "main red" ticket naming the
-//     failing tests and the pull requests merged since the last green run;
-//   - main still red 4 h after that run: a revert pull request of the most
-//     recently merged suspect, auto-merge armed, and a comment on the
-//     original — never of a revert or of a main-watch change, once per red
-//     episode;
-//   - a green run: the open main-red ticket closes.
+//     failing tests and the pull requests merged since the last green run —
+//     for a heavy red (a run whose race-shard legs ran), the last heavy green
+//     run;
+//   - main still red 4 h after that run, when the suspect range is exactly
+//     one commit, one pull request's merge: a revert PROPOSAL of it, a pull
+//     request main-watch never arms, which a person merges or closes (one
+//     commit does not prove the culprit: a date or an external service also
+//     turns main red), and a comment on the original — never of a revert or
+//     of a main-watch change, once per red episode; several suspects, a
+//     commit naming no pull request, or a ticket with no recorded weight go
+//     to a person;
+//   - a green run: the episode's open revert proposal closes, then the
+//     main-red ticket — for a heavy episode, on a heavy green run only.
 //
 // Usage, from the repository root:
 //
-//	mainwatch -run-id ID [-dry-run]   # judge one run (the workflow_run event)
+//	mainwatch -run-id ID [-dry-run]   # judge one run (the workflow_run event), then the revert clock
 //	mainwatch -sweep [-dry-run]       # judge main's newest run, then the revert clock
+//
+// Both modes tick the revert clock, so each push or schedule run of the
+// watched workflow that completes on main moves it (main-watch.yml's
+// workflow_run event admits those two; a dispatched 🧪 Tests run starts no
+// main-watch run), and the schedule is a backstop. With no such run
+// completing and the schedule delayed or dropped, the clock waits for the
+// next event or a dispatch of main-watch.
 //
 // Environment: GITHUB_API_URL, GITHUB_GRAPHQL_URL, GITHUB_REPOSITORY,
 // GITHUB_SERVER_URL and GITHUB_RUN_ID (all set by Actions), GH_TOKEN (the
@@ -47,7 +61,7 @@ import (
 )
 
 func main() {
-	runID := flag.Int64("run-id", 0, "judge this run of "+watchedPath)
+	runID := flag.Int64("run-id", 0, "judge this run of "+watchedPath+", then the revert clock")
 	sweep := flag.Bool("sweep", false, "judge main's newest run, then the revert clock")
 	dry := flag.Bool("dry-run", false, "read everything, print every write instead of making it")
 	flag.Parse()

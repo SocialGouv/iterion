@@ -3,7 +3,8 @@
 //
 //	train plan  N [N…]                 check the lot, print it, change nothing
 //	train run   [flags] N [N…]         compose, gate, bisect; evidence + lot.json
-//	train land  -id ID [-dry-run]      land a green lot, verify main's tree per merge
+//	train land  -id ID [-dry-run] [-override-review "REASON"]
+//	                                   land a green, reviewed lot, verify main's tree per merge
 //	train clean -id ID                 remove a train's worktree, keep its evidence
 //
 // run: a fresh worktree on origin/main under <state>/<id>/tree — <state> is
@@ -25,8 +26,14 @@
 // what a pull request forgot.
 //
 // land: refuses unless the lot is green, main is still its base, the merge
-// queue is empty and every pull request is still the gated one (head, base,
-// draft, the lot rule); auto-merge armed on one is disarmed. Then one
+// queue is empty, every pull request is still the gated one (head, base,
+// draft, the lot rule) and each carries review evidence on the head the
+// train gated: revi/review's newest status there is success, or the pull
+// request's description records a local loop (Adversarial-Rounds: N ≥ 1 and
+// Adversarial-Model:) — a record in a commit message does not count.
+// -override-review "REASON" (one quoted argument) lands the others anyway
+// and writes "review: OVERRIDE (REASON)" into their Landing-Train line.
+// Auto-merge armed on one is disarmed next. Then one
 // `gh pr merge --squash --admin --match-head-commit` per pull request. Before
 // each, main must still be the previous landing, or the landing stops before
 // merging; after each, the pull request must read merged and its merge
@@ -384,8 +391,22 @@ func cmdLand(ctx context.Context, args []string, stderr io.Writer) error {
 	id := fs.String("id", "", "the train to land")
 	dry := fs.Bool("dry-run", false, "check everything and simulate the landing locally; push nothing, merge nothing")
 	keep := fs.Bool("keep-worktree", false, "keep the train's worktree after a landing")
+	override := fs.String("override-review", "", "the reason to land pull requests with no review evidence (no green revi/review on the gated head, no recorded local loop); each such landing records it")
 	if err := fs.Parse(args); err != nil {
 		return exitError{2, err}
+	}
+	// The flag package takes the next argument as the value, whatever it
+	// is: `-override-review -dry-run` would read "-dry-run" as the reason
+	// and turn a dry run into a real landing.
+	if strings.HasPrefix(strings.TrimSpace(*override), "-") {
+		return exitError{2, fmt.Errorf("-override-review %q looks like a flag, not a reason: give the reason right after -override-review", *override)}
+	}
+	// Parsing stops at the first argument that is not a flag: in
+	// `-override-review revi down -dry-run` the reason is "revi" and
+	// "down -dry-run" is left over, -dry-run unread. land takes no
+	// positional argument, so anything left is a mistake.
+	if fs.NArg() > 0 {
+		return exitError{2, fmt.Errorf("land takes no positional argument, got %q: quote a reason of several words, -override-review \"<reason>\"; every flag after the first unquoted word was not read", fs.Args())}
 	}
 	if err := validID(*id); err != nil {
 		return exitError{2, err}
@@ -406,7 +427,7 @@ func cmdLand(ctx context.Context, args []string, stderr io.Writer) error {
 	}
 	defer lock.Close()
 	l := &Lander{
-		Dir: filepath.Join(root, "tree"), Remote: *remote, Git: g, GH: ghCLI{Repo: *repo}, Log: stderr, DryRun: *dry,
+		Dir: filepath.Join(root, "tree"), Remote: *remote, Git: g, GH: ghCLI{Repo: *repo}, Log: stderr, DryRun: *dry, ReviewOverride: *override,
 		Save: func(r *Report) error { return writeReport(lotPath, r) },
 	}
 	if err := l.Land(ctx, rep); err != nil {

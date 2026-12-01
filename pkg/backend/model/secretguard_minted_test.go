@@ -216,9 +216,11 @@ func TestTheMintedGrantNeverEntersAToolProcessCmdline(t *testing.T) {
 		name     string
 		recorded map[string][]string
 	}{
-		// A fresh launch carries the grant in its launch vars; a resumed run
-		// carries it in the checkpoint vars the engine resumes from, and its
-		// RECORD may hold others (its own, an ancestor's, a fork's source).
+		// A fresh launch carries the grant in its launch vars, and so does a
+		// resume: every executor a resume builds replays it from the run's
+		// record (store.MintedLaunchVarsOfRun), because the engine's own vars
+		// never reach a tool process. The run's RECORD may hold others
+		// besides (an ancestor's, a fork's source).
 		{name: "fresh launch"},
 		{name: "resume", recorded: map[string][]string{store.ForgePublishTokenVar: {randomToken(t), randomToken(t)}}},
 	} {
