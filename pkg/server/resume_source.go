@@ -43,7 +43,7 @@ func (s *Server) resumeSourceFiller(ctx context.Context, run *store.Run, spec *r
 	if filePath == "" {
 		filePath = run.FilePath
 	}
-	absPath, source, lb, err := s.resolveResumeSource(ctx, run.BotSourceTenant, filePath, spec.Source, run.WorkflowSource)
+	absPath, source, lb, err := s.resolveResumeSource(ctx, run.BotSourceTenant, filePath, spec.Source, run.WorkflowSource, run)
 	if err != nil {
 		return nil, err
 	}
@@ -52,6 +52,20 @@ func (s *Server) resumeSourceFiller(ctx context.Context, run *store.Run, spec *r
 		lb.stampResumeBundle(spec)
 	}
 	return lb.Cleanup, nil
+}
+
+// launchNamesNoBot reports whether the run resolved no bot at its launch: a
+// loose `.bot`, which carries neither a bot id, nor a source tier, nor a
+// stored-bot row. A run that carries any of them is resumed as a bot's run.
+// One launched before any of them was stamped reads as loose: it resumes on
+// its recorded text or, having none (a cloud launch from before the source
+// was recorded), is refused.
+func launchNamesNoBot(identity []*store.Run) bool {
+	if len(identity) == 0 || identity[0] == nil {
+		return false
+	}
+	r := identity[0]
+	return r.BotID == "" && r.BotSourceTier == "" && r.BotSourceTenant == ""
 }
 
 // resolveResumeSource turns a run's persisted file path (plus any inline
@@ -67,8 +81,10 @@ func (s *Server) resumeSourceFiller(ctx context.Context, run *store.Run, spec *r
 // even when the caller supplies inline source: the source then wins for the
 // compile, but the bundle ref/dir must still reach the runner or the resume
 // silently attaches the STALE BAKED bundle. persistedSource is the trusted
-// launch snapshot; it is only used when an implicit local resume cannot
-// safely resolve the recorded path.
+// launch snapshot: in cloud mode it is the program of a run that resolved no
+// bot (a loose `.bot`, whatever the path it was launched from), and the
+// fallback of a run whose bot resolves no more; locally it is only used when
+// an implicit resume cannot safely resolve the recorded path.
 //
 // Shared by the operator-initiated resume handler, the retry sweeper, and
 // (through resumeSourceFiller) every bare runview.Resume, so the cloud-mode
@@ -100,23 +116,30 @@ func (s *Server) resolveResumeSourceWithFallback(ctx context.Context, botSourceT
 	}
 	var lb *launchBot
 	if s.cfg.Mode == "cloud" {
-		resolved, rerr := s.resolveResumeBot(ctx, botSourceTenant, filePath, source)
-		switch {
-		case rerr == nil:
-			lb = resolved
-		case source != "" && errors.Is(rerr, botsource.ErrNotFound):
-			// The stored row is gone but the caller brought its own source:
-			// let the resume run on it. The bundle ref is dropped — the
-			// runner falls back to the baked bundle if the slug names one,
-			// which is the documented delete-reverts-to-baked semantics.
-			// LOUD, never silent.
-			s.logger.Warn("resume: stored bot (tenant %s) for %s no longer exists — resuming on the caller's inline source with the baked bundle (if any): %v", botSourceTenant, filePath, rerr)
-		default:
-			return "", "", nil, rerr
-		}
-		if lb != nil && source == "" {
-			source = lb.Source
-			filePath = lb.Path
+		// A loose `.bot` resolved no bot at its launch. Its label may still
+		// name a platform or catalog bot: that bot's text is another program,
+		// never the one this run was launched with, so no bot is resolved for
+		// it, whatever path or source the resume brings. It resumes on the
+		// caller's source, or on the text its launch recorded, or not at all.
+		if !launchNamesNoBot(identity) {
+			resolved, rerr := s.resolveResumeBot(ctx, botSourceTenant, filePath, source)
+			switch {
+			case rerr == nil:
+				lb = resolved
+			case source != "" && errors.Is(rerr, botsource.ErrNotFound):
+				// The stored row is gone but the caller brought its own source:
+				// let the resume run on it. The bundle ref is dropped — the
+				// runner falls back to the baked bundle if the slug names one,
+				// which is the documented delete-reverts-to-baked semantics.
+				// LOUD, never silent.
+				s.logger.Warn("resume: stored bot (tenant %s) for %s no longer exists — resuming on the caller's inline source with the baked bundle (if any): %v", botSourceTenant, filePath, rerr)
+			default:
+				return "", "", nil, rerr
+			}
+			if lb != nil && source == "" {
+				source = lb.Source
+				filePath = lb.Path
+			}
 		}
 		if allowPersistedFallback && source == "" && persistedSource != "" {
 			// Not a resolvable bot and the caller brought nothing — an

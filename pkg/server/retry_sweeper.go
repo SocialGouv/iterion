@@ -276,7 +276,16 @@ func (s *Server) resumeDueRetry(ctx context.Context, retryStore store.RunRetrySt
 		Frozen: frozen,
 	}
 	if frozen == nil {
-		filePath, source, lb, err := s.resolveResumeSource(runCtx, ref.BotSourceTenant, ref.FilePath, "", "", run)
+		// The run's recorded source is the persisted fallback, as in the
+		// HTTP resume: a launch that names no bot (a `.bot` uploaded at
+		// launch) has only that to resume on, and a server pod cannot open
+		// the client's file path. A bot the run names still resolves first,
+		// to its current row.
+		var recorded string
+		if run != nil {
+			recorded = run.WorkflowSource
+		}
+		filePath, source, lb, err := s.resolveResumeSource(runCtx, ref.BotSourceTenant, ref.FilePath, "", recorded, run)
 		if err != nil {
 			adm.rollback(s.logger)
 			if errors.Is(err, errResumeResolveTransient) {
@@ -286,8 +295,8 @@ func (s *Server) resumeDueRetry(ctx context.Context, retryStore store.RunRetrySt
 				s.reArmRetry(runCtx, retryStore, ref, err)
 				return
 			}
-			// A bot removed from the catalog will never resolve; re-arming
-			// would just re-fail every 15 minutes forever.
+			// A bot whose row is gone never resolves; re-arming would just
+			// re-fail every 15 minutes forever.
 			s.abandonRetry(runCtx, retryStore, ref, fmt.Sprintf("auto-retry abandoned: %v", err))
 			return
 		}
