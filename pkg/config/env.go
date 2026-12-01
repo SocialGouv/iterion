@@ -216,6 +216,9 @@ func loadEnv(cfg *Config) error {
 	lookupString("ITERION_WEBPUSH_VAPID_PUBLIC_KEY", &cfg.WebPush.VAPIDPublicKey)
 	lookupString("ITERION_WEBPUSH_VAPID_PRIVATE_KEY", &cfg.WebPush.VAPIDPrivateKey)
 	lookupString("ITERION_WEBPUSH_SUBSCRIBER", &cfg.WebPush.Subscriber)
+	if err := lookupInt("ITERION_WEBPUSH_MAX_SUBSCRIPTIONS", &cfg.WebPush.MaxSubscriptions); err != nil {
+		return err
+	}
 
 	lookupString("ITERION_LEGAL_DOCUMENTS_DIR", &cfg.Legal.DocumentsDir)
 	lookupString("ITERION_LEGAL_CONTACT_EMAIL", &cfg.Legal.ContactEmail)

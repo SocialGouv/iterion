@@ -137,7 +137,27 @@ user × browser), `notification_prefs` (per tenant × user scope),
    **Account → Notifications** panel. Runner pods need no webpush env —
    they only publish outcome events onto NATS.
 
-3. Every replica must share the **same** keypair. Rotation invalidates
+3. A subscription is a URL the server POSTs to, so the server guards it
+   (#3750):
+   - the endpoint must be an `https` URL of at most 4096 bytes, without
+     credentials, to a plain ASCII host the SSRF guard accepts: on a cloud
+     server, a literal loopback, private, link-local or metadata address is
+     refused at registration (400), and a name that resolves to one is
+     refused when a push is sent (the sink dials through
+     `pkg/secure/httpdial`; without a client it refuses to send);
+   - one account registers up to `ITERION_WEBPUSH_MAX_SUBSCRIPTIONS`
+     endpoints (default 20; `0` removes the bound, a negative value is
+     refused at start): a new one past it answers 409, a known one
+     refreshes, and a new one that concurrent registrations pushed past it is
+     taken back after its write (registrations racing for the last places
+     may all be refused). The bound is not strict: a refresh that races an
+     unsubscribe of the same endpoint can leave an account past it by at
+     most its burst of registrations (#3977). In the chart, set it through
+     `config.extraEnv`;
+   - registering and the test push are rate-limited per client address
+     and per account (10/min and 2/min sustained), answering 429.
+
+4. Every replica must share the **same** keypair. Rotation invalidates
    every stored browser subscription: pushes to old subscriptions get
    404/410 and are pruned; users just re-enable notifications in their
    settings (the toggle detects the key mismatch and re-subscribes).
