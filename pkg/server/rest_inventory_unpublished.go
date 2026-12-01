@@ -36,7 +36,7 @@ type unpublishedFamily struct {
 var unpublishedAPIRoutes = []unpublishedFamily{
 	{
 		Key:    "run-token-mcp",
-		Reason: "BY DESIGN. The host-MCP endpoints a sandboxed run calls (board, runs, connector facade): JSON-RPC over Streamable HTTP, authenticated by the run's `X-Iterion-Run` token the host mints per node — the operator-JWT gate lets them through (isPublicPath) and the handler refuses a missing or unknown token; a `GET` is the transport's 405 probe. Mounted on the main mux and on the dedicated host-MCP gateway listener (hostMCPMux); an operator session cannot call them, so a generated client has no use for them.",
+		Reason: "BY DESIGN. The host-MCP endpoints a sandboxed run calls (board, runs, connector facade): JSON-RPC over Streamable HTTP, authenticated by the run's `X-Iterion-Run` token the host mints per node — the operator-JWT gate lets them through (isPublicPath) and the handler refuses a missing or unknown token; a `GET` is the transport's 405 probe. The board and runs endpoints mount on the main mux and on the dedicated host-MCP gateway listener (hostMCPMux), the connector facade on the gateway listener only; an operator session cannot call them, so a generated client has no use for them.",
 		Routes: []string{
 			"GET /api/v1/mcp/board",
 			"POST /api/v1/mcp/board",

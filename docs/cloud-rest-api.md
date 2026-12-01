@@ -32,11 +32,17 @@ whether the published spec carries it — is
 [cloud-rest-api-generated.md](cloud-rest-api-generated.md), held to the
 tree both ways by `pkg/server/docs_rest_inventory_test.go` and to what the
 server's muxes actually serve by the runtime mux walk of
-`pkg/server/openapi_mux_walk_test.go`.
+`pkg/server/openapi_mux_walk_test.go`. The routes the `iterion studio`
+workspace host answers through its own path switch, outside every mux, are
+the annex's last section, held to `pkg/server/workspace.go` by the same
+test file.
 
 (The `/api/v1/native`, `/api/v1/dispatcher` and run-token
-`/api/v1/mcp/{board,runs,connectors}` sub-trees mount through the recording
-mux's RAW registrar (`s.mux.ServeMux`): they are recorded and inventoried,
+`/api/v1/mcp/{board,runs}` sub-trees mount through the recording mux's RAW
+registrar (`s.mux.ServeMux`) — the run-token
+`/api/v1/mcp/{board,runs,connectors}` endpoints also through the dedicated
+host-MCP gateway mux's (`hostMCPMux`), the only one that mounts
+`/api/v1/mcp/connectors`: they are recorded and inventoried,
 but stay out of the spec and of `GET /api/routes`, and so do the four
 run-token forge routes (`POST /api/v1/forge/publish-review`,
 `GET /api/v1/forge/pull-request`, `POST /api/v1/forge/delivery-preflight`,

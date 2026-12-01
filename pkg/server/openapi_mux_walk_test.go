@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -44,6 +46,13 @@ import (
 //   - PUBLISHED OR NAMED: every mounted /api route is in openapi.json or
 //     named, with its reason, by unpublishedAPIRoutes — and a named route is
 //     mounted and unpublished, or the entry is stale.
+//
+// One /api front routes through no mux: WorkspaceHost (workspace.go), the
+// `iterion studio` workspace mode's public handler, answers through a path
+// switch. The walk cannot ask it, so TestTheWorkspaceHostRoutesAreInventoried
+// holds its inventory (workspaceHostAPIRoutes) to the path literals of its
+// source instead; its forwards land on project servers whose muxes the walk
+// holds.
 
 // walkedMux is one mux that serves /api in one wiring.
 type walkedMux struct {
@@ -462,5 +471,98 @@ func (s *Server) ok() {
 	}
 	if got := scan("package server\nimport . \"net/http\"\nvar _ = NewServeMux\n"); len(got) != 1 || !strings.Contains(got[0], "dot-imports net/http") {
 		t.Errorf("a dot-import: want one escape naming it, got %v", got)
+	}
+}
+
+// workspaceAPILiteral is a path literal that addresses the API: absolute
+// ("/api/...") as WorkspaceHost.ServeHTTP spells it, or relative to the
+// "/x/{id}/" scope ("api/...") as serveScoped spells it.
+var workspaceAPILiteral = regexp.MustCompile(`^/?api(/|$)`)
+
+// workspaceHostSources diffs the API path literals of a parsed source file
+// against the sources workspaceHostAPIRoutes declares, both ways.
+func workspaceHostSources(fset *token.FileSet, f *ast.File, routes []workspaceHostRoute) []string {
+	declared := map[string]bool{}
+	for _, r := range routes {
+		for _, src := range r.Sources {
+			declared[src] = true
+		}
+	}
+	found := map[string]bool{}
+	var problems []string
+	ast.Inspect(f, func(n ast.Node) bool {
+		lit, ok := n.(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING {
+			return true
+		}
+		v, err := strconv.Unquote(lit.Value)
+		if err != nil || !workspaceAPILiteral.MatchString(v) {
+			return true
+		}
+		found[v] = true
+		if !declared[v] {
+			problems = append(problems, fmt.Sprintf("%s: WorkspaceHost matches the path %q and no workspaceHostAPIRoutes entry (rest_inventory_workspace.go) declares it — inventory the route, then `task restapi:gen`", fset.Position(lit.Pos()), v))
+		}
+		return true
+	})
+	for src := range declared {
+		if !found[src] {
+			problems = append(problems, fmt.Sprintf("workspaceHostAPIRoutes declares the path %q and workspace.go never matches it — a ghost entry", src))
+		}
+	}
+	sort.Strings(problems)
+	return problems
+}
+
+// WorkspaceHost routes through a path switch, not a mux, so neither the
+// recorder nor the walk sees it: its inventory is held to the path literals
+// of workspace.go instead, both ways.
+func TestTheWorkspaceHostRoutesAreInventoried(t *testing.T) {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, "workspace.go", nil, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatalf("parse workspace.go: %v", err)
+	}
+	if len(workspaceHostAPIRoutes) < 10 {
+		t.Fatalf("workspaceHostAPIRoutes holds %d route(s) — the inventory went blind", len(workspaceHostAPIRoutes))
+	}
+	for _, p := range workspaceHostSources(fset, f, workspaceHostAPIRoutes) {
+		t.Error(p)
+	}
+}
+
+// The source diff must name an undeclared literal and a ghost entry, and
+// stay silent on an agreeing pair.
+func TestTheWorkspaceHostScanBites(t *testing.T) {
+	const src = `package server
+func route(p, sub string) {
+	switch p {
+	case "/api/workspace/runtimes": // "/api/in-a-comment"
+	}
+	_ = sub == "api/project/identity"
+	_ = "not/api/a-path"
+}
+`
+	routes := []workspaceHostRoute{
+		{Pattern: "/api/workspace/runtimes", Sources: []string{"/api/workspace/runtimes"}},
+		{Pattern: "/x/{id}/api/project/identity", Sources: []string{"api/project/identity"}},
+	}
+	scan := func(src string, routes []workspaceHostRoute) []string {
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, "workspace.go", src, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatalf("parse the probe: %v", err)
+		}
+		return workspaceHostSources(fset, f, routes)
+	}
+	if got := scan(src, routes); len(got) > 0 {
+		t.Fatalf("an agreeing pair reddened: %v", got)
+	}
+	if got := scan(strings.Replace(src, `_ = "not/api/a-path"`, `_ = sub == "api/workspace/handoffs"`, 1), routes); len(got) != 1 || !strings.Contains(got[0], `"api/workspace/handoffs" and no workspaceHostAPIRoutes entry`) {
+		t.Errorf("an undeclared literal: want one problem naming it, got %v", got)
+	}
+	ghost := append(append([]workspaceHostRoute(nil), routes...), workspaceHostRoute{Pattern: "/api/gone", Sources: []string{"/api/gone"}})
+	if got := scan(src, ghost); len(got) != 1 || !strings.Contains(got[0], `"/api/gone" and workspace.go never matches it`) {
+		t.Errorf("a ghost entry: want one problem naming it, got %v", got)
 	}
 }

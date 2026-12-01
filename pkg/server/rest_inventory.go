@@ -528,7 +528,8 @@ func specGhostCheck(routes []InventoryRoute, spec map[specPair]bool) []string {
 
 // renderRESTInventoryAnnex renders the annex: one section per family (the
 // spec's own grouping), rows sorted by pattern then verb so two route
-// additions never collide on a summary line — the body carries no counts.
+// additions never collide on a summary line — the body carries no counts —
+// then the workspace host's section.
 func renderRESTInventoryAnnex(routes []InventoryRoute, unpublished []unpublishedFamily) string {
 	sorted := make([]InventoryRoute, len(routes))
 	copy(sorted, routes)
@@ -563,7 +564,9 @@ run-token ` + "`/api/v1/mcp/{board,runs,connectors}`" + ` endpoints, the dedicat
 host-MCP gateway listener included — read off the recording mux's raw table
 of an offline wiring that mounts them all. The runtime mux walk of
 pkg/server/openapi_mux_walk_test.go holds this list to what the server's
-muxes actually serve. The curated [cloud-rest-api.md](cloud-rest-api.md)
+muxes actually serve. The last section lists the routes the
+` + "`iterion studio`" + ` workspace host answers through its own path switch,
+outside every mux. The curated [cloud-rest-api.md](cloud-rest-api.md)
 carries what a generator cannot write: per-route authorization detail,
 refusal reasons, pitfalls.
 
@@ -610,6 +613,7 @@ by ` + noSpecRegistrars(routes) + `. The keys:
 			fmt.Fprintf(&b, "| `%s` | `%s` | %s | %s |\n", method, r.Pattern, r.Rung, spec)
 		}
 	}
+	renderWorkspaceHostSection(&b)
 	return b.String()
 }
 
