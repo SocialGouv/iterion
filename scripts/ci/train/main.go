@@ -12,7 +12,7 @@
 // OUTSIDE the checkout so nothing of the operator's tree (node_modules, a
 // .env) resolves from the lot's —
 // one `merge --squash` per pull request in the order given. A conflict on a
-// derived file (the committed-reading golden, the repository maps) is
+// derived file (the repository maps; never the content-pinned reading golden) is
 // resolved by its generator; any other conflict ejects the pull request.
 // Then scripts/ci/gate.sh on the lot's head. Exit 1 → the red members rerun
 // once (green again = a flake, recorded), are probed on the base (red there =

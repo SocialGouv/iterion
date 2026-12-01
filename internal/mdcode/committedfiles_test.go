@@ -27,8 +27,8 @@ import (
 // Each pin is keyed by the hash of the content it was read from. A file whose
 // content still hashes to its pin must read exactly as pinned: a moved
 // reading there is a reader change, never an edit, and the review decides
-// whether that is the change's point (`task corpus:reading -- --write`, then
-// review the moved lines) or its regression. A file edited since the pin, a
+// whether that is the change's point (`task corpus:reading -- --write
+// --accept-moved`, then review the moved lines) or its regression. A file edited since the pin, a
 // new file and a departed one are not checked, so a doc edit moves no golden
 // line and needs no re-pin. The release cut re-pins the whole corpus; the
 // floor (corpusreading.MinCheckedPercent of the walk read against an
@@ -53,7 +53,11 @@ func TestTheCommittedCorpusKeepsItsReading(t *testing.T) {
 	if md < 600 || yaml < 100 {
 		t.Fatalf("the walk found %d .md and %d .yaml — it is not reaching the tree", md, yaml)
 	}
-	v := corpusreading.Compare(pins, entries)
+	tracked, err := corpusreading.Tracked(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatalf("list the index: %v", err)
+	}
+	v := corpusreading.Compare(pins, entries, tracked)
 	t.Log(v.Summary())
 	if err := v.Err(); err != nil {
 		t.Fatal(err)

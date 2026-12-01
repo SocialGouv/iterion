@@ -823,6 +823,13 @@ Beyond those refusals, a run with no breaking change pending releases exactly
 as before. The release hold decides *whether this run may tag*. How the major
 is cut, and when, is a separate decision, not this hold's.
 
+A hold also stops the reading golden's periodic re-pin: each cut re-pins
+internal/mdcode's committed-reading golden (`cmd/corpus-reading --cut`), and
+after about ten days without one the witness falls under its 75 % floor on
+every pull request. During a long hold, one pull request running `task
+corpus:reading -- --write` re-pins the corpus; a reading that moved on
+unchanged content still needs `--accept-moved`, and its review.
+
 ## A rebuilt group's older runs are cancelled
 
 Dormant since 2026-12-01 with the queue, removed after a clean week (#3757

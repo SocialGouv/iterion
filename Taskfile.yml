@@ -1518,7 +1518,7 @@ tasks:
       - go run ./cmd/release-floors {{.CLI_ARGS}}
 
   corpus:reading:
-    desc: "Check the committed-reading golden internal/mdcode's witness pins over every tracked .md, .yaml and .yml, each pin keyed by its file's content hash: a doc edit needs no re-pin, only a reading that moved on unchanged content (a reader change) or a golden under the floor fails; `task corpus:reading -- --write` re-pins the whole corpus for those, and the release cut re-pins it on every release (`cmd/corpus-reading --cut`, release-it's before:git:beforeRelease hook)"
+    desc: "Check the committed-reading golden internal/mdcode's witness pins over every tracked .md, .yaml and .yml, each pin keyed by its file's content hash: a doc edit needs no re-pin, only a reading that moved on unchanged content (a reader change) or a golden under the floor fails; `task corpus:reading -- --write` re-pins the whole corpus (a moved reading also needs `--accept-moved`), and the release cut re-pins it on every release (`cmd/corpus-reading --cut`, release-it's before:git:beforeRelease hook)"
     cmds:
       - go run ./cmd/corpus-reading {{.CLI_ARGS}}
 

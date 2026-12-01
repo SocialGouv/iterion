@@ -489,7 +489,7 @@ func TestRun_TheCutRefusesAMovedReading(t *testing.T) {
 	if !bytes.Equal(goldenOf(t, root), pinnedBefore) {
 		t.Fatal("the refused cut still rewrote the golden")
 	}
-	if _, err := run(t, Options{Root: root, Write: true}); err != nil {
+	if _, err := run(t, Options{Root: root, Write: true, AcceptMoved: true}); err != nil {
 		t.Fatalf("the deliberate re-pin a reviewed change carries: %v", err)
 	}
 	if _, err := run(t, Options{Root: root, Cut: true}); err != nil {
@@ -557,7 +557,93 @@ func TestRead_SkipsAFileGitMarksGenerated(t *testing.T) {
 // A verdict over an empty walk read nothing: Run refuses such a walk on its
 // own, and the verdict must not be the one place where it passes.
 func TestVerdict_AnEmptyWalkIsNoPass(t *testing.T) {
-	if err := Compare(nil, nil).Err(); err == nil || !strings.Contains(err.Error(), "floor") {
+	if err := Compare(nil, nil, nil).Err(); err == nil || !strings.Contains(err.Error(), "floor") {
 		t.Fatalf("a verdict over an empty walk passed: %v", err)
+	}
+}
+
+// A re-pin also moves every line edited since the last one, so a moved
+// reading would be one line in hundreds of its diff: --write refuses it,
+// naming exactly those files and leaving the golden as it was, until
+// --accept-moved says the reader change is deliberate — and then the run
+// names them again, apart from the drift.
+func TestRun_WriteRefusesAMovedReadingUnlessAccepted(t *testing.T) {
+	root := corpusRepo(t, fourDocs, nil)
+	if _, err := run(t, Options{Root: root, Write: true}); err != nil {
+		t.Fatal(err)
+	}
+	tamper(t, root, "b.md")
+	writeFiles(t, root, map[string]string{"a.md": "# a, edited\n"})
+	before := goldenOf(t, root)
+	_, err := run(t, Options{Root: root, Write: true})
+	if err == nil || !strings.Contains(err.Error(), "b.md") || strings.Contains(err.Error(), "a.md") || !strings.Contains(err.Error(), "--accept-moved") {
+		t.Fatalf("a write must refuse the moved reading b.md alone, naming --accept-moved: %v", err)
+	}
+	if !bytes.Equal(goldenOf(t, root), before) {
+		t.Fatal("the refused write still rewrote the golden")
+	}
+	out, err := run(t, Options{Root: root, Write: true, AcceptMoved: true})
+	if err != nil {
+		t.Fatalf("an accepted reader change: %v", err)
+	}
+	if !strings.Contains(out, "ACCEPTED reader change") || !strings.Contains(out, ": b.md") {
+		t.Fatalf("the accepted re-pin must name the moved reading apart from the drift, got %q", out)
+	}
+	if _, err := run(t, Options{Root: root}); err != nil {
+		t.Fatalf("check after the accepted re-pin: %v", err)
+	}
+}
+
+// A walk that shrinks — a tree newly skipped, files newly marked generated —
+// leaves pins it no longer reaches. They count against the floor: checking
+// only what is left of the walk would pass while reading half the corpus.
+func TestRun_CheckRefusesAShrinkingWalk(t *testing.T) {
+	root := corpusRepo(t, fourDocs, nil)
+	if _, err := run(t, Options{Root: root, Write: true}); err != nil {
+		t.Fatal(err)
+	}
+	writeFiles(t, root, map[string]string{".gitattributes": "c.md linguist-generated\nd.md linguist-generated\n"})
+	gittest.Run(t, root, "add", "--", ".gitattributes")
+	_, err := run(t, Options{Root: root})
+	if err == nil || !strings.Contains(err.Error(), "git still tracks: c.md, d.md") {
+		t.Fatalf("check passed a walk that no longer reads two tracked pinned files: %v", err)
+	}
+	if _, err := run(t, Options{Root: root, Cut: true}); err == nil || !strings.Contains(err.Error(), "git still tracks") {
+		t.Fatalf("the unattended cut re-pinned a shrunken walk: %v", err)
+	}
+}
+
+// One shrunken file is refused too: the floor would let it through.
+func TestRun_CheckRefusesASingleTrackedFileTheWalkLost(t *testing.T) {
+	files := map[string]string{}
+	for i := range 10 {
+		files[string(rune('a'+i))+".md"] = "# page\n"
+	}
+	root := corpusRepo(t, files, nil)
+	if _, err := run(t, Options{Root: root, Write: true}); err != nil {
+		t.Fatal(err)
+	}
+	writeFiles(t, root, map[string]string{".gitattributes": "j.md linguist-generated\n"})
+	if _, err := run(t, Options{Root: root}); err == nil || !strings.Contains(err.Error(), "git still tracks: j.md") || strings.Contains(err.Error(), "floor") {
+		t.Fatalf("check passed, or blamed the floor for, one tracked pinned file the walk lost: %v", err)
+	}
+	if _, err := run(t, Options{Root: root, Write: true}); err != nil {
+		t.Fatalf("the deliberate re-pin of a shrunken walk: %v", err)
+	}
+	if _, err := run(t, Options{Root: root}); err != nil {
+		t.Fatalf("check after the re-pin: %v", err)
+	}
+}
+
+// Deleted pages leave the index and their pins go: they are not checked, but
+// they count against the floor like every pin the walk no longer reads.
+func TestRun_CheckCountsDeletedPinsAgainstTheFloor(t *testing.T) {
+	root := corpusRepo(t, fourDocs, nil)
+	if _, err := run(t, Options{Root: root, Write: true}); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Run(t, root, "rm", "-q", "-f", "--", "c.md", "d.md")
+	if _, err := run(t, Options{Root: root}); err == nil || !strings.Contains(err.Error(), "floor") || !strings.Contains(err.Error(), "2 pinned but no longer walked") {
+		t.Fatalf("check passed with half the pins gone: %v", err)
 	}
 }

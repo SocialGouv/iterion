@@ -279,9 +279,12 @@ func decodeHash(s string, dst *[32]byte) bool {
 }
 
 // MinCheckedPercent is the floor of the witness: the share of the walked
-// files that must read against a pin whose content is unchanged. Edited,
-// new and departed files are not checked, so without a floor the pins would
-// decay, edit after edit, into a vacuous pass. The release cut re-pins the
+// files, plus the pins the walk no longer reads, that must read against a
+// pin whose content is unchanged. Edited, new and departed files are not
+// checked, so without a floor the pins would decay, edit after edit, into a
+// vacuous pass. A pin the walk no longer reads counts against it — and one
+// git still tracks is refused on its own (Verdict.Unreached): a walk that
+// shrinks cannot pass by checking only what is left. The release cut re-pins the
 // whole corpus; between two cuts the drift peaked at 63 of the ~1070 files
 // (6 %) over the last 40 releases, and a whole week of main with no cut moves
 // about 225 (21 %). 75 % tolerates more than a week without any re-pin and
@@ -295,13 +298,24 @@ type Verdict struct {
 	Moved   []string // pinned, content unchanged, reading moved: the readers changed their verdict
 	Edited  []string // pinned, content changed since the pin: not checked
 	New     []string // walked, not pinned: not checked
-	Gone    []string // pinned, no longer walked
+	Gone    []string // pinned, no longer tracked
+	// Unreached are pinned files git still tracks that the walk no longer
+	// reads: the walk shrank (a tree newly skipped, a file newly marked
+	// generated), which a check over what is left would never see.
+	Unreached []string
+}
+
+// Tracked returns the paths the index under root carries.
+func Tracked(root string) (map[string]bool, error) {
+	return gitPaths(root, "ls-files", "-z")
 }
 
 // Compare sets entries against the pins. A pin holds for its content: a
 // file whose bytes changed since the pin says nothing about the readers, a
-// file whose bytes did not must read exactly as pinned.
-func Compare(pins, entries []Entry) Verdict {
+// file whose bytes did not must read exactly as pinned. tracked is the
+// index's paths (Tracked): a pin the walk misses is Gone when the index
+// dropped it, Unreached when the index still carries it.
+func Compare(pins, entries []Entry, tracked map[string]bool) Verdict {
 	byPath := make(map[string]Entry, len(pins))
 	for _, p := range pins {
 		byPath[p.Path] = p
@@ -323,7 +337,11 @@ func Compare(pins, entries []Entry) Verdict {
 		}
 	}
 	for _, p := range pins {
-		if !seen[p.Path] {
+		switch {
+		case seen[p.Path]:
+		case tracked[p.Path]:
+			v.Unreached = append(v.Unreached, p.Path)
+		default:
 			v.Gone = append(v.Gone, p.Path)
 		}
 	}
@@ -335,19 +353,24 @@ func Compare(pins, entries []Entry) Verdict {
 func (v Verdict) Err() error {
 	var errs []error
 	if len(v.Moved) > 0 {
-		errs = append(errs, fmt.Errorf("the readers' verdict moved on %d file(s) whose content the golden pins unchanged: %s — internal/mdcode reads them differently now; if that is the change's point, re-pin deliberately (`task corpus:reading -- --write`) and review the moved lines", len(v.Moved), sample(v.Moved)))
+		errs = append(errs, fmt.Errorf("the readers' verdict moved on %d file(s) whose content the golden pins unchanged: %s — internal/mdcode reads them differently now; if that is the change's point, re-pin deliberately (`task corpus:reading -- --write --accept-moved`) and review the moved lines", len(v.Moved), sample(v.Moved)))
+	}
+	if len(v.Unreached) > 0 {
+		errs = append(errs, fmt.Errorf("the walk no longer reads %d pinned file(s) git still tracks: %s — a tree newly skipped or a file newly marked generated shrinks what the witness reads; if that is deliberate, re-pin: `task corpus:reading -- --write`", len(v.Unreached), sample(v.Unreached)))
 	}
 	// A moved reading was read against its pin too: the floor counts it, so
-	// a reader change is named as one, not as a decayed golden.
-	if read := v.Checked + len(v.Moved); v.Walked == 0 || read*100 < v.Walked*MinCheckedPercent {
-		errs = append(errs, fmt.Errorf("only %d of %d walked file(s) read against a pin whose content is unchanged, under the %d%% floor (%d edited since the pin, %d new) — the witness is decaying into a vacuous pass; re-pin: `task corpus:reading -- --write`", read, v.Walked, MinCheckedPercent, len(v.Edited), len(v.New)))
+	// a reader change is named as one, not as a decayed golden. A pin the
+	// walk no longer reads counts in the whole.
+	read, whole := v.Checked+len(v.Moved), v.Walked+len(v.Gone)+len(v.Unreached)
+	if v.Walked == 0 || read*100 < whole*MinCheckedPercent {
+		errs = append(errs, fmt.Errorf("only %d of %d file(s) (%d walked, %d pinned but no longer walked) read against a pin whose content is unchanged, under the %d%% floor (%d edited since the pin, %d new) — the witness is decaying into a vacuous pass; re-pin: `task corpus:reading -- --write`", read, whole, v.Walked, len(v.Gone)+len(v.Unreached), MinCheckedPercent, len(v.Edited), len(v.New)))
 	}
 	return errors.Join(errs...)
 }
 
 // Summary is the verdict's counts, one line.
 func (v Verdict) Summary() string {
-	return fmt.Sprintf("%d of %d file(s) checked against their pin; %d edited and %d new since the pin, %d gone — not checked until the next re-pin", v.Checked, v.Walked, len(v.Edited), len(v.New), len(v.Gone))
+	return fmt.Sprintf("%d of %d file(s) checked against their pin; %d edited and %d new since the pin, %d gone — not checked until the next re-pin; %d pinned and tracked but no longer walked", v.Checked, v.Walked, len(v.Edited), len(v.New), len(v.Gone), len(v.Unreached))
 }
 
 // sample names at most 20 paths, then how many it left out.
@@ -364,11 +387,16 @@ type Options struct {
 	Root string // repository root
 
 	// Write re-pins the whole corpus: every file's current content and
-	// reading. A doc edit does not need it; a change that moves a reading on
-	// purpose (a reader change) does, reviewed with its diff, and so does a
-	// golden below the floor. A golden that no longer parses — a merge
-	// conflict in it — is rebuilt from the corpus.
+	// reading. A doc edit does not need it; a golden below the floor does. A
+	// golden that no longer parses — a merge conflict in it — is rebuilt from
+	// the corpus.
 	Write bool
+
+	// AcceptMoved lets Write re-pin a reading that moved on a file whose
+	// content the golden pins unchanged — a reader change. Without it Write
+	// refuses, naming those files: buried among the edited files a re-pin
+	// also moves, they would be one line in hundreds of the diff.
+	AcceptMoved bool
 
 	// Cut is the release cut's rewrite, the golden's periodic re-pin: it
 	// re-pins the whole corpus like Write, but refuses — aborting the cut —
@@ -381,7 +409,8 @@ type Options struct {
 }
 
 // Run sets the corpus's reading against the golden. A check refuses what
-// Verdict.Err refuses, and a golden that does not parse. Write and Cut
+// Verdict.Err refuses, and a golden that does not parse; Write refuses a
+// moved reading unless AcceptMoved, and Cut refuses it always. Write and Cut
 // rewrite the golden in place (a sibling temporary file renamed over it); a
 // golden that already matches byte for byte is left untouched. Corpus
 // candidates the index does not carry yet are listed, since they are pinned
@@ -416,12 +445,21 @@ func Run(opts Options) error {
 	case parseErr != nil:
 		return fmt.Errorf("parse the golden %s: %w", Golden, parseErr)
 	}
-	v := Compare(pins, entries)
+	tracked, err := Tracked(root)
+	if err != nil {
+		return err
+	}
+	v := Compare(pins, entries, tracked)
 	switch {
 	case opts.Cut:
-		if len(v.Moved) > 0 {
-			return fmt.Errorf("the readers' verdict moved on %d file(s) whose content the golden pins unchanged: %s — main carries a reader change without its re-pin, which nobody reviewed; land the re-pin through a reviewed change (`task corpus:reading -- --write`) before cutting", len(v.Moved), sample(v.Moved))
+		if len(v.Unreached) > 0 {
+			return fmt.Errorf("the walk no longer reads %d pinned file(s) git still tracks: %s — the walk shrank without a reviewed re-pin; land it through a reviewed change (`task corpus:reading -- --write`) before cutting", len(v.Unreached), sample(v.Unreached))
 		}
+		if len(v.Moved) > 0 {
+			return fmt.Errorf("the readers' verdict moved on %d file(s) whose content the golden pins unchanged: %s — main carries a reader change without its re-pin, which nobody reviewed; land the re-pin through a reviewed change (`task corpus:reading -- --write --accept-moved`) before cutting", len(v.Moved), sample(v.Moved))
+		}
+	case opts.Write && len(v.Moved) > 0 && !opts.AcceptMoved:
+		return fmt.Errorf("the readers' verdict moved on %d file(s) whose content the golden pins unchanged: %s — a reader change; the golden is left as it was. If that is the change's point, re-pin with `task corpus:reading -- --write --accept-moved` and review those lines", len(v.Moved), strings.Join(v.Moved, ", "))
 	case !opts.Write:
 		if err := v.Err(); err != nil {
 			return fmt.Errorf("the golden %s: %w", Golden, err)
@@ -437,11 +475,14 @@ func Run(opts Options) error {
 	if err := writeAtomic(goldenPath, fresh); err != nil {
 		return err
 	}
-	fmt.Fprintf(opts.Stdout, "corpus reading re-pinned (%d files): %d reading(s) moved with unchanged content, %d edited, %d new, %d gone\n", len(entries), len(v.Moved), len(v.Edited), len(v.New), len(v.Gone))
+	fmt.Fprintf(opts.Stdout, "corpus reading re-pinned (%d files): %d reading(s) moved with unchanged content, %d edited, %d new, %d gone, %d no longer walked\n", len(entries), len(v.Moved), len(v.Edited), len(v.New), len(v.Gone), len(v.Unreached))
+	if len(v.Moved) > 0 {
+		fmt.Fprintf(opts.Stdout, "ACCEPTED reader change — review these %d line(s) of the diff: %s\n", len(v.Moved), strings.Join(v.Moved, ", "))
+	}
 	for _, group := range []struct {
 		label string
 		paths []string
-	}{{"reading moved", v.Moved}, {"edited", v.Edited}, {"new", v.New}, {"gone", v.Gone}} {
+	}{{"reading moved", v.Moved}, {"edited", v.Edited}, {"new", v.New}, {"gone", v.Gone}, {"no longer walked", v.Unreached}} {
 		for _, p := range group.paths {
 			fmt.Fprintf(opts.Stdout, "  %s: %s\n", group.label, p)
 		}

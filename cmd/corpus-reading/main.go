@@ -3,8 +3,8 @@
 // hash, so a doc edit needs nothing here: the check refuses only a reading
 // that moved on a file whose content is unchanged (a reader change), or a
 // golden whose unchanged pins fell under the floor. `task corpus:reading --
-// --write` re-pins the whole corpus, for a deliberate reader change or a
-// decayed golden; release-it runs it with -cut from its
+// --write` re-pins the whole corpus for a decayed golden, and refuses a moved
+// reading unless -accept-moved says the reader change is deliberate; release-it runs it with -cut from its
 // before:git:beforeRelease hook, after release-floors, so every release
 // commit re-pins the corpus and refuses — aborting the cut — a reader change
 // main carries without its re-pin.
@@ -22,6 +22,7 @@ func main() {
 	var opts corpusreading.Options
 	flag.StringVar(&opts.Root, "root", ".", "repository root")
 	flag.BoolVar(&opts.Write, "write", false, "re-pin the whole corpus (a deliberate reader change, or a golden under the floor; a doc edit does not need it); without -write or -cut, check only")
+	flag.BoolVar(&opts.AcceptMoved, "accept-moved", false, "with -write, re-pin a reading that moved on a file whose content the golden pins unchanged (a deliberate reader change); without it -write refuses, naming those files")
 	flag.BoolVar(&opts.Cut, "cut", false, "re-pin the whole corpus, refusing a reading that moved on a file whose content the golden pins unchanged (release-it's before:git:beforeRelease hook)")
 	flag.Parse()
 	opts.Stdout = os.Stdout
