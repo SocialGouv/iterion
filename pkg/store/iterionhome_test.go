@@ -68,6 +68,9 @@ func TestIterionHome_IgnoresAnITERION_HOMEInheritedFromTheOperator(t *testing.T)
 	envtrust.ResetForTest()
 	t.Cleanup(envtrust.ResetForTest)
 	t.Setenv(envtrust.EnvPlantedNames, "")
+	// The home tier names the process's own home only where production
+	// would name one, so the home variable is set whatever the host's.
+	t.Setenv(homeEnvName(), t.TempDir())
 	prev := processIterionHome
 	t.Cleanup(func() { processIterionHome = prev })
 
