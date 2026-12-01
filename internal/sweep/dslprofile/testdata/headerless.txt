@@ -1,0 +1,6 @@
+# Paths exempt from TestTheRepositoryDSLIsWrittenInProfile2, one per line:
+# the repository-relative path, a space, then why it stays headerless for
+# now. An entry whose path has nothing left to exempt fails the guard.
+SKILL.md the root authoring skill is outside the write scope of the lot that headed the docs (#3569); its program fence moves to `dsl: 2` with the skill's own lot.
+bots/whats-next/skills/iterion-dsl-quickref.md a catalogue bot's skill, outside the write scope of the lot that headed the docs (#3569); its program fences move to `dsl: 2` with the bot's own lot.
+docs/adr/001-round-robin-router-mode.md an ADR records the syntax of its decision and is not rewritten after the fact.
