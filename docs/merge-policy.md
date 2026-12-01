@@ -1056,9 +1056,10 @@ it pushes or disarms anything, one whose gated head has neither a green
 parity bar (`Adversarial-Rounds:` of 2 or more with `Adversarial-Model:`, in
 its description: a commit trailer does not count, and a single round is
 below the [bar](agents/workflow/adversarial-review-loop.md#where-the-loop-meets-the-gate)).
-The evidence is read again right before each merge: a record removed or a
-newer Revi failure since the check stops the landing there. `-override-review
-"<reason>"`, given once, lands it anyway and writes `review: OVERRIDE
-(<reason>)` into its `Landing-Train:` line and the comment on the pull
-request; a recorded loop writes its rounds and model there. A Revi finding
+The evidence is read again, always on the gated head, before the train
+pushes its resolution onto a branch and right before each merge: a record
+removed or a newer Revi failure since the check stops the landing there.
+`-override-review "<reason>"`, given once, lands it anyway and writes
+`review: OVERRIDE (<reason>)` into its `Landing-Train:` line and the comment
+on the pull request; a recorded loop writes its rounds and model there. A Revi finding
 that arrives after the landing is **fixed forward**, in a new pull request.

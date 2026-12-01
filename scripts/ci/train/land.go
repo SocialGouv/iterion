@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 )
 
 // Landing is one pull request the train merged, and the proof it landed the
@@ -145,19 +146,28 @@ func loopRecord(description string) (rounds int, models []string) {
 }
 
 // modelDecoration is what a description wraps a model value in — code
-// spans, parentheses, a placeholder's angle brackets, a dash for "nothing",
-// trailing punctuation — trimmed before the value is judged.
+// spans, parentheses, angle brackets, a dash for "nothing", trailing
+// punctuation — trimmed before the value is judged.
 const modelDecoration = "`()<>—–.,;:"
 
 // modelNames returns, as key reads line, the values of its
-// `Adversarial-Model:` keys that name a model, deduplicated: "none", "n/a",
-// "-", a dash, and the `<model>` placeholder name none, however decorated.
+// `Adversarial-Model:` keys that name a model, deduplicated. Names none: a
+// value with no letter or digit ("-", "—", "?", "…"), "none", "n/a" and the
+// to-be-filled words, and a placeholder — a value that opens with "<"
+// (`<model>`, `<model-id>`, `<your model>`, whose key reads "<your"),
+// however decorated.
 func modelNames(key *regexp.Regexp, line string) []string {
 	var names []string
 	for _, m := range key.FindAllStringSubmatch(line, -1) {
+		if strings.HasPrefix(strings.TrimLeft(m[1], "`("), "<") {
+			continue
+		}
 		v := strings.Trim(m[1], modelDecoration)
+		if !strings.ContainsFunc(v, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
+			continue
+		}
 		switch strings.ToLower(v) {
-		case "none", "n/a", "-", "model", "":
+		case "none", "n/a", "tbd", "tba", "todo":
 		default:
 			if !slices.Contains(names, v) {
 				names = append(names, v)
@@ -178,12 +188,10 @@ func loopEvidence(rounds int, models []string) string {
 }
 
 // review is what the door read for one pull request: the evidence, or what
-// was found instead, and whether it rests on revi/review green on the gated
-// head.
+// was found instead.
 type review struct {
 	text string
 	ok   bool
-	revi bool
 }
 
 // readReview says why head, the head the train gated, may land: a local
@@ -207,7 +215,7 @@ func (l *Lander) readReview(ctx context.Context, head, description string) (revi
 	}
 	state := newestState(statuses, reviContext)
 	if state == "success" {
-		return review{text: fmt.Sprintf("%s success on %s", reviContext, short(head)), ok: true, revi: true}, nil
+		return review{text: fmt.Sprintf("%s success on %s", reviContext, short(head)), ok: true}, nil
 	}
 	if state == "" {
 		state = "absent"
@@ -222,24 +230,29 @@ func (l *Lander) readReview(ctx context.Context, head, description string) (revi
 	return review{text: fmt.Sprintf("%s %s on %s, %s", reviContext, state, short(head), loop)}, nil
 }
 
-// reviewAtMerge re-reads, right before a merge, the evidence the pre-flight
-// found (pre) on gated, the head the train gated: a description record
-// removed, or a newer Revi verdict on gated, since then. Once the train has
-// pushed its resolution onto the branch (updated), gated's revi/review is not
-// read again — Revi reacting to the train's own push must not stop the
-// landing — so a Revi green read at pre-flight still holds; the description
-// is read either way.
-func (l *Lander) reviewAtMerge(ctx context.Context, gated, description string, updated bool, pre review) (review, error) {
-	if !updated {
-		return l.readReview(ctx, gated, description)
+// reviewHolds re-reads n's review evidence, right before a gesture on its
+// branch or its merge: description as GitHub serves it now, and the newest
+// revi/review on gated, the head the train gated — always that head, even
+// once the train pushed its resolution: the server posts a verdict only on a
+// pull request's current head, so a status on gated never comes from Revi
+// reacting to the train's push. The pre-flight's read (pre) is a snapshot: a
+// record removed, or a newer Revi verdict, since then stops the landing,
+// unless the operator's override covers it. It returns the review the landing
+// records.
+func (l *Lander) reviewHolds(ctx context.Context, rep *Report, n int, gated, description string, pre review, override string) (string, error) {
+	r, err := l.readReview(ctx, gated, description)
+	if err != nil {
+		return "", l.stop(rep, fmt.Sprintf("stopped before #%d: reading its review evidence: %v", n, err))
 	}
-	if rounds, models := loopRecord(description); rounds >= minLoopRounds {
-		return review{text: loopEvidence(rounds, models), ok: true}, nil
+	if !r.ok {
+		if override == "" {
+			return "", l.stop(rep, fmt.Sprintf("stopped before #%d: its review evidence no longer holds (%s; at pre-flight: %s) — it lands with %s green on its gated head, a local loop of %d rounds or more recorded in its description, or -override-review \"<reason>\"", n, r.text, pre.text, reviContext, minLoopRounds))
+		}
+		if pre.ok {
+			l.logf("#%d: its review evidence no longer holds (%s): landing by the operator's override (%s)", n, r.text, override)
+		}
 	}
-	if pre.revi || !pre.ok {
-		return pre, nil
-	}
-	return review{text: fmt.Sprintf("the loop record its description held at pre-flight is gone, and %s on %s is not read again once the train updated its branch", reviContext, short(gated))}, nil
+	return landedReview(r, override), nil
 }
 
 // landedReview is the review line a landing records: the evidence, or the
@@ -331,7 +344,8 @@ func (l *Lander) stop(rep *Report, msg string) error {
 // the train regenerated), its branch first gets a merge commit carrying the
 // train's resolution, and the merge waits until GitHub reports that head;
 // the pull request is read again (state, base, head, auto-merge) and its
-// review evidence with it (reviewAtMerge), or the landing stops;
+// review evidence with it (reviewHolds) — also before a branch update is
+// pushed — or the landing stops;
 // the admin squash is pinned to that head; the pull request must then read
 // merged, and its merge commit must be a child of the previous landing that
 // carries the gated tree. The pull request runs to cancel and the comments
@@ -483,6 +497,18 @@ func (l *Lander) Land(ctx context.Context, rep *Report) error {
 			if s.PR.CrossRepo {
 				return l.stop(rep, fmt.Sprintf("stopped before #%d: GitHub's squash would not land the gated tree and its branch is on a fork the train cannot update — land it by hand", n))
 			}
+			if !l.DryRun {
+				// The evidence is read again before the train writes to the
+				// branch: a lapsed review stops the landing with the branch
+				// untouched.
+				now, err := l.GH.PullRequest(ctx, n)
+				if err != nil {
+					return l.stop(rep, fmt.Sprintf("stopped before #%d: %v", n, err))
+				}
+				if _, err := l.reviewHolds(ctx, rep, n, s.PR.HeadSHA, now.Body, pre[n], override); err != nil {
+					return err
+				}
+			}
 			msg := fmt.Sprintf("Merge main into %s for ci:train %s\n\nThe train squashed #%d onto main and the pull requests landed before it,\nand regenerated %s on that combination. This merge carries the\nresolution, so GitHub's squash lands the tree the train gated (%s).",
 				s.PR.HeadRef, rep.ID, n, strings.Join(s.Regenerated, ", "), short(s.Tree))
 			out, err := l.Git.run(ctx, l.Dir, "commit-tree", s.Tree, "-p", s.PR.HeadSHA, "-p", cur, "-m", msg)
@@ -532,19 +558,11 @@ func (l *Lander) Land(ctx context.Context, rep *Report) error {
 			// The pre-flight's evidence is a snapshot: a description record
 			// removed, or a newer Revi verdict on the gated head, since then
 			// is read here.
-			r, err := l.reviewAtMerge(ctx, s.PR.HeadSHA, now.Body, updated, pre[n])
+			rv, err := l.reviewHolds(ctx, rep, n, s.PR.HeadSHA, now.Body, pre[n], override)
 			if err != nil {
-				return l.stop(rep, fmt.Sprintf("stopped before #%d: reading its review evidence: %v", n, err))
+				return err
 			}
-			if !r.ok {
-				if override == "" {
-					return l.stop(rep, fmt.Sprintf("stopped before #%d: its review evidence no longer holds (%s; at pre-flight: %s) — it lands with %s green on its gated head, a local loop of %d rounds or more recorded in its description, or -override-review \"<reason>\"", n, r.text, pre[n].text, reviContext, minLoopRounds))
-				}
-				if pre[n].ok {
-					l.logf("#%d: its review evidence no longer holds (%s): landing by the operator's override (%s)", n, r.text, override)
-				}
-			}
-			reviews[n] = landedReview(r, override)
+			reviews[n] = rv
 		}
 		msgs, err := l.GH.CommitMessages(ctx, n)
 		if err != nil {

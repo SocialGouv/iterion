@@ -685,8 +685,9 @@ func TestLandRecordsTheBranchUpdateWhereverItStops(t *testing.T) {
 			return
 		}
 		reads++
-		// pre-flight 1, then waitHead reads after the push; push on main at
-		// the merge re-read, once the branch update is done.
+		// pre-flight 1, the re-read before the push 2, then the reads after
+		// the push: push on main at the first of those, once the branch
+		// update is done.
 		if b := mustGit(t, f.origin, "rev-parse", "refs/heads/pr-2"); b != prs[1].HeadSHA && reads == 3 {
 			gh.pushOnMain("chore(release): v9.9.9")
 		}
@@ -860,9 +861,8 @@ func TestLandAcceptsALoopRecordedInTheDescription(t *testing.T) {
 
 // The train's resolution pushed onto #2's branch carries no status: the
 // landing rests on the evidence of the author's head the train gated, and
-// never reads a status anywhere else. Right before each merge the gated
-// head's status is read again (#1), except once the train updated the branch
-// (#2): Revi reacting to the train's own push must not stop the landing.
+// never reads a status anywhere else. That head's status is read again right
+// before each merge, and for #2 also before the train pushes its resolution.
 func TestLandReadsReviewOnTheGatedHeadAcrossABranchUpdate(t *testing.T) {
 	f, prs := goldenConflictLot(t)
 	rep := greenLot(t, f, prs)
@@ -876,8 +876,8 @@ func TestLandReadsReviewOnTheGatedHeadAcrossABranchUpdate(t *testing.T) {
 	if len(rep.Landed) != 2 || !rep.Landed[1].UpdatedBranch || rep.Landed[1].Review != "revi/review success on "+short(prs[1].HeadSHA) {
 		t.Fatalf("landed %+v, want #2 landed through a branch update on the evidence of %s", rep.Landed, short(prs[1].HeadSHA))
 	}
-	if want := []string{prs[0].HeadSHA, prs[1].HeadSHA, prs[0].HeadSHA}; !slices.Equal(gh.statusReads, want) {
-		t.Fatalf("statuses read on %v, want the gated heads at pre-flight, then #1's again before its merge and #2's not again after its branch update: %v", gh.statusReads, want)
+	if want := []string{prs[0].HeadSHA, prs[1].HeadSHA, prs[0].HeadSHA, prs[1].HeadSHA, prs[1].HeadSHA}; !slices.Equal(gh.statusReads, want) {
+		t.Fatalf("statuses read on %v, want the gated heads at pre-flight, #1's again before its merge, #2's before its branch update and before its merge: %v", gh.statusReads, want)
 	}
 }
 
@@ -1048,6 +1048,14 @@ func TestLoopRecord(t *testing.T) {
 		{"Adversarial-Rounds: 2\nAdversarial-Model: —", 0, nil},
 		{"Adversarial-Rounds: 2\nAdversarial-Model: –", 0, nil},
 		{"Adversarial-Rounds: 2\nAdversarial-Model: <model>", 0, nil},
+		{"Adversarial-Rounds: 2\nAdversarial-Model: <model-id>", 0, nil},
+		{"Adversarial-Rounds: 2\nAdversarial-Model: <your model>", 0, nil},
+		{"Adversarial-Rounds: 2\nAdversarial-Model: `<model>`", 0, nil},
+		{"Adversarial-Rounds: 2\nAdversarial-Model: TBD", 0, nil},
+		{"Adversarial-Rounds: 2\nAdversarial-Model: ?", 0, nil},
+		{"Adversarial-Rounds: 2\nAdversarial-Model: --", 0, nil},
+		{"Adversarial-Rounds: 2\nAdversarial-Model: ~", 0, nil},
+		{"Adversarial-Rounds: 2\nAdversarial-Model: …", 0, nil},
 		// A decorated model still names one, without its decoration.
 		{"Adversarial-Rounds: 2\nAdversarial-Model: `claude-opus-5-5`", 2, []string{"claude-opus-5-5"}},
 		// The colon after the bold, the layout descriptions also write.
@@ -1174,18 +1182,86 @@ func TestLandRefusesAnOverrideReasonThatLooksLikeAFlag(t *testing.T) {
 	}
 }
 
-// Once the train updated #2's branch its gated head's status is not read
-// again, but its description is: a record removed after the pre-flight
-// still stops the landing before #2.
-func TestLandRereadsTheDescriptionAfterABranchUpdate(t *testing.T) {
+// #2 needs the train's resolution on its branch, and its evidence lapses
+// while #1 lands — its record removed, or a newer Revi failure on its gated
+// head: the landing stops before #2 with #2's branch untouched, since the
+// evidence is read again before the train writes to the branch.
+func TestLandStopsALapsedReviewBeforeTouchingTheBranch(t *testing.T) {
+	record := "Adds c.\n\nAdversarial-Rounds: 2\nAdversarial-Model: claude-opus-5-5"
+	for _, tc := range []struct {
+		name     string
+		body     string
+		statuses []CommitStatus
+		change   func(gh *fakeGitHub, head string)
+		want     string
+	}{
+		{"record removed", record, []CommitStatus{{ID: 3, Context: reviContext, State: "failure"}}, func(gh *fakeGitHub, _ string) {
+			pr := gh.prs[2]
+			pr.Body = "Adds c."
+			gh.prs[2] = pr
+		}, "no longer holds (revi/review failure on %s, no local loop in its description; at pre-flight: local adversarial loop, 2 round(s), model claude-opus-5-5)"},
+		{"newer Revi failure", "Adds c.", []CommitStatus{{ID: 3, Context: reviContext, State: "success"}}, func(gh *fakeGitHub, head string) {
+			gh.statuses[head] = append(gh.statuses[head], CommitStatus{ID: 9, Context: reviContext, State: "failure"})
+		}, "no longer holds (revi/review failure on %s, no local loop in its description; at pre-flight: revi/review success on %[1]s)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, prs := goldenConflictLot(t)
+			prs[1].Body = tc.body
+			rep := greenLot(t, f, prs)
+			if len(rep.Steps[1].Regenerated) == 0 {
+				t.Fatal("fixture: #2's step regenerated nothing, the test needs a branch update")
+			}
+			gh := newFakeGitHub(t, f, prs)
+			gh.statuses[prs[1].HeadSHA] = tc.statuses
+			gh.afterMerge = func(n int) {
+				if n == 1 {
+					tc.change(gh, prs[1].HeadSHA)
+				}
+			}
+			err := lander(f, gh).Land(context.Background(), rep)
+			want := "stopped before #2: its review evidence " + fmt.Sprintf(tc.want, short(prs[1].HeadSHA))
+			if err == nil || !errors.Is(err, errPartial) || !strings.Contains(err.Error(), want) || fmt.Sprint(gh.merges) != "[1]" {
+				t.Fatalf("err %v, merges %v — want #2 stopped before its merge: %q", err, gh.merges, want)
+			}
+			if branch := mustGit(t, f.origin, "rev-parse", "refs/heads/pr-2"); len(rep.BranchUpdates) != 0 || branch != prs[1].HeadSHA {
+				t.Fatalf("branch updates %+v, #2's branch %s (gated %s) — want the branch untouched by a landing that stops", rep.BranchUpdates, short(branch), short(prs[1].HeadSHA))
+			}
+		})
+	}
+}
+
+// After the train pushed its resolution onto #2's branch, the review read
+// right before the merge is still on the gated head: a failure there since
+// the push stops the landing — no stale green carried across the update.
+func TestLandReadsTheGatedHeadAfterTheBranchUpdate(t *testing.T) {
+	f, prs := goldenConflictLot(t)
+	rep := greenLot(t, f, prs)
+	gh := newFakeGitHub(t, f, prs)
+	gh.onRead = func(n int) {
+		if n != 2 || len(gh.statuses[prs[1].HeadSHA]) > 1 {
+			return
+		}
+		if b := mustGit(t, f.origin, "rev-parse", "refs/heads/pr-2"); b != prs[1].HeadSHA {
+			gh.statuses[prs[1].HeadSHA] = append(gh.statuses[prs[1].HeadSHA], CommitStatus{ID: 9, Context: reviContext, State: "failure"})
+		}
+	}
+	err := lander(f, gh).Land(context.Background(), rep)
+	if err == nil || !errors.Is(err, errPartial) || !strings.Contains(err.Error(), "stopped before #2: its review evidence no longer holds (revi/review failure on "+short(prs[1].HeadSHA)) || fmt.Sprint(gh.merges) != "[1]" {
+		t.Fatalf("err %v, merges %v, landed %+v — want #2 stopped on the failure on its gated head", err, gh.merges, rep.Landed)
+	}
+	if len(rep.BranchUpdates) != 1 {
+		t.Fatalf("branch updates %+v, want the failure to arrive after #2's push", rep.BranchUpdates)
+	}
+}
+
+// #2 carries both a loop record and Revi green on its gated head; its record
+// is edited out after the pre-flight, across a branch update: Revi green,
+// read again, still lands it.
+func TestLandKeepsRevisGreenWhenTheRecordGoes(t *testing.T) {
 	f, prs := goldenConflictLot(t)
 	prs[1].Body = "Adds c.\n\nAdversarial-Rounds: 2\nAdversarial-Model: claude-opus-5-5"
 	rep := greenLot(t, f, prs)
-	if len(rep.Steps[1].Regenerated) == 0 {
-		t.Fatal("fixture: #2's step regenerated nothing, the test needs a branch update")
-	}
 	gh := newFakeGitHub(t, f, prs)
-	gh.statuses[prs[1].HeadSHA] = []CommitStatus{{ID: 3, Context: reviContext, State: "failure"}}
 	gh.afterMerge = func(n int) {
 		if n == 1 {
 			pr := gh.prs[2]
@@ -1193,12 +1269,11 @@ func TestLandRereadsTheDescriptionAfterABranchUpdate(t *testing.T) {
 			gh.prs[2] = pr
 		}
 	}
-	err := lander(f, gh).Land(context.Background(), rep)
-	if err == nil || !errors.Is(err, errPartial) || !strings.Contains(err.Error(), "stopped before #2: its review evidence no longer holds (the loop record its description held at pre-flight is gone") || fmt.Sprint(gh.merges) != "[1]" {
-		t.Fatalf("err %v, merges %v — want #2 stopped before its merge on its removed record", err, gh.merges)
+	if err := lander(f, gh).Land(context.Background(), rep); err != nil {
+		t.Fatalf("a pull request with Revi green on its gated head was refused once its record went: %v", err)
 	}
-	if len(rep.BranchUpdates) != 1 || !strings.Contains(err.Error(), "branches already carrying the train's resolution: #2") {
-		t.Fatalf("branch updates %+v, err %v — want #2's updated branch named in the stop", rep.BranchUpdates, err)
+	if len(rep.Landed) != 2 || !rep.Landed[1].UpdatedBranch || rep.Landed[1].Review != "revi/review success on "+short(prs[1].HeadSHA) {
+		t.Fatalf("landed %+v, want #2 landed through its branch update on Revi green", rep.Landed)
 	}
 }
 
@@ -1273,7 +1348,7 @@ func TestASingleRoundIsBelowTheBar(t *testing.T) {
 		t.Fatalf("a one-round record with no Revi: %+v, %v — want it refused", r, err)
 	}
 	gh.statuses[head] = []CommitStatus{{ID: 2, Context: reviContext, State: "success"}}
-	if r, err := l.readReview(context.Background(), head, one); err != nil || !r.ok || !r.revi {
+	if r, err := l.readReview(context.Background(), head, one); err != nil || !r.ok || r.text != "revi/review success on "+short(head) {
 		t.Fatalf("a one-round record with Revi green: %+v, %v — want it landing on Revi", r, err)
 	}
 	two := "Fix.\n\nAdversarial-Rounds: 2\nAdversarial-Model: claude-opus-5-5"
