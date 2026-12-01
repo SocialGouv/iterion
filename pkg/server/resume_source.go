@@ -99,15 +99,6 @@ func (s *Server) resolveResumeSource(ctx context.Context, botSourceTenant, fileP
 // snapshot; an explicitly supplied file_path must be authoritative and must
 // fail closed when it cannot be resolved.
 func (s *Server) resolveResumeSourceWithFallback(ctx context.Context, botSourceTenant, filePath, source, persistedSource string, allowPersistedFallback bool, identity ...*store.Run) (string, string, *launchBot, error) {
-	// A loose `.bot` in cloud mode is the text its launch recorded, with or
-	// without a path. Its label may still name a platform or catalog bot:
-	// that bot's text is another program, never the one this run was
-	// launched with, so no bot is resolved for it, not even with a caller's
-	// source, which wins the compile.
-	loose := s.cfg.Mode == "cloud" && allowPersistedFallback && persistedSource != "" && launchNamesNoBot(identity)
-	if loose && source == "" {
-		source = persistedSource
-	}
 	if filePath == "" && source == "" {
 		return "", "", nil, fmt.Errorf("file_path or source is required (run has no persisted FilePath)")
 	}
@@ -122,6 +113,14 @@ func (s *Server) resolveResumeSourceWithFallback(ctx context.Context, botSourceT
 	}
 	var lb *launchBot
 	if s.cfg.Mode == "cloud" {
+		// A loose `.bot` is the text its launch recorded. Its label may still
+		// name a platform or catalog bot: that bot's text is another program,
+		// never the one this run was launched with, so no bot is resolved
+		// for it, not even with a caller's source, which wins the compile.
+		loose := allowPersistedFallback && persistedSource != "" && launchNamesNoBot(identity)
+		if loose && source == "" {
+			source = persistedSource
+		}
 		if !loose {
 			resolved, rerr := s.resolveResumeBot(ctx, botSourceTenant, filePath, source)
 			switch {

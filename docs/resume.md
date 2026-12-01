@@ -1357,8 +1357,9 @@ A stored bot deleted during the wait ends the automation: the sweeper looks
 its row up before it resumes anything, and the lookup says the bot is gone. An
 inline-source cloud run names no bot: it resumes on the source its launch
 recorded on the run, whatever the path it was launched from, as an operator's
-resume does. A source too large to be recorded is not on the run: such a
-launch still needs an operator.
+resume does. A launch that recorded no path, or a source too large to be
+recorded, is abandoned at its first due with its reason named: such a launch
+needs an operator, who resumes it with `--file`.
 
 An automatic retry, frozen or not, stops at its first due with the reason named
 when the resume needs a person: an effect left undecided, a scratch or a

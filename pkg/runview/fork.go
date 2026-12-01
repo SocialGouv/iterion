@@ -186,9 +186,9 @@ func (s *Service) Fork(ctx context.Context, spec ForkSpec) (*ForkResult, error) 
 	child.BundleWorkflow = parent.BundleWorkflow
 	child.BundleDisplayName = parent.BundleDisplayName
 	// The bot that served the launch, whatever the workspace arm below: a
-	// resume re-resolves the SAME bot row from these, and a run that carries
-	// none of them reads as a loose `.bot`, resumed on its recorded text
-	// without the bot's bundle.
+	// cloud resume reads them to tell a bot's run from a loose `.bot` (a run
+	// that carries none of them resumes on its recorded text, without the
+	// bot's bundle), and re-resolves a stored bot's row from its tenant.
 	child.BotID = parent.BotID
 	child.BotSourceTier = parent.BotSourceTier
 	child.BotSourceTenant = parent.BotSourceTenant
