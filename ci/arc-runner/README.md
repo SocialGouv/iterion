@@ -129,12 +129,14 @@ of those proofs on #981; this image PR alone does not close it.
 
 `race` and `mongo-conformance` moved on 2026-09-29 (#1955). `cloud-e2e`
 followed once the 2026-11-03 kind probe on an `arc-runners` pod found kind
-and kubectl usable
-([run 41671007928](https://github.com/SocialGouv/iterion/actions/runs/41671007928),
-#981): it routes through the same guarded ARC expression as every other job.
+and kubectl usable (#981; the routing commit records it, see
+`git show 7ab0bcfb6 -- .github/workflows/tests.yml`): it routes through the
+same guarded ARC expression as every other job on the scale set.
 The probe (`arc-kind-probe`: a workflow, its classifier script and their
-ciguard test) left the tree in #3560. To diagnose a recurrence on a real pod,
-take both halves from their last revision:
+ciguard test) left the tree in #3560; its last runs qualified the #3701
+pools from a branch. To diagnose a recurrence on a real pod, take both
+halves from their last revision on main, whose `runs-on` pins the plain
+`arc-runners` label:
 `git show 25f74bf34:.github/workflows/arc-kind-probe.yml` brings the kind
 cluster up through the same pinned action `cloud-e2e` uses, and
 `git show 25f74bf34:scripts/ci/arc-kind-probe.sh` names the hypothesis the
