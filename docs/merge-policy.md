@@ -809,9 +809,10 @@ exercised by `internal/ciguard/release_major_hold_test.go`:
   ([release line](agents/workflow/release-line.md));
 - any other ref is refused.
 
-On every ref, two inputs are refused before any rule reads them:
-- an input that is not blank, `patch`, `minor`, `major` or an explicit
-  `X.Y.Z` with at most eight digits per number;
+On every ref, the hold also refuses two inputs:
+- before any rule reads it, an input that is not blank, `patch`, `minor`,
+  `major` or an explicit `X.Y.Z` with at most eight digits per number and no
+  leading zero;
 - an explicit version that is not above the branch's last release, because
   release-it would make it the base of every later bump.
 

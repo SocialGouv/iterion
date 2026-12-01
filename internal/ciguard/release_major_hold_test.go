@@ -517,7 +517,46 @@ func TestTheMajorHoldCutsAMajorOnlyOnItsExactVersion(t *testing.T) {
 				"CURRENT": "7.43.1", "RECOMMENDED": "",
 			},
 			wantCode: 1,
-			wantLog:  "received 07.44.0",
+			wantLog:  "the version input is patch, minor or an explicit X.Y.Z version (numbers of at most eight digits, no leading zero) — received 07.44.0",
+		},
+		// The shape check is the only thing that keeps number_above's digit
+		// compare numeric: 7.0010.0 would compare above 7.44.0 as a string of
+		// four digits and release, while release-it cuts its own bump.
+		{
+			name: "a leading zero in the minor is refused from main",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "main", "INPUT": "7.0010.0",
+				"CURRENT": "7.44.0", "RECOMMENDED": "",
+			},
+			wantCode: 1,
+			wantLog:  "the version input is patch, minor or an explicit X.Y.Z version (numbers of at most eight digits, no leading zero) — received 7.0010.0",
+		},
+		{
+			name: "a leading zero in the minor is refused on release/v7",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "release/v7", "INPUT": "7.044.1",
+				"CURRENT": "7.43.1", "RECOMMENDED": "",
+			},
+			wantCode: 1,
+			wantLog:  "the version input is patch, minor or an explicit X.Y.Z version (numbers of at most eight digits, no leading zero) — received 7.044.1",
+		},
+		{
+			name: "a leading zero in the patch is refused from main",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "main", "INPUT": "7.44.0010",
+				"CURRENT": "7.44.9", "RECOMMENDED": "",
+			},
+			wantCode: 1,
+			wantLog:  "the version input is patch, minor or an explicit X.Y.Z version (numbers of at most eight digits, no leading zero) — received 7.44.0010",
+		},
+		{
+			name: "a leading zero in the patch is refused on release/v7",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "release/v7", "INPUT": "7.44.01",
+				"CURRENT": "7.43.1", "RECOMMENDED": "",
+			},
+			wantCode: 1,
+			wantLog:  "the version input is patch, minor or an explicit X.Y.Z version (numbers of at most eight digits, no leading zero) — received 7.44.01",
 		},
 		// A prerelease tag becomes CURRENT, which no later run of the branch
 		// can judge; `7.44.0-.` is no semver, and release-it releases nothing
@@ -716,6 +755,25 @@ func TestTheMajorHoldCutsAMajorOnlyOnItsExactVersion(t *testing.T) {
 				"CURRENT": "7.44.99999999", "RECOMMENDED": "7.44.100000000",
 			},
 			wantVerdict: "release",
+		},
+		// The same headroom on the minor: an eight-digit minor is a valid
+		// input, and release-it's next feat bump makes it nine digits.
+		{
+			name: "the nine-digit minor bump of an eight-digit minor is judged",
+			facts: map[string]string{
+				"EVENT": "workflow_run", "REF": "main", "INPUT": "",
+				"CURRENT": "7.99999999.0", "RECOMMENDED": "7.100000000.0",
+			},
+			wantVerdict: "release",
+		},
+		{
+			name: "a CURRENT with a leading zero in the patch is unusable",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "main", "INPUT": "patch",
+				"CURRENT": "7.44.01", "RECOMMENDED": "",
+			},
+			wantCode: 2,
+			wantLog:  "CURRENT is 7.44.01, expected a bare X.Y.Z version",
 		},
 		// A leading zero is no canonical version: `$(( ))` would read it as
 		// octal, so CURRENT 010.0.0 would make 9.0.0 the next major.
