@@ -267,8 +267,9 @@ no merge cancels it, and it counts as the window's heavy run. Every push to
 at most one push run is in flight and one pending, a newer push replacing the
 pending run, so each run judges every pull request merged since the last run
 started. A red light push run names a batch; a red heavy job names every batch
-since the last green heavy run. main-watch must tell a heavy run from a light
-one (#3757): a green light run says nothing about the heavy layer.
+since the last green heavy run. main-watch tells a heavy run from a light one
+by the same predicate: a green light run says nothing about the heavy layer
+([main-watch](#main-watch-a-red-main-is-rerun-quarantined-or-reverted)).
 
 An automatic release tags only a commit a green heavy run proved, at most once
 a day ([releases](#releases-and-the-queue)): a heavy regression is caught by
@@ -403,16 +404,23 @@ unproven, so `main`'s own runs are the witness, and a deterministic workflow,
 | what the run shows | what main-watch does |
 | --- | --- |
 | red on attempt 1 | reruns the failed jobs, once, only if it is `main`'s newest run (push or nightly): a rerun joins the concurrency group and could cancel a newer run, so an older red run is left to the newer one, which main-watch names |
-| green on the rerun: a **flake** | a `flaky:` ticket per failing test under epic #1410, or a comment on the open one (a person's `flaky:` ticket naming the package and the test counts), and one pull request adding the rows to `scripts/ci/test-quarantine.tsv`, auto-merge armed once — never again once it lost its arming (disabled by a person or GitHub, removed from the merge queue); a pull request the queue holds counts as armed |
-| red on the rerun: a **regression** | one `main red` ticket naming the failing tests and the pull requests merged since the last green run |
-| still red 4 h after the red run started | a pull request reverting the most recently merged suspect, auto-merge armed before the ticket records it, and a comment on the original; a revert that cannot be armed is recorded on the ticket for a person; a revert opened and armed whose record failed is recorded by the next pass as it stands — armed or held by the queue (the original told), merged (the step done, the original told), unarmed (for a person), closed unmerged (refused) — never armed again |
-| green (a flake pass that fails still lets it close the episode) | every revert pull request of the episode still open closes, armed or not (named on the ticket, or found by its suspect's `main-watch/revert-N` branch), then the `main red` ticket closes |
+| green on the rerun, every job that failed on attempt 1 a `success` on it: a **flake** | a `flaky:` ticket per failing test under epic #1410, or a comment on the open one (a person's `flaky:` ticket naming the package and the test counts), and one pull request adding the rows to `scripts/ci/test-quarantine.tsv`, auto-merge armed once with the squash method — never again once it lost its arming (disabled by a person or GitHub, removed from the merge queue); a pull request the queue holds counts as armed |
+| red on the rerun, or green with a job that failed on attempt 1 not a `success` on it (skipped, absent, or anything else): a **regression** | one `main red` ticket naming the failing tests (attempt 1's, for a green rerun that did not pass them) and the pull requests merged since the last green run — for a heavy red, the last green **heavy** run; such a green rerun is no green verdict either, so it closes nothing, and its ticket is never revertable: no change is known to have turned `main` red |
+| still red 4 h after the red run started | when the range since that green run is exactly one commit, the squash merge of one pull request: a revert **proposal** — a pull request reverting it that main-watch never arms, a person merges or closes it — and a comment on the original (never for a ticket a green rerun opened, a ticket with no recorded weight, nor a light episode a heavy run kept red); a proposal whose record failed is recorded by the next pass as it stands — open (the original told), merged by a person (the step done, the original told), closed unmerged (refused) |
+| green, every job that failed on attempt 1 a `success` (a flake pass that fails still lets it close the episode); for a heavy episode, a green **heavy** run | every revert proposal of the episode still open closes (named on the ticket, or found by its suspect's `main-watch/revert-N` branch), then the `main red` ticket closes |
 
 Failing tests are read from the failed jobs' logs (`--- FAIL` lines, and the
 tests a `-timeout` panic lists). A job that failed with no FAIL line is
 infrastructure: rerun only, never quarantined, never reverted. A job past its
 `timeout-minutes` concludes cancelled: the ticket names it as a hang (and the
-`<pkg>.test` the runner killed), never quarantined, never reverted. A rerun
+`<pkg>.test` the runner killed), never quarantined, never reverted. A failed job
+a rerun did not conclude `success` passed nothing: a rerun that comes back on
+the light layer skips the heavy legs (a skipped matrix is listed once, under
+its bare name), and the aggregators forgive a skipped leg there, so the run
+concludes green with the failure never run again. main-watch arms its
+quarantine pull requests with the squash method (a revert proposal is never
+armed): without a merge queue GitHub falls back
+to the merge method, which the squash-only ruleset refuses. A rerun
 cancelled by a newer push leaves no verdict: main-watch says so and lets the
 newer run judge `main`. A row is added
 only for a test of a job that skips the list (`test-unit`, `test-e2e`,
@@ -420,22 +428,61 @@ only for a test of a job that skips the list (`test-unit`, `test-e2e`,
 another job gets its ticket and no row, and so does a flake in a skipping job
 whose `runs-on` never names the scale set (`test-native-exec`, on a VM for
 its Bubblewrap mount): the nightly witness runs on the scale set with
-checkout and Go only, so the row would redden it instead. Suspects come from the `(#N)` squash
-subjects between the two runs' commits; the most recent is the one merged
-last. A `(#N)` naming an issue (a commit landed outside a pull request) hands
-the revert to a person. main-watch never reverts a revert or one of its own `main-watch/*`
-changes, reverts once per red episode, and hands a revert that does not apply
+checkout and Go only, so the row would redden it instead.
+
+**Heavy and light.** A run is heavy when one of its `race-shard (N)` legs ran,
+`scripts/ci/heavy-gate.sh`'s predicate (a light run lists `race-shard` once,
+skipped). A red episode is heavy when its red run was (for a green rerun that
+did not pass its failures, the attempt that failed), when a heavy run stayed
+red in it since, or when its ticket predates the weight. Only a green heavy run
+closes a heavy episode: a light green run skipped the legs that failed. Its
+suspects start from the last green heavy run, and the revert clock reads the
+newest heavy run, passing over the light runs since and over a red run whose
+jobs it cannot read (said in its log); a green run it cannot read stops the
+clock for that pass. A green run counts as a green verdict only when its rerun
+passed every job its first attempt failed. A green `workflow_dispatch` run of
+`main` counts too, as heavy-gate counts it a green heavy run (`internal/ciguard`
+ties the shard predicate and the events both read; heavy-gate does not check a
+rerun's proof); main-watch never judges a dispatch run, and a red one is no
+verdict.
+
+**Propose a revert, never arm it, and only on an unambiguous blame.** One
+commit in the range does not prove it the culprit: an environment red, a date
+or an external service also turns `main` red — on 2026-12-01 a date bomb fell
+on a range holding only a Homebrew formula bump. So main-watch opens a revert
+pull request and never arms it: a person checks that the change can affect the
+failing tests, then merges or closes it. Suspects come from the `(#N)` squash
+subjects between the two runs' commits. main-watch proposes a revert only when that range
+holds exactly one pull request and no commit naming none (a release, a direct
+push), and when git, read again at the revert step, shows the range is exactly
+one commit, that pull request's merge commit — a `(#N)` is a claim any push
+can write. Otherwise it names every suspect on the ticket, says why, and hands
+the episode to a person — it never ranks suspects, since the last merge is not
+the likeliest culprit once a train lands several pull requests together. So a
+heavy red, whose range spans every merge since the last heavy run, almost never
+gets a proposal, while a light red, usually one pull request, can. A light
+episode a heavy run kept red gets none either (its ticket names the light
+failure's suspects, not the heavy one's), nor does a ticket that records no
+weight (its range may start from a light green run). A
+`(#N)` naming an issue (a commit landed outside a pull request) hands the
+revert to a person. main-watch never proposes reverting a revert or one of its own `main-watch/*`
+changes, proposes once per red episode, and hands a revert that does not apply
 to a person on the ticket.
 
-A half-hour schedule runs the revert clock and judges `main`'s newest run, so
-a missed event is caught; markers in the tickets and branch names keyed by run
+Every judgement of a run ticks the revert clock, so each push or schedule run
+of `🧪 Tests` completing on `main` moves it (main-watch's `workflow_run` admits
+those two; a dispatched `🧪 Tests` run starts no main-watch run); the
+half-hour schedule, which GitHub delays or drops here, is a backstop that also
+judges `main`'s newest run, so a missed event is caught. With no such run
+completing and no schedule firing, the clock waits for the next event or a
+dispatch of main-watch; markers in the tickets and branch names keyed by run
 and by pull request make a second judgement a no-op, and a flake pass that failed
 half-way is finished by the next, its sub-issue filing included; a quarantine
 pull request merged or closed gets nothing pushed. The schedule also reads
 every open `main-watch/quarantine-run-*` pull request of this repository: one
 never armed (its arming failed, and no later pass of its run comes) is armed.
-A quarantine pull request, or the open revert a still-red `main red` ticket
-records, that lost its arming afterwards — the queue drops a pull request on
+A quarantine pull request, or the open revert proposal a still-red `main red`
+ticket records once a person armed it, that lost its arming afterwards — the queue drops a pull request on
 its own, for failed checks or a conflict — is told once per loss on the
 open tickets of the rows it adds — or, when it adds no row under an open ticket, on the pull request itself — or on the `main red` ticket, and never armed again. A marker counts only in an issue or comment
 written by `github-actions[bot]`, and a person's `flaky:` ticket only when its

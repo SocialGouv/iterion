@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,10 +12,11 @@ import (
 	"testing"
 )
 
-// The listing asks for push and schedule runs, one listing each: a pull
-// request from a fork's `main` also has head branch main, and a page of those
-// would hide main's runs. The nightly is one of main's runs.
-func TestMainRunsListsPushAndScheduleRuns(t *testing.T) {
+// The listing asks for push, schedule and workflow_dispatch runs, one listing
+// each: a pull request from a fork's `main` also has head branch main, and a
+// page of those would hide main's runs. The nightly is one of main's runs,
+// and a green dispatch run counts as a heavy green run for heavy-gate.sh.
+func TestMainRunsListsPushScheduleAndDispatchRuns(t *testing.T) {
 	var queries []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		queries = append(queries, r.URL.Query().Encode())
@@ -23,6 +25,8 @@ func TestMainRunsListsPushAndScheduleRuns(t *testing.T) {
 			_, _ = w.Write([]byte(`{"workflow_runs":[{"id":2,"run_number":20,"event":"push"}]}`))
 		case "schedule":
 			_, _ = w.Write([]byte(`{"workflow_runs":[{"id":3,"run_number":21,"event":"schedule"}]}`))
+		case "workflow_dispatch":
+			_, _ = w.Write([]byte(`{"workflow_runs":[{"id":4,"run_number":22,"event":"workflow_dispatch"}]}`))
 		default:
 			http.Error(w, "unexpected listing "+r.URL.RawQuery, http.StatusBadRequest)
 		}
@@ -33,7 +37,7 @@ func TestMainRunsListsPushAndScheduleRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"branch=main&event=push&per_page=100", "branch=main&event=schedule&per_page=100"}
+	want := []string{"branch=main&event=push&per_page=100", "branch=main&event=schedule&per_page=100", "branch=main&event=workflow_dispatch&per_page=100"}
 	if !slices.Equal(queries, want) {
 		t.Fatalf("queries = %q, want %q", queries, want)
 	}
@@ -42,8 +46,8 @@ func TestMainRunsListsPushAndScheduleRuns(t *testing.T) {
 		ids = append(ids, r.ID)
 	}
 	slices.Sort(ids)
-	if !slices.Equal(ids, []int64{2, 3}) {
-		t.Fatalf("runs = %v, want the push run 2 and the nightly 3", ids)
+	if !slices.Equal(ids, []int64{2, 3, 4}) {
+		t.Fatalf("runs = %v, want the push run 2, the nightly 3 and the dispatch run 4", ids)
 	}
 }
 
@@ -60,6 +64,8 @@ func TestMainRunsClipsTheNightliesToAFullPushWindow(t *testing.T) {
 			_, _ = w.Write([]byte(`{"workflow_runs":[` + strings.Join(push, ",") + `]}`))
 		case "schedule":
 			_, _ = w.Write([]byte(`{"workflow_runs":[{"id":7,"run_number":550,"event":"schedule"},{"id":8,"run_number":499,"event":"schedule"}]}`))
+		case "workflow_dispatch":
+			_, _ = w.Write([]byte(`{"workflow_runs":[{"id":9,"run_number":560,"event":"workflow_dispatch"},{"id":10,"run_number":498,"event":"workflow_dispatch"}]}`))
 		}
 	}))
 	defer srv.Close()
@@ -69,8 +75,8 @@ func TestMainRunsClipsTheNightliesToAFullPushWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	has := func(id int64) bool { return slices.ContainsFunc(runs, func(r Run) bool { return r.ID == id }) }
-	if len(runs) != 101 || !has(7) || has(8) {
-		t.Fatalf("got %d runs (nightly 7 kept: %v, nightly 8 kept: %v), want the 100 push runs and nightly 7 only", len(runs), has(7), has(8))
+	if len(runs) != 102 || !has(7) || has(8) || !has(9) || has(10) {
+		t.Fatalf("got %d runs (nightly 7 kept: %v, nightly 8 kept: %v, dispatch 9 kept: %v, dispatch 10 kept: %v), want the 100 push runs, nightly 7 and dispatch 9 only", len(runs), has(7), has(8), has(9), has(10))
 	}
 }
 
@@ -151,6 +157,39 @@ func TestAutoMergeHistoryReadsTheTimeline(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Auto-merge is armed under the bot token with the squash method: without a
+// merge queue GitHub falls back to the merge method, which a squash-only
+// ruleset refuses, and under a queue the method is neutral.
+func TestEnableAutoMergeArmsASquash(t *testing.T) {
+	var auth string
+	var req struct {
+		Query     string            `json:"query"`
+		Variables map[string]string `json:"variables"`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth = r.Header.Get("Authorization")
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":{"enablePullRequestAutoMerge":{"clientMutationId":null}}}`))
+	}))
+	defer srv.Close()
+	c := &restClient{api: srv.URL, graphql: srv.URL + "/graphql", repo: "SocialGouv/iterion", token: "job-token", botToken: "bot-token", http: srv.Client()}
+	if err := c.EnableAutoMerge(context.Background(), PullRequest{Number: 8001, NodeID: "PR_node"}); err != nil {
+		t.Fatal(err)
+	}
+	if auth != "Bearer bot-token" {
+		t.Errorf("Authorization = %q, want the bot token", auth)
+	}
+	if !strings.Contains(req.Query, "enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: SQUASH})") {
+		t.Errorf("the mutation does not arm a squash:\n%s", req.Query)
+	}
+	if req.Variables["id"] != "PR_node" {
+		t.Errorf("variables = %v, want the pull request's node id", req.Variables)
 	}
 }
 

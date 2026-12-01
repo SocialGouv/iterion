@@ -3,22 +3,29 @@
 # and the nightly — and acts, deterministically, with no agent:
 #
 #   red on attempt 1      rerun the failed jobs, once
-#   green on the rerun    a FLAKE: a `flaky:` ticket per failing test under
+#   green on the rerun    a FLAKE, when every job that failed on attempt 1
+#                         passed on it: a `flaky:` ticket per failing test under
 #                         epic #1410 (or a comment on the open one) and a pull
 #                         request adding its row to scripts/ci/test-quarantine.tsv,
-#                         auto-merge armed
-#   red on the rerun      a REGRESSION: one "main red" ticket naming the failing
-#                         tests and the pull requests merged since the last
-#                         green run
-#   red for 4 h           a revert pull request of the most recently merged
-#                         suspect, auto-merge armed, and a comment on it
-#   green                 the episode's open revert pull request closes, then
-#                         the main-red ticket
+#                         auto-merge armed (squash)
+#   red on the rerun      a REGRESSION (and so is a green rerun that did not
+#                         pass a job attempt 1 failed, never reverted): one
+#                         "main red" ticket naming the failing tests and the
+#                         pull requests merged since the last green run (the
+#                         last heavy green run for a heavy red)
+#   red for 4 h           when that range is one commit, one pull request's
+#                         merge: a revert PROPOSAL, never armed, which a person
+#                         merges or closes, and a comment on the original;
+#                         several suspects go to a person
+#   green                 the episode's open revert proposal closes, then
+#                         the main-red ticket (a heavy episode: a heavy green)
 #
 # The decisions live in scripts/ci/mainwatch (tested offline on recorded runs);
-# this file only wires them. The schedule is the revert clock, and it also
-# judges main's newest run, so an event this workflow missed is caught within
-# 30 minutes; every decision is idempotent, so judging a run twice changes
+# this file only wires them. Every judgement ticks the revert clock, so each
+# push or schedule run of 🧪 Tests completing on main moves it (the job's `if:`
+# admits no other workflow_run); the schedule is a backstop that also judges
+# main's newest run, so an event this workflow missed is caught within 30
+# minutes; every decision is idempotent, so judging a run twice changes
 # nothing.
 #
 # Trust boundary (internal/ciguard's main_watch_test.go pins each line): a
