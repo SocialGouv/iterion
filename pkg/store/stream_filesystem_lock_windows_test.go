@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"testing"
@@ -21,82 +20,56 @@ func filesystemSelectionProbePublicWindows(t *testing.T) *FilesystemRunStore {
 	return s
 }
 
-func TestFilesystemStreamWindowsPIDStates(t *testing.T) {
+// A record an older pid-lock binary left in the lock file is not a lock:
+// with nothing holding the file, a reader proceeds and leaves it as found.
+func TestFilesystemStreamWindowsLegacyRecordIsNotALock(t *testing.T) {
 	t.Parallel()
-	for _, record := range []string{"0", "4294967296", "-1", "x", "12\n", "12345678901"} {
-		t.Run(record, func(t *testing.T) {
+	for _, record := range []string{"", "0", "x", "12\n", "12345678901", strconv.Itoa(os.Getpid())} {
+		t.Run("record-"+strconv.Quote(record), func(t *testing.T) {
+			t.Parallel()
 			s := filesystemSelectionProbePublicWindows(t)
 			p := filepath.Join(s.root, ".run-write-locks", "r")
 			filesystemSelectionProbeWrite(t, p, record)
-			n, ok, e := s.OpenFilesystemStream(t.Context(), "r", FilesystemStreamOpenOptions{})
-			if n != nil {
-				n.Close()
+			n := filesystemSelectionProbeSelect(t, s, t.Context())
+			if got := filesystemSelectionProbeRead(t, n, t.Context()); got != "original" {
+				t.Fatal(got)
 			}
-			if n != nil || ok || !errors.Is(e, ErrInvalidRunDataIdentity) {
-				t.Fatalf("record %q observed=%v n=%v error=%v", record, ok, n, e)
-			}
-			b, _ := os.ReadFile(p)
-			if string(b) != record {
-				t.Fatal("reader mutated PID")
-			}
-		})
-	}
-	for _, record := range []string{"", strconv.Itoa(os.Getpid())} {
-		t.Run("pending-"+record, func(t *testing.T) {
-			s := filesystemSelectionProbePublicWindows(t)
-			p := filepath.Join(s.root, ".run-write-locks", "r")
-			filesystemSelectionProbeWrite(t, p, record)
-			filesystemSelectionProbeBusyPID(t, p)
-			ctx, cancel := context.WithTimeout(t.Context(), 40*time.Millisecond)
-			defer cancel()
-			n, ok, e := s.OpenFilesystemStream(ctx, "r", FilesystemStreamOpenOptions{})
-			if n != nil {
-				n.Close()
-			}
-			if n != nil || ok || !errors.Is(e, context.DeadlineExceeded) {
-				t.Fatalf("pending observed=%v err=%v", ok, e)
-			}
-			b, _ := os.ReadFile(p)
-			if string(b) != record {
-				t.Fatal("reader mutated PID")
+			b, e := os.ReadFile(p)
+			if e != nil || string(b) != record {
+				t.Fatalf("reader mutated the lock file: %q, %v", b, e)
 			}
 		})
 	}
 }
-func TestFilesystemStreamWindowsDeadPID(t *testing.T) {
+
+// A lock held through another handle of this process keeps the reader out.
+func TestFilesystemStreamWindowsHeldLockBlocksReader(t *testing.T) {
 	t.Parallel()
 	s := filesystemSelectionProbePublicWindows(t)
-	cmd := exec.Command("cmd.exe", "/c", "exit", "0")
-	if e := cmd.Start(); e != nil {
-		t.Fatal(e)
+	held, err := AcquireFileLock(filepath.Join(s.root, ".run-write-locks", "r"), "test writer")
+	if err != nil {
+		t.Fatal(err)
 	}
-	pid := cmd.Process.Pid
-	if e := cmd.Wait(); e != nil {
-		t.Fatal(e)
+	defer func() { _ = held.Unlock() }()
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Millisecond)
+	defer cancel()
+	n, ok, e := s.OpenFilesystemStream(ctx, "r", FilesystemStreamOpenOptions{})
+	if n != nil {
+		n.Close()
 	}
-	if pidAliveWindows(uint32(pid)) {
-		t.Skip("exited process PID still alive or unobservable")
-	}
-	p := filepath.Join(s.root, ".run-write-locks", "r")
-	record := strconv.Itoa(pid)
-	filesystemSelectionProbeWrite(t, p, record)
-	n := filesystemSelectionProbeSelect(t, s, t.Context())
-	if got := filesystemSelectionProbeRead(t, n, t.Context()); got != "original" {
-		t.Fatal(got)
-	}
-	b, e := os.ReadFile(p)
-	if e != nil || string(b) != record {
-		t.Fatalf("reader deleted stale PID: %v", e)
+	if n != nil || ok || !errors.Is(e, context.DeadlineExceeded) {
+		t.Fatalf("held lock observed=%v err=%v", ok, e)
 	}
 }
-func filesystemSelectionProbeBusyPID(t *testing.T, path string) {
+
+func filesystemSelectionProbeBusyLock(t *testing.T, path string) {
 	t.Helper()
 	lock, state, err := tryStreamReadLock(path, "test writer")
 	if lock != nil {
 		defer lock.Unlock()
 	}
 	if state != streamReadLockBusy || lock != nil {
-		t.Fatalf("PID premise: state=%v lock=%v error=%v, want busy without ownership", state, lock, err)
+		t.Fatalf("lock premise: state=%v lock=%v error=%v, want busy without ownership", state, lock, err)
 	}
 }
 
@@ -115,7 +88,7 @@ func TestFilesystemStreamWindowsWriterUnlock(t *testing.T) {
 			}
 		}
 	}()
-	filesystemSelectionProbeBusyPID(t, filepath.Join(s.root, ".run-write-locks", "r"))
+	filesystemSelectionProbeBusyLock(t, filepath.Join(s.root, ".run-write-locks", "r"))
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	done := make(chan error, 1)
 	finished := make(chan struct{})
