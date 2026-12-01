@@ -56,7 +56,7 @@ Typical session flow:
 
 1. "List the new unresolved issues in iterion since the last release."
 2. Pick one → fetch the event: stacktrace frames point at `pkg/...` files.
-3. Reproduce with a test, fix, PR through the merge queue (Revi gate).
+3. Reproduce with a test, fix, PR through the Revi gate.
 4. Resolve the Sentry issue referencing the PR — a regression reopens it
    automatically (Sentry's resolved→regressed transition), which is the
    loop's built-in verification.

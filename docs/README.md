@@ -83,7 +83,7 @@ For the architectural trade-off against prompt-only orchestration, read [why-not
 |---|---|
 | [bot-invocations.md](bot-invocations.md) | Manifest-driven command, board, schedule, and forge invocation modes. |
 | [resume.md](resume.md) | Current resume states, checkpoint semantics, overrides, and stale-run safeguards. |
-| [merge-policy.md](merge-policy.md) | The merge queue guarding `main`: how it works, the admin bypass and the incident fast lane, releases, measuring the queue, reverting. |
+| [merge-policy.md](merge-policy.md) | How a change reaches `main` without a merge queue: auto-merge on a pull request's own checks, the heavy layer and main-watch after the merge, the admin bypass, the train lane, releases, the dormant queue machinery. |
 | [review-merge-gate.md](review-merge-gate.md) | Review-environment conversation and final merge gate. |
 | [merge-gate.md](merge-gate.md) | The deterministic merge-gate check: verdicts, gate contexts, refusal and interruption repair, and the gate-switch procedure. |
 | [sandbox.md](sandbox.md) | Docker, Podman, and Kubernetes isolation, devbox provisioning, egress policy, and ADR-127 undecided-effect propagation/engine-exec inventory. |

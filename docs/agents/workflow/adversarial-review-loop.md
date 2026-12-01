@@ -21,7 +21,7 @@ consecutive `revi/review` verdicts at ≥ 1 medium, about six hours of
 merge-queue time**, against **one 15-minute local round followed by a first
 verdict at 0 findings**. The gate is a slow, shared, serialized reviewer.
 Spending its cycles on findings a local round would have caught costs everyone
-else's queue time too.
+else's gate time too.
 
 ## When — a feature is delivered *through* the loop, not reviewed at the end
 
@@ -112,7 +112,7 @@ Four rules keep the ceiling honest at both ends:
 
 A local round is paid by the plan of whoever is coding. A gate cycle is paid by
 the **shared forfait / platform credential** that funds this repo's runs, and
-by the merge queue everyone shares. Spending 20 local rounds to save 10 gate
+by the CI everyone shares. Spending 20 local rounds to save 10 gate
 cycles is a good trade for every other contributor.
 
 It is the same economics that put the fixer campaign on pause: `/billy`'s
@@ -155,8 +155,8 @@ trailers land mid-body, inside the `* ` bullets, where `git interpret-trailers`
 no longer parses them — measured on `7e67663f5`, whose body carries four
 inline `Co-Authored-By:` lines and whose `%(trailers)` prints one. They stay
 **greppable** (`git log --grep='Adversarial-Rounds:' origin/main`) and readable
-by a human. They do not parse on a single-commit PR either: the queue squashes
-with the commit's own message, but GitHub takes `Co-Authored-By:` out of the
+by a human. They do not parse on a single-commit PR either: the squash keeps
+the commit's own message, but GitHub takes `Co-Authored-By:` out of the
 commit's trailer paragraph and re-emits the co-authors — the commit's author
 included, under another address — as a new last paragraph, one below the
 review-cost lines (measured on `086fb8536`). Check a landing with
@@ -210,5 +210,5 @@ gets a fix in code or docs, or a written refusal in the recap — never silence.
 On PR #1292, whose 20 verdicts raised 34 questions between them, 2 were real
 code defects — found by executing them, not by reading them.
 
-Gate mechanics, merge queue, admin bypass and the release path:
+Gate mechanics, how a PR lands, admin bypass and the release path:
 [review-and-merge.md](review-and-merge.md).

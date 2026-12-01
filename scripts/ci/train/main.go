@@ -25,8 +25,8 @@
 // on its own head: the train re-pins what a combination leaves stale, never
 // what a pull request forgot.
 //
-// land: refuses unless the lot is green, main is still its base, the merge
-// queue is empty, every pull request is still the gated one (head, base,
+// land: refuses unless the lot is green, main is still its base, main's merge
+// queue, if one exists, holds no entry, every pull request is still the gated one (head, base,
 // draft, the lot rule) and each carries review evidence on the head the
 // train gated: revi/review's newest status there is success, or the pull
 // request's description records a local loop (Adversarial-Rounds: N ≥ 1 and
@@ -380,7 +380,7 @@ func printSummary(w io.Writer, rep *Report) {
 	}
 	fmt.Fprintf(w, "  evidence: %s\n", rep.Evidence)
 	if rep.Verdict == verdictGreen {
-		fmt.Fprintf(w, "  next: train land -id %s (on an empty merge queue)\n", rep.ID)
+		fmt.Fprintf(w, "  next: train land -id %s (while main is still the train's base)\n", rep.ID)
 	}
 }
 

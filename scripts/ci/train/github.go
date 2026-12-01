@@ -22,7 +22,7 @@ type GitHub interface {
 	// already in a merge queue (it never reaches the admin path) or already
 	// merged — the caller reads PullRequest(n).Merged.
 	Merge(ctx context.Context, n int, headSHA, subject, body string) error
-	// DisableAutoMerge disarms n's auto-merge: armed, GitHub enqueues it the
+	// DisableAutoMerge disarms n's auto-merge: armed, GitHub merges it the
 	// moment its checks turn green, mid-landing.
 	DisableAutoMerge(ctx context.Context, n int) error
 	// CancelPullRequestRuns cancels the pull_request runs of sha still queued

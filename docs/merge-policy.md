@@ -1,59 +1,61 @@
-# Merge policy — main is protected by a merge queue
+# Merge policy — how a change reaches main
 
-`main` is guarded by a GitHub **merge queue** (ruleset "main protected — merge
-queue", enforcement `active`). This closes the semantic inter-PR conflict class:
-two PRs that are each green against `main`-at-branch-time can still break `main`
-when combined (observed 2026-07-12: #120×#121 didn't compile combined; #128×#130
-conflicted). The queue rebuilds each PR against the queue head — `main` + every
-PR already ahead of it in the queue — and merges only if that combined tree is
-green.
+`main` is guarded by ruleset 18857412, enforcement `active`: no deletion, no
+force push, changes through a pull request merged by **squash** only, and five
+required checks. Its name, "main protected — merge queue", predates
+2026-12-01, when its merge queue was removed (#3757): a pull request now
+merges as soon as **its own** required checks are green on its head. The
+checks are not strict (`strict_required_status_checks_policy: false`): a pull
+request need not be up to date with `main`, and nothing re-tests it on top of
+`main` before it lands.
+
+So the semantic inter-PR conflict class — two PRs each green against
+`main`-at-branch-time that break `main` combined (observed 2026-07-12:
+#120×#121 did not compile combined) — is no longer stopped before the merge.
+It is caught after it: every push to `main` runs the light layer, a debounced
+push runs the heavy one ([light runs, heavy main](#light-runs-heavy-main)), and
+[main-watch](#main-watch-a-red-main-is-rerun-quarantined-or-reverted) reruns,
+quarantines, files the red and proposes the revert. Before the merge, only
+the operator's admin landings — the
+[train](#the-extended-train-lane-decided-2026-11-25) above all — run the gate
+on the integrated tree.
 
 ## How it works
 
-- A PR is **merged through the queue**, not directly. Click "Merge when ready"
-  (or `gh pr merge <n> --auto --squash`) to enqueue it.
-- The queue creates a temporary branch = `main` + earlier-queued PRs + this PR,
-  runs the required checks on it, and squash-merges only if green. Grouping is
-  `ALLGREEN` (a failing entry drops out; the rest still merge).
-- **A queue entry is a full CI cycle**, and the organisation shares 20
-  concurrent jobs across every repository — so how many entries build at once
-  is what decides how long a merge takes, far more than how long any test runs.
-  Measured 2026-09-08: nine jobs totalling ~31 min of compute took 44 min of
-  wall clock, 19 of them waiting for a first slot, while five entries built in
-  parallel — so the queue was set to `max_entries_to_build: 2`. Since
-  2026-09-29 every required check from `tests.yml` runs on the organisation's
-  `arc-runners` scale set (below), which the cap does not bound, and the queue
-  builds **three** entries at once (`max_entries_to_build: 3`); four once a
-  week at three shows the scale set keeps up — runner pods not left pending,
-  the queue's latency in `task ci:queue-stats`. `min_entries_to_merge: 3`
-  (merges land in batches of 3-5, so the workflows that fire on every push to
-  `main` — Tests, Container Image, Trivy, and through Container Image's
-  completion Runner Image and Sandbox Base Images — run once per batch). A
-  lone PR still merges after `min_entries_to_merge_wait_minutes` (5).
-- **How long the queue waits for a check** — `check_response_timeout_minutes`
-  (60), read from the ruleset on 2026-10-29 with
-  `gh api repos/SocialGouv/iterion/rulesets/18857412` (that GET is also the
-  rollback of any change to it, since the PUT below wants the complete
-  representation). An entry whose required check never reports is dequeued
-  `checks_timed_out` after that long, and so is every entry behind it.
-  Measured 2026-10-15 (SocialGouv/iterion#2377): a required job sat **70
-  minutes** `queued` on `arc-runners` with no runner while its siblings ran,
-  and the queue ejected the pull request. The pool had capacity — the Actions
-  service was holding the job on a phantom runner, the ghost class
-  `.github/workflows/arc-canary.yml` exists to detect.
+- **Arm auto-merge**: `gh pr merge <n> --auto --squash` (or "Enable
+  auto-merge"). GitHub squash-merges the pull request once every required
+  check is green on its head; `--squash` without `--auto` merges at once if
+  they already are. A session's pull request runs CI only when it carries
+  `ci:run` (or `ci:full`): without it, the required `test` is red by policy
+  ([on demand](#pull-request-ci-on-demand)).
+- **Three doors to a reviewed merge**
+  ([review-and-merge](agents/workflow/review-and-merge.md)): a green
+  `revi/review`; a local adversarial loop at the parity bar its page states,
+  with the [parked-gate](#a-parked-gate-decided-2026-11-10) admin merge; or the
+  operator's [direct-landing lane](#the-operator-direct-landing-lane-decided-2026-10-22)
+  — local gate and train, CI as witness.
+- **The dormant queue machinery.** `.github/workflows/merge-queue-gate.yml`,
+  `merge-queue-churn.yml`, the `merge_group` branches of `tests.yml` and the
+  queue tests of `internal/ciguard` are dormant since 2026-12-01, removed
+  after a clean week (#3757 step 9); `task ci:queue-stats` reads
+  `merge_group` runs, so it measures the queue's history only. The queue
+  waited `check_response_timeout_minutes` (60) for a required check before
+  ejecting its entry; the dormant files still carry that number.
+- **A stalled runner pool stalls merges.** Measured 2026-10-15
+  (SocialGouv/iterion#2377): a required job sat **70 minutes** `queued` on
+  `arc-runners` with no runner while its siblings ran. The pool had capacity —
+  the Actions service was holding the job on a phantom runner, the ghost class
+  `.github/workflows/arc-canary.yml` exists to detect. Without a queue nothing
+  ejects the pull request; its auto-merge waits for the check.
 
-  > **The alert and the dequeue currently race, by arithmetic.** The canary
-  > pages on a probe nothing picked up within `STALL_SECONDS` (1500 s, 25 min,
+  > **How late the canary pages.** The canary pages on a probe nothing picked
+  > up within `STALL_SECONDS` (1500 s, 25 min,
   > `scripts/ci/arc-canary-verdict.sh`), it probes every 30 minutes, and its
   > watchdog gives the period it judges a 5-minute head start — so dispatch
   > can stop being trustworthy up to **30 + 25 + 5 = 60 minutes** before anyone
-  > is paged, exactly the queue's own patience. The page is supposed to land
-  > while a human can still set `CI_SELF_HOSTED` to `off` (below), not after
-  > the queue has given up. Closing that gap is one field of the ruleset —
-  > `check_response_timeout_minutes` to 90 — and an admin's PUT, which is what
-  > is left on #2377; `internal/ciguard` holds the three numbers above to the
-  > ceiling this file claims, and holds every site that writes the timeout to
-  > one value.
+  > is paged, and a human can then set `CI_SELF_HOSTED` to `off` (below).
+  > `internal/ciguard` holds the three numbers above to the ceiling this file
+  > claims.
   >
   > **One probe per pool (#3701).** Since the runners split into the small,
   > large and heavy pools of #3694, the canary runs one probe job per pool,
@@ -78,9 +80,9 @@ green.
   re-verifies every leg's conclusion under `if: ${{ !cancelled() && <tap skip> }}`
   — the run-state clause combined with the one verified skip
   ([below](#the-one-verified-skip-the-homebrew-tap-update)), so an aggregator
-  skips exactly the entries its legs skip and runs on every other one. The
-  required NAMES stay stable — a PR that renamed one could never pass its own
-  queue build — while work scales sideways (shards, new legs). `test-e2e`
+  skips exactly the runs its legs skip and runs on every other one. The
+  required NAMES stay stable — a PR that renamed one could never satisfy the
+  ruleset — while work scales sideways (shards, new legs). `test-e2e`
   partitions Go's discovered top-level Test, Example and Fuzz corpus names
   into four shards; subtests follow their parent, and each shard runs under
   `-race` with a 2400-second test timeout — the package's only run, so
@@ -106,12 +108,11 @@ green.
   nightly `test-quarantine` workflow runs instead (#3663).
   The legs
   themselves carry the tap skip and nothing else, a contract `internal/ciguard`'s
-  `gatedJobs` enforces: a leg any other condition skips reports Success on the
-  pull request while reddening its queue entry forever, and a leg without the
-  skip spends the heavy minutes the skip exists to save. The one exception is
-  the heavy legs, which also skip a light run, the merge queue included
-  ([below](#light-runs-heavy-main)). `fmt-check` is
-  STAGED: it reports on the pull request AND in the queue, so the context is
+  `gatedJobs` enforces: a leg any other condition skips reports Success
+  while its work never ran, and a leg without the skip spends the heavy
+  minutes the skip exists to save. The one exception is the heavy legs, which
+  also skip a light run ([below](#light-runs-heavy-main)). `fmt-check` is
+  STAGED: it reports on the pull request and on `main`, so the context is
   already there the day the ruleset names it, and `internal/ciguard`'s
   `requiredChecks` carries it. Editing that ruleset from the API needs
   `PUT /repos/{owner}/{repo}/rulesets/{id}` with the **complete** representation
@@ -121,7 +122,7 @@ green.
   back with the one field changed. The `nats-conformance` job runs the JetStream
   schema-rollout integration tests (#481); until it is required, a regression
   there merges green. The slow container-image build is intentionally NOT
-  required — it builds on merge to `main` and would stall the queue 12 min/PR.
+  required — it builds on merge to `main` and would hold every PR 12 min.
   A required check carries no `if:`, with one verified exception: the
   Homebrew tap update ([below](#the-one-verified-skip-the-homebrew-tap-update))
   — which the two aggregators carry combined with their `!cancelled()` clause.
@@ -129,19 +130,18 @@ green.
   > **Promoting a check to required is a two-file change.** The seven advisory
   > jobs — `nats-conformance`, `helm-lint`, `govulncheck`,
   > `desktop-vet-linux`, `desktop-vet-cross`, `docs-links`, `docs-build` — carry
-  > `if: github.event_name != 'merge_group'` in `.github/workflows/tests.yml`,
-  > and the heavy `cloud-e2e` and `mongo-conformance` the heavy literal, which
-  > skips the queue too: a job that cannot block a merge should not hold a
-  > runner slot the queue needs. (`fmt-check` is not listed above and carries no merge-queue skip: it is STAGED
-  > to become required — named in `internal/ciguard`'s `requiredChecks`, not
-  > yet in the ruleset — and stays in the queue so its context exists the day
-  > it names it.) Adding one to this ruleset
+  > `if: github.event_name != 'merge_group'` in `.github/workflows/tests.yml`
+  > (dormant: no `merge_group` event fires since 2026-12-01), and the heavy
+  > `cloud-e2e` and `mongo-conformance` the heavy literal, which skips a light
+  > pull request. (`fmt-check` carries neither: it is STAGED to become
+  > required — named in `internal/ciguard`'s `requiredChecks`, not yet in the
+  > ruleset.) Adding a job to this ruleset
   > **without deleting its skip** is worse
-  > than a stalled queue: a job skipped by a job-level `if:` reports
+  > than a stalled merge: a job skipped by a job-level `if:` reports
   > **Success**, so the required check is satisfied by a job that never ran —
-  > every entry merges green on a check that did not execute. (A
+  > every pull request merges green on a check that did not execute. (A
   > *workflow*-level filter is the opposite: the check never reports and the
-  > queue hangs until `check_response_timeout_minutes`. Same word, opposite
+  > pull request never merges. Same word, opposite
   > failure, and the silent one is the one this file's skips produce.)
   > Nothing in the repository can catch it — the required list lives in the
   > ruleset — so the two edits go together, by hand.
@@ -149,7 +149,7 @@ green.
   > **An advisory check that nobody reads is not a check.** `docs` is
   > deliberately not required — blocking a hotfix on a documentation build
   > would be the wrong trade — but the consequence is that a broken publish
-  > rides `main` in silence: the queue never looks at it, so every following
+  > rides `main` in silence: no merge waits on it, so every following
   > merge inherits a red `main` without having caused it. Measured
   > 2026-09-10: one wrong file extension in a doc link (`monaco.ts` for
   > `monaco.tsx`) kept the site from building across **six consecutive
@@ -162,10 +162,11 @@ green.
   > required.
 - **Every required check from `tests.yml` runs on self-hosted runners** —
   `test`, `vendor-check`, `golangci` and `brand` route to the organisation's
-  `arc-runners` scale set on `merge_group`, and the heavy `race` shards and
+  `arc-runners` scale set on a session pull request and on `main`, and the heavy `race` shards and
   `mongo-conformance` route there on a heavy push, the nightly, a dispatch and
   `ci:full`, because
-  the 20-job cap above is what makes a cycle slow. That scale set is **outside this repository**, and it was dead
+  the organisation's cap of 20 concurrent GitHub-hosted jobs, shared across
+  every repository, is what makes a cycle slow. That scale set is **outside this repository**, and it was dead
   and unnoticed for over a year before 2026-09-08.
 
   Three runner classes route it (#3694), and every self-hosted job of
@@ -175,9 +176,9 @@ green.
 
   | class | variable | jobs |
   | --- | --- | --- |
-  | small | `CI_SMALL_RUNNER` | the `test` and `race` aggregators, `fmt-check`, `vendor-check`, `govulncheck`, `docs-build`, `desktop-vet-cross`, `brand`, `helm-lint`, the merge-queue-gate mirror |
-  | large | `CI_LARGE_RUNNER` | the heavy jobs the queue requires: `test-unit`, `golangci`, `studio`; and `nats-conformance`, whose JetStream suite does not fit 500m under its 5-minute package bound |
-  | heavy | `CI_HEAVY_RUNNER` | the heavy layer the merge queue does not require, run after the merge (a `ci:full` pull request's `test` and `race` still wait on it): `race-shard`, `test-e2e`, `mongo-conformance`, `cloud-e2e` |
+  | small | `CI_SMALL_RUNNER` | the `test` and `race` aggregators, `fmt-check`, `vendor-check`, `govulncheck`, `docs-build`, `desktop-vet-cross`, `brand`, `helm-lint`, the dormant merge-queue-gate mirror |
+  | large | `CI_LARGE_RUNNER` | the heavy jobs the required checks wait on: `test-unit`, `golangci`, `studio`; and `nats-conformance`, whose JetStream suite does not fit 500m under its 5-minute package bound |
+  | heavy | `CI_HEAVY_RUNNER` | the heavy layer no required check of a light pull request waits on, run after the merge (a `ci:full` pull request's `test` and `race` still wait on it): `race-shard`, `test-e2e`, `mongo-conformance`, `cloud-e2e` |
 
   The variable names the class's scale set (the small one is
   `arc-runners-small`, 500m / 1 Gi). **Unset means `arc-runners`**: with a
@@ -196,11 +197,11 @@ green.
   outside this guard and stay on `arc-runners`. `arc-canary` probes
   `arc-runners` only: once a class variable is set, a dead scale set behind
   it stalls that class unpaged — for `CI_SMALL_RUNNER`, the required `test`,
-  `vendor-check`, `brand` and the queue branch's `revi/review` mirror (and
+  `vendor-check` and `brand` (and
   the unrequired `fmt-check`), and with `brand` the `golangci` and
   `fmt-check` that wait behind it (#3738); for `CI_LARGE_RUNNER`, the
-  required `golangci` and, through its legs, `test` — until the queue's
-  `check_response_timeout_minutes`; for `CI_HEAVY_RUNNER` no queue check, but
+  required `golangci` and, through its legs, `test` — and every merge waits
+  on them; for `CI_HEAVY_RUNNER` no check of a light pull request, but
   a `ci:full` pull request's required `test` (through `test-e2e`) and its
   `race` (through `race-shard`) wait too, and with them the admin-merge lane
   that requires them; so do the heavy jobs of a heavy push run and the
@@ -215,9 +216,9 @@ green.
   > an edit to `tests.yml`, deliberately: repairing by merging does not work
   > when merging is what is broken. Unset means on. Alerting on the scale set
   > itself is still missing — SocialGouv/iterion#983. Since the mega-job split,
-  > one queue entry holds ~12 concurrent GitHub-hosted jobs on this lane (the
+  > one heavy run holds ~12 concurrent GitHub-hosted jobs on this lane (the
   > gated legs plus the race-shard matrix): the escape hatch still works, but
-  > it now spends 12 of the org's 20 shared slots per entry — one fork PR from
+  > it now spends 12 of the org's 20 shared slots per run — one fork PR from
   > another repository can starve it, so expect slowness, not silence.
 
 - No required human approval (`required_approving_review_count: 0`) — the bot
@@ -232,17 +233,18 @@ jobs each on a scale set of ~40 concurrent pods; queue latency reached 4-14
 hours and 8 of 12 merge-group runs were cancelled. #3683 took the heavy legs
 off the light pull request; the
 [experimental delivery mode](adr/173-experimental-delivery-mode.md) (#3691)
-takes them out of the merge queue too, and runs them after the merge, on a
-debounced push (#3737). So each layer gates where it pays:
+took them out of the merge queue too, and runs them after the merge, on a
+debounced push (#3737); since 2026-12-01 there is no queue (#3757). So each
+layer gates where it pays:
 
-| layer | pull request | merge queue | light push to `main` | heavy push, nightly, dispatch |
-| --- | --- | --- | --- | --- |
-| `test-unit`, `studio`, `test-native-exec`, `vendor-check`, `golangci`, `fmt-check` | [on demand](#pull-request-ci-on-demand): runs when labelled `ci:run` or `ci:full`, or opened by a bot or from a fork | runs | runs | runs |
-| `brand` | runs | runs | runs | runs |
-| `race-shard`, `test-e2e` (heavy legs) | skipped, unless labelled `ci:full` | skipped | skipped | runs |
-| `mongo-conformance`, `cloud-e2e` (heavy, no aggregator) | skipped, unless labelled `ci:full` | skipped | skipped | runs |
-| other advisory jobs | on demand, like the light layer | skipped | runs | runs |
-| `revi/review` | runs | mirrored | — | — |
+| layer | pull request | light push to `main` | heavy push, nightly, dispatch |
+| --- | --- | --- | --- |
+| `test-unit`, `studio`, `test-native-exec`, `vendor-check`, `golangci`, `fmt-check` | [on demand](#pull-request-ci-on-demand): runs when labelled `ci:run` or `ci:full`, or opened by a bot or from a fork | runs | runs |
+| `brand` | runs | runs | runs |
+| `race-shard`, `test-e2e` (heavy legs) | skipped, unless labelled `ci:full` | skipped | runs |
+| `mongo-conformance`, `cloud-e2e` (heavy, no aggregator) | skipped, unless labelled `ci:full` | skipped | runs |
+| other advisory jobs | on demand, like the light layer | runs | runs |
+| `revi/review` | runs | — | — |
 
 A push to `main` is **light** only behind a **green heavy run** on `main`
 inside the last `CI_HEAVY_EVERY_HOURS` hours (a repository variable, 6 by
@@ -272,7 +274,7 @@ by the same predicate: a green light run says nothing about the heavy layer
 ([main-watch](#main-watch-a-red-main-is-rerun-quarantined-or-reverted)).
 
 An automatic release tags only a commit a green heavy run proved, at most once
-a day ([releases](#releases-and-the-queue)): a heavy regression is caught by
+a day ([releases](#releases)): a heavy regression is caught by
 the heavy run before any tag carries it. Both decisions read the same
 predicate, `scripts/ci/heavy-gate.sh`: a red heavy run keeps every push heavy
 and releases nothing, until a green heavy run lands.
@@ -280,12 +282,13 @@ and releases nothing, until a green heavy run lands.
 `test-unit` stays on the pull request: it is the fast signal (sharded three
 ways, a 40-minute ceiling against the heavy legs' 50) and carries the
 freshness gate, gofmt and vet — the checks behind the queue's most frequent
-ejection, two pull requests regenerating the same artefact.
+ejection, two pull requests regenerating the same artefact — a break now
+caught on `main`, where main-watch files it.
 `test-native-exec` stays too: one small job on a GitHub-hosted VM.
 
 The aggregators stay honest. `test` and `race` read `LIGHT_RUN`, the negation
 of the heavy legs' own condition, evaluated by GitHub, and accept `skipped`
-from a heavy leg only when it is `true` — in `merge_group`, on a pull request
+from a heavy leg only when it is `true` — on a pull request
 without `ci:full` and on a light push; on a heavy push, the nightly, a
 dispatch and a `ci:full` pull request it is `false`, and a skipped heavy leg
 is as red as a failed one.
@@ -299,8 +302,8 @@ change to concurrency, the race-sensitive engine, or e2e itself;
 `cloud-e2e` for a change to `charts/` or the cloud stack — add the `ci:full`
 label: labelling it starts the run ([on demand](#pull-request-ci-on-demand)).
 A light pull request's green `test` and `race` never ran the heavy legs, so it
-is not admin-mergeable: an admin merge also gives up the queue's rebuild
-against the entries ahead of it, so it owes the heavy legs on the pull request
+is not admin-mergeable: an admin merge bypasses a required check, so it owes
+the heavy legs on the pull request
 (the [parked gate](#a-parked-gate-decided-2026-11-10) and the
 [fast lane](#the-fast-lane-for-an-incident-fix-and-its-exact-procedure) say
 what they owe). Every admin landing — those two, the direct-landing lane and
@@ -310,17 +313,17 @@ runs `task ci:gate` on the integrated tree: its members `test:race`,
 pull request skips, and `task check` alone runs nothing under `-race` and no
 Mongo conformance.
 
-**A red `main` is owned, not waited out.** The heavy layer now finds its
-regressions after the merge, on a heavy push run or the nightly. Until the
-main-watch workflow (#3692) does it on its own, the session that sees a red
-push or nightly run of `tests.yml` reruns the failed jobs once
-(`gh run rerun <id> --failed`): green on rerun, the failing test is a flake —
-a row in `scripts/ci/test-quarantine.tsv` with its open ticket; red again, it
-is a regression — revert the merge that brought it, or fix forward, within
-four hours. The mode's exit criteria (a regression rate, a flake count, an
-untriaged red `main`) are in the ADR, and ending it puts `race` and
-`mongo-conformance` back in the ruleset and the heavy legs back in the queue,
-in one change.
+**A red `main` is owned, not waited out.** The heavy layer finds its
+regressions after the merge, on a heavy push run or the nightly, and the light
+layer finds the combined-tree breaks no queue rebuilds any more.
+[main-watch](#main-watch-a-red-main-is-rerun-quarantined-or-reverted) reruns
+the failed jobs once, quarantines a proven flake, files a regression with its
+suspects and, after four hours, proposes a revert a person merges or closes;
+the session that owns the culprit reverts or fixes forward. The mode's exit
+criteria (a regression rate, a flake count, an untriaged red `main`) are in
+the ADR; ending it puts `race` and `mongo-conformance` back in the ruleset —
+the ADR's other half, the heavy legs back in the queue, has no queue to
+return to.
 
 ## Pull request CI on demand
 
@@ -347,8 +350,8 @@ local gate. So a session's pull request runs **no CI unless it asks**:
   request that touches `.github/`, `scripts/ci/`, `Taskfile.yml` or
   `devbox.*` (its own judge): for those, only the label serves. Never a
   silent skip: a skipped required check counts as a success, and a pull
-  request nothing tested would be green — that red is what lets the merge
-  queue go (#3757) without anything landing ungated by accident.
+  request nothing tested would be green — that red is what lets `main` run
+  without a merge queue (#3757) without anything landing ungated by accident.
 
 **A label is a synchronize.** `labeled` fires for every label (`epic:…`,
 renovate's `dependencies` a second after it opens), and its payload already
@@ -379,8 +382,7 @@ checks of their names over the run before. Behind `brand`, whose check is
 pending from the run's start, they are created after `test`. "Re-run failed
 jobs" on a red `brand` therefore reruns the three jobs behind it too.
 
-The merge queue, a push to `main`, the nightly and a dispatch keep their
-layers. What a requested run runs is the whole light layer. `task
+A push to `main`, the nightly and a dispatch keep their layers. What a requested run runs is the whole light layer. `task
 ci:affected` (#3739) selects the tests a diff can reach, but as an
 **advisory local tool**, not a gate: it picks which tests a session runs
 first, before the full gate (`task check`). Its static scan cannot see every
@@ -396,15 +398,16 @@ carries it — or hands the pull request to the train.
 
 ## main-watch: a red main is rerun, quarantined or reverted
 
-Decided 2026-11-25 (#3692). The queue lets the heavy layer reach `main`
-unproven, so `main`'s own runs are the witness, and a deterministic workflow,
+Decided 2026-11-25 (#3692). A pull request reaches `main` without the heavy
+layer and without a rebuild on top of `main`, so `main`'s own runs are the
+witness, and a deterministic workflow,
 `.github/workflows/main-watch.yml` (no agent), acts on every run of
 `🧪 Tests` on `main`, push or schedule:
 
 | what the run shows | what main-watch does |
 | --- | --- |
 | red on attempt 1 | reruns the failed jobs, once, only if it is `main`'s newest run (push or nightly): a rerun joins the concurrency group and could cancel a newer run, so an older red run is left to the newer one, which main-watch names |
-| green on the rerun, every job that failed on attempt 1 a `success` on it: a **flake** | a `flaky:` ticket per failing test under epic #1410, or a comment on the open one (a person's `flaky:` ticket naming the package and the test counts), and one pull request adding the rows to `scripts/ci/test-quarantine.tsv`, auto-merge armed once with the squash method — never again once it lost its arming (disabled by a person or GitHub, removed from the merge queue); a pull request the queue holds counts as armed |
+| green on the rerun, every job that failed on attempt 1 a `success` on it: a **flake** | a `flaky:` ticket per failing test under epic #1410, or a comment on the open one (a person's `flaky:` ticket naming the package and the test counts), and one pull request adding the rows to `scripts/ci/test-quarantine.tsv`, auto-merge armed once with the squash method — never again once it lost its arming (disabled by a person or GitHub) |
 | red on the rerun, or green with a job that failed on attempt 1 not a `success` on it (skipped, absent, or anything else): a **regression** | one `main red` ticket naming the failing tests (attempt 1's, for a green rerun that did not pass them) and the pull requests merged since the last green run — for a heavy red, the last green **heavy** run; such a green rerun is no green verdict either, so it closes nothing, and its ticket is never revertable: no change is known to have turned `main` red |
 | still red 4 h after the red run started | when the range since that green run is exactly one commit, the squash merge of one pull request: a revert **proposal** — a pull request reverting it that main-watch never arms, a person merges or closes it — and a comment on the original (never for a ticket a green rerun opened, a ticket with no recorded weight, nor a light episode a heavy run kept red); a proposal whose record failed is recorded by the next pass as it stands — open (the original told), merged by a person (the step done, the original told), closed unmerged (refused) |
 | green, every job that failed on attempt 1 a `success` (a flake pass that fails still lets it close the episode); for a heavy episode, a green **heavy** run | every revert proposal of the episode still open closes (named on the ticket, or found by its suspect's `main-watch/revert-N` branch), then the `main red` ticket closes |
@@ -482,8 +485,8 @@ pull request merged or closed gets nothing pushed. The schedule also reads
 every open `main-watch/quarantine-run-*` pull request of this repository: one
 never armed (its arming failed, and no later pass of its run comes) is armed.
 A quarantine pull request, or the open revert proposal a still-red `main red`
-ticket records once a person armed it, that lost its arming afterwards — the queue drops a pull request on
-its own, for failed checks or a conflict — is told once per loss on the
+ticket records once a person armed it, that lost its arming afterwards — a
+person or GitHub disables it — is told once per loss on the
 open tickets of the rows it adds — or, when it adds no row under an open ticket, on the pull request itself — or on the `main red` ticket, and never armed again. A marker counts only in an issue or comment
 written by `github-actions[bot]`, and a person's `flaky:` ticket only when its
 author is an owner, member or collaborator: anyone can open an issue here. The job's
@@ -515,10 +518,10 @@ So the gated legs (`test-unit`, `test-e2e`, `studio`, `test-native-exec`,
 aggregators `test` and `race` that speak for them (combined with their
 `!cancelled()` clause), `golangci`, `vendor-check` and `fmt-check` carry one
 condition, the only `if:` a required check may carry
-here: they skip a pull request whose title, or a queue entry whose commit
-message, starts with `chore(brew): update tap to ` (the queue squashes a
-single-commit pull request under its commit subject — the repository's
-`COMMIT_OR_PR_TITLE` — so `brew-tap-pr.sh` puts the prefix in both). A title is
+here: they skip a pull request whose title starts with `chore(brew): update
+tap to ` (`brew-tap-pr.sh` puts the prefix in its commit subject too; the
+predicate's other half, a queue entry's commit message, is dormant with
+`merge_group`). A title is
 only a claim and a skipped job reports **Success**, so the claim is verified
 where nothing can skip the verification:
 
@@ -530,31 +533,23 @@ where nothing can skip the verification:
   from one value `update-brew-tap.sh` writes to another (a dotted numeric
   version, a 64-hex digest) — a line added, a comment, a `desc`, a Ruby
   interpolation or an empty digest is refused: the pull request's test merge
-  against its base, the queue entry against the entry it was built on.
-- In the queue it also reads the **live grouping strategy**
-  (`GET /repos/{owner}/{repo}/rules/branches/main`) and fails unless it is
-  `ALLGREEN`. Entries stack — each is built on the one ahead of it — so a tap
-  entry's skipped checks vouch for nothing the entries ahead brought.
-  `ALLGREEN` merges an entry only on its own checks; under `HEADGREEN` a green
-  tail would merge everything ahead of it. **Switching the queue to
-  `HEADGREEN` ejects every tap entry** until the skip leaves `tests.yml` — by
-  design.
+  against its base. Its `merge_group` branch, which also required an
+  `ALLGREEN` queue, is dormant since 2026-12-01.
 - `internal/ciguard` holds the pieces together: the expression byte for byte
   on each job, `brand` without it and without `needs:` (a job whose dependency
   is skipped is skipped too, and passes), the verifier step unconditional (no
   `if:`, `continue-on-error`, `shell:` or `defaults:`) and fed the same
   predicate, the tap pull request's title and commit subject starting with it.
 
-The verdict that counts is the queue's. On the pull request the verifier
-judges the test merge against the base it was built on, and retargeting a
-pull request (an `edited` event) re-runs nothing; the queue judges every entry
-again against the entry ahead of it, and a direct merge bypasses every check
-anyway. The workflow file is the pull request's own, so a pull request that
+The verdict that counts is the pull request's: the verifier judges the test
+merge against the base it was built on, and retargeting a pull request (an
+`edited` event) re-runs nothing — nothing judges it again before it merges,
+and an admin merge bypasses every check anyway. The workflow file is the pull request's own, so a pull request that
 also edits `tests.yml` can drop the verifier with the rest — the class every
 check here shares, which review and `revi/review` answer, not this check.
 
 A code pull request titled like a tap update does not merge: its heavy checks
-skip, `brand` refuses it, and the entry leaves the queue. A push to `main`
+skip and `brand` refuses it. A push to `main`
 evaluates the predicate false, so `main` still runs everything.
 
 The tap pull request opens at most once a day, like the release it follows.
@@ -573,10 +568,11 @@ moved past that tag.
 
 ## Direct pushes (admin bypass)
 
-Repository **admins bypass the queue** (`bypass_mode: always`) — a hotfix can
-still be pushed straight to `main` (e.g. un-break a red main fast). Use it
-sparingly; the queue is the default path. Non-admins must go through a PR + the
-queue.
+Repository **admins bypass the ruleset** (`bypass_mode: always`) — a hotfix
+can be pushed straight to `main` (e.g. un-break a red main fast), or a pull
+request merged with `--admin` before its required checks are green. Use it
+sparingly; a pull request with its checks green is the default path.
+Non-admins go through a pull request.
 For reviewed chantier work, the [operator direct-landing lane](#the-operator-direct-landing-lane-decided-2026-10-22) generalises this bypass — and owes it what a hotfix does not: the train, the locally reproduced gate and the greppable trailers.
 
 ### A parked gate (decided 2026-11-10)
@@ -631,7 +627,7 @@ gate.** What it owes:
    those rounds were below it. That residual is assumed explicitly in the
    merge, and it is **not assumable on a wide diff** — there, reach the bar,
    wait for the window, or lend a credential, as the incident lane scopes
-   itself the same way ("reckless when it is a wide refactor", below).
+   itself the same way ("a wide refactor reckless", below).
 3. **The checks belong to the head AND to the base being merged.** A commit
    pushed after they ran invalidates them. Less obvious and more dangerous:
    `strict_required_status_checks_policy` is **false** on this ruleset, so a
@@ -639,8 +635,7 @@ gate.** What it owes:
    re-runs nor flags it. Re-pushing refreshes the merge ref, but it does not
    converge here: `main` advances every 20–40 minutes on a busy day — the release
    bot pushes with no PR at all — so a CI cycle finishes behind the tip it was
-   chasing, and the queue, which would settle it, is the thing the parked gate
-   closed. So **build the integrated tree locally and run the gate on it**: a
+   chasing. So **build the integrated tree locally and run the gate on it**: a
    fresh worktree on `origin/main`, `git merge --no-ff` each branch going in, then
    `task ci:gate` on that tree — not `task check` alone, which runs nothing
    under `-race`. That tests the merge ref, which the non-strict
@@ -664,69 +659,45 @@ gate.** What it owes:
 **What this bypass gives up, stated plainly.** The required set ran on real CI,
 on the merge ref as of its run, the heavy legs included through `ci:full` —
 that is its strength over a locally reproduced
-gate. What it does not have is the queue's one unique guarantee: the rebuild
-against **current** `main` and against the entries ahead of it, which is what
-closes the semantic inter-PR conflict class (two PRs each green against
-`main`-at-branch-time that break `main` combined — regenerated artefacts such as
-the reading golden being the most frequent shape). On that axis this bypass is
-weaker than both the queue and the direct-landing lane's train.
+gate. What it gives up is the reviewer's verdict, which the loop stands in
+for. Against **current** `main` it is no weaker than any pull request: none
+is rebuilt on `main` before it lands, and item 3's local gate gives this one
+more than most — the semantic inter-PR conflict class (regenerated artefacts
+such as the reading golden being the most frequent shape) is otherwise
+caught on `main` after the merge.
 
 **What it does not license**: merging while another required check is red,
-skipped or unresolved; merging while the queue has an entry in flight
-([queue hygiene](#queue-hygiene-nothing-moves-main-while-entries-are-in-flight-decided-2026-11-25));
-skipping the loop because the diff looks small; or
+skipped or unresolved; skipping the loop because the diff looks small; or
 reading the pause as a verdict. And `bots/review-pr` is the gate the tenant
 repositories that require its context lean on — a parked gate is a reason to
 lend it a credential, never to quietly lower what it guards.
 
 ### The fast lane for an incident fix, and its exact procedure
 
-The queue is a single writer with one lane: a green incident fix waits behind
-every comfort PR enqueued before it. Measured on 2026-09-06, a fix that closed
-a production incident class waited **4 h 42** at ~1 PR/h, with the head group
-rebuilt every ~15 minutes (each rebuild restarts the ~35-minute test workflow
-for every member), while `estimatedTimeToMerge` reported ~2 h throughout.
+Without a queue an incident fix waits behind nothing: once its required
+checks are green, `gh pr merge <n> --squash` merges it at once (`--auto`
+arms it to merge the moment they turn green). Under the queue, measured on
+2026-09-06, a fix that closed a production incident class waited **4 h 42**
+behind the pull requests enqueued before it — the reason this lane existed;
+its procedure, a dequeue then `--admin`, is gone with the queue.
 
-There is **no automatic fast lane, by decision**: a label-driven direct merge
-would bypass the very rebuild that closes the semantic inter-PR conflict class
-the queue exists for. The escape hatch is a **human admin**, deliberately, and
-this is how it is done — the shape matters, because two of the three obvious
-invocations do the wrong thing:
-
-```sh
-# 1. `gh pr merge <n> --squash` WITHOUT --admin does NOT merge: it enqueues.
-# 2. `--admin` on a PR already in the queue answers "already queued".
-# So: dequeue first, then merge with --admin.
-gh api graphql -f query='mutation($id:ID!){ dequeuePullRequest(input:{id:$id}){ clientMutationId } }' \
-  -f id="$(gh pr view <n> --repo <owner>/<repo> --json id --jq .id)"
-gh pr merge <n> --repo <owner>/<repo> --squash --admin
-```
-
-Not for one pull request of a burst whose other entries sit queued:
-[one lane per burst](#one-lane-per-burst-decided-2026-11-24).
-
-Before using it, the same proofs the queue would have demanded must already be
-green **on the PR head**: every required check (`test`, `vendor-check`,
-`golangci`, `brand`), the held `race` and `mongo-conformance`, and
-`revi/review`. A light pull request's `test` and `race` are green with the
-heavy legs skipped, so the PR first carries the `ci:full` label, and every
-`race-shard (n)`, `test-e2e (n)` and `mongo-conformance` reads `success` on
-the head, not `skipped`. So an incident fix is **opened with the `ci:full`
+What an incident fix owes has not changed. It is **opened with the `ci:full`
 label**: labelling starts the heavy run on its head, no push needed
-([on demand](#pull-request-ci-on-demand)), and the admin merge waits for it.
-And the
-operator runs `task ci:gate` on the fix rebased onto current `main`, the
-integrated tree no pull request run tested. With that, the bypass skips the
-*rebuild against the queue's other members*; without it, it also skips
-`-race` and e2e — so it is legitimate when the PR is small, or touches files
-no queued PR touches, and reckless when it is a wide refactor. It is the one admin landing that may move `main` while
-entries are in flight — the incident outranks the rebuild it costs them —
-and it warns their sessions first
-([queue hygiene](#queue-hygiene-nothing-moves-main-while-entries-are-in-flight-decided-2026-11-25)).
+([on demand](#pull-request-ci-on-demand)). A light pull request's `test` and
+`race` are green with the heavy legs skipped, and an incident fix does not
+wait for the heavy run on `main` to prove it: every `race-shard (n)`,
+`test-e2e (n)` and `mongo-conformance` reads `success` on the head, not
+`skipped`, beside every required check (`test`, `vendor-check`, `golangci`,
+`brand`, `revi/review`) and the held `race`. And the operator runs
+`task ci:gate` on the fix rebased onto current `main`, the integrated tree no
+pull request run tested: without it, a small fix is still reasonable, a wide
+refactor reckless, since nothing rebuilds it on `main` before it lands.
 
-After an admin merge, **verify what actually landed**: the queue has merged a
-stale head before (see the note below), and a bypass has no group build to
-catch it.
+There is **no automatic fast lane, by decision**: a label-driven merge would
+skip the checks this list exists for. An admin merge (`--admin`) stays the
+hatch the [parked gate](#a-parked-gate-decided-2026-11-10) opens, and a
+[direct push](#direct-pushes-admin-bypass) the hotfix one. After any admin
+merge, **verify what actually landed**: no check ran on the merged tree.
 
 ```sh
 git fetch origin main
@@ -735,19 +706,11 @@ git diff --stat <pr-head-sha> origin/main -- $(git diff --name-only "$(git merge
 
 An empty diff means the merge carries the head you reviewed.
 
-Two consequences worth stating plainly:
+**The autonomous pilot cannot use the hatch.** An agent has no admin rights
+and must not be given them; an incident fix launched by a bot waits for its
+checks like everything else, or a human takes it through the hatch above.
 
-- **The autonomous pilot cannot use this.** An agent has no admin rights and
-  must not be given them; an incident fix launched by a bot waits in the queue
-  like everything else, or a human takes it through the hatch above.
-- **The durable fix is queue throughput, not exceptions.** Every direct push to
-  `main` invalidates every merge group in flight: each one rebuilds from
-  scratch on the new base. That is why the brew-tap update lands through the
-  queue as its own pull request, and why a release lands at most once a day
-  ([below](#releases-and-the-queue)); an exception buys the rebuild back for
-  one PR only.
-
-## Releases and the queue
+## <a name="releases-and-the-queue"></a>Releases
 
 A release is cut only after a **green heavy run** of `🧪 Tests` on `main`, at
 most **once a day**, and only for the **commit that run proved**
@@ -757,8 +720,7 @@ mongo and cloud-e2e — and none is cut after each merge.
 
 `version.yml` runs on `workflow_run` of `🧪 Tests` completing on `main`. The
 job starts for a Tests run of this repository's `main` that **succeeded** and
-came from a push, the schedule or a dispatch — never a pull request's or a
-merge group's run. Then, in order, each step gating the next:
+came from a push, the schedule or a dispatch — never a pull request's run. Then, in order, each step gating the next:
 
 1. **The run was a green heavy run.** The step asks
    `scripts/ci/heavy-gate.sh --judge-run <run> <attempt>` about the very
@@ -795,22 +757,17 @@ cannot wait: it releases `main`'s tip as it finds it, without the heavy-run
 proof or the daily cap. The major hold still answers it. To release now:
 `gh workflow run version.yml --repo SocialGouv/iterion --ref main` (the
 `version` input defaults to `minor`; pass `-f version=patch` or an explicit
-`X.Y.Z`). A dispatch tags a commit no heavy run may have judged — dispatch on
-an empty queue, and only when waiting costs more than that.
+`X.Y.Z`). A dispatch tags a commit no heavy run may have judged — dispatch
+only when waiting costs more than that.
 `internal/ciguard/release_test.go` pins the rule and runs each step's own text
 over crafted job listings, tag ages and moved tips.
 
-The release is still a direct push to `main` — release-it commits
+The release is a direct push to `main` — release-it commits
 `chore: release vX.Y.Z` and its tag, the token-bureau App bypassing the
-ruleset — so it invalidates every merge group in flight like any other direct
-push. Once a day, that is one rebuild of whatever is queued at that moment.
-Releasing after each merge cost far more: over 2026-09-22..28, 58 releases for
-102 merges, and 15 queue builds discarded by a release commit; over
-2026-09-01..28, 242 of 1096 queue builds. A dispatch reads no queue either:
-**dispatch a release only on an empty queue**
-([queue hygiene](#queue-hygiene-nothing-moves-main-while-entries-are-in-flight-decided-2026-11-25)).
-`task ci:queue-stats` counts the queue builds a release discards
-([Measuring the queue](#measuring-the-queue)).
+ruleset. Under the queue each one discarded every merge group in flight
+(over 2026-09-01..28, 242 of 1096 queue builds); now it only moves `main`,
+and a release that lands during a train is the advance the
+[extended train lane](#the-extended-train-lane-decided-2026-11-25) rules on.
 
 Two release runs never overlap, whatever triggered them: `version.yml` has one
 concurrency group for every trigger, with `queue: max` and
@@ -851,7 +808,8 @@ when, is a separate decision, not this hold's.
 
 ## A rebuilt group's older runs are cancelled
 
-GitHub rebuilds a queue group whenever its base moves — a push to `main`, an
+Dormant since 2026-12-01 with the queue, removed after a clean week (#3757
+step 9). GitHub rebuilds a queue group whenever its base moves — a push to `main`, an
 entry ahead failing or leaving — and leaves the discarded group's runs to
 finish. They hold `arc-runners` pods for a verdict nobody reads, which is the
 churn half of the queue's cost: over 2026-10-21/22, 14 of 38 completed
@@ -878,7 +836,8 @@ filter against crafted run listings, in both list orders.
 
 ## Measuring the queue
 
-`devbox run -- task ci:queue-stats -- --since 2026-09-22 --until 2026-09-28`
+It measures the queue's history: no `merge_group` run exists since
+2026-12-01. `devbox run -- task ci:queue-stats -- --since 2026-09-22 --until 2026-09-28`
 (`scripts/diagnostics/queue-stats.sh`, read-only, needs an authenticated `gh`)
 answers the three questions a queue change has to be judged on, over a fixed
 window in UTC so two periods compare:
@@ -923,24 +882,32 @@ window in UTC so two periods compare:
 ## For the bot factory
 
 A bot opens a PR → the operator/agent reviews (the adversarial in-loop review
-already ran during the bot loop) → `gh pr merge <n> --auto --squash` enqueues
-it. Overlapping bot PRs (e.g. two per-run store features) are then serialized
-and rebuilt-combined automatically — no more manual rebase-and-fix.
+already ran during the bot loop) → `gh pr merge <n> --auto --squash` arms it,
+and GitHub squash-merges it once its own required checks are green.
+Overlapping bot PRs (e.g. two per-run store features) are not rebuilt
+combined: two that break `main` together turn it red after the second merge,
+and [main-watch](#main-watch-a-red-main-is-rerun-quarantined-or-reverted)
+files it.
 
-`scripts/merge-guard.sh` remains as a **local pre-flight** (rebuild the combined
-tree before enqueuing) when you want to check overlap before spending queue CI.
+`scripts/merge-guard.sh <n>` is a **local pre-flight**: it rebases the PR
+onto current `main`, runs the deterministic gates on that combined tree and
+merges only if green (`--no-merge` only reports) — the rebuild the queue
+used to automate.
 
-## Prerequisite that made this viable
+## Prerequisite that made the queue viable
 
 The `race` job was flaky (timing ceilings too tight under the CI `-race`
-full-parallel load). A flaky required check stalls the whole queue, so the
+full-parallel load). A flaky required check stalled the whole queue, so the
 dispatcher test deadlines were raised to generous ceilings (commit 5368500f5)
-before enabling the queue.
+before enabling the queue in 2026-07.
 
 ## Reverting
 
-The ruleset is instantly reversible by an admin:
-`gh api -X DELETE repos/SocialGouv/iterion/rulesets/18857412`.
+Restoring the merge queue is a `PUT` of ruleset 18857412 with its
+`merge_queue` rule back, in the complete representation
+([above](#how-it-works)); the dormant machinery answers it until #3757 step 9
+removes it. `gh api -X DELETE repos/SocialGouv/iterion/rulesets/18857412`
+drops the whole ruleset.
 
 
 ### A job reports inotify “too many open files” (#1198)
@@ -997,15 +964,15 @@ representative concurrent CI runs demonstrate the result.
 
 ## The operator direct-landing lane (decided 2026-10-22)
 
-Operator-led chantiers may bypass the queue entirely: no PR, a **train**
+Operator-led chantiers may land without a pull request: a **train**
 (the branch rebased onto `origin/main`, the full required-check set reproduced
 locally ON THE INTEGRATED TREE), then a direct push to `main`. The lane's
-contract — the exhaustive local gate, the converged adversarial loop, the
+contract — the exhaustive local gate (`task ci:gate`), the converged adversarial loop, the
 `Adversarial-Rounds:` / `Adversarial-Model:` / `Landing-Train:` trailers, the
-post-hoc CI witness, the red-`main` priority, and the duty to wait for an
-empty queue and to warn sessions with unpushed branches — lives in
+post-hoc CI witness, the red-`main` priority and the duty to warn sessions
+with unpushed branches — lives in
 [the review-and-merge page](agents/workflow/review-and-merge.md#the-operator-direct-landing-lane-decided-2026-10-22).
-Every existing PR keeps the queue and its `revi/review` blocking gate — save
+Every existing PR keeps its `revi/review` blocking gate — save
 where [a parked gate](#a-parked-gate-decided-2026-11-10) opens the narrower
 admin merge, or a burst
 [lands end to end](#one-lane-per-burst-decided-2026-11-24); the lane is the
@@ -1016,33 +983,28 @@ admin bypass generalised from hotfixes to reviewed chantier work, and its bypass
 A burst — several pull requests landing in the same stretch — takes **one
 lane, chosen up front**, and keeps it to the end:
 
-- **the merge queue alone**: every pull request goes through the queue
-  (`gh pr merge <n> --auto --squash`), and none of its entries is
-  admin-merged while the burst lasts; or
-- **the direct-landing lane end to end**: dequeue every entry of the burst
-  first, run one train of the exact set on the current `main`, then land
-  that set; the train stands in for the queue; its `land` refuses a pull
-  request without review (green `revi/review`, or a loop in its description).
+- **each pull request on its own checks**: auto-merge armed
+  (`gh pr merge <n> --auto --squash`), each merging when its own required
+  checks are green, none admin-merged while the burst lasts; or
+- **the train end to end**: one train of the exact set on the current
+  `main`, then land that set; `land` disarms the set's auto-merge before it
+  pushes, and refuses a pull request without review (green `revi/review`, or
+  a loop in its description).
 
-Never admin-merge one pull request while other entries of the same burst sit
-in the queue. Each direct merge moves `main`, the base of every queued group,
-so GitHub rebuilds those groups and their in-flight `merge_group` runs become
-verdicts nobody reads ([the rebuild](#a-rebuilt-groups-older-runs-are-cancelled)).
-Measured on 2026-11-24: `task ci:queue-stats` counts 22 in-flight
-`merge_group` builds discarded by direct merges that day, 18 of them from the
-burst's 17 direct merges (it counts only the first group of each rebuilt
-chain, so the real cost is higher), on top of the queue's own timeout
-evictions.
+Mixing them moves `main` under the train: a pull request of the burst that
+auto-merges meanwhile is an advance of `main`, and the train runs again.
+Under the queue the cost was worse — measured on 2026-11-24, 22 in-flight
+`merge_group` builds discarded by direct merges in a day, 18 of them from one
+burst's 17 direct merges.
 
 ### The extended train lane (decided 2026-11-25)
 
 For the operator's bursts, the direct-landing lane end to end takes this
 shape, and lands the pull requests **without waiting for their CI**:
 
-1. **The queue is empty.** Dequeue the burst's own entries; if any other
-   entry is in flight, wait for it to merge or leave: the lane runs only
-   when the merge queue has no entry in flight
-   ([queue hygiene](#queue-hygiene-nothing-moves-main-while-entries-are-in-flight-decided-2026-11-25)).
+1. **Auto-merge disarmed.** `land` disarms an armed auto-merge of the set
+   before it pushes, since GitHub would otherwise merge that pull request
+   mid-landing.
 2. **One train of the exact burst on current `main`.** A fresh worktree on
    `origin/main`, each pull request merged in, and `task ci:gate` on that
    tree — not `task check` alone: a pull request's own run is light since
@@ -1072,20 +1034,3 @@ description: a commit trailer does not count). `-override-review "<reason>"` lan
 and writes `review: OVERRIDE (<reason>)` into its `Landing-Train:` line. A
 Revi finding that arrives after the landing is **fixed forward**, in a new
 pull request.
-
-### Queue hygiene: nothing moves main while entries are in flight (decided 2026-11-25)
-
-Any push to `main` outside the queue — an admin merge, a direct-landing
-push, a dispatched release — rebuilds every group in flight and discards the
-runs they had ([the rebuild](#a-rebuilt-groups-older-runs-are-cancelled)).
-So **admin landings happen only on an empty queue**: the train lane above,
-the [parked gate](#a-parked-gate-decided-2026-11-10) and the direct-landing
-lane wait until no entry is in flight, and so does a release dispatch
-([releases](#releases-and-the-queue)). No entry is in flight when
-`gh api repos/SocialGouv/iterion/git/matching-refs/heads/gh-readonly-queue/main/`
-lists no branch whose pull request is still open. An incident fix — the
-[fast lane](#the-fast-lane-for-an-incident-fix-and-its-exact-procedure), or
-a [hotfix](#direct-pushes-admin-bypass) that un-breaks a red `main` — is the
-one exception, and warns the sessions whose entries it rebuilds. The
-automatic release does not read the queue: it lands at most once a day, on
-the commit a green heavy run proved.
