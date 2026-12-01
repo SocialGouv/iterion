@@ -267,8 +267,15 @@ func iterionHome(explicit string, env environment) (string, error) {
 	return filepath.Join(absOrAsGiven(home), StoreDirName), nil
 }
 
+// trimSeparators drops the trailing path separators of p but keeps a root's
+// own: "/" stays "/" and `C:\` stays `C:\`, where `C:` alone names the
+// working directory of drive C.
 func trimSeparators(p string) string {
-	return strings.TrimRight(p, string(filepath.Separator))
+	trimmed := strings.TrimRight(p, string(filepath.Separator))
+	if len(trimmed) < len(p) && trimmed == filepath.VolumeName(p) {
+		return p[:len(trimmed)+1]
+	}
+	return trimmed
 }
 
 // processIterionHome is $ITERION_HOME as the process started, before a test

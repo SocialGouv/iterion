@@ -337,6 +337,26 @@ func TestIterionHome_ExplicitWinsAbsolute(t *testing.T) {
 	if got, err := iterionHome("rel", liveEnvironment); err != nil || got != filepath.Join(cwd, "rel") {
 		t.Fatalf("relative ITERION_HOME, production resolution: iterionHome(\"rel\") = %q, %v; want %q", got, err, filepath.Join(cwd, "rel"))
 	}
+
+	// A filesystem root is an explicit choice like any other: trimming its
+	// separator away leaves "" (the home tier) on / and "C:" — the working
+	// directory of drive C — on C:\.
+	envtrust.ResetForTest()
+	t.Cleanup(envtrust.ResetForTest)
+	t.Setenv(envtrust.EnvPlantedNames, "")
+	root := rootDir()
+	for _, given := range []string{root, root + string(filepath.Separator)} {
+		if got, err := iterionHome(given, liveEnvironment); err != nil || got != root {
+			t.Errorf("root ITERION_HOME, production resolution: iterionHome(%q) = %q, %v; want %q", given, got, err, root)
+		}
+		t.Setenv("ITERION_HOME", given)
+		if got, err := IterionHome(); err != nil || got != root {
+			t.Errorf("root ITERION_HOME: IterionHome() = %q, %v; want %q", got, err, root)
+		}
+		if got := InheritedIterionDataDir(); got != root {
+			t.Errorf("root ITERION_HOME: InheritedIterionDataDir() = %q; want %q", got, root)
+		}
+	}
 }
 
 // Releasing removes the test process's home once a writer created it; the
