@@ -55,6 +55,7 @@ import { cancelScheduledRefresh, SIGN_OUT_PENDING_KEY } from "@/api/client";
 import { readRecord, type SignOutRecord } from "@/api/signOutMachine";
 import { useServerInfoStore } from "@/store/serverInfo";
 import type { ServerInfo } from "@/api/types";
+import { aLiveExpiry } from "@/test/time";
 
 const account = {
   user: { id: "u", email: "m@example.test", status: "active", is_super_admin: false },
@@ -129,7 +130,7 @@ beforeEach(() => {
     }
     if (path === "/api/auth/login" && method === "POST") {
       serverOpensASession("PW");
-      return json({ user: account.user, active_org_id: "o1", active_team_id: "t1", active_role: "member", expires_at: "2026-12-01T00:00:00.000Z" });
+      return json({ user: account.user, active_org_id: "o1", active_team_id: "t1", active_role: "member", expires_at: aLiveExpiry() });
     }
     if (path === "/api/auth/refresh") {
       const row = sent.refresh ? rows.get(sent.refresh) : undefined;

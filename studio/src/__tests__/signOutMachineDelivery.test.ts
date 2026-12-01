@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SIGN_OUT_PENDING_KEY as KEY } from "@/api/signOutMachine";
 import type { SignOutRecord } from "@/api/signOutMachine";
+import { aLiveExpiry } from "@/test/time";
 
 const stored = (): SignOutRecord | null => {
   const raw = localStorage.getItem(KEY);
@@ -140,14 +141,15 @@ describe("a kind-sign-in delivery over an owed record", () => {
 // and what a read naming no bound (today's wire) leaves behind.
 describe("the record's bound as the identity reads fed it", () => {
   it("carries the bound an identity read named, through the delivery resolution", async () => {
+    const bound = aLiveExpiry();
     const tabA = await freshTab();
-    tabA.recordSessionIdentity({ lineage: "L1", account: "a", expiresAt: "2027-06-01T00:00:00.000Z" });
+    tabA.recordSessionIdentity({ lineage: "L1", account: "a", expiresAt: bound });
     tabA.signOutRequested();
-    expect(stored()?.expires_at).toBe("2027-06-01T00:00:00.000Z");
+    expect(stored()?.expires_at).toBe(bound);
     // The resolution keeps the record's bound: the notices name the date and
     // the expiry rule still has a bound to act on.
     tabA.resolveDelivered("delivery");
-    expect(stored()?.expires_at).toBe("2027-06-01T00:00:00.000Z");
+    expect(stored()?.expires_at).toBe(bound);
   });
 
   it("expireStale drops a resolved record past the bound the identity read fed", async () => {
