@@ -387,6 +387,9 @@ func (f *fixtureGitHub) EnableAutoMerge(_ context.Context, pr PullRequest) error
 }
 
 func (f *fixtureGitHub) ClosePullRequest(_ context.Context, n int) error {
+	if err := f.fail("close-pr"); err != nil {
+		return err
+	}
 	pr, ok := f.pulls[n]
 	if !ok {
 		return fmt.Errorf("close #%d: no such pull request in the fixture", n)
