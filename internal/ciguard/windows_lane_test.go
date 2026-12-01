@@ -1,12 +1,13 @@
 package ciguard
 
 import (
+	"cmp"
+	"go/build"
 	"go/build/constraint"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -29,9 +30,16 @@ const (
 // opens; the clause is the balanced parenthesised group that starts here.
 const onDemandOpen = "(github.event_name != 'pull_request' ||"
 
-// windowsFile matches a file name Go compiles only for GOOS=windows: the
-// `_windows` suffix, optionally followed by an architecture, then `_test`.
-var windowsFile = regexp.MustCompile(`_windows(_[a-z0-9]+)?(_test)?\.go$`)
+// shippedArchs are the architectures release.yml builds for linux, darwin
+// and windows alike; the lane's runner is windows/amd64.
+var shippedArchs = []string{"amd64", "arm64"}
+
+// windowsLaneExempt names the packages whose Windows-only code the lane does
+// not test, each with its reason. An entry whose package no longer carries
+// Windows-only code fails the guard.
+var windowsLaneExempt = map[string]string{
+	"e2e": "the heavy end-to-end layer, which builds and drives the binary; its one Windows-only file is the no-rusage stub of a test helper",
+}
 
 type windowsWorkflow struct {
 	On struct {
@@ -52,12 +60,14 @@ type windowsWorkflow struct {
 		CancelInProgress string `yaml:"cancel-in-progress"`
 	} `yaml:"concurrency"`
 	Jobs map[string]struct {
+		Name            string `yaml:"name"`
 		If              string `yaml:"if"`
 		RunsOn          string `yaml:"runs-on"`
 		TimeoutMinutes  int    `yaml:"timeout-minutes"`
 		ContinueOnError any    `yaml:"continue-on-error"`
 		Steps           []struct {
 			Name            string `yaml:"name"`
+			If              string `yaml:"if"`
 			Run             string `yaml:"run"`
 			ContinueOnError any    `yaml:"continue-on-error"`
 		} `yaml:"steps"`
@@ -215,20 +225,40 @@ func (r laneRun) covers(dir string) bool {
 	return false
 }
 
-// windowsLaneRuns parses every `go test` command of the Windows lane.
+// laneStepAfterAnother is the `if:` of a lane step that runs `go test` after
+// another one in its job: it runs even when the earlier step failed, so one
+// red tree never hides the next.
+const laneStepAfterAnother = "${{ !cancelled() }}"
+
+// windowsLaneRuns parses every `go test` command of the Windows lane. It
+// refuses what would make a lane step test less than it names: a `-run`
+// filter, and a step condition other than none on a job's first `go test`
+// step and laneStepAfterAnother on the steps after it.
 func windowsLaneRuns(t *testing.T, wf windowsWorkflow) []laneRun {
 	t.Helper()
 	var runs []laneRun
 	for name, job := range wf.Jobs {
+		testSteps := 0
 		for _, st := range job.Steps {
-			for _, cmd := range shellCommands(st.Run) {
-				if !goTestCommand.MatchString(cmd) {
-					continue
-				}
+			cmds := slices.DeleteFunc(shellCommands(st.Run), func(cmd string) bool { return !goTestCommand.MatchString(cmd) })
+			if len(cmds) == 0 {
+				continue
+			}
+			want := ""
+			if testSteps > 0 {
+				want = laneStepAfterAnother
+			}
+			testSteps++
+			if st.If != want {
+				t.Errorf("%s job %q step %q runs `go test` on `if:` %q, want %q: a step condition would skip a tree the lane names", windowsWorkflowPath, name, st.Name, st.If, want)
+			}
+			for _, cmd := range cmds {
 				r := laneRun{job: name, tags: map[string]bool{}}
 				fields := strings.Fields(cmd)
 				for i, f := range fields {
 					switch {
+					case f == "-run" || strings.HasPrefix(f, "-run=") || f == "--run" || strings.HasPrefix(f, "--run="):
+						t.Errorf("%s job %q runs `go test` with a -run filter, so it tests less than the packages it names: %s", windowsWorkflowPath, name, cmd)
 					case f == "-tags" && i+1 < len(fields):
 						for tag := range strings.SplitSeq(fields[i+1], ",") {
 							r.tags[tag] = true
@@ -255,9 +285,9 @@ func windowsLaneRuns(t *testing.T, wf windowsWorkflow) []laneRun {
 }
 
 // windowsFiles walks the main module and returns every file Go compiles only
-// for Windows, slash-separated and relative to the module root. It skips
-// what `./...` skips — vendor, testdata, directories whose name starts with
-// `.` or `_`, nested modules — and node_modules.
+// for Windows (windowsOnly), slash-separated and relative to the module root.
+// It skips what `./...` skips — vendor, testdata, directories whose name
+// starts with `.` or `_`, nested modules — and node_modules.
 func windowsFiles(t *testing.T) []string {
 	t.Helper()
 	var files []string
@@ -278,12 +308,15 @@ func windowsFiles(t *testing.T) []string {
 			}
 			return nil
 		}
-		if windowsFile.MatchString(d.Name()) {
-			rel, err := filepath.Rel(repoRoot, p)
-			if err != nil {
-				return err
-			}
-			files = append(files, filepath.ToSlash(rel))
+		if !strings.HasSuffix(d.Name(), ".go") {
+			return nil
+		}
+		rel, err := filepath.Rel(repoRoot, p)
+		if err != nil {
+			return err
+		}
+		if file := filepath.ToSlash(rel); windowsOnly(t, file) {
+			files = append(files, file)
 		}
 		return nil
 	})
@@ -294,10 +327,19 @@ func windowsFiles(t *testing.T) []string {
 	return files
 }
 
-// buildsOnWindows reports whether the file's `//go:build` constraint holds
-// on windows/amd64 — the runner the lane uses — with the given tags.
-func buildsOnWindows(t *testing.T, file string, tags map[string]bool) bool {
+// osArchTags are the build tags go/build sets from GOOS, GOARCH and the
+// toolchain rather than from -tags.
+var osArchTags = map[string]bool{
+	"aix": true, "android": true, "darwin": true, "dragonfly": true, "freebsd": true, "hurd": true, "illumos": true, "ios": true, "js": true, "linux": true, "nacl": true, "netbsd": true, "openbsd": true, "plan9": true, "solaris": true, "wasip1": true, "windows": true, "zos": true,
+	"386": true, "amd64": true, "amd64p32": true, "arm": true, "armbe": true, "arm64": true, "arm64be": true, "loong64": true, "mips": true, "mipsle": true, "mips64": true, "mips64le": true, "mips64p32": true, "mips64p32le": true, "ppc": true, "ppc64": true, "ppc64le": true, "riscv": true, "riscv64": true, "s390": true, "s390x": true, "sparc": true, "sparc64": true, "wasm": true,
+	"unix": true, "cgo": true, "gc": true, "gccgo": true,
+}
+
+// buildLineTags returns the -tags-settable tags the file's `//go:build` line
+// names, without the GOOS, GOARCH, toolchain and release tags.
+func buildLineTags(t *testing.T, file string) []string {
 	t.Helper()
+	seen := map[string]bool{}
 	for line := range strings.SplitSeq(string(mustRead(t, filepath.Join(repoRoot, file))), "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "package ") {
@@ -310,31 +352,98 @@ func buildsOnWindows(t *testing.T, file string, tags map[string]bool) bool {
 		if err != nil {
 			t.Fatalf("%s: %q: %v", file, line, err)
 		}
-		return expr.Eval(func(tag string) bool {
-			return tag == "windows" || tag == "amd64" || tag == "gc" || strings.HasPrefix(tag, "go1.") || tags[tag]
+		expr.Eval(func(tag string) bool {
+			if !osArchTags[tag] && !strings.HasPrefix(tag, "go1.") {
+				seen[tag] = true
+			}
+			return false
 		})
 	}
-	return true
+	tags := make([]string, 0, len(seen))
+	for tag := range seen {
+		tags = append(tags, tag)
+	}
+	sort.Strings(tags)
+	return tags
+}
+
+// compiles reports whether `go build` with the given -tags, CGO disabled as
+// in the lane, includes the file on goos/goarch: go/build's own reading of
+// its name suffixes and its `//go:build` line.
+func compiles(t *testing.T, file, goos, goarch string, tags []string) bool {
+	t.Helper()
+	ctx := build.Default
+	ctx.GOOS, ctx.GOARCH, ctx.CgoEnabled, ctx.BuildTags = goos, goarch, false, tags
+	ok, err := ctx.MatchFile(filepath.Join(repoRoot, filepath.FromSlash(path.Dir(file))), path.Base(file))
+	if err != nil {
+		t.Fatalf("match %s for %s/%s: %v", file, goos, goarch, err)
+	}
+	return ok
+}
+
+// windowsOnly reports whether Go compiles the file for Windows and for
+// neither Linux nor Darwin — the three GOOS release.yml ships — on some
+// shipped architecture under some setting of the tags its `//go:build` line
+// names: a `_windows` name, a `!unix` constraint, a `desktop && windows`
+// constraint alike.
+func windowsOnly(t *testing.T, file string) bool {
+	t.Helper()
+	tags := buildLineTags(t, file)
+	if len(tags) > 16 {
+		t.Fatalf("%s: its `//go:build` line names %d tags %v, more than this guard enumerates", file, len(tags), tags)
+	}
+	for set := range 1 << len(tags) {
+		var on []string
+		for i, tag := range tags {
+			if set&(1<<i) != 0 {
+				on = append(on, tag)
+			}
+		}
+		for _, arch := range shippedArchs {
+			if compiles(t, file, "windows", arch, on) && !compiles(t, file, "linux", arch, on) && !compiles(t, file, "darwin", arch, on) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// laneTags lists the run's build tags for go/build.
+func (r laneRun) laneTags() []string {
+	tags := make([]string, 0, len(r.tags))
+	for tag := range r.tags {
+		tags = append(tags, tag)
+	}
+	sort.Strings(tags)
+	return tags
 }
 
 // TestWindowsLaneCompilesEveryWindowsFile derives from the tree every file Go
-// compiles only for Windows and requires the lane to test its package with
-// the tags its `//go:build` line needs: the desktop's Windows files build
-// under `-tags desktop` alone, and a run without it tests main_stub.go and
-// nothing else. A package that gains its first `_windows.go` file joins the
-// lane in the same change, or this test names it. It also holds every
-// package the lane tests under both `paths` filters, which must be equal and
+// compiles only for Windows (windowsOnly) and requires the lane to test its
+// package on windows/amd64 with the tags the file needs: the desktop's
+// Windows files build under `-tags desktop` alone, and a run without it tests
+// main_stub.go and nothing else. A package that gains its first Windows-only
+// file joins the lane in the same change, or is exempted by name with a
+// reason, or this test names it. It also holds every package the lane tests
+// under both `paths` filters, which must be equal, carry no negation, and
 // include the workflow itself and the module's dependencies.
 func TestWindowsLaneCompilesEveryWindowsFile(t *testing.T) {
 	wf := readWindowsWorkflow(t)
 	runs := windowsLaneRuns(t, wf)
 
 	files := windowsFiles(t)
-	if !slices.Contains(files, "pkg/store/lock_windows.go") || !slices.Contains(files, "cmd/iterion-desktop/daemon_spawn_windows.go") {
-		t.Fatalf("the walk found %v, without pkg/store/lock_windows.go or cmd/iterion-desktop/daemon_spawn_windows.go — it has gone blind", files)
+	for _, want := range []string{"pkg/store/lock_windows.go", "cmd/iterion-desktop/daemon_spawn_windows.go", "pkg/store/openat_other.go"} {
+		if !slices.Contains(files, want) {
+			t.Fatalf("the walk found %v, without %s — it has gone blind", files, want)
+		}
 	}
+	exemptSeen := map[string]bool{}
 	for _, file := range files {
 		dir := path.Dir(file)
+		if _, ok := windowsLaneExempt[dir]; ok {
+			exemptSeen[dir] = true
+			continue
+		}
 		compiled := false
 		var coveredBy []string
 		for _, r := range runs {
@@ -342,7 +451,7 @@ func TestWindowsLaneCompilesEveryWindowsFile(t *testing.T) {
 				continue
 			}
 			coveredBy = append(coveredBy, r.job)
-			if buildsOnWindows(t, file, r.tags) {
+			if compiles(t, file, "windows", "amd64", r.laneTags()) {
 				compiled = true
 			}
 		}
@@ -350,13 +459,23 @@ func TestWindowsLaneCompilesEveryWindowsFile(t *testing.T) {
 		case len(coveredBy) == 0:
 			t.Errorf("%s is Windows-specific code, and no `go test` of %s tests its package ./%s", file, windowsWorkflowPath, dir)
 		case !compiled:
-			t.Errorf("%s: jobs %v test ./%s without the build tags its `//go:build` line needs on windows/amd64, so the file is never compiled there", file, coveredBy, dir)
+			t.Errorf("%s: jobs %v test ./%s, and no run compiles the file on windows/amd64 with its build tags", file, coveredBy, dir)
+		}
+	}
+	for dir, reason := range windowsLaneExempt {
+		if !exemptSeen[dir] {
+			t.Errorf("windowsLaneExempt names ./%s (%s), which carries no Windows-only code any more", dir, reason)
 		}
 	}
 
 	pr, push := wf.On.PullRequest.Paths, wf.On.Push.Paths
 	if !slices.Equal(pr, push) {
 		t.Errorf("%s filters pull_request on %v and push on %v: a change one witnesses the other would not", windowsWorkflowPath, pr, push)
+	}
+	for _, p := range pr {
+		if strings.HasPrefix(p, "!") {
+			t.Errorf("%s: the paths filter carries the negation %q, which would keep a change to a package of the lane from running it", windowsWorkflowPath, p)
+		}
 	}
 	for _, want := range []string{".github/workflows/windows.yml", "go.mod", "go.sum"} {
 		if !slices.Contains(pr, want) {
@@ -396,14 +515,18 @@ func pathsFilterMatches(filter []string, file string) bool {
 // budget (the organisation shares 20 hosted jobs): it is no required check,
 // it is advisory by not being required rather than by `continue-on-error`
 // (which paints a failing step green and leaves its reader nothing to read),
-// a newer push to a pull request cancels the older run while a run on `main`
-// always concludes, every job is bounded in time, a nightly witnesses the
-// changes the `paths` filter does not see, and the docs name who reads it.
+// a newer push to a pull request cancels the older run while a run in
+// progress on `main` concludes, the nightly never shares a concurrency group
+// with a push, every job is bounded in time, a nightly witnesses the changes
+// the `paths` filter does not see, and the docs name who reads it.
 func TestWindowsLaneStaysAdvisoryAndBudgeted(t *testing.T) {
 	wf := readWindowsWorkflow(t)
-	for name, job := range wf.Jobs {
-		if requiredChecks[name] {
-			t.Errorf("%s job %q shares its name with the required check %q: the lane is advisory", windowsWorkflowPath, name, name)
+	for id, job := range wf.Jobs {
+		name := cmp.Or(job.Name, id)
+		for _, context := range []string{id, name} {
+			if requiredChecks[context] || heldChecks[context] {
+				t.Errorf("%s job %q reports the check %q, a context the ruleset requires or held: the lane is advisory", windowsWorkflowPath, id, context)
+			}
 		}
 		if job.RunsOn != "windows-latest" {
 			t.Errorf("%s job %q runs on %q, want windows-latest", windowsWorkflowPath, name, job.RunsOn)
@@ -423,8 +546,10 @@ func TestWindowsLaneStaysAdvisoryAndBudgeted(t *testing.T) {
 	if got, want := wf.Concurrency.CancelInProgress, "${{ github.event_name == 'pull_request' }}"; got != want {
 		t.Errorf("%s concurrency cancel-in-progress is %q, want %q", windowsWorkflowPath, got, want)
 	}
-	if !strings.Contains(wf.Concurrency.Group, "github.event.pull_request.number") {
-		t.Errorf("%s concurrency group %q is not keyed by pull request", windowsWorkflowPath, wf.Concurrency.Group)
+	for _, key := range []string{"github.event.pull_request.number", "github.event_name"} {
+		if !strings.Contains(wf.Concurrency.Group, key) {
+			t.Errorf("%s concurrency group %q is not keyed by %s: a pending run waits in one group per event, and a newer one replaces it", windowsWorkflowPath, wf.Concurrency.Group, key)
+		}
 	}
 	if !slices.Equal(wf.On.Push.Branches, []string{"main"}) {
 		t.Errorf("%s pushes on %v, want [main]", windowsWorkflowPath, wf.On.Push.Branches)

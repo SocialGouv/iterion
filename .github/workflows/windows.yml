@@ -2,7 +2,8 @@ name: 🪟 Windows
 
 # The Go suite on windows-latest for the code Windows runs differently: the
 # store (file locks, atomic publication, directory sync), the desktop, and
-# every package that carries a `*_windows.go` file. Windows (CLI and desktop)
+# every package that carries code Go compiles only for Windows (a
+# `*_windows.go` file, a `//go:build !unix` file). Windows (CLI and desktop)
 # is a maintained platform, and this lane is where its fixes prove themselves
 # (#3580, docs/development.md#the-windows-lane).
 #
@@ -25,8 +26,10 @@ name: 🪟 Windows
 #     opened by a bot, or from a fork. The `if:` below is tests.yml's literal,
 #     byte for byte, pinned by internal/ciguard.
 #   - `concurrency`: a newer commit of a pull request cancels the run of the
-#     older one; a run on `main` is never cancelled, so each witness of a
-#     merged batch concludes.
+#     older one. On `main` a run in progress is never cancelled; at most one
+#     run waits behind it per event, and a newer push replaces the waiting
+#     one, which the newer run's test of the whole set covers. The group is
+#     keyed by event, so the nightly never waits in a push's place.
 #   - the nightly witness: a change outside `paths` (a package the store
 #     imports, a toolchain) still meets Windows within a day.
 on:
@@ -42,6 +45,9 @@ on:
       - pkg/backend/delegate/pisdk/**
       - pkg/backend/forfait/**
       - pkg/backend/model/**
+      - pkg/backend/sessionpack/**
+      - pkg/backend/tool/**
+      - pkg/bundle/**
       - pkg/claw/hooks/**
       - pkg/claw/internal/tools/**
       - pkg/claw/plugin/**
@@ -52,6 +58,7 @@ on:
       - pkg/operatormcp/**
       - pkg/runshell/**
       - pkg/runview/**
+      - pkg/sandbox/kubernetes/**
       - pkg/server/**
       - pkg/store/**
   push:
@@ -66,6 +73,9 @@ on:
       - pkg/backend/delegate/pisdk/**
       - pkg/backend/forfait/**
       - pkg/backend/model/**
+      - pkg/backend/sessionpack/**
+      - pkg/backend/tool/**
+      - pkg/bundle/**
       - pkg/claw/hooks/**
       - pkg/claw/internal/tools/**
       - pkg/claw/plugin/**
@@ -76,6 +86,7 @@ on:
       - pkg/operatormcp/**
       - pkg/runshell/**
       - pkg/runview/**
+      - pkg/sandbox/kubernetes/**
       - pkg/server/**
       - pkg/store/**
   # 02:37 UTC — off the :00/:30 marks, between tests.yml's nightly (01:47)
@@ -85,7 +96,7 @@ on:
   workflow_dispatch: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -97,10 +108,6 @@ defaults:
 
 env:
   CGO_ENABLED: "0"
-  # windows-latest has four cores: one Go scheduler thread each, so a
-  # wall-clock bound in a test meets the machine it was written for rather
-  # than an oversubscribed one.
-  GOMAXPROCS: "4"
 
 jobs:
   store-and-desktop:
@@ -139,10 +146,11 @@ jobs:
           go test -mod=vendor -count=1 -timeout 1500s -tags desktop -skip "$quarantine" ./cmd/iterion-desktop/...
 
   windows-code:
-    # Every other package that carries a `*_windows.go` file: process groups,
-    # spawn, TTY, locks and detach code that compiles only here.
-    # internal/ciguard derives that set from the tree and fails when a
-    # package is missing from this list or from `paths`.
+    # Every other package that carries Windows-only code and whose test
+    # binary compiles for Windows: process groups, spawn, TTY, locks, detach
+    # and no-follow opens. internal/ciguard derives the Windows-only files
+    # from the tree and fails when a package is missing from this job, from
+    # windows-unported or from `paths`.
     if: "${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:run') || contains(github.event.pull_request.labels.*.name, 'ci:full') || github.event.pull_request.user.type == 'Bot' || github.event.pull_request.head.repo.full_name != github.repository) }}"
     runs-on: windows-latest
     timeout-minutes: 60
@@ -161,7 +169,7 @@ jobs:
             ./pkg/backend/delegate/claudesdk \
             ./pkg/backend/delegate/pisdk \
             ./pkg/backend/forfait \
-            ./pkg/backend/model \
+            ./pkg/backend/sessionpack \
             ./pkg/claw/hooks \
             ./pkg/claw/internal/tools \
             ./pkg/claw/plugin \
@@ -171,5 +179,31 @@ jobs:
             ./pkg/internal/proc \
             ./pkg/operatormcp \
             ./pkg/runshell \
-            ./pkg/runview \
+            ./pkg/runview/runstream \
+            ./pkg/sandbox/kubernetes \
             ./pkg/server
+
+  windows-unported:
+    # The packages with Windows-only code whose test binary does not compile
+    # for Windows yet (unix-only syscalls in tests without a `!windows`
+    # constraint): `go test` fails the whole command when one package is
+    # [build failed], so they run apart and a red windows-code means a
+    # regression. A package moves to windows-code once its tests are ported.
+    if: "${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:run') || contains(github.event.pull_request.labels.*.name, 'ci:full') || github.event.pull_request.user.type == 'Bot' || github.event.pull_request.head.repo.full_name != github.repository) }}"
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Tests of the packages whose tests are not ported to Windows
+        run: |
+          set -euo pipefail
+          quarantine=$(go run -mod=vendor ./scripts/ci/testquarantine -list scripts/ci/test-quarantine.tsv -skip)
+          go test -mod=vendor -count=1 -timeout 1500s -skip "$quarantine" \
+            ./pkg/backend/model \
+            ./pkg/backend/tool \
+            ./pkg/bundle \
+            ./pkg/runview

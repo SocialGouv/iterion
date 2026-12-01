@@ -110,7 +110,8 @@ Windows (CLI and desktop) is a maintained platform. Its proof is
 `.github/workflows/windows.yml` (#3580): the Go tests, run on
 `windows-latest`, of the store (`./pkg/store/...`), of the desktop
 (`-tags desktop ./cmd/iterion-desktop/...`) and of every other package that
-carries a `*_windows.go` file. Suites gated on `ITERION_TEST_MONGO_URI` or
+carries code Go compiles only for Windows (a `*_windows.go` file, a
+`//go:build !unix` file). Suites gated on `ITERION_TEST_MONGO_URI` or
 `ITERION_TEST_NATS_URI` skip there as they do in a plain `go test` on Linux, and the
 quarantined flakes are skipped as in `tests.yml`.
 
@@ -119,23 +120,32 @@ quarantined flakes are skipped as in `tests.yml`.
   witness (02:37 UTC) for the changes that filter does not see. A pull request
   asks for it as it asks for the light layer: the `ci:run` (or `ci:full`)
   label — bots' and forks' pull requests run it without one. A newer commit
-  cancels the run of the older one on a pull request, never on `main`.
+  cancels the run of the older one on a pull request. On `main` a run in
+  progress always concludes; at most one run per event waits behind it, and
+  a newer push replaces the waiting one.
 - **It is advisory.** No ruleset requires its checks, so a red run blocks no
   merge; nothing in it uses `continue-on-error`, so red means red.
 - **Who reads it.** `main-watch` watches `🧪 Tests` only. The v8 Windows track
-  owner reads this lane and files a ticket when it goes red on `main` (the
-  push witness or the nightly).
+  owner reads this lane and files a ticket when `windows-code` goes red on
+  `main` (the push witness or the nightly). `windows-unported` holds the
+  packages whose test binary does not compile for Windows yet, apart, so that
+  a red `windows-code` means a regression.
 - **Known red at its landing (2026-12-01).** About fifteen store tests fail on
   Windows until the contributor's fixes land (#3075 #3082 #3083, tracked in
-  #3078), and the test binaries of `pkg/backend/model` and `pkg/runview` do not
-  compile for Windows (`syscall.Mkfifo`, `syscall.Rlimit`, `syscall.Kill` in
-  tests without a `!windows` constraint).
+  #3078), so `store-and-desktop` is red. `windows-unported` is red: the test
+  binaries of `pkg/backend/model`, `pkg/backend/tool`, `pkg/bundle` and
+  `pkg/runview` do not compile for Windows (`syscall.Mkfifo`,
+  `syscall.Rlimit`, `syscall.Kill` in tests without a `!windows`
+  constraint).
 - **What holds it.** `internal/ciguard/windows_lane_test.go` keeps its
   pull request predicate byte for byte equal to `tests.yml`'s, fails when a
-  package gains a `*_windows.go` file the lane does not test (or tests without
-  the build tags the file needs), keeps both `paths` filters equal and over
-  every package of the lane, and requires `-count=1` on every `go test` of
-  every workflow.
+  package gains a Windows-only file the lane does not test (or does not
+  compile on windows/amd64 with its tags) unless the guard exempts the
+  package by name with a reason (`e2e`), keeps both `paths` filters equal,
+  free of negations and over every package of the lane, refuses a `-run`
+  filter or a step condition that would skip a tree, keeps every job's check
+  name off the required and held contexts, and requires `-count=1` on every
+  `go test` of every workflow.
 
 Reproduce a compile check from Linux: `GOOS=windows CGO_ENABLED=0 go vet
 -mod=vendor ./pkg/store/...` (add `-tags desktop` for `./cmd/iterion-desktop/`).
