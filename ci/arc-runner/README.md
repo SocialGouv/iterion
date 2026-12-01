@@ -127,13 +127,18 @@ local smoke check is not a full `go test -race ./...`, not a `services:` job,
 and does not establish the cause of cloud-e2e's historical failure. Record each
 of those proofs on #981; this image PR alone does not close it.
 
-`race` and `mongo-conformance` moved on 2026-09-29 (#1955). `cloud-e2e` has
-not, and the reason is still a measurement nobody has taken — the image's
-docker access is not it (two sibling jobs use it). The kind probe built to
-take it (`arc-kind-probe`: a workflow, its classifier script and their ciguard
-test) left the tree with ARC on rok01 (#3701, #3560); a pool that brings
-`cloud-e2e` back to ARC measures first, from that probe's last revision:
-`git show 25f74bf34:scripts/ci/arc-kind-probe.sh`.
+`race` and `mongo-conformance` moved on 2026-09-29 (#1955). `cloud-e2e`
+followed once the 2026-11-03 kind probe on an `arc-runners` pod found kind
+and kubectl usable
+([run 41671007928](https://github.com/SocialGouv/iterion/actions/runs/41671007928),
+#981): it routes through the same guarded ARC expression as every other job.
+The probe (`arc-kind-probe`: a workflow, its classifier script and their
+ciguard test) left the tree in #3560. To diagnose a recurrence on a real pod,
+take both halves from their last revision:
+`git show 25f74bf34:.github/workflows/arc-kind-probe.yml` brings the kind
+cluster up through the same pinned action `cloud-e2e` uses, and
+`git show 25f74bf34:scripts/ci/arc-kind-probe.sh` names the hypothesis the
+capture supports.
 
 ## Freshness on the pools
 

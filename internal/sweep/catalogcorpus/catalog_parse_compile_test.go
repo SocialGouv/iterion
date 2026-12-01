@@ -76,7 +76,7 @@ func exampleEntryFiles(t *testing.T) []string { return catalogRootFiles(t, examp
 // sixteen guards over the corpus stay green; the two that redden are the
 // `bounded` census and the frozen class list, which names the five prompts
 // that left (149 against 154) — neither is a floor on the discovery itself.
-// Each floor is read against what the root CONTRIBUTES to the corpus (42, 7,
+// Each floor is read against what the root CONTRIBUTES to the corpus (44, 7,
 // 18, 1, 0 — the declaration fragments already dropped) and sits under
 // today's count, so a workflow may be retired without touching this table
 // while a wholesale loss of its root cannot pass; the dispatcher fallback is
