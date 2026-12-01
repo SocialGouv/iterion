@@ -4,10 +4,13 @@ package store
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/windows"
 )
 
 // A prune that meets a tombstone whose LockRun is still held leaves it whole:
@@ -51,5 +54,37 @@ func TestPruneDeletionMarkers_LeavesATombstoneWhoseLockRunIsHeld(t *testing.T) {
 	}
 	if _, err := os.Stat(s.runDir("r1")); !os.IsNotExist(err) {
 		t.Fatalf("tombstone survived the prune after release (stat err=%v)", err)
+	}
+}
+
+// A reader holding events.jsonl open (os.Open does not share delete) refuses
+// its removal as a held lock does, but only a lock file is left behind: the
+// delete fails with the sharing violation as its cause, not as a held lock.
+func TestDeleteRunContent_ReportsAnOpenEventLogAsItsOwnCause(t *testing.T) {
+	s, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(s.runDir("r1"), dirPerm); err != nil {
+		t.Fatal(err)
+	}
+	events := filepath.Join(s.runDir("r1"), "events.jsonl")
+	if err := os.WriteFile(events, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := os.Open(events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	err = s.deleteRunContent(context.Background(), "r1")
+	if !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+		t.Fatalf("deleteRunContent with events.jsonl open = %v, want the sharing violation", err)
+	}
+	if errors.Is(err, errLockFileHeld) {
+		t.Fatalf("an open event log is reported as a held lock: %v", err)
+	}
+	if _, err := os.Stat(events); err != nil {
+		t.Fatalf("events.jsonl is gone after a refused removal: %v", err)
 	}
 }

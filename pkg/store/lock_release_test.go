@@ -156,3 +156,56 @@ func TestDeleteRunContent_ReportsALockFileItCannotRemove(t *testing.T) {
 		t.Fatalf("deleteRunContent with an unremovable lock file = %v, want the permission error", err)
 	}
 }
+
+// A delete leaves behind only a held lock FILE. The same refusal on any
+// other entry (events.jsonl held open by a reader, a directory named like a
+// lock) is the delete's error, and the entry stays for the next attempt.
+func TestDeleteRunContent_LeavesOnlyAHeldLockFile(t *testing.T) {
+	cases := []struct {
+		name     string
+		entry    string
+		dir      bool
+		wantHeld bool
+	}{
+		{name: "lock file", entry: ".lock", wantHeld: true},
+		{name: "event log", entry: "events.jsonl"},
+		{name: "directory named like a lock", entry: ".probe.lock", dir: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := New(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(s.runDir("r1"), dirPerm); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(s.runDir("r1"), "run.json"), []byte("{}"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(s.runDir("r1"), tc.entry)
+			if tc.dir {
+				err = os.Mkdir(path, dirPerm)
+			} else {
+				err = os.WriteFile(path, nil, 0o600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			holdLockFileAt(t, path, fmt.Errorf("remove %s: %w", path, errLockFileHeld))
+			err = s.deleteRunContent(context.Background(), "r1")
+			if tc.wantHeld && err != nil {
+				t.Fatalf("deleteRunContent with %s held = %v, want nil", tc.entry, err)
+			}
+			if !tc.wantHeld && !errors.Is(err, errLockFileHeld) {
+				t.Fatalf("deleteRunContent with %s held = %v, want the held refusal", tc.entry, err)
+			}
+			if _, err := os.Stat(path); err != nil {
+				t.Fatalf("%s is gone after a refused removal: %v", tc.entry, err)
+			}
+			if !s.runDeleted("r1") {
+				t.Fatal("the run lost its deletion marker")
+			}
+		})
+	}
+}

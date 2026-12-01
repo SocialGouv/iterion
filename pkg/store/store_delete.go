@@ -124,21 +124,23 @@ func (s *FilesystemRunStore) deleteRunContent(ctx context.Context, id string) er
 	return nil
 }
 
-// errLockFileHeld marks a removal refused because the lock file's holder
-// still has it open: Windows does not delete a file whose LockFileEx handle
-// does not share delete. Unix unlinks a held flock file, so it never occurs
-// there.
+// errLockFileHeld is a lock file's removal refused by its holder, as tests
+// stage it through removeRunEntry on platforms that unlink a held lock;
+// lockFileHeld recognizes the platform's own refusal (a sharing violation
+// on Windows).
 var errLockFileHeld = errors.New("store: lock file held by its holder")
 
-// removeRunEntry removes one entry of a run directory, wrapping
-// errLockFileHeld when a held lock refuses it. Tests replace it to stand in
-// for a held lock on platforms that unlink one.
-var removeRunEntry = func(path string) error {
-	err := os.RemoveAll(path)
-	if err != nil && lockFileHeld(err) {
-		return fmt.Errorf("%w: %w", errLockFileHeld, err)
-	}
-	return err
+// removeRunEntry removes one entry of a run directory. Tests replace it to
+// stand in for a held lock on platforms that unlink one.
+var removeRunEntry = os.RemoveAll
+
+// heldLockEntry reports a lock file of the run directory whose holder still
+// has it open. Only such a file is left behind: the same refusal on any
+// other entry (a reader holding events.jsonl open on Windows) is the
+// delete's error, reported with its own cause.
+func heldLockEntry(e os.DirEntry, err error) bool {
+	return isLockFileName(e.Name()) && !e.IsDir() &&
+		(lockFileHeld(err) || errors.Is(err, errLockFileHeld))
 }
 
 // removeRunEntries removes every entry of a run directory except the
@@ -157,7 +159,7 @@ func removeRunEntries(dir string) (held bool, err error) {
 		if err == nil {
 			continue
 		}
-		if isLockFileName(e.Name()) && !e.IsDir() && errors.Is(err, errLockFileHeld) {
+		if heldLockEntry(e, err) {
 			held = true
 			continue
 		}
