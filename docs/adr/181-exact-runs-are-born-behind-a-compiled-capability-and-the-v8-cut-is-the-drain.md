@@ -61,6 +61,19 @@ tagged binary from mid-series (for example a qualification-lane build) does not
 carry the token. Only P17 mints it. Such a build therefore can never satisfy a
 store where `exact-births` is applied.
 
+**The test grant.** Before P17 the D9 lane still has to reach the Exact arm of
+`BirthPolicyOf`, the genesis row and the Applied row, or P3–P15a would be
+qualified against Legacy births only. P1 therefore ships one test-only seam,
+`storetest.GrantExactBirths(t)`:
+- it compiles only under `iterion_exact`, so the release guards already keep it
+  out of every artifact;
+- it refuses unless `testing.Testing()` reports a test binary, so a tagged
+  `iterion` or server build never carries the token;
+- it scopes the grant to the test and revokes it in `t.Cleanup`.
+
+The Exact birth path therefore runs in process on every Exact PR. A built
+binary reaches it only from P17, which the rehearsals R1 and R2 cover.
+
 **Two release guards:**
 1. A source `ciguard` covers every workflow that uploads or pushes a binary or an image:
    - `release.yml`;
@@ -93,7 +106,7 @@ The policy is **`BirthPolicyOf(store) = token ∧ ledger state ∧ platform capa
 | Absent, store empty | Legacy | **Genesis.** The first writer creates the ledger with `exact-births` applied on a vacuous census. On FS this is an O_EXCL create under the store lock; on Mongo, a unique insert into `schema_migrations`. It is atomic with the first birth, so concurrent processes produce one ledger. |
 | Absent, store has runs | Legacy | Typed refusal naming `iterion migrate epoch --census/--apply` |
 | Censused or applying | Births refused (typed), reads allowed | Same |
-| Applied | (not reachable without the token) | Exact × Incarnation |
+| Applied | Built binaries: not reachable without the token. Tests under the D1 grant: Exact × Incarnation | Exact × Incarnation |
 | Unreadable, or a state the binary does not know | Births refused | Births refused (same verdict as the boot floor) |
 
 **Platform capability.** On FS this means atomic birth publication. Today that
@@ -221,6 +234,21 @@ the following:
 **Apply** re-takes the census and refuses if the fingerprint moved. It also
 refuses without the token.
 
+**Abort.** A window can stop between census and apply. From P15a on, a
+censused or applying ledger refuses every birth (D2), so rolling back to the v7
+digest alone would reopen a store where no run can launch. P15 therefore adds
+`iterion migrate epoch --abort`:
+- it moves a censused or applying `exact-births` step back to absent with a CAS
+  on both ledgers (FS and Mongo) and records who aborted and when;
+- it is allowed only while that step's apply has written nothing beyond the
+  ledger, which holds for `exact-births` because its apply is the census plus
+  the ledger flip;
+- it refuses once the step is applied: past that point, rollback is D10's rule.
+
+An earlier step of the same window that did write data is rolled back by
+restoring the step-6 dump, never by `--abort`. The runbook in
+`docs/migrations/v8.md` lists both paths.
+
 **Boot floor.** It runs before presence join and at the D2 creation boundary. It
 refuses a store whose ledger capability is not a subset of the binary's tokens.
 It fences binaries **built from P15 on**. A pre-P15 image started under a fresh
@@ -281,6 +309,11 @@ and proves it is complete.
 infrastructure skips. The mutation "restore the protocol-1 refusal" must turn
 the lane **red**.
 
+**Exact births are exercised, not assumed.** The lane's birth, genesis and
+Applied-row cases run under the D1 test grant. A second mutation, "drop the
+grant", must also turn the lane red: a lane that stays green without it is
+testing Legacy births only.
+
 **Placement.** Until `.github/workflows/tests.yml` is free (after 2026-12-08),
 the lane lives in the Taskfile and is owed by every Exact PR. It becomes a CI
 job afterwards.
@@ -292,9 +325,13 @@ v7.26+ default build; tagged v7.x (lane); v8 before the flip; v8 after the flip.
 Its columns: read protocol 0 and 1; mutate protocol 1; birth Exact; Mongo `v`
 accepted; boot-floor verdict.
 
-**Consequence for rollback.** Once `exact-births` is applied, no v7 binary can
-open the store. A rollback target inside the hold must therefore be a v8
-digest. This goes on `docs/migrations/v8.md`.
+**Consequence for rollback.** Once `exact-births` is applied, no v7 binary built
+from P15 on can open the store: the boot floor refuses it. A pre-P15 binary is
+kept out only by the rotated credentials (D6); given credentials, it would
+start and could create legacy births on a migrated store, which breaks D5b. A
+rollback target inside the hold must therefore be a v8 digest. Before
+`exact-births` is applied, a stopped window is rolled back by D6's abort path
+first, then by the v7 digest. All of this goes on `docs/migrations/v8.md`.
 
 ### The series
 
@@ -303,7 +340,7 @@ under a named code mutation and runs the D9 lane, tagged and untagged.
 
 | # | Unit | Depends on |
 |---|---|---|
-| P1 | Token, `iterion_exact` lane (D9), source guard + artifact probe (D1), compatibility matrix (D10) | — |
+| P1 | Token, test grant (D1), `iterion_exact` lane (D9), source guard + artifact probe (D1), compatibility matrix (D10) | — |
 | P2 | Witness of the existing protocol-1 writer fence, FS and Mongo (test only) | — |
 | P3 | `BirthPolicyOf` at the creation boundary (D2, D5a); binding inherited inside the port (D4) | P1 |
 | P4 | Phased `RunLaunchPreimage` + creator, FS and Mongo, with the replay invariant (D3); the layout appendix (D7) frozen first | P3 |
@@ -326,7 +363,7 @@ under a named code mutation and runs the D9 lane, tagged and untagged.
 | P12 | Exact HTTP/WS ingress and egress | P5e, P11a |
 | P13 | Studio exact-or-refuse for format-2 runs | P12 |
 | P14 | Barrier reading over the fleet registry (witness) | #3866 |
-| P15 | `exact-births` step (D6 census and apply) + capability-subset boot floor | #3573, #3574, P14 |
+| P15 | `exact-births` step (D6 census, apply and abort) + capability-subset boot floor | #3573, #3574, P14 |
 | P15a | Store genesis + ledger-state birth behaviour (D2 table) | P3, P15 |
 | P16 | Mongo `v=2` on Exact documents: defence in depth against pre-P15 Mongo binaries | P4 |
 | PW | **Windows:** PID lock that does not pin its path, atomic no-replace publication, native `windows-latest` lane (plan L8-03). Coordinates with #3075/#3083 | — |
@@ -334,7 +371,7 @@ under a named code mutation and runs the D9 lane, tagged and untagged.
 
 ## Consequences
 
-- Production never runs Exact code before the v8 window; the qualification lane runs it on every PR.
+- Production never runs Exact code before the v8 window. The qualification lane runs the Exact birth path in process on every Exact PR, under the D1 test grant. A built binary first reaches it at P17, and the rehearsals R1 and R2 cover that.
 - Release builds carry two guards: the source guard and the artifact probe.
 - The window adds a credential rotation and requires an empty fleet registry. Once the store is reopened, the rollback target is a v8 digest.
 - No legacy run is born or executed on a migrated store. Historical legacy records may exist. This holds under D6's exclusion, D2's creation-boundary policy and D5b.
@@ -383,3 +420,10 @@ The orchestrator made these calls and stated them:
   - **F2:** Windows workstream PW before the flip.
   - **F9:** strict lineage (D5b).
 - **Deferred follow-ups:** a decidability probe for uncertain commits, using the once-minted `BirthID` (F6); it gets its own ticket.
+
+## Pull-request review disposition (Revi, two rounds on #3983 — 4 medium, 3 distinct)
+
+- **Adopted:**
+  - **R24d164 / Re9325e:** before P17 no tagged build reached an Exact birth, so the lane would have qualified P3–P15a against Legacy births only. Added the test-only grant (D1), its "drop the grant" mutation (D9) and the corrected consequence; a built binary first reaches the path at P17, covered by R1 and R2.
+  - **R932f2b:** a window stopped between census and apply had no way back. Added `migrate epoch --abort` for a censused or applying `exact-births` step whose apply wrote nothing (D6, P15), with the dump restore for earlier steps.
+  - **Re2ded1:** D10 claimed that every v7 binary is fenced. It now says that only binaries built from P15 on are, and that pre-P15 digests are kept out by the rotated credentials alone.
