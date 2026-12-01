@@ -299,8 +299,8 @@ type Engine struct {
 	// resumeClaimGuard checks the run every resume claim is about to claim
 	// from, before any write of the claim (WithResumeClaimGuard).
 	resumeClaimGuard func(ctx context.Context, run *store.Run) error
-	// onResumablePark is called after each failed_resumable write of the
-	// engine's own run (WithOnResumablePark).
+	// onResumablePark is called after the engine's park writes on its own
+	// run (WithOnResumablePark).
 	onResumablePark func(ctx context.Context, code store.FailureCode, returned error)
 }
 
