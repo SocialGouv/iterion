@@ -35,8 +35,8 @@ func TestTheInheritedHomeFailsClosedWhenNothingOperatorsNamesIt(t *testing.T) {
 			planted := t.TempDir()
 			t.Setenv("ITERION_HOME", filepath.Join(planted, "home"))
 			t.Setenv(homeEnvName(), filepath.Join(planted, "user"))
-			t.Setenv("TMPDIR", filepath.Join(planted, "tmp"))
-			envtrust.MarkPlanted("ITERION_HOME", "HOME", "TMPDIR", "USERPROFILE")
+			t.Setenv(tempDirEnvName(), filepath.Join(planted, "tmp"))
+			envtrust.MarkPlanted("ITERION_HOME", "HOME", "TMPDIR", "USERPROFILE", "TMP")
 			mode.resolve(t)
 
 			if got := InheritedIterionDataDir(); got != "" {
@@ -71,7 +71,7 @@ func TestTheSharedFallbackIsNoHomeTheOperatorChose(t *testing.T) {
 				t.Setenv(envtrust.EnvPlantedNames, "")
 				t.Setenv("ITERION_HOME", "")
 				t.Setenv(homeEnvName(), "")
-				t.Setenv("TMPDIR", tc.tmp)
+				t.Setenv(tempDirEnvName(), tc.tmp)
 				mode.resolve(t)
 
 				if got := InheritedIterionDataDir(); got != "" {
@@ -143,8 +143,8 @@ func TestTheTwoHomeResolutionsAgreeWhenOnlyTMPDIRWasPlanted(t *testing.T) {
 			base := t.TempDir()
 			t.Setenv("ITERION_HOME", "")
 			t.Setenv(homeEnvName(), filepath.Join(base, "user"))
-			t.Setenv("TMPDIR", filepath.Join(base, "planted-tmp"))
-			envtrust.MarkPlanted("TMPDIR")
+			t.Setenv(tempDirEnvName(), filepath.Join(base, "planted-tmp"))
+			envtrust.MarkPlanted(tempDirEnvName())
 			mode.resolve(t)
 
 			if global, inherited := GlobalIterionDataDir(), InheritedIterionDataDir(); global != inherited {

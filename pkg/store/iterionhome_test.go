@@ -203,9 +203,9 @@ func TestTheProductionResolutionTakesNoTestBranch(t *testing.T) {
 	t.Setenv("ITERION_HOME", "")
 	t.Setenv(homeEnvName(), "")
 	for _, tmp := range []string{t.TempDir(), ""} {
-		t.Setenv("TMPDIR", tmp)
+		t.Setenv(tempDirEnvName(), tmp)
 		if got := inheritedIterionDataDir(false); got != "" {
-			t.Fatalf("production, no home dir, TMPDIR=%q: inheritedIterionDataDir = %q; want none — the <tmp> fallback is shared", tmp, got)
+			t.Fatalf("production, no home dir, %s=%q: inheritedIterionDataDir = %q; want none — the <tmp> fallback is shared", tempDirEnvName(), tmp, got)
 		}
 	}
 
@@ -271,7 +271,7 @@ func TestABuiltBinaryResolvesTheOperatorsHome(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd := exec.Command(bin)
-			cmd.Env = append([]string{"TMPDIR=" + t.TempDir()}, tc.env...)
+			cmd.Env = append([]string{tempDirEnvName() + "=" + t.TempDir()}, tc.env...)
 			out, err := cmd.Output()
 			if err != nil {
 				t.Fatalf("homeprobe: %v\n%s", err, out)
