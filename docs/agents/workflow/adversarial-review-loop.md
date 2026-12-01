@@ -167,6 +167,11 @@ ambiguity the signal exists to remove. The trailers are a claim, greppable and
 falsifiable, not a decoration: a `3` that no journal line backs is the next
 round's finding.
 
+**The train reads the description.** `task ci:train -- land` counts a loop
+only where the pull request's description records these two lines; a commit
+trailer does not count there (git can lend a commit to another branch), so
+copy them into the description too.
+
 ## Where the loop meets the gate
 
 **A loop that reaches the bar below carries the gate's weight.** Operator
