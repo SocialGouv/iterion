@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -151,6 +152,39 @@ func TestAutoMergeHistoryReadsTheTimeline(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Auto-merge is armed under the bot token with the squash method: without a
+// merge queue GitHub falls back to the merge method, which a squash-only
+// ruleset refuses, and under a queue the method is neutral.
+func TestEnableAutoMergeArmsASquash(t *testing.T) {
+	var auth string
+	var req struct {
+		Query     string            `json:"query"`
+		Variables map[string]string `json:"variables"`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth = r.Header.Get("Authorization")
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":{"enablePullRequestAutoMerge":{"clientMutationId":null}}}`))
+	}))
+	defer srv.Close()
+	c := &restClient{api: srv.URL, graphql: srv.URL + "/graphql", repo: "SocialGouv/iterion", token: "job-token", botToken: "bot-token", http: srv.Client()}
+	if err := c.EnableAutoMerge(context.Background(), PullRequest{Number: 8001, NodeID: "PR_node"}); err != nil {
+		t.Fatal(err)
+	}
+	if auth != "Bearer bot-token" {
+		t.Errorf("Authorization = %q, want the bot token", auth)
+	}
+	if !strings.Contains(req.Query, "enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: SQUASH})") {
+		t.Errorf("the mutation does not arm a squash:\n%s", req.Query)
+	}
+	if req.Variables["id"] != "PR_node" {
+		t.Errorf("variables = %v, want the pull request's node id", req.Variables)
 	}
 }
 

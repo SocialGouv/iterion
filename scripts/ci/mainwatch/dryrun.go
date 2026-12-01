@@ -105,7 +105,7 @@ func (d *dryRun) CreatePullRequest(_ context.Context, head, title, body string) 
 }
 
 func (d *dryRun) EnableAutoMerge(_ context.Context, pr PullRequest) error {
-	d.would("arm auto-merge on %s", pr.HTMLURL)
+	d.would("arm auto-merge (squash) on %s", pr.HTMLURL)
 	return nil
 }
 

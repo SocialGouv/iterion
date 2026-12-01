@@ -403,16 +403,22 @@ unproven, so `main`'s own runs are the witness, and a deterministic workflow,
 | what the run shows | what main-watch does |
 | --- | --- |
 | red on attempt 1 | reruns the failed jobs, once, only if it is `main`'s newest run (push or nightly): a rerun joins the concurrency group and could cancel a newer run, so an older red run is left to the newer one, which main-watch names |
-| green on the rerun: a **flake** | a `flaky:` ticket per failing test under epic #1410, or a comment on the open one (a person's `flaky:` ticket naming the package and the test counts), and one pull request adding the rows to `scripts/ci/test-quarantine.tsv`, auto-merge armed once — never again once it lost its arming (disabled by a person or GitHub, removed from the merge queue); a pull request the queue holds counts as armed |
-| red on the rerun: a **regression** | one `main red` ticket naming the failing tests and the pull requests merged since the last green run |
-| still red 4 h after the red run started | a pull request reverting the most recently merged suspect, auto-merge armed before the ticket records it, and a comment on the original; a revert that cannot be armed is recorded on the ticket for a person; a revert opened and armed whose record failed is recorded by the next pass as it stands — armed or held by the queue (the original told), merged (the step done, the original told), unarmed (for a person), closed unmerged (refused) — never armed again |
+| green on the rerun, every job that failed on attempt 1 a `success` on it: a **flake** | a `flaky:` ticket per failing test under epic #1410, or a comment on the open one (a person's `flaky:` ticket naming the package and the test counts), and one pull request adding the rows to `scripts/ci/test-quarantine.tsv`, auto-merge armed once with the squash method — never again once it lost its arming (disabled by a person or GitHub, removed from the merge queue); a pull request the queue holds counts as armed |
+| red on the rerun, or green with a job that failed on attempt 1 not a `success` on it (skipped, absent, or anything else): a **regression** | one `main red` ticket naming the failing tests (attempt 1's, for a green rerun that did not pass them) and the pull requests merged since the last green run; such a green rerun is no green verdict either, so it closes nothing, and its ticket is never revertable: no change is known to have turned `main` red |
+| still red 4 h after the red run started | a pull request reverting the most recently merged suspect (never for a ticket a green rerun opened: the revert step refuses it), auto-merge armed with the squash method before the ticket records it, and a comment on the original; a revert that cannot be armed is recorded on the ticket for a person; a revert opened and armed whose record failed is recorded by the next pass as it stands — armed or held by the queue (the original told), merged (the step done, the original told), unarmed (for a person), closed unmerged (refused) — never armed again |
 | green (a flake pass that fails still lets it close the episode) | every revert pull request of the episode still open closes, armed or not (named on the ticket, or found by its suspect's `main-watch/revert-N` branch), then the `main red` ticket closes |
 
 Failing tests are read from the failed jobs' logs (`--- FAIL` lines, and the
 tests a `-timeout` panic lists). A job that failed with no FAIL line is
 infrastructure: rerun only, never quarantined, never reverted. A job past its
 `timeout-minutes` concludes cancelled: the ticket names it as a hang (and the
-`<pkg>.test` the runner killed), never quarantined, never reverted. A rerun
+`<pkg>.test` the runner killed), never quarantined, never reverted. A failed job
+a rerun did not conclude `success` passed nothing: a rerun that comes back on
+the light layer skips the heavy legs (a skipped matrix is listed once, under
+its bare name), and the aggregators forgive a skipped leg there, so the run
+concludes green with the failure never run again. main-watch arms every
+pull request with the squash method: without a merge queue GitHub falls back
+to the merge method, which the squash-only ruleset refuses. A rerun
 cancelled by a newer push leaves no verdict: main-watch says so and lets the
 newer run judge `main`. A row is added
 only for a test of a job that skips the list (`test-unit`, `test-e2e`,

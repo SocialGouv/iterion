@@ -260,6 +260,174 @@ func TestAFlakeRunAlreadyFiledWritesNothing(t *testing.T) {
 	}
 }
 
+// rerunWithout states attempt n of a run as a green rerun of attempt 1's
+// failed jobs, except the job called name: it concludes conclusion there, or
+// is absent from the attempt when conclusion is empty.
+func rerunWithout(t *testing.T, f *fixtureGitHub, id int64, n int, name, conclusion string) {
+	t.Helper()
+	first, err := f.Jobs(context.Background(), id, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(first, func(j Job) bool {
+		return j.Name == name && (j.Conclusion == "failure" || j.Conclusion == "cancelled")
+	}) {
+		t.Fatalf("job %q did not fail nor hang on attempt 1 of run %d", name, id)
+	}
+	var rerun []Job
+	for _, j := range first {
+		switch {
+		case j.Name == name && conclusion == "":
+			continue
+		case j.Name == name:
+			j.Conclusion = conclusion
+		case j.Conclusion == "failure" || j.Conclusion == "timed_out" || j.Conclusion == "cancelled":
+			j.Conclusion = "success"
+		}
+		rerun = append(rerun, j)
+	}
+	f.jobsOf[fmt.Sprintf("%d/%d", id, n)] = rerun
+}
+
+// skippedMatrix lists a matrix job on attempt n as GitHub lists one its
+// job-level condition skipped: its legs gone, the job once under its bare
+// name, skipped.
+func skippedMatrix(f *fixtureGitHub, id int64, n int, base string) {
+	key := fmt.Sprintf("%d/%d", id, n)
+	js := slices.DeleteFunc(slices.Clone(f.jobsOf[key]), func(j Job) bool { return strings.HasPrefix(j.Name, base+" (") })
+	f.jobsOf[key] = append(js, Job{ID: 1, Name: base, Conclusion: "skipped"})
+}
+
+// A green rerun proves a failure a flake only through the job that saw it
+// pass. A failed job the rerun skipped (a rerun that came back on the light
+// layer skips the heavy legs, and the aggregators forgive a skipped leg there)
+// or never ran leaves the failure unproven, and so does a hung job the rerun
+// skipped: main-watch files it as a regression naming attempt 1's failures,
+// and quarantines nothing.
+func TestAGreenRerunThatDidNotPassAFailedJobIsARegression(t *testing.T) {
+	for name, tc := range map[string]struct {
+		job, conclusion, says string
+		// bare lists the job's matrix legs on the rerun as GitHub lists a
+		// skipped matrix: once, under the job's bare name.
+		bare bool
+	}{
+		"skipped":       {job: "race-shard (2)", says: "`race-shard (2)` (skipped)", bare: true},
+		"absent":        {job: "race-shard (2)", says: "`race-shard (2)` (absent from attempt 2)"},
+		"hung, skipped": {job: "test-unit (1)", conclusion: "skipped", says: "`test-unit (1)` (skipped)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			recorded(t, f, redRaceRun, 2, "success")
+			rerunWithout(t, f, redRaceRun, 2, tc.job, tc.conclusion)
+			if tc.bare {
+				skippedMatrix(f, redRaceRun, 2, "race-shard")
+			}
+			w, _ := newWatcher(t, f, &recordingGit{})
+			if err := w.HandleRun(context.Background(), redRaceRun); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.kinds(); !slices.Equal(got, []string{"label", "issue"}) {
+				t.Fatalf("writes = %v, want the label then one main-red ticket, no flake ticket nor quarantine", got)
+			}
+			is := f.write("issue")
+			for _, want := range []string{
+				"main red: 🧪 Tests failing on main since 294110a7b",
+				"attempt 2 concluded green without passing " + tc.says,
+				"main-watch will NOT revert anything: this run concluded green",
+				`"revertable":false`,
+				"`github.com/SocialGouv/iterion/pkg/backend/model` `TestSandboxRelay_ABulkyStepStillDeliversItsTokenCounts` — job [race-shard (2)]",
+				runMarker(Run{ID: redRaceRun, Attempt: 2}),
+			} {
+				if !strings.Contains(is, want) {
+					t.Errorf("the main-red ticket lacks %q:\n%s", want, is)
+				}
+			}
+		})
+	}
+}
+
+// A green rerun that did not pass a failed job is no green verdict: it never
+// closes the open red episode, neither when it is judged nor when the sweep
+// reads it as main's newest verdict behind a run in progress.
+func TestARerunThatSkippedAFailedJobKeepsTheEpisodeOpen(t *testing.T) {
+	f := newFixture(t)
+	redEpisode(t, f, []int{3644})
+	unproven := recorded(t, f, redRaceRun, 2, "success")
+	rerunWithout(t, f, redRaceRun, 2, "race-shard (2)", "skipped")
+	running := unproven
+	running.ID, running.RunNumber, running.Attempt, running.Status, running.Conclusion = 1, unproven.RunNumber+1, 1, "in_progress", ""
+	f.mainRuns = []Run{unproven, running}
+	w, out := newWatcher(t, f, &recordingGit{})
+	if err := w.HandleRun(context.Background(), redRaceRun); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.kinds(); !slices.Equal(got, []string{"comment"}) {
+		t.Fatalf("writes = %v, want one comment on the open ticket", got)
+	}
+	if c := f.write("comment #7000"); !strings.Contains(c, "attempt 2 concluded green without passing `race-shard (2)` (skipped)") {
+		t.Errorf("the comment does not say which failed job the rerun did not pass:\n%s", c)
+	}
+	if err := w.Sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.kinds(); !slices.Equal(got, []string{"comment"}) {
+		t.Fatalf("writes = %v after the sweep, want the episode left open", got)
+	}
+	if !strings.Contains(out.String(), "main is not known green") {
+		t.Errorf("the sweep does not say why it leaves the episode open:\n%s", out)
+	}
+}
+
+// An episode a green rerun opened, its failures unproven, is never reverted:
+// no change is known to have turned main red. Neither a later run red on
+// attempt 1 and rerun by the sweep, nor one red on attempt 1 behind a newer
+// run in progress (never rerun), reverts a suspect 4 h 30 later, even when the
+// only unproven job is a hang and every named test passed on the rerun.
+func TestAnUnprovenEpisodeIsNeverReverted(t *testing.T) {
+	for name, behindARunInProgress := range map[string]bool{
+		"later red rerun by the sweep":       false,
+		"later red behind a run in progress": true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			unproven := recorded(t, f, redRaceRun, 2, "success")
+			rerunWithout(t, f, redRaceRun, 2, "test-unit (1)", "skipped")
+			git := &recordingGit{}
+			w, _ := newWatcher(t, f, git)
+			if err := w.HandleRun(context.Background(), redRaceRun); err != nil {
+				t.Fatal(err)
+			}
+			is := f.write("issue")
+			for _, want := range []string{`"revertable":false`, "main-watch will NOT revert anything: this run concluded green"} {
+				if !strings.Contains(is, want) {
+					t.Errorf("the main-red ticket lacks %q:\n%s", want, is)
+				}
+			}
+			later := unproven
+			later.ID, later.RunNumber, later.Attempt, later.Status, later.Conclusion = 99, unproven.RunNumber+1, 1, "completed", "failure"
+			later.CreatedAt = unproven.CreatedAt.Add(4 * time.Hour)
+			f.runs[later.ID] = later
+			f.mainRuns = []Run{later, unproven}
+			if behindARunInProgress {
+				running := later
+				running.ID, running.RunNumber, running.Status, running.Conclusion = 100, later.RunNumber+1, "in_progress", ""
+				f.mainRuns = append(f.mainRuns, running)
+			}
+			w.Now = func() time.Time { return unproven.CreatedAt.Add(4*time.Hour + 30*time.Minute) }
+			f.writes = nil
+			if err := w.HandleRun(context.Background(), later.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.Sweep(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if len(git.reverts) != 0 || slices.Contains(f.kinds(), "pr") {
+				t.Fatalf("an unproven episode was reverted: reverts %v, writes %v", git.reverts, f.kinds())
+			}
+		})
+	}
+}
+
 func TestARunOutsideMainsTrustBoundaryIsRefused(t *testing.T) {
 	for name, mutate := range map[string]func(*Run){
 		"fork":           func(r *Run) { r.HeadRepository.FullName = "attacker/iterion" },
@@ -320,8 +488,11 @@ func TestMainRedForFourHoursRevertsTheMostRecentSuspect(t *testing.T) {
 	if got := f.kinds(); !slices.Equal(got, []string{"pr", "auto-merge", "comment", "comment"}) {
 		t.Fatalf("writes = %v, want the revert armed before the ticket records it", got)
 	}
-	if pr := f.write("pr main-watch/revert-3688 revert: ci: run race/e2e legs"); !strings.Contains(pr, "Reverts #3688") {
-		t.Errorf("revert body:\n%s", pr)
+	pr := f.write("pr main-watch/revert-3688 revert: ci: run race/e2e legs")
+	for _, want := range []string{"Reverts #3688", "Auto-merge armed (squash): it lands once its required checks pass."} {
+		if !strings.Contains(pr, want) {
+			t.Errorf("the revert body lacks %q:\n%s", want, pr)
+		}
 	}
 	f.write("comment #3688")
 	if c := f.write("comment #7000"); !revertMarker.MatchString(c) {
@@ -453,7 +624,7 @@ func TestADryRunPrintsTheDecisionAndWritesNothing(t *testing.T) {
 		"DRY RUN — would open issue (placeholder #900001) \"flaky: e2e TestProdWatch_SentryAnOversizedPageFloodsNoChannel\"",
 		"DRY RUN — would create branch main-watch/quarantine-run-45604352729",
 		"| github.com/SocialGouv/iterion/pkg/backend/model\tTestSandboxRelay_ABulkyStepStillDeliversItsTokenCounts\t#900002",
-		"DRY RUN — would arm auto-merge",
+		"DRY RUN — would arm auto-merge (squash) on (placeholder pull request #900003 from main-watch/quarantine-run-45604352729)",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("dry-run output lacks %q:\n%s", want, out)

@@ -593,9 +593,11 @@ func (c *restClient) CreatePullRequest(ctx context.Context, head, title, body st
 	return pr, c.do(ctx, c.botToken, http.MethodPost, c.repoPath("/pulls"), map[string]string{"head": head, "base": "main", "title": title, "body": body}, &pr)
 }
 
-// EnableAutoMerge arms auto-merge with no merge method: on a branch behind a
-// merge queue the queue owns the method, and GitHub enqueues the pull request
-// once its required checks pass.
+// EnableAutoMerge arms auto-merge with the squash method. Without a merge
+// queue GitHub falls back to the merge method when none is given, and main's
+// ruleset allows squash merges only; behind a merge queue the queue owns the
+// method and GitHub enqueues the pull request once its required checks pass,
+// whatever method the arming names.
 func (c *restClient) EnableAutoMerge(ctx context.Context, pr PullRequest) error {
 	var v struct {
 		Errors []struct {
@@ -603,7 +605,7 @@ func (c *restClient) EnableAutoMerge(ctx context.Context, pr PullRequest) error 
 		} `json:"errors"`
 	}
 	q := map[string]any{
-		"query":     `mutation($id: ID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id}) { clientMutationId } }`,
+		"query":     `mutation($id: ID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: SQUASH}) { clientMutationId } }`,
 		"variables": map[string]string{"id": pr.NodeID},
 	}
 	if err := c.do(ctx, c.botToken, http.MethodPost, c.graphql, q, &v); err != nil {
