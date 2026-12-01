@@ -104,6 +104,42 @@ go test -race -mod=vendor -count=1 ./pkg/<tree>/...                    # one tre
 `-count=1` matters whenever a child process builds code (e.g. `cmd/iterion`
 e2e binaries): Go replays cached `ok` results for inputs it cannot see.
 
+## The Windows lane
+
+Windows (CLI and desktop) is a maintained platform. Its proof is
+`.github/workflows/windows.yml` (#3580): the Go tests, run on
+`windows-latest`, of the store (`./pkg/store/...`), of the desktop
+(`-tags desktop ./cmd/iterion-desktop/...`) and of every other package that
+carries a `*_windows.go` file. Suites gated on `ITERION_TEST_MONGO_URI` or
+`ITERION_TEST_NATS_URI` skip there as they do in a plain `go test` on Linux, and the
+quarantined flakes are skipped as in `tests.yml`.
+
+- **When it runs.** A pull request or a push to `main` that touches a package
+  of the lane, `go.mod`/`go.sum` or the workflow itself, plus a nightly
+  witness (02:37 UTC) for the changes that filter does not see. A pull request
+  asks for it as it asks for the light layer: the `ci:run` (or `ci:full`)
+  label — bots' and forks' pull requests run it without one. A newer commit
+  cancels the run of the older one on a pull request, never on `main`.
+- **It is advisory.** No ruleset requires its checks, so a red run blocks no
+  merge; nothing in it uses `continue-on-error`, so red means red.
+- **Who reads it.** `main-watch` watches `🧪 Tests` only. The v8 Windows track
+  owner reads this lane and files a ticket when it goes red on `main` (the
+  push witness or the nightly).
+- **Known red at its landing (2026-12-01).** About fifteen store tests fail on
+  Windows until the contributor's fixes land (#3075 #3082 #3083, tracked in
+  #3078), and the test binaries of `pkg/backend/model` and `pkg/runview` do not
+  compile for Windows (`syscall.Mkfifo`, `syscall.Rlimit`, `syscall.Kill` in
+  tests without a `!windows` constraint).
+- **What holds it.** `internal/ciguard/windows_lane_test.go` keeps its
+  pull request predicate byte for byte equal to `tests.yml`'s, fails when a
+  package gains a `*_windows.go` file the lane does not test (or tests without
+  the build tags the file needs), keeps both `paths` filters equal and over
+  every package of the lane, and requires `-count=1` on every `go test` of
+  every workflow.
+
+Reproduce a compile check from Linux: `GOOS=windows CGO_ENABLED=0 go vet
+-mod=vendor ./pkg/store/...` (add `-tags desktop` for `./cmd/iterion-desktop/`).
+
 ## Running the Mongo conformance harness locally
 
 Every suite gated on `ITERION_TEST_MONGO_URI` skips under a plain `go test

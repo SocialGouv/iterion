@@ -1,0 +1,175 @@
+name: 🪟 Windows
+
+# The Go suite on windows-latest for the code Windows runs differently: the
+# store (file locks, atomic publication, directory sync), the desktop, and
+# every package that carries a `*_windows.go` file. Windows (CLI and desktop)
+# is a maintained platform, and this lane is where its fixes prove themselves
+# (#3580, docs/development.md#the-windows-lane).
+#
+# ADVISORY: no ruleset requires a check of this workflow, so a red run blocks
+# no merge — the lane is advisory by not being required, never through
+# `continue-on-error`, which would paint a failing step green. main-watch
+# reads only `🧪 Tests`; the owner of the v8 Windows track reads this one and
+# files a ticket when it goes red on `main` (the push witness or the nightly).
+#
+# A SEPARATE workflow rather than jobs in tests.yml: tests.yml carries the
+# required checks, its triggers are unfiltered on pull_request on purpose (a
+# path filter there would leave a required check missing), and this lane is
+# paid by the minute on GitHub-hosted Windows runners. Its budget:
+#   - `paths`: a pull request or a push to `main` runs the lane only when it
+#     touches the code the lane tests, the module's dependencies, or this file.
+#     internal/ciguard (windows_lane_test.go) holds every package of the lane
+#     under the filter, and both filters equal.
+#   - pull request CI on demand (#3738): a job runs on a pull request only
+#     when tests.yml's light layer would — labelled `ci:run` or `ci:full`,
+#     opened by a bot, or from a fork. The `if:` below is tests.yml's literal,
+#     byte for byte, pinned by internal/ciguard.
+#   - `concurrency`: a newer commit of a pull request cancels the run of the
+#     older one; a run on `main` is never cancelled, so each witness of a
+#     merged batch concludes.
+#   - the nightly witness: a change outside `paths` (a package the store
+#     imports, a toolchain) still meets Windows within a day.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths:
+      - .github/workflows/windows.yml
+      - go.mod
+      - go.sum
+      - cmd/iterion-desktop/**
+      - pkg/authoringlock/**
+      - pkg/backend/delegate/claudesdk/**
+      - pkg/backend/delegate/pisdk/**
+      - pkg/backend/forfait/**
+      - pkg/backend/model/**
+      - pkg/claw/hooks/**
+      - pkg/claw/internal/tools/**
+      - pkg/claw/plugin/**
+      - pkg/cli/**
+      - pkg/dispatcher/**
+      - pkg/internal/jsonl/**
+      - pkg/internal/proc/**
+      - pkg/operatormcp/**
+      - pkg/runshell/**
+      - pkg/runview/**
+      - pkg/server/**
+      - pkg/store/**
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/windows.yml
+      - go.mod
+      - go.sum
+      - cmd/iterion-desktop/**
+      - pkg/authoringlock/**
+      - pkg/backend/delegate/claudesdk/**
+      - pkg/backend/delegate/pisdk/**
+      - pkg/backend/forfait/**
+      - pkg/backend/model/**
+      - pkg/claw/hooks/**
+      - pkg/claw/internal/tools/**
+      - pkg/claw/plugin/**
+      - pkg/cli/**
+      - pkg/dispatcher/**
+      - pkg/internal/jsonl/**
+      - pkg/internal/proc/**
+      - pkg/operatormcp/**
+      - pkg/runshell/**
+      - pkg/runview/**
+      - pkg/server/**
+      - pkg/store/**
+  # 02:37 UTC — off the :00/:30 marks, between tests.yml's nightly (01:47)
+  # and test-quarantine's (03:17).
+  schedule:
+    - cron: "37 2 * * *"
+  workflow_dispatch: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CGO_ENABLED: "0"
+  # windows-latest has four cores: one Go scheduler thread each, so a
+  # wall-clock bound in a test meets the machine it was written for rather
+  # than an oversubscribed one.
+  GOMAXPROCS: "4"
+
+jobs:
+  store-and-desktop:
+    # The store and the desktop: the two trees the contributor's Windows
+    # fixes land in (#3075 #3082 #3083 store, #3077 #3080 #3081 desktop).
+    # Suites gated on ITERION_TEST_MONGO_URI or ITERION_TEST_NATS_URI skip, as in
+    # a plain `go test` on Linux: this lane sets neither.
+    if: "${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:run') || contains(github.event.pull_request.labels.*.name, 'ci:full') || github.event.pull_request.user.type == 'Bot' || github.event.pull_request.head.repo.full_name != github.repository) }}"
+    runs-on: windows-latest
+    # Two `go test -timeout 1500s` steps run back to back; a hung package
+    # panics inside its own timeout, and the ceiling bounds the run.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          # GitHub-hosted: the build cache restores; -count=1 keeps every
+          # test result out of it (ADR-105).
+          cache: true
+      - name: Store tests
+        # The quarantined flakes (scripts/ci/test-quarantine.tsv) are skipped
+        # here as in tests.yml's unit legs.
+        run: |
+          set -euo pipefail
+          quarantine=$(go run -mod=vendor ./scripts/ci/testquarantine -list scripts/ci/test-quarantine.tsv -skip)
+          go test -mod=vendor -count=1 -timeout 1500s -skip "$quarantine" ./pkg/store/...
+      - name: Desktop tests
+        # `-tags desktop` compiles the Wails application and its Windows
+        # files; without it the package is main_stub.go alone. It runs even
+        # when the store step failed, so one red tree never hides the other.
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          quarantine=$(go run -mod=vendor ./scripts/ci/testquarantine -list scripts/ci/test-quarantine.tsv -skip)
+          go test -mod=vendor -count=1 -timeout 1500s -tags desktop -skip "$quarantine" ./cmd/iterion-desktop/...
+
+  windows-code:
+    # Every other package that carries a `*_windows.go` file: process groups,
+    # spawn, TTY, locks and detach code that compiles only here.
+    # internal/ciguard derives that set from the tree and fails when a
+    # package is missing from this list or from `paths`.
+    if: "${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:run') || contains(github.event.pull_request.labels.*.name, 'ci:full') || github.event.pull_request.user.type == 'Bot' || github.event.pull_request.head.repo.full_name != github.repository) }}"
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Tests of the packages with Windows-specific code
+        run: |
+          set -euo pipefail
+          quarantine=$(go run -mod=vendor ./scripts/ci/testquarantine -list scripts/ci/test-quarantine.tsv -skip)
+          go test -mod=vendor -count=1 -timeout 1500s -skip "$quarantine" \
+            ./pkg/authoringlock \
+            ./pkg/backend/delegate/claudesdk \
+            ./pkg/backend/delegate/pisdk \
+            ./pkg/backend/forfait \
+            ./pkg/backend/model \
+            ./pkg/claw/hooks \
+            ./pkg/claw/internal/tools \
+            ./pkg/claw/plugin \
+            ./pkg/cli \
+            ./pkg/dispatcher \
+            ./pkg/internal/jsonl \
+            ./pkg/internal/proc \
+            ./pkg/operatormcp \
+            ./pkg/runshell \
+            ./pkg/runview \
+            ./pkg/server
