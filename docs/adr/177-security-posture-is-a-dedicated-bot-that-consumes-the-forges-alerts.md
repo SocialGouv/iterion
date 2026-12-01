@@ -83,8 +83,22 @@ The bot runs from the server's schedules, with a bounded per-run budget, and its
 - Renovate stays the source of routine bump PRs ([#3771](https://github.com/SocialGouv/iterion/issues/3771): OSV security PRs, family grouping, a lint against unmanaged pins). The posture bot covers only what Renovate does not.
 - A false-positive dismissal hides an alert. That is why dismissal starts as a proposal, and why every dismissal carries its reason.
 
-## Open questions
+## Settled for the first version
 
-- The persona name.
-- The cadence (weekly by default?) and the per-run budget.
-- The required write scopes (`security_events: write` for dismissals), and their grant in `enforce` mode only.
+The operator settled the record's open questions on 2026-12-01:
+
+- **Persona: Yellow Card** (`/yellow-card`): the warning shown before the
+  foul. The first choice, Red Flag, fails the catalog's naming rule — it
+  shares "red" with Code Red — and has two homonyms in the field
+  (Addepar/RedFlag, an AI tool that flags risky pull requests in CI; the
+  REDFLAG mark of Redflag Artificial Intelligence, Inc., filed 2024, which
+  covers monitoring systems for unauthorized access). Yellow Card has none in
+  the developer or security field.
+- **Cadence and budget:** one scheduled run a week, capped at 5 USD at list price per run. The first run, which triages the whole backlog, may be given a higher cap through the run's override.
+- **Write scopes:** granted from the first version — writing branches and pull requests, plus dismissing alerts (`security_events: write` for code scanning, and Dependabot alerts). The bot still ships in `dry_run`: dismissals are proposed, not executed, until a per-repository pin turns on `enforce`.
+  None of these grants exists in the iterion GitHub App today: it asks no
+  `security_events` permission (reading code-scanning alerts needs it too),
+  and reads Dependabot alerts org-wide only, through the security-read
+  token. Adding them — the App permissions, the token that carries them to
+  a scheduled run, a `token_scopes` key — is the build's first step, and
+  each installation's organization admins accept the new permissions.
