@@ -1261,3 +1261,13 @@ func TestLoad_ForwardedHeader(t *testing.T) {
 		})
 	}
 }
+
+// A negative subscription bound is refused at load: only 0 removes the bound.
+// Red when a negative value loads and silently disables it.
+func TestValidate_RefusesANegativeWebPushBound(t *testing.T) {
+	cfg := Defaults()
+	cfg.WebPush.MaxSubscriptions = -1
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "ITERION_WEBPUSH_MAX_SUBSCRIPTIONS") {
+		t.Fatalf("Validate() = %v, want the negative bound refused", err)
+	}
+}

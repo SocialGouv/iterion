@@ -623,6 +623,9 @@ type Config struct {
 	WebPushVAPIDPublicKey  string
 	WebPushVAPIDPrivateKey string
 	WebPushSubscriber      string
+	// WebPushMaxSubscriptions bounds the push subscriptions one account may
+	// register (config.WebPushConfig.MaxSubscriptions); 0 means no bound.
+	WebPushMaxSubscriptions int
 	// EventsBus, when non-nil, is the shared trigger-event spine the
 	// usernotify dispatcher subscribes on (the cloud NATSBus — queue-group
 	// delivery ⇒ exactly one replica handles each event). nil → the

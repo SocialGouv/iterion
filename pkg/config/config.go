@@ -120,7 +120,17 @@ type WebPushConfig struct {
 	// Subscriber is the VAPID contact (mailto: or https: URL) push
 	// services may use to reach the operator.
 	Subscriber string `yaml:"subscriber"`
+	// MaxSubscriptions bounds the browser push subscriptions one account may
+	// register (ITERION_WEBPUSH_MAX_SUBSCRIPTIONS). Every notification is
+	// POSTed to each of them, so the bound caps the requests one account can
+	// make the server send. 0 means no bound.
+	MaxSubscriptions int `yaml:"max_subscriptions"`
 }
+
+// DefaultWebPushMaxSubscriptions is the bound an account gets unless the
+// operator sets ITERION_WEBPUSH_MAX_SUBSCRIPTIONS: room for every browser and
+// device one person uses.
+const DefaultWebPushMaxSubscriptions = 20
 
 // Enabled reports whether web push can be served (both keys present).
 func (w WebPushConfig) Enabled() bool {
@@ -536,7 +546,8 @@ type LogConfig struct {
 // LoadOptions.DefaultLogFormat.
 func Defaults() Config {
 	return Config{
-		Mode: ModeLocal,
+		WebPush: WebPushConfig{MaxSubscriptions: DefaultWebPushMaxSubscriptions},
+		Mode:    ModeLocal,
 		NATS: NATSConfig{
 			Stream:         "ITERION_RUNS",
 			KVBucket:       "iterion-run-locks",
@@ -656,6 +667,9 @@ func Load(opts LoadOptions) (Config, error) {
 // membership). Returns the first failure as an error suitable for
 // surfacing on CLI startup.
 func (c *Config) Validate() error {
+	if c.WebPush.MaxSubscriptions < 0 {
+		return fmt.Errorf("ITERION_WEBPUSH_MAX_SUBSCRIPTIONS %d invalid (want 0, no bound, or a positive bound)", c.WebPush.MaxSubscriptions)
+	}
 	switch c.Mode {
 	case ModeLocal, ModeCloud:
 	default:

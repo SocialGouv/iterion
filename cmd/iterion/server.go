@@ -958,6 +958,7 @@ func runServer(cmd *cobra.Command, _ []string) error {
 		WebPushVAPIDPublicKey:       cfg.WebPush.VAPIDPublicKey,
 		WebPushVAPIDPrivateKey:      cfg.WebPush.VAPIDPrivateKey,
 		WebPushSubscriber:           cfg.WebPush.Subscriber,
+		WebPushMaxSubscriptions:     cfg.WebPush.MaxSubscriptions,
 		MemoryStore:                 stores.memory,
 		RunSecrets:                  stores.runSecrets,
 		Sealer:                      sealer,
