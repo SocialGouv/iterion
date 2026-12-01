@@ -1,0 +1,273 @@
+package mongo
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/SocialGouv/iterion/pkg/store"
+	"github.com/SocialGouv/iterion/pkg/store/storetest"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+)
+
+// mongoWriterFenceRefusals are rows whose call names an occupied run ID to
+// create a historical run: the aborted insert answers, unchanged. The create
+// path reports the duplicate key as text without wrapping a sentinel.
+var mongoWriterFenceRefusals = map[string]func(error) bool{
+	"CreateRun": func(err error) bool {
+		return err != nil && strings.HasSuffix(err.Error(), "run "+storetest.FenceRun+" already exists")
+	},
+}
+
+// TestWriterFenceMongoRefusesProtocolOne is the Mongo twin of
+// TestWriterFenceFilesystemRefusesProtocolOne: every derived run-data mutator
+// of Store, called on a run whose document claims data protocol 1, answers
+// ErrRunDataCapability and leaves every document of every collection, every
+// blob and the runner scratch tree byte-identical (so collection counts too).
+// The recorded gaps (storetest.WriterFenceMongoGaps) are logged and fail once
+// they hold. Gated on ITERION_TEST_MONGO_URI like the conformance suite.
+func TestWriterFenceMongoRefusesProtocolOne(t *testing.T) {
+	if os.Getenv("ITERION_TEST_MONGO_URI") == "" {
+		t.Skip("ITERION_TEST_MONGO_URI not set; skipping the Mongo writer fence")
+	}
+	mutators, err := storetest.RunDataMutators("..", storetest.Impl{Dir: "..", Receiver: "FilesystemRunStore"}, storetest.Impl{Dir: ".", Receiver: "Store"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	methods, _, err := storetest.FenceReach(".", "Store", "store", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want, got []string
+	for _, m := range mutators {
+		if _, ok := methods[m.Name]; ok {
+			if _, exempt := storetest.WriterFenceExempt[m.Name]; !exempt {
+				want = append(want, m.Name)
+			}
+		}
+	}
+	var rows []storetest.WriterFenceRow
+	for _, row := range storetest.WriterFenceRows() {
+		if _, ok := methods[row.Name]; ok {
+			rows = append(rows, row)
+			got = append(got, row.Name)
+		}
+	}
+	slices.Sort(got)
+	if !slices.Equal(want, got) {
+		t.Fatalf("rows do not cover the derived Mongo mutators: want %v, got %v", want, got)
+	}
+	// The rows share one fixture: a row that holds leaves it unchanged, and a
+	// row that changed it rebuilds it, so no verdict depends on row order.
+	s, ctx := protocolOneMongoRun(t)
+	for _, row := range rows {
+		before := mongoDigest(t, s)
+		err := row.Call(ctx, s)
+		changed := diffMongoDigest(before, mongoDigest(t, s))
+		t.Run(row.Name, func(t *testing.T) {
+			match := func(err error) bool { return errors.Is(err, store.ErrRunDataCapability) }
+			if refusal, ok := mongoWriterFenceRefusals[row.Name]; ok {
+				match = refusal
+			}
+			held := match(err) && len(changed) == 0
+			if gap, ok := storetest.WriterFenceMongoGaps[row.Name]; ok {
+				if held {
+					t.Fatalf("%s now refuses the protocol-1 run: remove the recorded gap (%s)", row.Name, gap)
+				}
+				t.Logf("recorded gap %s: err=%v, changed %v (%s)", row.Name, err, changed, gap)
+				return
+			}
+			if len(changed) > 0 {
+				t.Errorf("%s changed the store before or despite the fence (err=%v):\n  %s", row.Name, err, strings.Join(changed, "\n  "))
+			}
+			if !match(err) {
+				t.Errorf("%s on a protocol-1 run = %v, want %v", row.Name, err, store.ErrRunDataCapability)
+			}
+		})
+		if len(changed) > 0 {
+			s, ctx = protocolOneMongoRun(t)
+		}
+	}
+}
+
+// TestWriterFenceMongoToolApprovalGapWritesProtocolOne makes the recorded
+// gaps concrete: on a protocol-1 run whose document matches their filters,
+// the three tool-approval writers update the document. It fails once a gap
+// closes, with the entry to remove.
+func TestWriterFenceMongoToolApprovalGapWritesProtocolOne(t *testing.T) {
+	if os.Getenv("ITERION_TEST_MONGO_URI") == "" {
+		t.Skip("ITERION_TEST_MONGO_URI not set; skipping the Mongo writer fence")
+	}
+	claim := store.ToolApprovalClaim{InteractionID: "approval", Token: "token"}
+	for _, tc := range []struct {
+		name  string
+		state bson.M
+		call  func(ctx context.Context, s *Store) (bool, error)
+	}{
+		{"ClaimToolApprovalResume", bson.M{"status": store.RunStatusPausedWaitingHuman, "version": int64(7), "checkpoint.interaction_id": claim.InteractionID},
+			func(ctx context.Context, s *Store) (bool, error) {
+				return s.ClaimToolApprovalResume(ctx, storetest.FenceRun, claim, store.RunStatusPausedWaitingHuman, 7)
+			}},
+		{"GrantOwnedToolPermission", bson.M{"status": store.RunStatusRunning, "tool_approval_claim": claim},
+			func(ctx context.Context, s *Store) (bool, error) {
+				return s.GrantOwnedToolPermission(ctx, storetest.FenceRun, claim, map[string][]string{"tool": {"x"}})
+			}},
+		{"SpendToolApproval", bson.M{"status": store.RunStatusRunning, "tool_approval_claim": claim},
+			func(ctx context.Context, s *Store) (bool, error) {
+				return s.SpendToolApproval(ctx, storetest.FenceRun, claim)
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if _, ok := storetest.WriterFenceMongoGaps[tc.name]; !ok {
+				t.Fatalf("%s is not a recorded gap: delete this row", tc.name)
+			}
+			s, ctx := protocolOneMongoRun(t)
+			if _, err := s.runs.UpdateOne(ctx, bson.M{"_id": storetest.FenceRun}, bson.M{"$set": tc.state}); err != nil {
+				t.Fatal(err)
+			}
+			before := mongoDigest(t, s)
+			wrote, err := tc.call(ctx, s)
+			changed := diffMongoDigest(before, mongoDigest(t, s))
+			if errors.Is(err, store.ErrRunDataCapability) && len(changed) == 0 {
+				t.Fatalf("%s now refuses the protocol-1 run: remove it from storetest.WriterFenceMongoGaps", tc.name)
+			}
+			if err != nil || !wrote || len(changed) == 0 {
+				t.Fatalf("%s gap fixture did not reach the write: wrote=%v err=%v changed=%v", tc.name, wrote, err, changed)
+			}
+			t.Logf("recorded gap %s wrote the protocol-1 run: %v", tc.name, changed)
+		})
+	}
+}
+
+// protocolOneMongoRun seeds a historical run with one record of every
+// sidecar the rows touch, then sets data_protocol 1 on its document.
+func protocolOneMongoRun(t *testing.T) (*Store, context.Context) {
+	t.Helper()
+	s, ctx := valueFormatMongo(t, false)
+	run := storetest.FenceRun
+	r, err := s.CreateRun(ctx, run, "wf", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed := []func() error{
+		func() error { _, err := s.AppendEvent(ctx, run, store.Event{Type: store.EventRunStarted}); return err },
+		func() error {
+			return s.WriteArtifact(ctx, &store.Artifact{RunID: run, NodeID: "node", Version: 1, Data: map[string]any{"v": 1}})
+		},
+		func() error {
+			return s.WriteInteraction(ctx, &store.Interaction{ID: "interaction", RunID: run, NodeID: "node"})
+		},
+		func() error { return s.AppendQueuedMessage(ctx, run, store.QueuedUserMessage{ID: "m1", Text: "x"}) },
+		func() error { return s.AppendRunLog(ctx, run, 0, []byte("log\n")) },
+		func() error {
+			return s.WriteAttachment(ctx, run, store.AttachmentRecord{Name: "a.txt", MIME: "text/plain", Size: 1}, bytes.NewReader([]byte("a")))
+		},
+		func() error { _, err := s.AddWatchedIssues(ctx, run, []string{"watched"}); return err },
+		func() error { return s.WriteTurn(ctx, &store.TurnCheckpoint{RunID: run, NodeID: "node", TurnIndex: 1}) },
+		func() error { return s.PutBackendSession(ctx, run, "session", []byte("old")) },
+		func() error { return s.PutScratchBank(ctx, run, bytes.NewReader([]byte("old")), 3) },
+		func() error {
+			_, _, err := s.ClaimRouteDecision(ctx, store.RouteDecision{RunID: run, OutcomeSeq: 1}, time.Now().UTC())
+			return err
+		},
+		func() error {
+			return s.PutCodemodeScratch(ctx, run, "seed", json.RawMessage(`0`), store.CodemodeScratchLimits{Entries: 8, Bytes: 4096})
+		},
+	}
+	for i, step := range seed {
+		if err := step(); err != nil {
+			t.Fatalf("seed step %d: %v", i, err)
+		}
+	}
+	if _, err := s.runs.UpdateOne(ctx, bson.M{"_id": run}, bson.M{"$set": bson.M{"data_protocol": 1}}); err != nil {
+		t.Fatal(err)
+	}
+	header, err := s.ObserveRunDataHeader(ctx, run)
+	if err != nil || header.Protocol != store.IncarnationRunData || header.BirthID != r.BirthID {
+		t.Fatalf("fixture header = %+v, %v; want protocol 1 under birth %q", header, err, r.BirthID)
+	}
+	return s, ctx
+}
+
+// mongoDigest maps every document of every collection, every blob and every
+// path of the runner scratch tree to a content hash.
+func mongoDigest(t *testing.T, s *Store) map[string]string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	out := map[string]string{}
+	names, err := s.db.ListCollectionNames(ctx, bson.D{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		cur, err := s.db.Collection(name).Find(ctx, bson.D{}, options.Find().SetSort(bson.D{{Key: "_id", Value: 1}}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for cur.Next(ctx) {
+			out[fmt.Sprintf("%s %s", name, cur.Current.Lookup("_id"))] = fmt.Sprintf("%x", sha256.Sum256(cur.Current))
+		}
+		if err := errors.Join(cur.Err(), cur.Close(ctx)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	blob, ok := s.blob.(*inMemoryBlob)
+	if !ok {
+		t.Fatalf("writer fence digest needs the in-memory blob, got %T", s.blob)
+	}
+	for key, body := range blob.data {
+		out["blob/"+key] = fmt.Sprintf("%x", sha256.Sum256(body))
+	}
+	if s.runFilesScratch != "" {
+		err := filepath.WalkDir(s.runFilesScratch, func(path string, d fs.DirEntry, err error) error {
+			if errors.Is(err, fs.ErrNotExist) && path == s.runFilesScratch {
+				return filepath.SkipDir
+			}
+			if err != nil || d.IsDir() {
+				return err
+			}
+			body, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			out["scratch/"+path] = fmt.Sprintf("%x", sha256.Sum256(body))
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return out
+}
+
+func diffMongoDigest(before, after map[string]string) []string {
+	var out []string
+	for key, b := range before {
+		if a, ok := after[key]; !ok {
+			out = append(out, "removed "+key)
+		} else if a != b {
+			out = append(out, "changed "+key)
+		}
+	}
+	for key := range after {
+		if _, ok := before[key]; !ok {
+			out = append(out, "added "+key)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
