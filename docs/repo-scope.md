@@ -82,7 +82,9 @@ credential source).
 OAuth/App-install redirects via `?connected=` / `?installed=` appended
 by the server callbacks): provider → GitHub App manifest creation
 (org + visible "allow repo creation" grant checkbox) or install →
-repository pick + bot enable (the shared EnableRepoPanel). A GitHub App
+repository pick + bot enable (the shared `RepoBotsSettings`, the same
+per-repository settings the add-to-repo drawer of a bot or repo page
+shows). A GitHub App
 installation whose scope misses the wanted repo no longer dead-ends:
 the panel surfaces the installation's live scope with the exact GitHub
 settings URL to widen it (`GET .../connections/{id}/health`). A

@@ -71,7 +71,7 @@ The operator's seed (a one-off):
    does accept before enabling the repo
    ([webhooks.md](webhooks.md#when-a-forge-cannot-reach-the-deployments-public-url)).
 
-   *(The sibling `Webhooks` / `Secrets` / `Bot bindings` tabs of the same
+   *(The sibling `Webhooks` / `Secrets` / `Bot secrets` tabs of the same
    page remain for advanced / non-forge cases — e.g. a generic JSON trigger
    — and for hand-wiring a webhook the operator wants to manage themselves.
    Configs created by Integrations are marked managed and can only be torn
