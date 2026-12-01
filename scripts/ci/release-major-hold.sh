@@ -33,7 +33,7 @@
 #     one;
 #   - any other ref is refused: version.yml releases main or release/vN;
 #   - on every ref, an input that is not blank, patch, minor, major or an
-#     explicit X.Y.Z (each number of at most nine digits) is refused before
+#     explicit X.Y.Z (each number of at most eight digits) is refused before
 #     any rule reads it, and an explicit X.Y.Z that is not above CURRENT is
 #     refused: release-it releases any valid version it is handed, and a
 #     lower one becomes the branch's last tag, the base of every later bump
@@ -82,10 +82,11 @@ unusable() {
   exit 2
 }
 
-# Every number is at most nine digits: bash's `[ -gt ]` fails on a number
-# past its integer range, and inside an `if` that failure reads as false —
-# a compare that silently answers "not greater" releases.
-VERSION_RE='^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$'
+# Every number is canonical — no leading zero, which `$(( ))` would read as
+# octal — and at most nine digits: bash's `[ -gt ]` fails on a number past
+# its integer range, and inside an `if` that failure reads as false — a
+# compare that silently answers "not greater" releases.
+VERSION_RE='^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$'
 
 event="${EVENT:-}"
 ref="${REF:-}"
@@ -113,31 +114,32 @@ esac
 
 # The input's shapes, on every ref: blank, patch, minor, major (refused
 # below with its own message) or an explicit X.Y.Z, each number without a
-# leading zero and of at most nine digits, as VERSION_RE reads CURRENT.
+# leading zero and of at most eight digits, one below VERSION_RE's nine, so
+# the input's tag and release-it's next bump of it (99999999 → 100000000)
+# both stay versions a later run of the branch can judge.
 # release-it releases any other input under a version no rule below judges:
 # `v9.0.0` as the tag vv9.0.0, ` 9.0.0` with its space, `7` coerced to 7.0.0,
 # `premajor` as the next major's prerelease. A prerelease or a number past
-# nine digits is refused too: its tag becomes CURRENT, which no later run of
-# the branch can judge (exit 2), and `7.44.0-.` is no semver at all —
+# eight digits is refused too: its tag, or the next bump of it, becomes a
+# CURRENT or RECOMMENDED no later run of the branch can judge (exit 2), and
+# `7.44.0-.` is no semver at all —
 # release-it releases nothing and exits 0.
 case "$input" in
   ''|patch|minor|major) ;;
   *)
-    [[ "$input" =~ ^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$ ]] ||
-      refuse "the version input is patch, minor or an explicit X.Y.Z version (numbers of at most nine digits, no leading zero) — received ${shown}"
+    [[ "$input" =~ ^(0|[1-9][0-9]{0,7})\.(0|[1-9][0-9]{0,7})\.(0|[1-9][0-9]{0,7})$ ]] ||
+      refuse "the version input is patch, minor or an explicit X.Y.Z version (numbers of at most eight digits, no leading zero) — received ${shown}"
     ;;
 esac
 
 major="${current%%.*}"
 next=$((major + 1))
 
-# number_above A B — decimal digit strings: true when A > B. It compares
-# digit strings, never bash integers, so a leading zero in CURRENT (which
-# VERSION_RE admits) is no octal and no compare depends on `-gt`.
+# number_above A B — canonical decimal digit strings (no leading zero, as
+# VERSION_RE and the input shape require): true when A > B. It compares
+# digit strings, never bash integers, so no compare depends on `-gt`.
 number_above() {
   local a="$1" b="$2"
-  while [ "${#a}" -gt 1 ] && [ "${a#0}" != "$a" ]; do a="${a#0}"; done
-  while [ "${#b}" -gt 1 ] && [ "${b#0}" != "$b" ]; do b="${b#0}"; done
   [ "${#a}" -ne "${#b}" ] && { [ "${#a}" -gt "${#b}" ]; return; }
   [[ "$a" > "$b" ]]
 }
