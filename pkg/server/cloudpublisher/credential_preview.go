@@ -602,6 +602,7 @@ func (p *Publisher) previewCredentials(ctx context.Context, spec runview.Credent
 	}
 	switch {
 	case refusal != nil:
+		x.out.Refusal = &runview.CredentialPreviewRefusal{Reason: refusal.Error(), Conditional: x.fillsConditional}
 		// A refused launch publishes nothing, so whether the runner's
 		// environment could have funded it is a question the launch never
 		// asks: the verdict replaces the "unknown" line, it does not sit

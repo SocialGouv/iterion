@@ -138,6 +138,18 @@ type CredentialPreview struct {
 	Candidates []CredentialPreviewCandidate `json:"candidates"`
 	Pool       CredentialPreviewPool        `json:"pool"`
 	Warnings   []string                     `json:"warnings"`
+	// Refusal is set when the live launch would refuse for want of funding:
+	// the same verdict the launch gate returns, carried as a fact rather
+	// than left to be read back from a warning's text.
+	Refusal *CredentialPreviewRefusal `json:"refusal,omitempty"`
+}
+
+// CredentialPreviewRefusal is the funding refusal a launch would meet.
+// Conditional: a tier whose metadata could not be read may still fund the
+// routes named, so the refusal holds only if it does not.
+type CredentialPreviewRefusal struct {
+	Reason      string `json:"reason"`
+	Conditional bool   `json:"conditional"`
 }
 
 // CredentialPreviewSpec is internal and accepts only a server-authorized source.

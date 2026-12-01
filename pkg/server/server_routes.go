@@ -211,6 +211,9 @@ func (s *Server) routes() {
 	}
 	if s.authSvc != nil {
 		s.registerCredentialPreviewRoutes()
+		// The bot setup read model (#3973): a view over the stores above,
+		// each step degrading to n/a when its store is not wired.
+		s.registerBotSetupRoutes()
 	}
 	// Per-credential usage views (#641): what the org bucket cannot answer.
 	if s.credUsage != nil && s.authSvc != nil {

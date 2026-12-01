@@ -1631,6 +1631,28 @@ func (w *Workflow) RequiredSecretNames() []string {
 	return names
 }
 
+// OptionalSecretNames is RequiredSecretNames' complement among the declared
+// secrets a launch must be given: the `optional: true` ones without an inline
+// value, sorted. A run starts without them, but the steps that read one skip
+// or degrade, so a setup view names them rather than reading "no secret".
+func (w *Workflow) OptionalSecretNames() []string {
+	if w == nil || len(w.Secrets) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(w.Secrets))
+	for name, s := range w.Secrets {
+		if s == nil || !s.Optional || s.HasInlineValue() {
+			continue
+		}
+		names = append(names, name)
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	sort.Strings(names)
+	return names
+}
+
 // Grants reports whether the secret may reach sink: every sink when the
 // declaration names none, the named ones otherwise.
 func (s *Secret) Grants(sink string) bool {

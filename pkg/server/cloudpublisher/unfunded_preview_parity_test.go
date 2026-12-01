@@ -184,6 +184,11 @@ func TestCredentialPreview_AnswersTheLaunchsUnfundedSentence_LLMFallbackNone(t *
 		if got := previewWarning(v, want); got == "" {
 			t.Fatalf("the preview does not answer the launch's own sentence.\n want: %s\n got warnings: %v", want, v.Warnings)
 		}
+		// The verdict travels as a fact beside its sentence: a reader that
+		// acts on it never parses the warning.
+		if v.Refusal == nil || v.Refusal.Reason != launchErr.Error() || v.Refusal.Conditional {
+			t.Errorf("the preview's refusal = %+v, want the launch's own error, definitive", v.Refusal)
+		}
 		// The two facts an operator acts on, asserted on the preview itself:
 		// which provider to provision, and which node spends it.
 		for _, fact := range []string{"openai", "verify"} {
@@ -624,6 +629,9 @@ func TestCredentialPreview_TheRefusalRetiresTheRunnerEnvironmentLine(t *testing.
 		if w := previewWarning(v, "The live launch refuses"); w != "" {
 			t.Fatalf("premise lost: a refusal is mirrored where the launch starts: %q", w)
 		}
+		if v.Refusal != nil {
+			t.Errorf("the preview carries a refusal %+v where the launch starts", v.Refusal)
+		}
 		if previewWarning(v, envLine) == "" {
 			t.Errorf("the environment line is gone where the env question is real: %v", v.Warnings)
 		}
@@ -682,6 +690,9 @@ func TestCredentialPreview_AFailedTierReadQualifiesTheMirror(t *testing.T) {
 		got := previewWarning(v, qualified)
 		if got == "" {
 			t.Fatalf("the mirror does not say what it could not see.\n want prefix: %s\n got warnings: %v", qualified, v.Warnings)
+		}
+		if v.Refusal == nil || !v.Refusal.Conditional {
+			t.Errorf("the preview's refusal = %+v, want it marked conditional on the unreadable tier", v.Refusal)
 		}
 		// Still the producer's own sentence after the qualifier: the facts an
 		// operator acts on if the tier really holds nothing.

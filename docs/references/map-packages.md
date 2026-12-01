@@ -135,6 +135,7 @@ One row per package of this module, excluding vendored and generated trees. The 
 | `pkg/botregistry` | discovers bots on disk: single .bot files and .botz bundle directories. | — |
 | `pkg/botreplay` | implements a record/replay golden-test framework for iterion bots. | — |
 | `pkg/botscaffold` | renders a new bot bundle (main.bot + manifest.yaml + README.md + the bundle layout directories) from a builder Spec. | — |
+| `pkg/botsetup` | the vocabulary of a bot's setup read model: the state of each step that connects a bot in a team (source, repositories, triggers, secrets, funding,… | — |
 | `pkg/botsource` | persists TEAM-AUTHORED bot bundles: the writable, tenant-scoped counterpart to the read-only catalog baked into a runner image. | `Store` |
 | `pkg/brand` | embeds iterion's bot identity — the mascot avatar of the official `iterion-bot` GitHub account — so the server can upload it onto the accounts it… | — |
 | `pkg/budgetfloor` | holds capacity back from unreserved work so a named workload keeps a shared credential longer — a PREFERENCE at admission, and deliberately not… | — |
