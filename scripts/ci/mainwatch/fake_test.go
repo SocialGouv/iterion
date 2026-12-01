@@ -211,13 +211,15 @@ func (f *fixtureGitHub) OpenIssues(context.Context) ([]Issue, error) {
 	return append([]Issue(nil), f.issues...), nil
 }
 
-// Comments answers for a known issue only, as GitHub answers 404 for a
+// Comments answers for a known issue or pull request only (GitHub lists a
+// pull request's conversation as an issue's), as GitHub answers 404 for a
 // number it never gave out.
 func (f *fixtureGitHub) Comments(_ context.Context, n int) ([]Comment, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	_, commented := f.comments[n]
-	if !commented && !slices.ContainsFunc(f.issues, func(is Issue) bool { return is.Number == n }) {
+	_, pull := f.pulls[n]
+	if !commented && !pull && !slices.ContainsFunc(f.issues, func(is Issue) bool { return is.Number == n }) {
 		return nil, &httpError{Method: "GET", Path: fmt.Sprintf("/repos/SocialGouv/iterion/issues/%d/comments", n), Status: 404, Body: `{"message":"Not Found"}`}
 	}
 	return append([]Comment(nil), f.comments[n]...), nil
