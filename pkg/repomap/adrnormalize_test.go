@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/SocialGouv/iterion/internal/mdcode"
 )
 
 // The ADR corpus was written in five status spellings before the header
@@ -125,10 +127,17 @@ func normalizeADRStatusValue(value string) (string, error) {
 	return adrStatusPrefix + " " + mapped + value[len(word):], nil
 }
 
-// normalizeADRStatus rewrites the status line of one record's header.
+// normalizeADRStatus rewrites the status line of one record's header. It
+// skips front matter and fenced code the way the map's reader does, so a
+// record the map reads is its fixed point.
 func normalizeADRStatus(text string) (string, error) {
 	lines := strings.Split(text, "\n")
+	var fence mdcode.FenceScanner
+	var front mdcode.FrontMatterScanner
 	for i, line := range lines {
+		if front.Skip(line) || fence.Code(line) {
+			continue
+		}
 		if strings.HasPrefix(line, "## ") {
 			break
 		}
@@ -231,11 +240,14 @@ func normalizeADRCorpus(corpus map[string]string, edits []adrHeaderEdit) (map[st
 }
 
 // insertAfterStatus places lines after a header's status bullet and the
-// lines continuing it.
+// lines continuing it. Front matter and fenced code are skipped, as the
+// map's reader skips them.
 func insertAfterStatus(text string, add []string) (string, error) {
 	lines := strings.Split(text, "\n")
+	var fence mdcode.FenceScanner
+	var front mdcode.FrontMatterScanner
 	for i, line := range lines {
-		if !strings.HasPrefix(line, adrStatusPrefix) {
+		if front.Skip(line) || fence.Code(line) || !strings.HasPrefix(line, adrStatusPrefix) {
 			continue
 		}
 		j := i + 1
@@ -440,6 +452,39 @@ func TestTheNormalizerWritesEveryLegacyStatusFormInTheGrammar(t *testing.T) {
 	}
 	if _, err := normalizeADRStatus("# ADR-001\n\nStatus: implemented\n"); err == nil {
 		t.Fatal("a word outside the mapping was rewritten instead of refused")
+	}
+}
+
+// A status spelled in front matter or in a fenced block is not the record's
+// status line: the map's reader skips both, and so does the rewrite, so the
+// record stays its fixed point.
+func TestTheNormalizerSkipsFrontMatterAndFences(t *testing.T) {
+	for _, text := range []string{
+		"---\nStatus: accepted\n---\n# ADR-990\n\n- **Status**: Accepted\n\n## Context\n",
+		"# ADR-990\n\n```\nStatus: accepted\n```\n\n- **Status**: Accepted\n\n## Context\n",
+		"# ADR-990\n\n```\nStatus: draft\n```\n\n- **Status**: Accepted\n\n## Context\n",
+	} {
+		got, err := normalizeADRStatus(text)
+		if err != nil {
+			t.Fatalf("%q: %v", text, err)
+		}
+		if got != text {
+			t.Fatalf("a status outside the header text was rewritten:\n%s", got)
+		}
+	}
+}
+
+// The reciprocal goes after the record's status bullet, not after a status
+// line a fenced example in the header quotes.
+func TestTheReciprocalSkipsAFencedStatusExample(t *testing.T) {
+	text := "# ADR-990\n\n```markdown\n- **Status**: Accepted\n```\n\n- **Status**: Accepted\n\n## Context\n"
+	got, err := insertAfterStatus(text, []string{"- **Amended by**: [ADR-991](991-y.md)"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "# ADR-990\n\n```markdown\n- **Status**: Accepted\n```\n\n- **Status**: Accepted\n- **Amended by**: [ADR-991](991-y.md)\n\n## Context\n"
+	if got != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
 	}
 }
 
