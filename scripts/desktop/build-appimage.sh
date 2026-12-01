@@ -133,10 +133,12 @@ trap 'rm -rf "$WORKDIR"' EXIT
   for stem in libgcrypt.so libgpg-error.so libssl.so libcrypto.so; do
     find squashfs-root -name "${stem}*" -delete
   done
-  # The extracted tree carries 0700 directories, and appimagetool refuses
-  # an AppDir that users other than the packager cannot read ("found N
-  # ERROR(S) in the AppDir, nothing was changed"). Every desktop release
-  # since v4.7.0 died here, which skipped the publish job for all platforms.
+  # The AppImage runtime extracts every directory with mode 0700, and
+  # appimagetool refuses an AppDir that users other than the packager
+  # cannot read ("found N ERROR(S) in the AppDir, nothing was changed").
+  # a+rX grants read everywhere and execute only to directories and to
+  # files that were already executable; it grants no write.
+  # internal/ciguard/desktop_appimage_repack_test.go runs this block.
   chmod -R a+rX squashfs-root
 )
 
