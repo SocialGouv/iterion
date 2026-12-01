@@ -77,6 +77,14 @@ func TestTheSharedFallbackIsNoHomeTheOperatorChose(t *testing.T) {
 				if got := InheritedIterionDataDir(); got != "" {
 					t.Errorf("with no home dir the operator chose no home; got %q, which the plugin registry would trust", got)
 				}
+				// The writers' fallback is the temp dir this case set — the
+				// variable the platform's os.TempDir reads, or the case tests
+				// nothing it names.
+				if mode.name == "as in production" && tc.tmp != "" {
+					if got, want := GlobalIterionDataDir(), filepath.Join(tc.tmp, "iterion-data"); got != want {
+						t.Errorf("with no home dir the writers fall back under the temp dir: GlobalIterionDataDir() = %q, want %q", got, want)
+					}
+				}
 			})
 		}
 	}
