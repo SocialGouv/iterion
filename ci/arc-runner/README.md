@@ -131,7 +131,8 @@ of those proofs on #981; this image PR alone does not close it.
 followed once the 2026-11-03 kind probe on an `arc-runners` pod found kind
 and kubectl usable (#981; the routing commit records it, see
 `git show 7ab0bcfb6 -- .github/workflows/tests.yml`): it routes through the
-same guarded ARC expression as the other `tests.yml` jobs on the scale set.
+same guarded base as the other `tests.yml` jobs on the ARC scale sets, with
+the heavy-class tail `vars.CI_HEAVY_RUNNER || 'arc-runners'`.
 The probe (`arc-kind-probe`: a workflow, its classifier script and their
 ciguard test) left the tree in #3560; its last runs qualified the #3701
 pools from a branch. To diagnose a recurrence on a real pod, take both
