@@ -1,0 +1,86 @@
+# The release line — hotfixes while main is held for a major
+
+Once the first breaking change (a `!` commit such as `feat!:`) lands on `main`,
+the [major hold](../../merge-policy.md#the-major-hold) refuses every patch and
+minor cut from `main` until an operator dispatches the exact `N+1.0.0`. Fixes
+that cannot wait for the major ship from a **`release/vN` maintenance line**
+instead (#3551). The line is dormant until an operator creates it: no
+`release/*` branch exists, and nothing changes `main`'s releases.
+
+## What the workflows do with a line
+
+- **`version.yml` is ref-aware.** Its dispatch takes a `ref` input — `main` by
+  default, or `release/vN` (`N` a positive number, no leading zero).
+  [`scripts/ci/release-line-ref.sh`](../../../scripts/ci/release-line-ref.sh)
+  validates it from `main`'s tree before any git command reads it, and
+  refuses anything else (a feature branch, a tag, `refs/heads/…`, a second
+  line). The workflow itself is dispatched from `main` (`--ref main`); the
+  input picks the line. The automatic release (after a green heavy run)
+  releases `main` only, whatever the input says. The tip step checks the line
+  out under its own name, tracking `origin`, and release-it commits
+  `chore: release vN.x.y` and its tag there — `git describe` and the changelog
+  read the line's own history.
+- **The line never cuts a major.**
+  [`scripts/ci/release-major-hold.sh`](../../../scripts/ci/release-major-hold.sh)
+  on `release/vN` releases `patch`, `minor`, a blank input (the recommended
+  bump) or an explicit `N.x.y`, and refuses `major`, any other major's
+  version, a line whose commits recommend a major (a breaking commit on the
+  line), a line whose last tag is not a `vN.x.y`, and an automatic run.
+- **A maintenance release is not the latest.**
+  [`scripts/ci/release-line-latest.sh`](../../../scripts/ci/release-line-latest.sh)
+  answers one question for three readers: is this version below a stable tag
+  of a higher major, or a prerelease? Then release-it creates the GitHub
+  release with `--github.makeLatest=false`, `release.yml`'s softprops edit
+  says `make_latest: false` and appends no generated notes (GitHub would diff
+  against the newest major), and `_build-image.yml` publishes the images
+  without moving `:latest`. Before the major exists, a line release is the
+  newest release and is the latest as usual.
+- **Renovate** reads `release/vN` lines too, with every ordinary update
+  disabled there: only an update that fixes a known vulnerability opens a PR
+  against the line (`renovate.json`, `baseBranchPatterns` and the last
+  package rule).
+- **The tap never walks back.** `brew-update.yml` taps the newest tag at or
+  above the formula's, so a `v7` hotfix after `v8.0.0` leaves the tap on `v8`.
+
+## Creating the line — an operator gesture, at hold time
+
+When the first breaking change lands, create the line from the **last `main`
+commit before it** — every non-breaking commit merged until then belongs to
+the old major. That commit must carry this machinery (the scripts above):
+any `main` commit after #3551.
+
+```bash
+git fetch origin main --tags
+# FIRST_BANG = the sha of the first breaking commit on main
+git push origin "${FIRST_BANG}^:refs/heads/release/v7"
+```
+
+Then, once, the repository settings: a `release/*` ruleset mirroring `main`'s
+(pull request, required checks, no force push, no deletion) with the
+token-bureau App on the bypass list, so release-it can push its release commit
+and tag to the line as it does on `main`. Record both gestures on #3551.
+
+## Landing a hotfix — the double-landing rule
+
+A fix that must ship before the major lands **twice**:
+
+1. on `main`, as usual — `main` keeps every fix, and the next major ships it;
+2. on `release/vN`, as a pull request targeting the line (a cherry-pick of the
+   `main` commit, `fix:` subject, never a `!`), reviewed like any other.
+
+Then release it:
+
+```bash
+gh workflow run version.yml --repo SocialGouv/iterion --ref main \
+  -f ref=release/v7 -f version=patch
+```
+
+A fix landed only on the line is lost at the next major; a fix landed only on
+`main` waits for the major. The `ci:train` tool lands on `main` only — a line
+pull request merges on its own checks.
+
+## Retiring the line
+
+The line lives as long as the old major is supported. Delete the branch (and
+keep its tags) once no deployment runs vN; the ruleset stays for the next
+line.

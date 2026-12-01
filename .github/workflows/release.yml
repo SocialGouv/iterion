@@ -162,10 +162,33 @@ jobs:
           path: artifacts
           merge-multiple: true
 
+      - name: Is this tag the latest release?
+        # A tag of a release/vN maintenance line cut once a higher major
+        # exists is not the latest: the release softprops edits below must
+        # say make_latest false, or the edit takes GitHub's default and the
+        # older major becomes "Latest release". The decision is
+        # scripts/ci/release-line-latest.sh's, the one version.yml asks
+        # before release-it creates the release, over origin's tags.
+        id: line
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          export VERSION
+          tags="$(git ls-remote --tags --refs origin 'v*')"
+          printf '%s\n' "$tags" | bash scripts/ci/release-line-latest.sh >> "$GITHUB_OUTPUT"
+
       - name: Create GitHub release
         uses: softprops/action-gh-release@3d0d9888cb7fd7b750713d6e236d1fcb99157228 # v3.0.2
         with:
-          generate_release_notes: true
+          # GitHub's generated notes compare the tag with the release GitHub
+          # picks as previous — on a maintenance tag, the newest major's —
+          # and softprops appends them to the body release-it wrote: only the
+          # latest release carries them. make_latest is always explicit
+          # (true or false, from the step above).
+          generate_release_notes: ${{ steps.line.outputs.latest == 'true' }}
+          make_latest: ${{ steps.line.outputs.latest }}
           files: artifacts/*
           # GITHUB_TOKEN-created releases do not fire `release: published`
           # for downstream workflows (GitHub blocks the recursion); the

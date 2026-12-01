@@ -8,6 +8,10 @@
   ],
   "pinDigests": true,
   "osvVulnerabilityAlerts": true,
+  "baseBranchPatterns": [
+    "$default",
+    "/^release\\/v[1-9][0-9]*$/"
+  ],
   "timezone": "Etc/UTC",
   "schedule": [
     "before 6am on monday"
@@ -195,9 +199,20 @@
         "dependencies",
         "security"
       ]
+    },
+    {
+      "description": "A release/vN maintenance line (docs/agents/workflow/release-line.md) takes security fixes only: every ordinary update is disabled there, and vulnerabilityAlerts (enabled below, applied after every package rule) re-enables the one update that fixes a known vulnerability. Kept last so no later rule re-enables a dependency on the line.",
+      "matchBaseBranches": [
+        "/^release\\/v[1-9][0-9]*$/"
+      ],
+      "matchPackageNames": [
+        "*"
+      ],
+      "enabled": false
     }
   ],
   "vulnerabilityAlerts": {
+    "enabled": true,
     "labels": [
       "security"
     ],

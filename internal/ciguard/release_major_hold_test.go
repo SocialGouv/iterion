@@ -65,7 +65,11 @@ func majorHoldVerdict(t *testing.T, facts map[string]string) (verdict, log strin
 //   - the exact-version door removed (`input` never matching N+1.0.0):
 //     "the exact 8.0.0 dispatch" is refused;
 //   - the skip verdict folded into release: "an automatic release
-//     over a pending major" releases instead of skipping with its notice.
+//     over a pending major" releases instead of skipping with its notice;
+//   - the release/vN input check accepting any version (the `-ne "$line"`
+//     compare dropped): "the exact next major on release/v7" releases;
+//   - the release/vN breaking-change refusal removed: "a dispatched patch
+//     over a breaking change on release/v7" releases.
 func TestTheMajorHoldCutsAMajorOnlyOnItsExactVersion(t *testing.T) {
 	const pending = "8.0.0" // the recommended bump over 7.33.0: a major
 	for _, tc := range []struct {
@@ -253,23 +257,127 @@ func TestTheMajorHoldCutsAMajorOnlyOnItsExactVersion(t *testing.T) {
 			wantCode: 1,
 			wantLog:  "received ''",
 		},
-		// The hold guards main alone: any other ref releases as it always did.
+		// A release/vN maintenance line ships vN fixes and never a major.
 		{
-			name: "a dispatch on a release branch is not held",
+			name: "a dispatched patch on release/v7 releases while main is held",
 			facts: map[string]string{
-				"EVENT": "workflow_dispatch", "REF": "release/v7", "INPUT": "minor",
-				"CURRENT": "7.33.0", "RECOMMENDED": pending,
+				"EVENT": "workflow_dispatch", "REF": "release/v7", "INPUT": "patch",
+				"CURRENT": "7.33.0", "RECOMMENDED": "7.33.1",
 			},
 			wantVerdict: "release",
-			wantLog:     "the release hold guards main alone",
 		},
 		{
-			name: "an automatic run on another ref is not held either",
+			name: "a dispatched minor on release/v7 releases",
 			facts: map[string]string{
-				"EVENT": "workflow_run", "REF": "release/v7", "INPUT": "",
-				"CURRENT": "7.33.0", "RECOMMENDED": pending,
+				"EVENT": "workflow_dispatch", "REF": "release/v7", "INPUT": "minor",
+				"CURRENT": "7.33.0", "RECOMMENDED": "7.34.0",
 			},
 			wantVerdict: "release",
+		},
+		{
+			name: "a blank dispatch on release/v7 releases the recommended fix",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "release/v7", "INPUT": "",
+				"CURRENT": "7.33.0", "RECOMMENDED": "7.33.1",
+			},
+			wantVerdict: "release",
+		},
+		{
+			name: "an explicit v7 version on release/v7 releases",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "release/v7", "INPUT": "7.33.4",
+				"CURRENT": "7.33.0", "RECOMMENDED": "",
+			},
+			wantVerdict: "release",
+		},
+		{
+			name: "the exact next major on release/v7 is refused — the line never cuts a major",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "release/v7", "INPUT": pending,
+				"CURRENT": "7.33.0", "RECOMMENDED": "",
+			},
+			wantCode: 1,
+			wantLog:  "release/v7 ships v7.x only — received '8.0.0'",
+		},
+		{
+			name: "the word 'major' on release/v7 is refused",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "release/v7", "INPUT": "major",
+				"CURRENT": "7.33.0", "RECOMMENDED": "",
+			},
+			wantCode: 1,
+			wantLog:  "release/v7 never cuts a major",
+		},
+		{
+			name: "a version of an older major on release/v7 is refused",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "release/v7", "INPUT": "6.9.1",
+				"CURRENT": "7.33.0", "RECOMMENDED": "",
+			},
+			wantCode: 1,
+			wantLog:  "release/v7 ships v7.x only",
+		},
+		{
+			name: "a dispatched patch over a breaking change on release/v7 is refused",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "release/v7", "INPUT": "patch",
+				"CURRENT": "7.33.0", "RECOMMENDED": pending,
+			},
+			wantCode: 1,
+			wantLog:  "release/v7 carries a breaking change",
+		},
+		{
+			name: "a blank dispatch over a breaking change on release/v7 is refused",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "release/v7", "INPUT": "",
+				"CURRENT": "7.33.0", "RECOMMENDED": pending,
+			},
+			wantCode: 1,
+			wantLog:  "a maintenance line takes fixes, never a major",
+		},
+		{
+			name: "a line above ten compares numerically",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "release/v10", "INPUT": "patch",
+				"CURRENT": "10.2.0", "RECOMMENDED": "10.2.1",
+			},
+			wantVerdict: "release",
+		},
+		{
+			name: "a line whose last release belongs to another major is refused",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "release/v7", "INPUT": "patch",
+				"CURRENT": "8.0.0", "RECOMMENDED": "8.0.1",
+			},
+			wantCode: 1,
+			wantLog:  "release/v7 ships v7.x only, but its last release is v8.0.0",
+		},
+		{
+			name: "an automatic run on a release line is refused",
+			facts: map[string]string{
+				"EVENT": "workflow_run", "REF": "release/v7", "INPUT": "",
+				"CURRENT": "7.33.0", "RECOMMENDED": "7.33.1",
+			},
+			wantCode: 1,
+			wantLog:  "released by an operator's dispatch only",
+		},
+		{
+			name: "a ref that is neither main nor release/vN is refused",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "feature/x", "INPUT": "patch",
+				"CURRENT": "7.33.0", "RECOMMENDED": "7.33.1",
+			},
+			wantCode: 1,
+			wantLog:  "received ref 'feature/x'",
+		},
+		{
+			name: "a release/ ref that is not release/vN is refused",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "release/v07", "INPUT": "patch",
+				"CURRENT": "7.33.0", "RECOMMENDED": "7.33.1",
+			},
+			wantCode: 1,
+			wantLog:  "main and release/vN lines only",
 		},
 		// Facts that cannot support a verdict are refused, not guessed.
 		{

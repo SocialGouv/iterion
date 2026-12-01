@@ -11,6 +11,10 @@ export default {
   npm: {
     publish: false
   },
+  // makeLatest is decided per run, not here: version.yml passes
+  // --github.makeLatest=true|false from scripts/ci/release-line-latest.sh, so
+  // a release/vN maintenance release cut below a higher major never becomes
+  // the repository's latest.
   github: {
     release: true,
     releaseName: 'v${version}'

@@ -23,8 +23,15 @@
 #     from main is refused while a major is pending;
 #   - only the exact N+1.0.0 dispatch cuts a major (`major` and every version
 #     above N are refused with that message);
-#   - a ref other than main is not guarded here — the hold protects main
-#     alone, and the release/* line owns its own rules.
+#   - on a release/vN maintenance line, no major is ever cut: a dispatch
+#     releases patch, minor or an explicit vN.x.y version, and is refused
+#     when it asks for a major (`major`, any other major's version) or when
+#     the line itself carries a breaking change (a recommended major) — the
+#     line ships fixes under vN, and its major is main's to cut. A line whose
+#     last release is not a vN.x.y (release/v7 carrying v8.x tags) is refused
+#     too, and so is an automatic run on a line: only a dispatch releases
+#     one;
+#   - any other ref is refused: version.yml releases main or release/vN.
 # The release hold (this script, automatic, from the first `!`) and the cut
 # gate (the operator's go/no-go checklist) are two different events; this
 # script is only the former.
@@ -97,12 +104,31 @@ if [ -n "$recommended" ] && [ "${recommended%%.*}" -gt "$major" ]; then
   held=true
 fi
 
-# The hold guards main only; every other ref releases as it always did.
-if [ "$ref" != "main" ]; then
-  say "release-major-hold: ref is ${ref}, not main — the release hold guards main alone"
+# A release/vN maintenance line: patch and minor of vN, never a major.
+if [[ "$ref" =~ ^release/v([1-9][0-9]*)$ ]]; then
+  line="${BASH_REMATCH[1]}"
+  [ "$event" = workflow_dispatch ] || refuse "${ref} is released by an operator's dispatch only — an automatic run releases main"
+  if [ "$major" -ne "$line" ]; then
+    refuse "${ref} ships v${line}.x only, but its last release is v${current} — the line was cut from the wrong commit"
+  fi
+  if [ "$held" = true ]; then
+    refuse "${ref} carries a breaking change (its commits since v${current} recommend v${recommended}): a maintenance line takes fixes, never a major — revert the breaking commit on ${ref}, or land it on main for v${next}.0.0"
+  fi
+  case "$input" in
+    ''|patch|minor) ;;
+    major) refuse "${ref} never cuts a major: it ships v${line}.x fixes, and v${next}.0.0 is cut from main" ;;
+    *)
+      leading="${input%%.*}"
+      if [[ ! "$leading" =~ ^[0-9]+$ ]] || [ "$leading" -ne "$line" ]; then
+        refuse "${ref} ships v${line}.x only — received '${input}'; dispatch patch, minor or an explicit ${line}.x.y"
+      fi
+      ;;
+  esac
   printf 'verdict=release\n'
   exit 0
 fi
+
+[ "$ref" = main ] || refuse "the release hold answers main and release/vN lines only — received ref '${ref}'"
 
 case "$event" in
   workflow_run)

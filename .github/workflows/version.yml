@@ -24,15 +24,21 @@ name: 🏷️ Version
 #     shas (the next heavy run releases);
 #   - nothing since the last tag: skips with a notice.
 #
-# A workflow_dispatch is an operator's explicit request: it releases main's tip
-# as it finds it, ignores the daily cap and the heavy-run proof, and is the way
-# to ship a fix that cannot wait. The major hold — the step before release-it
-# — is the one guard no run ignores: while main carries a breaking change, an
-# automatic run skips green with a notice and a non-major dispatch from main
-# is refused, and only the exact N+1.0.0 dispatch cuts. The decision lives in
+# A workflow_dispatch is an operator's explicit request: it releases the tip of
+# the branch its `ref` input names — main by default, or a release/vN
+# maintenance line — as it finds it, ignores the daily cap and the heavy-run
+# proof, and is the way to ship a fix that cannot wait. The automatic path
+# releases main only. scripts/ci/release-line-ref.sh validates the input
+# before any git command reads it. The major hold — the step before
+# release-it — is the one guard no run ignores: while main carries a breaking
+# change, an automatic run skips green with a notice and a non-major dispatch
+# from main is refused, and only the exact N+1.0.0 dispatch cuts; a release/vN
+# line never cuts a major. The decision lives in
 # scripts/ci/release-major-hold.sh, exercised by
 # internal/ciguard/release_major_hold_test.go; this file only gathers the
-# facts. internal/ciguard/release_test.go pins the automatic rule.
+# facts. A release of a line below a higher major is published as not the
+# latest (scripts/ci/release-line-latest.sh). internal/ciguard/release_test.go
+# pins the automatic rule, internal/ciguard/release_line_test.go the line.
 on:
   workflow_dispatch:
     inputs:
@@ -40,6 +46,10 @@ on:
         description: "Release as an increment (patch | minor) or an explicit X.Y.Z version. A major is cut only by its exact version (N+1.0.0, e.g. 8.0.0): 'major' is refused, and while main carries a breaking change a patch or minor from main is refused too."
         required: false
         default: minor
+      ref:
+        description: "The branch to release: main, or a release/vN maintenance line (e.g. release/v7) for a hotfix while main is held for the next major. Anything else is refused. Dispatch the workflow itself from main."
+        required: false
+        default: main
   workflow_run:
     # tests.yml's `name:`, byte for byte (the emoji carries a variation
     # selector): a workflow_run naming a workflow that does not exist never
@@ -100,11 +110,27 @@ jobs:
         with:
           # main's tip as this run finds it, whatever the trigger: the event's
           # own commit can be behind the release a queued run ahead of it cut.
-          # Every run checks out: the heavy-run proof below is a script of
-          # this tree.
+          # Every run checks out main, whatever line it releases: the ref
+          # validation and the heavy-run proof below are scripts of main's
+          # tree, and the step that moves to the released branch comes after
+          # them.
           ref: main
           fetch-depth: 0
           token: ${{ steps.token.outputs.token }}
+
+      - name: Pick the branch this run releases
+        # main on an automatic run; on a dispatch, the `ref` input once it
+        # is exactly main or release/vN — refused otherwise, before any git
+        # command reads it. The input reaches the script through env, never
+        # through an expression in `run:`.
+        id: line
+        env:
+          EVENT: ${{ github.event_name }}
+          WORKFLOW_REF: ${{ github.ref }}
+          INPUT_REF: ${{ github.event.inputs.ref }}
+        run: |
+          set -euo pipefail
+          bash scripts/ci/release-line-ref.sh >> "$GITHUB_OUTPUT"
 
       - name: Release only after a green heavy run
         # The job's condition admitted a Tests run of main that succeeded; this
@@ -197,33 +223,44 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-      - name: Release main's tip only if the heavy run proved it
+      - name: Release the branch's tip only if the heavy run proved it
         # The checkout above ran minutes ago, and runs wait in line behind one
-        # another: move to main's current tip first, or release-it would
-        # commit onto a stale tree and its push fail. An automatic run then
-        # releases only when that tip IS the commit the heavy run proved —
-        # a commit merged since was never judged by the heavy layer, so the
-        # run skips with a notice and the next green heavy run releases. A
-        # dispatch releases the tip as it finds it. Dependencies are
-        # reinstalled only when the lockfile moved with the tip.
+        # another: move to the released branch's current tip first — main,
+        # or the release/vN line a dispatch named — or release-it would
+        # commit onto a stale tree and its push fail. The branch is checked
+        # out under its own name, tracking origin, so release-it pushes its
+        # commit and tag there. An automatic run then releases only when
+        # main's tip IS the commit the heavy run proved — a commit merged
+        # since was never judged by the heavy layer, so the run skips with a
+        # notice and the next green heavy run releases. A dispatch releases
+        # the tip as it finds it. Dependencies are reinstalled only when the
+        # lockfile moved with the tip.
         id: tip
         if: steps.daily.outputs.due == 'true'
         env:
           EVENT: ${{ github.event_name }}
           PROVEN_SHA: ${{ github.event.workflow_run.head_sha }}
+          BRANCH: ${{ steps.line.outputs.branch }}
         run: |
           set -euo pipefail
+          if [ -z "${BRANCH:-}" ]; then
+            echo "::error::no branch to release: the line step answered nothing"
+            exit 2
+          fi
           before="$(git rev-parse HEAD)"
-          git fetch --quiet origin main
-          git checkout --quiet -B main origin/main
+          if ! git fetch --quiet origin "+refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}"; then
+            echo "::error::cannot fetch ${BRANCH} from origin — a release/vN line is created by an operator first (docs/agents/workflow/release-line.md)"
+            exit 1
+          fi
+          git checkout --quiet -B "$BRANCH" "origin/${BRANCH}"
           tip="$(git rev-parse HEAD)"
           if [ "$EVENT" = "workflow_run" ] && [ "$tip" != "$PROVEN_SHA" ]; then
-            echo "::notice::No release: main is at ${tip}, not ${PROVEN_SHA}, the commit the heavy run proved — the next green heavy run releases; a dispatch releases now."
+            echo "::notice::No release: ${BRANCH} is at ${tip}, not ${PROVEN_SHA}, the commit the heavy run proved — the next green heavy run releases; a dispatch releases now."
             echo "release=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [ "$tip" != "$before" ]; then
-            echo "main moved from ${before:0:9} to ${tip:0:9} since the checkout"
+            echo "moved from ${before:0:9} (main at the checkout) to ${BRANCH} at ${tip:0:9}"
             if ! git diff --quiet "$before" HEAD -- package.json pnpm-lock.yaml pnpm-workspace.yaml; then
               pnpm install --frozen-lockfile
             fi
@@ -231,7 +268,7 @@ jobs:
           echo "release=true" >> "$GITHUB_OUTPUT"
 
       - name: Skip the release when nothing changed since the last tag
-        # A queued run can find main's tip already released by the run ahead
+        # A queued run can find the tip already released by the run ahead
         # of it, and a dispatch passes an explicit increment (`minor` by
         # default), which would cut an empty release — so every run checks
         # first.
@@ -261,8 +298,9 @@ jobs:
         # automatic run whose recommended version is the next major skips
         # green with a notice and no tag; a dispatched patch, minor,
         # same-major version or blank input from main is refused; only the
-        # exact 8.0.0-style dispatch cuts. Refs other than main are not
-        # guarded here. The decision and its exit codes live in
+        # exact 8.0.0-style dispatch cuts. On a release/vN line no major is
+        # ever cut: patch, minor or vN.x.y only, and a line carrying a
+        # breaking change is refused. The decision and its exit codes live in
         # scripts/ci/release-major-hold.sh, exercised by
         # internal/ciguard/release_major_hold_test.go — this step only
         # gathers the facts from the tree release-it will release, and a
@@ -281,6 +319,24 @@ jobs:
           export REF CURRENT RECOMMENDED
           bash scripts/ci/release-major-hold.sh >> "$GITHUB_OUTPUT"
 
+      - name: Publish as the latest release only from the newest major
+        # A release of a release/vN line cut once a higher major exists must
+        # not become GitHub's "Latest release": every reader of "latest" (the
+        # releases page, /releases/latest, install scripts) would go back a
+        # major. The decision is scripts/ci/release-line-latest.sh's, over
+        # the exact version release-it is about to cut and origin's tags;
+        # release-it below passes it as --github.makeLatest.
+        id: latest
+        if: steps.changes.outputs.has_changes == 'true' && steps.major.outputs.verdict == 'release'
+        env:
+          RELEASE_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          set -euo pipefail
+          VERSION="$(pnpm release-it ${RELEASE_VERSION:+"$RELEASE_VERSION"} --release-version --ci)"
+          export VERSION
+          tags="$(git ls-remote --tags --refs origin 'v*')"
+          printf '%s\n' "$tags" | bash scripts/ci/release-line-latest.sh >> "$GITHUB_OUTPUT"
+
       - name: Run release-it
         if: steps.changes.outputs.has_changes == 'true' && steps.major.outputs.verdict == 'release'
         env:
@@ -297,4 +353,7 @@ jobs:
           # write (GHA script-injection). ${VAR:+"$VAR"} preserves the
           # "empty input on an automatic run → no positional arg" behaviour.
           RELEASE_VERSION: ${{ github.event.inputs.version }}
-        run: pnpm release-it ${RELEASE_VERSION:+"$RELEASE_VERSION"} --ci
+          # true or false, never empty: an empty value would hand release-it
+          # an option without a value.
+          MAKE_LATEST: ${{ steps.latest.outputs.latest }}
+        run: pnpm release-it ${RELEASE_VERSION:+"$RELEASE_VERSION"} --ci --github.makeLatest="$MAKE_LATEST"
