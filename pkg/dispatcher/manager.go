@@ -619,7 +619,7 @@ func errString(err error) string {
 // stop/status), config (GET/PUT), and the operational endpoints
 // (state/refresh/issues/.../cancel/ws) which delegate to the active
 // Dispatcher when one is running.
-func (m *Manager) RegisterRoutes(mux *http.ServeMux, prefix string) {
+func (m *Manager) RegisterRoutes(mux RouteMux, prefix string) {
 	m.RegisterRoutesWithMiddleware(mux, prefix, nil)
 }
 
@@ -627,7 +627,7 @@ func (m *Manager) RegisterRoutes(mux *http.ServeMux, prefix string) {
 // supplied wrapper (typically the studio server's requireAuth) so
 // every operator endpoint is gated when the server binds non-loopback.
 // nil falls back to the identity wrap (same as RegisterRoutes).
-func (m *Manager) RegisterRoutesWithMiddleware(mux *http.ServeMux, prefix string, wrap func(http.Handler) http.Handler) {
+func (m *Manager) RegisterRoutesWithMiddleware(mux RouteMux, prefix string, wrap func(http.Handler) http.Handler) {
 	p := strings.TrimSuffix(prefix, "/")
 	if wrap == nil {
 		wrap = func(h http.Handler) http.Handler { return h }

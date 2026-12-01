@@ -7,20 +7,40 @@ import (
 	"sync"
 )
 
-// recordingMux is a thin wrapper over *http.ServeMux that captures every
-// (method, pattern) registered through Handle/HandleFunc. It is the single
-// source of truth behind GET /api/openapi.json: the route inventory is the
-// live routing table, so the published spec can never drift from the code.
+// recordingMux is the ONE routing table of the server, and the choke point
+// every registration crosses: the *http.ServeMux that serves requests is
+// unexported, so a pattern cannot be mounted without being recorded. It
+// keeps two tables over the same router:
 //
-// It embeds *http.ServeMux so it stays a drop-in http.Handler and so the few
-// external registrars that need the concrete *http.ServeMux (native tracker,
-// dispatcher, board MCP) can be handed s.mux.ServeMux directly — their routes
-// simply aren't recorded, which is intentional (they're specialized sub-trees,
-// not part of the public REST surface).
+//   - the PUBLISHED table, filled through Handle/HandleFunc — the source of
+//     truth behind GET /api/openapi.json and GET /api/routes, so the
+//     published spec can never drift from the code;
+//   - the RAW table, filled through the ServeMux registrar — the specialized
+//     sub-trees (native board, dispatcher, the run-token MCP and forge
+//     surfaces) mounted by registrars of other packages, which route exactly
+//     like the published ones and stay out of the published spec. The REST
+//     inventory annex (rest_inventory.go) and the mux walk
+//     (openapi_mux_walk_test.go) read it, so a sub-tree is inventoried even
+//     though it is not published.
 type recordingMux struct {
-	*http.ServeMux
+	router *http.ServeMux
+
+	// ServeMux is the raw registrar. The field keeps the spelling the
+	// route witnesses parse at the mount sites (`s.mux.ServeMux`,
+	// internal/routescan and the annex's mount scan), so a mount reads the
+	// same whether its routes are published or raw.
+	ServeMux *rawRegistrar
+
 	mu     sync.Mutex
 	routes []RouteInfo
+	raw    []RouteInfo
+}
+
+// rawRegistrar mounts a pattern on the recording mux's router and records
+// it in the RAW table. It satisfies the registrar interfaces the sub-tree
+// packages accept (native.RouteMux, dispatcher.RouteMux, hostmcp.RouteMux).
+type rawRegistrar struct {
+	m *recordingMux
 }
 
 // RouteInfo is a single recorded route: an HTTP method (empty = any) and the
@@ -31,40 +51,88 @@ type RouteInfo struct {
 }
 
 func newRecordingMux() *recordingMux {
-	return &recordingMux{ServeMux: http.NewServeMux()}
+	m := &recordingMux{router: http.NewServeMux()}
+	m.ServeMux = &rawRegistrar{m: m}
+	return m
 }
 
 func (m *recordingMux) Handle(pattern string, h http.Handler) {
-	m.record(pattern)
-	m.ServeMux.Handle(pattern, h)
+	m.router.Handle(pattern, h)
+	m.record(&m.routes, pattern)
 }
 
 func (m *recordingMux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Request)) {
-	m.record(pattern)
-	m.ServeMux.HandleFunc(pattern, h)
+	m.router.HandleFunc(pattern, h)
+	m.record(&m.routes, pattern)
 }
 
-// record splits a "METHOD /path" pattern (method optional) and stores it.
-func (m *recordingMux) record(pattern string) {
+// ServeHTTP routes the request through the one router both tables mount on.
+func (m *recordingMux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	m.router.ServeHTTP(w, r)
+}
+
+// Handler reports the handler and the registered pattern a request routes
+// to (http.ServeMux.Handler), for the readers that label a request by its
+// route.
+func (m *recordingMux) Handler(r *http.Request) (http.Handler, string) {
+	return m.router.Handler(r)
+}
+
+func (r *rawRegistrar) Handle(pattern string, h http.Handler) {
+	r.m.router.Handle(pattern, h)
+	r.m.record(&r.m.raw, pattern)
+}
+
+func (r *rawRegistrar) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Request)) {
+	r.m.router.HandleFunc(pattern, h)
+	r.m.record(&r.m.raw, pattern)
+}
+
+// record splits a "METHOD /path" pattern (method optional) and stores it in
+// table. It runs after the router accepted the pattern, so a table holds
+// only what is mounted.
+func (m *recordingMux) record(table *[]RouteInfo, pattern string) {
 	method, path := splitRoutePattern(pattern)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.routes = append(m.routes, RouteInfo{Method: method, Pattern: path})
+	*table = append(*table, RouteInfo{Method: method, Pattern: path})
 }
 
-// Routes returns a stable, sorted copy of the recorded routes.
+// Routes returns a stable, sorted copy of the PUBLISHED routes.
 func (m *recordingMux) Routes() []RouteInfo {
 	m.mu.Lock()
-	out := make([]RouteInfo, len(m.routes))
-	copy(out, m.routes)
+	out := append([]RouteInfo(nil), m.routes...)
 	m.mu.Unlock()
+	sortRouteInfos(out)
+	return out
+}
+
+// RawRoutes returns a stable, sorted copy of the RAW sub-tree routes.
+func (m *recordingMux) RawRoutes() []RouteInfo {
+	m.mu.Lock()
+	out := append([]RouteInfo(nil), m.raw...)
+	m.mu.Unlock()
+	sortRouteInfos(out)
+	return out
+}
+
+// MountedRoutes returns every route the router serves: the published and
+// the raw tables together, sorted.
+func (m *recordingMux) MountedRoutes() []RouteInfo {
+	m.mu.Lock()
+	out := append(append([]RouteInfo(nil), m.routes...), m.raw...)
+	m.mu.Unlock()
+	sortRouteInfos(out)
+	return out
+}
+
+func sortRouteInfos(out []RouteInfo) {
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Pattern != out[j].Pattern {
 			return out[i].Pattern < out[j].Pattern
 		}
 		return out[i].Method < out[j].Method
 	})
-	return out
 }
 
 // splitRoutePattern parses a Go 1.22 ServeMux pattern into (method, path).

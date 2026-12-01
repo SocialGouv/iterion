@@ -24,7 +24,7 @@ type BoardResolver func(tenantID string) native.BoardStore
 // dispatches into boardops against the store the grant's tenant resolves to.
 // The endpoint speaks line-delimited JSON-RPC over POST — one request per
 // body, one response.
-func RegisterBoardRoutes(mux *http.ServeMux, prefix string, resolve BoardResolver, tokens TokenStore) {
+func RegisterBoardRoutes(mux RouteMux, prefix string, resolve BoardResolver, tokens TokenStore) {
 	h := &boardHandler{resolve: resolve, tokens: tokens}
 	register(mux, prefix, h.serve)
 }
