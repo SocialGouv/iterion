@@ -1,193 +1,385 @@
 # ADR-181 — Exact runs are born behind a compiled capability, and the v8 cut is the drain
 
-- **Status**: Proposed
+- **Status**: Proposed — the operator arbitrated the Windows platform, the legacy lineage and the storage layout on 2026-12-01 (see *Operator arbitrations*); the record becomes Accepted when the operator accepts it.
 - **Date**: 2026-12-01
-- **Deciders**: jo (the operator decisions listed under *Open questions*), Claude (the design, the measurements)
-- **Relates to**: [ADR-153](153-ports-are-a-semantics-the-engine-runs-not-a-declaration.md) (ports are a semantics; its decision (a) files #2939–#2944, of which #3013 is the durable-values dependency) · the v8 pruning plan (#3533, §8.4 and §9)
-- **Serves**: [#3013](https://github.com/SocialGouv/iterion/issues/3013) · epic [#3527](https://github.com/SocialGouv/iterion/issues/3527) · couples with [#3573](https://github.com/SocialGouv/iterion/issues/3573) (migration runner, L6-01) and [#3866](https://github.com/SocialGouv/iterion/pull/3866) (engine floor over the live fleet)
+- **Deciders**: jo (the arbitrations), Claude (the design, the measurements)
+- **Relates to**: [ADR-153](153-ports-are-a-semantics-the-engine-runs-not-a-declaration.md) (its decision (a) files #2939–#2944; #3013 is their durable-values dependency) · the v8 pruning plan (#3533, §8.4 and §9; this record amends its decision L6-D9)
+- **Serves**: [#3013](https://github.com/SocialGouv/iterion/issues/3013) · epic [#3527](https://github.com/SocialGouv/iterion/issues/3527) · couples with [#3573](https://github.com/SocialGouv/iterion/issues/3573) (migration runner, L6-01), [#3574](https://github.com/SocialGouv/iterion/issues/3574) (census, L6-02), [#3866](https://github.com/SocialGouv/iterion/pull/3866) (engine floor over the live fleet) and plan L8-03 (Windows CI)
 
 ## Context
 
 #3013 asks that exact structured values survive every durable and transport
-boundary, without approximation. A `json.Number("9007199254740993")` read back
+boundary without approximation: a `json.Number("9007199254740993")` read back
 from a run must not become `9007199254740992`.
 
-R54 slices 1–7 landed on main in #3507 (`a47e4e988`, v7.26.0). They brought:
-- the exact record codec;
-- format and protocol headers;
-- origin-bound stores and streams.
+R54 slices 1–7 landed on main in #3507 (`a47e4e988`, v7.26.0). They brought the
+exact record codec, the format and protocol headers, and origin-bound stores
+and streams.
 
-Activation was not part of that work, and no branch contains it. The storage
+Activation was never part of that work, and no branch contains it. The storage
 layer is inactive at runtime (`docs/agents/engine/run-value-formats.md`, first
-paragraph). Four switches keep it off on main:
+paragraph). Four switches keep it off:
 
 | Where | What it refuses |
 |---|---|
 | `pkg/store/run_invocation.go:120-129` | An Exact birth: "exact invocation birth is not connected". |
-| `pkg/store/value_format.go:150-153` | A `SaveRun` that births Exact. This one stays: a birth is an insert, never an upsert. |
-| `pkg/store/run_data_storage.go:11-20` | Protocol 1 (`IncarnationRunData`): `ErrRunDataCapability`. |
-| `pkg/store/run.go:389` | New runs get `RunFormatVersion = 1`. |
+| `pkg/store/value_format.go:150-153` | A `SaveRun` that births Exact. This one stays, because a birth is an insert. |
+| `pkg/store/run_data_storage.go:11-20` | Protocol 1 (`IncarnationRunData`), with `ErrRunDataCapability`. |
+| `pkg/store/run.go:389` | It sets `RunFormatVersion = 1`. |
 
-The issue also sets an ordering rule: every old writer must be upgraded **and
-drained** before the first format-2 birth (`run-value-formats.md`, "All old
-writers must be upgraded and drained").
+Every old writer must be upgraded **and drained** before the first format-2
+birth (`run-value-formats.md`). The existing writer fence already sits before
+durable effects:
 
-The operator decided on 2026-11-23 that v8 waits for this activation. On
-2026-12-01 the operator named a carrier for it.
+- **FS:** `RequireRunDataStorage` through `loadRunRawContext` (`pkg/store/store_run.go:290`).
+- **Mongo:** `RequireRunDataStorage` through `decodeRunFormatObservation` (`pkg/store/mongo/run_metadata_format.go:125`).
 
-Two independent designs were drafted: "birth-first" and "barrier-first". A judge
-spot-checked 15 of their citations against the code at `c42ce1306`. This record
-keeps birth-first's structure and grafts barrier-first's safety rules onto it.
-It drops barrier-first's per-writer checks. Those checks already exist:
-- **FS:** the write path reaches `RequireRunDataStorage` through `loadRunRawContext`, at `pkg/store/store_run.go:290`.
-- **Mongo:** the write path reaches it through `decodeRunFormatObservation`, at `pkg/store/mongo/run_metadata_format.go:125`.
+Today, 28 test files in 8 packages skip their incarnation cases while admission
+is off.
+
+On 2026-11-23 the operator decided that v8 waits for this activation. On
+2026-12-01 the operator named its carrier.
+
+**How this design was reached:**
+1. Two independent drafts, birth-first and barrier-first, were written and judged.
+2. A cross-family plan review (codex gpt-6-astra, 15 findings) attacked the result.
+3. Five verifiers re-checked every finding against the code.
+
+The disposition is at the end.
 
 ## Decision
 
-### D1 — A compiled capability, not a runtime switch
+### D1 — A compiled capability with a versioned token, not a runtime switch
 
-Protocol 1 and Exact births are compiled in only under the build tag
-`iterion_exact`.
-- A v7.x production binary cannot open protocol 1 at all, whatever its configuration says.
-- A `ciguard` test refuses the tag in every release build: Dockerfiles, goreleaser, `release*.yml`.
-- A qualification lane runs the store, runview and cli suites under the tag. It covers the incarnation suites that every default run skips today: 12 test files across `pkg/store`, `pkg/runview` and `pkg/cli` call `t.Skip` while admission is off. That lane is the proof.
-- The tag is deleted at the flip (D7). From then on, v8 binaries always carry the capability.
+**What the tag compiles in.** Protocol 1 and Exact births are compiled in only
+under the build tag `iterion_exact`. Every v7.x production binary is built
+without it.
 
-### D2 — One birth policy, read in one place
+**The token.** The capability that the ledger, the census and the boot floor
+compare is a **versioned token** (`exact-births/1`), not the bare tag bit. A
+tagged binary from mid-series (for example a qualification-lane build) does not
+carry the token. Only P17 mints it. Such a build therefore can never satisfy a
+store where `exact-births` is applied.
 
-`BirthPolicyOf(store)` returns the conjunction of:
-1. the compiled bit;
-2. the store's policy, which comes from the migration ledger (D6).
+**Two release guards:**
+1. A source `ciguard` covers every workflow that uploads or pushes a binary or an image:
+   - `release.yml`;
+   - `image.yml` and `_build-image.yml` with their Dockerfiles, including `ENV GOFLAGS` and the build `ARG`s;
+   - `desktop-release.yml` and the Taskfile build tasks it calls;
+   - `scripts/build.sh`.
+2. An **artifact probe** reads each built binary's `buildinfo` before upload, push or promotion, and fails if `-tags` contains `iterion_exact`. For darwin universal binaries, it probes each architecture slice before `lipo`.
 
-The zero value is Legacy.
+**Why not reader-first.** Opening protocol 1 in v7 production would have v7
+binaries execute Exact runs before they carry the numeric contract and the
+transports (P9–P13). It would also defeat the capability-subset boot floor. The
+field-loss argument is minor: Mongo `SaveRun` keeps unknown fields
+(`pkg/store/mongo/runs.go:491`).
 
-Exact is born only as **Exact × Incarnation**. The pair format 2 × protocol 0
-is never created, so the `-v2` roots never become live by accident.
+The cost of this choice is that production never executes Exact code before the
+v8 window. The rehearsals R1 and R2 on the promoted digests (plan A3) carry that
+risk.
 
-### D3 — A birth is one complete insert: the launch preimage
+### D2 — One birth policy, read at the creation boundary
 
-The run document is no longer created and then stamped. A birth inserts a
-frozen **`RunLaunchPreimage`**: every field a claimer or a reader can observe of
-the launch. This covers:
-- the `RunCreateSpec`;
-- every field `stampRunMetadata` writes;
-- every field the cloud publisher builds;
-- a capacity park, in the same insert.
+The policy is **`BirthPolicyOf(store) = token ∧ ledger state ∧ platform capability`**.
+- Its zero value is Legacy.
+- It is read **inside the birth's lock or transaction**, never cached at the constructor. That covers `store.New`, `store.Open`, `mongo.New` and handles that are already open.
+- Exact is born only as **Exact × Incarnation**. The pair format 2 × protocol 0 is never created.
 
-The preimage is encoded once with the exact codec, so an unrepresentable value
-is refused before any effect.
+**Ledger state → birth behaviour:**
 
-**What the store mints, never the caller:** `BirthID`, the epoch, the CAS
-version, the schema version, the timestamps, `FormatVersion` and `DataProtocol`.
+| Ledger state | Before P17 | From P17 |
+|---|---|---|
+| Absent, store empty | Legacy | **Genesis.** The first writer creates the ledger with `exact-births` applied on a vacuous census. On FS this is an O_EXCL create under the store lock; on Mongo, a unique insert into `schema_migrations`. It is atomic with the first birth, so concurrent processes produce one ledger. |
+| Absent, store has runs | Legacy | Typed refusal naming `iterion migrate epoch --census/--apply` |
+| Censused or applying | Births refused (typed), reads allowed | Same |
+| Applied | (not reachable without the token) | Exact × Incarnation |
+| Unreadable, or a state the binary does not know | Births refused | Births refused (same verdict as the boot floor) |
 
-**Mongo.** The insert joins the `LaunchPersistenceGuard` session. Mongo has no
-nested transactions, and today's `mongo/run_create.go` opens its own session.
+**Platform capability.** On FS this means atomic birth publication. Today that
+holds on Linux and macOS only (`pkg/store/run_birth_fs_unsupported.go`). The
+operator decided that Windows gets the capability **before** the flip (PW below),
+so v8 runs a single regime.
 
-**Engine.** After an owned Exact birth, the engine's post-birth stamp becomes
-an equality check: zero saves.
+### D3 — A birth is a phased insert of a frozen preimage
 
-**Completeness.** A reflection test classifies every `store.Run` field as
-store-owned, launch or runtime, so the preimage stays complete as `Run` grows.
+Birth runs in four phases. Each phase states the effects it is allowed to have.
 
-### D4 — Children inherit the full data binding
+**Phase 0 — freeze.**
+- Copy the caller-supplied values: vars, overrides, contract, source, retry, routing and LLM policies.
+- Validate them with the exact codec.
+- This is the only refusal that may claim "before any effect".
 
-A sub-bot, a fork or a queued pipeline child inherits:
-- the parent's format;
-- the parent's protocol;
-- the parent's `BirthID` link.
+**Phase 1 — admission.**
+- This phase covers: credential resolution (which persists a sealed bundle, `pkg/server/cloudpublisher/publisher.go:1909`), pool and door grants, cred-slot admission, and `ExecutionContext` resolution.
+- Each effect keeps the compensation it already has:
+  - grants use `ReleaseGrant` when the launch did not happen;
+  - slots use `releaseCredSlots` when nothing was persisted;
+  - the sealed bundle is left to its TTL.
+- The admission outputs join the preimage: credential-derived stamps, pinned providers, and inputs injected at `publisher.go:4271` and `:4319`.
 
-Today the sub-bot path copies only the format, so the protocol falls back to 0.
+**Phase 2 — the single insert.**
+- The **`RunLaunchPreimage`** is encoded once, here.
+- The store adds the fields it mints: `BirthID`, epoch, timestamps, `FormatVersion`, `DataProtocol`.
+- Only the admission park (`SaveParkedLaunchRun`) shares the insert.
+- A refusal runs Phase 1's compensations.
 
-### D5 — Every birth goes through one port
+**Phase 3 — post-birth.**
+- This phase covers attachment promotion, retry arming, the pickup claim, the pod's effective budget snapshot and the reconciliation of `ExecutionContext.Workspace`.
+- Each is persisted by its existing granular writer, **never by saving the preimage again**.
+- The engine's post-birth stamp compares only the **immutable launch projection**, and finds it equal: zero saves.
 
-All birth sites go through `store.NewRunInvocation`:
-- the local launchers;
-- the sub-bot paths;
-- fork;
-- the pipeline queue;
-- operatormcp;
-- heartbeat;
-- `migrate to-cloud`;
-- the cloud publisher.
+**Field classification.** A reflection test classifies every `store.Run` field,
+down to sub-fields where a field mixes phases:
+- `ExecutionContext.Workspace` is execution; the rest of `ExecutionContext` is launch.
+- `Budget` is split the same way.
 
-AST guards refuse any `CreateRun`/`CreateChildRun`/`CreateQueuedRun` outside the
-port. They also refuse a caller that sets `Format` or `DataProtocol`.
+**Replay invariant (Mongo `LaunchPersistenceGuard`).** The guard's callbacks are
+replayable (`pkg/store/launch_persistence.go:31`). Therefore:
+- identity and encoding are minted **once, before** the guard;
+- the callback replays only database operations, on the same bytes;
+- the caller adopts the receipt only **after** the guard returns nil.
 
-### D6 — The upgrade-and-drain barrier is a migration step
+The states that follow:
+- **After an abort:** no row, and the caller's state is unchanged.
+- **After an uncertain commit:** the launch is reported as not persisted, as today.
 
-The drain is proven by a step named `exact-births` on the L6-01 ledger
-(`schema_migrations` plus its FS twin), under the A9 contract.
+`PrepareRunInvocation` refuses a reserved sub-bot birth under a guard, because
+`Publish` consumes the reservation on entry (`pkg/store/mongo/run_birth.go:85`).
 
-**Census.** Taken on a fingerprinted snapshot, it requires all of the following:
-- **Fleet capability.** Every live member of the #3866 registry advertises the capability. Draining and fenced members **count**, because a draining pod still writes. An unreadable registry **refuses**. These are the two rules of the engine floor, deliberately reversed.
-- **Queue.** The stream is empty after drain, or every message is at schema 36 or above.
-- **Runs.** No non-terminal legacy run remains, unless it is listed for L6-14's typed refusal.
-- **Documents.** No premature format-2 or protocol-1 document exists.
-- **FS.** No live FS run lock.
+**A completion never mints.** A cloud submission completion
+(`publisher.go:4188`, `:4679`) updates the existing incarnation:
+- `BirthID`, format, protocol, epoch and `CreatedAt` stay;
+- the expected CAS version is a caller precondition, the one exception to "never the caller".
 
-**Apply** refuses unless the capability is compiled.
+### D4 — Children inherit the full binding, derived inside the port
 
-**Boot floor.** It runs before presence join and in `store.New`. It refuses a
-store whose ledger capability is **not a subset of** the binary's compiled
-capability. That fences a revived v7 binary.
+A sub-bot, a pipeline child or a heartbeat child inherits the parent's format,
+protocol and `BirthID` link. Today the sub-bot path copies the format only
+(`pkg/runview/subbot_invocation.go:24`). The port derives the binding from the
+context; no caller sets `Format` or `DataProtocol`.
 
-**Window order.** In the v8 window (plan §3) the order is: fence, drain, dump,
-`migrate epoch --apply`, reseed (L6-04), then roll with `runnerEpoch`+1.
-`exact-births` runs after the other steps, so its census sees the final state.
-The first format-2 birth can only come from a v8 pod that opened its store
-under a verified ledger.
+### D5 — Creation is fenced at the store boundary, and the AST guard backs it
 
-### D7 — The series, dormant until the flip
+**(a) Primary: the store.** Every store-level birth consults `BirthPolicyOf`
+under the insert's lock or transaction. That covers:
+- FS and Mongo `CreateRunWithValueFormat`;
+- the create branch of `SaveRun`;
+- `SaveParkedLaunchRun`;
+- `runBirth.Publish`.
 
-Every unit below lands in v7.x, dormant, as a single-concern PR. Each carries a
-test seen red under a named code mutation. Store work also runs
-`task ci:mongo-conformance` and `task test:race`.
+From P17, the create branch of `SaveRun` refuses every birth.
+
+**(b) Secondary: the AST guard.** It parses files of **every** build tag with
+`go/parser`, so `goldens_record` and `iterion_exact` files are seen. It denies:
+- `CreateRun*`, `CreateRunWithValueFormat`, `AsRunValueFormatCreator` and `SaveParkedLaunchRun`;
+- literals of `NewLegacyRunInvocation` and `ReservedRunInvocation`;
+- method values of all of the above.
+
+Each is denied outside a committed **birth inventory** (site → arm → policy). The
+guard checks the inventory both ways.
+
+**(c) Disposable stores.** `dryrun`, `botreplay` and `storetest` follow the real
+store's policy.
+
+**(d) Imports are not births.** `migrate to-cloud` uses its own import port
+(D5b).
+
+### D5b — Transition matrix (operator: strict)
+
+On a store where `exact-births` is applied:
+- **Fresh launches and their children** are born Exact × Incarnation.
+- **Resume and fork of a legacy run** are typed refusals: relaunch instead.
+- **`migrate to-cloud`** imports only finished runs, as read-only historical records. It refuses resumable or non-terminal runs with a typed error. A re-import replaces the record under `CheckRunFormatReplacement`.
+- **The invariant:** no legacy run is **born or executed** on a migrated store. Historical legacy records may exist.
+
+### D6 — The drain is enforced from outside; the census is its witness
+
+**Exclusion** is enforced in the v8 window, in this order (plan §3):
+1. Fence launches.
+2. Drain.
+3. Export the DLQ.
+4. **Pause KEDA/Argo and scale every workload to 0.**
+5. **Rotate the Mongo and S3 credentials.** Only v8 workloads receive the new secret. This is the one fence that a direct client (`migrate to-cloud`, operatormcp, a CLI holding a Mongo URI) or a pre-P15 binary cannot skip.
+6. Dump.
+7. `migrate epoch --apply`, with `exact-births` last.
+8. Reseed with `MinSchemaVersion = SchemaVersion` (L6-04).
+9. Roll with `runnerEpoch`+1.
+
+The existing `runnerEpoch` fence keeps a reverted Deployment off the queue:
+- a superseded runner never consumes (`cmd/iterion/runner.go:432-446`);
+- a superseded server serves only probes (`pkg/server/server_lifecycle.go:166-195`).
+
+**The `exact-births` census** is a witness, taken on a fingerprinted snapshot (run
+count, the maximum `updated_at`, the stream's last sequence). It requires all of
+the following:
+- **The fleet registry is EMPTY.** No server or runner record, draining ones included. Presence expires after 60 s and does not stop running work, so presence is evidence, not exclusion.
+- **No run with `!IsTerminal() || IsResumable()`.** That covers `paused_*`, `failed_resumable` and `cancelled`, unless the run is listed for L6-14's typed refusal.
+- **The run stream holds no message.** No pending acknowledgement and no delayed redelivery; the DLQ is exported and empty.
+- **No premature format-2 or protocol-1 document.**
+
+**Apply** re-takes the census and refuses if the fingerprint moved. It also
+refuses without the token.
+
+**Boot floor.** It runs before presence join and at the D2 creation boundary. It
+refuses a store whose ledger capability is not a subset of the binary's tokens.
+It fences binaries **built from P15 on**. A pre-P15 image started under a fresh
+epoch is fenced only by the rotated credentials. Runbook rule: once the store is
+reopened, no pre-P15 digest is ever redeployed.
+
+### D7 — Storage layout, frozen (operator: L6-D9 amended)
+
+Protocol 1 keeps the layout #3507 shipped:
+- events, logs, sequence counters, plans, notes and inbox go to the shared collections `run_data_v1_*`;
+- rows are keyed by the namespace `run-data-v1/f2/<runID>/<birthID>/`, plus `run_id` and `tenant_id`;
+- the unique key is `(data_namespace, position)`.
+
+Plan decision L6-D9 now reads: *"run-ID keyed; protocol 1 adds the birth suffix"*.
+
+The `-v2` roots split two ways:
+- **S3** `{attachments,tools,sessions,runfiles,artifacts}-v2/` and **Mongo scratch** `-v2` are reachable only through format 2 × protocol 0, which D2 never creates. L6-13 may delete them once the census proves that no such document exists.
+- **FS** `artifact_files-v2` lives inside the protocol-1 root and **stays**. L6-13 names it as its exception.
+
+An appendix table is frozen before P4, P10 and P15. One row per domain: run
+document, events, logs, seq, plans, notes, inbox, artifacts, IR, S3 objects, FS
+run files, scratch, and the FS `.run-data-v1` root. Columns: location under
+protocol 0 and protocol 1, key and unique index, TTL, archive treatment (L6-16)
+and cleanup owner.
+
+### D8 — Readers and transports are in scope, not afterthoughts
+
+**Initial observation.**
+- **The single door.** One seam, `store.ObserveRun`, is the only entry point for a fresh read: observe the header, capture it, bind, then load. An AST guard refuses a bare `LoadRun` outside a census-built allowlist of delayed operations that already carry a binding.
+- **Queue pickup.** It binds before its first load. Today `pkg/runner/loop.go:254` builds an identity-only context. A capability refusal is negatively acknowledged or parked, never ended.
+- **Listings.** They capture a per-record observation instead of skipping the record (`pkg/store/mongo/run_window.go:145`).
+- **Queue messages.** They carry the full originating header (format, protocol, `BirthID`) across retries. A successor birth under the same ID is refused, never adopted.
+
+**Value transports** (today they destroy exact values):
+- **Backend output parsing:** claw, plus the delegate `parseSDKOutput`. It uses the exact decoder for format-2 runs, and the legacy path stays byte-identical.
+- **Delegate IPC:** `IOResult.Output`, tool-call and ask-user data, and relay envelopes (`pkg/backend/delegate/io.go:257`, `pkg/backend/model/sandbox_relay.go:434`). `IOTask` carries the run's format as a capability marker. An image that does not advertise it gets a typed refusal before dispatch.
+- **scripthost and codemode:** for format-2 runs, a structured frame either crosses losslessly or gets a **typed refusal**. Refusal is the default.
+- **Studio:** exact-or-refuse for format-2 runs.
+- **A class guard** refuses `json.Unmarshal` into `any` or `map[string]any` in the value-path packages unless an allowlisted reason is given.
+- **Parity proof.** One fixture (`2^53+1`, the lexeme `1.10`, a nested tool input) crosses four paths: claw in-process, claw sandboxed, claude_code in-process and claude_code sandboxed.
+
+### D9 — The qualification lane cannot pass vacuously
+
+**One skip helper.** Admission cases go through a single helper,
+`storetest.RequireIncarnation`:
+- it **skips** when the build is untagged and **fails** under `iterion_exact`;
+- all 28 sites migrate to it;
+- a guard refuses an inline admission skip.
+
+**Missing infrastructure fails.** Under the tag, a missing Mongo or NATS URI is a
+failure, not a skip.
+
+**Composition.** The lane runs tagged unit, tagged mongo-conformance, tagged
+nats-conformance and tagged race jobs. A guard derives its package list by grep
+and proves it is complete.
+
+**Skip census.** A `go test -json` census asserts zero admission or
+infrastructure skips. The mutation "restore the protocol-1 refusal" must turn
+the lane **red**.
+
+**Placement.** Until `.github/workflows/tests.yml` is free (after 2026-12-08),
+the lane lives in the Taskfile and is owed by every Exact PR. It becomes a CI
+job afterwards.
+
+### D10 — Compatibility matrix and rollback
+
+This section lands with P1. It is a table with these rows: pre-7.26 binary;
+v7.26+ default build; tagged v7.x (lane); v8 before the flip; v8 after the flip.
+Its columns: read protocol 0 and 1; mutate protocol 1; birth Exact; Mongo `v`
+accepted; boot-floor verdict.
+
+**Consequence for rollback.** Once `exact-births` is applied, no v7 binary can
+open the store. A rollback target inside the hold must therefore be a v8
+digest. This goes on `docs/migrations/v8.md`.
+
+### The series
+
+Every unit is a single-concern PR, dormant in v7.x. Each carries a test seen red
+under a named code mutation and runs the D9 lane, tagged and untagged.
 
 | # | Unit | Depends on |
 |---|---|---|
-| P1 | Compiled capability + `iterion_exact` qualification lane | — |
-| P2 | Witness of the existing protocol-1 writer fence (test only, FS and Mongo) | — |
-| P3 | `BirthPolicy` + the Exact arm of `NewRunInvocation`; children inherit the binding | P1 |
-| P4 | `RunLaunchPreimage` + its creator (FS; Mongo in the guard session; reserved sub-bot births; park in the same insert) | P3 |
-| P5 | Runtime preimage; the owned-birth stamp is a checked no-op | P4 |
+| P1 | Token, `iterion_exact` lane (D9), source guard + artifact probe (D1), compatibility matrix (D10) | — |
+| P2 | Witness of the existing protocol-1 writer fence, FS and Mongo (test only) | — |
+| P3 | `BirthPolicyOf` at the creation boundary (D2, D5a); binding inherited inside the port (D4) | P1 |
+| P4 | Phased `RunLaunchPreimage` + creator, FS and Mongo, with the replay invariant (D3); the layout appendix (D7) frozen first | P3 |
+| P5 | Runtime preimage; the stamp compares only the immutable projection | P4 |
+| P5b | `store.ObserveRun` seam + bare-`LoadRun` guard (D8) | P1 |
+| P5c | Queue pickup binds first | P5b |
+| P5d | Listings capture per-record observations | P5b |
+| P5e | API and background readers, by census, one package group per PR | P5b |
 | P6 | Local launchers through the port | P5 |
-| P7 | Sub-bots, fork, pipeline queue, operatormcp, heartbeat, `migrate to-cloud` through the port | P6, L5-16 |
-| P8 | Cloud publisher births through `PersistLaunchBirth` (the legacy path stays byte-identical, golden-tested) | P4 |
-| P9 | Runtime numeric contract from the bound format (expressions, vars, branches, loops, child outputs, routing) | P6, P7 |
-| P10 | The remaining protocol-1 gates, one PR each: rewind, Mongo query and index paths, cleanup, signed URLs, stream selection | P1 |
-| P11 | Queue `value_format` + exact message codec, schema 36 | P8, P9 |
-| P12 | Exact HTTP/WS ingress and egress | P10, P11 |
-| P13 | Studio lossless JSON for format-2 runs | P12 |
-| P14 | Barrier reading over the fleet registry (a capability field on presence) | #3866 |
-| P15 | The `exact-births` step + the capability-subset boot floor | #3573, #3574, P14 |
-| P17 | **The flip** (breaking, in the hold): delete the tag; the policy comes from the ledger; `RunFormatVersion = 2`; the legacy creators refuse | P1–P15, rehearsal R2 |
-
-P16 (Mongo `v=2` on v8 documents) is optional and waits on an operator decision.
+| P7a | Sub-bots, pipeline, operatormcp, heartbeat through the port | P6, L5-16 |
+| P7b | Fork: Exact parent → Exact child; legacy parent → typed refusal (D5b) | P6 |
+| P7c | `migrate to-cloud` import port (D5b) | P15a |
+| P8a | Publisher exclusive birth (`PersistLaunchBirth`) | P4 |
+| P8b | Acknowledged replay: no write, pinned | P8a |
+| P8c | Conditional completion that preserves the incarnation (D3) | P8a |
+| P9 | Runtime numeric contract from the bound format | P5b, P6, P7a |
+| P9b | Backend and sandbox value transport + class guard + four-path parity (D8) | P3 |
+| P10 | Remaining protocol-1 gates, one PR each: rewind, Mongo query and index paths, cleanup, signed URLs, stream selection | P1, D7 |
+| P11a | Queue: tagged consumer window [27,36] + exact message codec (truly dormant: release builds stay at 35) | P5c |
+| P12 | Exact HTTP/WS ingress and egress | P5e, P11a |
+| P13 | Studio exact-or-refuse for format-2 runs | P12 |
+| P14 | Barrier reading over the fleet registry (witness) | #3866 |
+| P15 | `exact-births` step (D6 census and apply) + capability-subset boot floor | #3573, #3574, P14 |
+| P15a | Store genesis + ledger-state birth behaviour (D2 table) | P3, P15 |
+| P16 | Mongo `v=2` on Exact documents: defence in depth against pre-P15 Mongo binaries | P4 |
+| PW | **Windows:** PID lock that does not pin its path, atomic no-replace publication, native `windows-latest` lane (plan L8-03). Coordinates with #3075/#3083 | — |
+| P17 | **Flip** (breaking, in the hold): delete the tag; P17 mints the token; `RunFormatVersion = 2`; legacy creators refuse; the producer emits schema 36 (P11b) together with the L6-04 reseed | all of the above, R2 |
 
 ## Consequences
 
-- **Production never runs Exact code before the v8 window.** The rehearsals R1 and R2 on the promoted v8 digests (plan A3) are the only end-to-end proof. The qualification lane runs Exact code on every PR, so the code is not untested; it is untested **in production**.
-- **One more release-build guard.** A tag in a release build is a red `ciguard`.
-- **The window must count draining pods.** A straggler, for example a rolled-back v7 Deployment, blocks the step instead of writing beside Exact runs.
-- **Pre-v7.26 local binaries have neither the header fence nor the boot floor.** One pointed at a fresh v8 store dir is a named residual hazard on `docs/migrations/v8.md`.
-- **No legacy run is ever created on a migrated cloud store.**
+- Production never runs Exact code before the v8 window; the qualification lane runs it on every PR.
+- Release builds carry two guards: the source guard and the artifact probe.
+- The window adds a credential rotation and requires an empty fleet registry. Once the store is reopened, the rollback target is a v8 digest.
+- No legacy run is born or executed on a migrated store. Historical legacy records may exist. This holds under D6's exclusion, D2's creation-boundary policy and D5b.
+- **Named residuals, recorded on `docs/migrations/v8.md`:**
+  - a pre-P15 binary that holds old credentials;
+  - pre-v7.26 local binaries pointed at a fresh v8 store;
+  - resumable legacy runs, which must be relaunched.
+- Local Windows reaches parity before the flip, so v8 has one regime.
 
-## Open questions (operator, before P1 code)
+## Operator arbitrations (2026-12-01)
 
-1. **Dormancy mechanism.** This record recommends the compiled tag (D1). The alternative is a runtime policy with protocol 1 opened in v7 production ("reader-first"). Its cost: a rolled-back v7.x pod could then save v8 runs and drop the fields v8 adds.
-2. **Collections.** Plan L6-D9 says collections stay run-ID keyed. Protocol 1 moves events and logs to per-incarnation collections (`pkg/store/mongo/stream_namespace.go`). Which one holds for v8?
-3. **The `-v2` blob roots.** Format 2 selects them whatever the protocol. Should L6-13 delete them, or keep them through v8 to isolate a straggler's bytes?
-4. **Per-birth fleet gate, or census and boot floor only?** A per-birth gate keeps the drain continuous after the window, but it turns a NATS KV outage into a launch outage.
-5. **P16.** Should v8 Mongo documents carry `v=2`, and is that compatible with the L6-16 single-layout and archive plans?
-6. **Processes outside presence.** Migration jobs, operatormcp, desktop pointed at cloud, and self-hosting without NATS do not join presence. Options:
-   - give them a third fleet role;
-   - forbid them from writing run data;
-   - a named hatch, attested at the T-2h GO/NO-GO.
-7. **Queue schema 36.** Bump it in v7.x runner-first (recommended), or only at the L6-04 reseed?
-8. **JavaScript scope beyond Studio** (codemode and scripthost TS tools). For the Studio parser itself: browser source-text access, or a vendored lossless parser?
+1. **Windows:** the Windows workstream (PW) is a prerequisite of the flip. No platform exception in v8.
+2. **Legacy lineage:** strict (D5b).
+3. **Storage layout:** L6-D9 is amended (D7).
+
+The orchestrator made these calls and stated them:
+- **No per-birth fleet gate.** It would turn a NATS KV outage into a launch outage; D6 census, boot floor and credential rotation are used instead.
+- **P16 is adopted.**
+- **JavaScript is exact-or-refuse**, refuse by default.
+- **Queue emission at the flip**, with acceptance dormant in v7.x.
 
 ## What this does not establish
 
-- **Same-format ABA, revocation of external handles, and Mongo+S3 atomicity.** They stay out of scope, as `run-value-formats.md` already says.
-- **The absence of bytes written by a pre-fence binary that was never drained.** The window's scale-to-0 proves it, not a witness.
-- **Arbitrary decimal arithmetic.** The numeric contract preserves lexemes and integer range; it does not make expressions decimal-exact.
+- Same-format ABA, revocation of external handles, and Mongo+S3 atomicity. They stay out of scope, as `run-value-formats.md` already says.
+- The absence of bytes written by a binary that held old credentials and was never stopped. The window's scale-to-0 and the credential rotation are the guarantee, not a witness.
+- Arbitrary decimal arithmetic. The numeric contract preserves lexemes and integer range.
+
+## Adversarial review disposition (codex gpt-6-astra, xhigh — 15 findings, each re-verified against the code)
+
+- **Adopted into the plan:**
+  - **F4:** phased birth (D3);
+  - **F5:** completion never mints, P8a/b/c;
+  - **F7:** creation boundary + inventory (D5);
+  - **F8:** ledger-state table + genesis, P15a;
+  - **F11:** transports in scope, P9b (D8);
+  - **F12:** non-vacuous lane (D9);
+  - **F15:** artifact probe + scope by workflow (D1).
+- **Adjusted:**
+  - **F1** (medium after verification): exclusion is enforced by scale-to-0 and credential rotation, the census requires an empty registry, and the existing `runnerEpoch` fence is credited (D6).
+  - **F3:** a reader/admission sub-series P5b–e rather than one PR.
+  - **F6** (medium): a replay invariant on the guard arm (D3); the reserved-birth framing was dropped.
+  - **F10** (medium): P11a dormant under the tag, emission folded into P17.
+  - **F13:** the layout was confirmed as shared collections, not per-incarnation collections; L6-D9 amended, `-v2` split (D7).
+  - **F14:** D1 kept, with reasons the code supports, a versioned token and the D10 matrix.
+- **Decided by the operator:**
+  - **F2:** Windows workstream PW before the flip.
+  - **F9:** strict lineage (D5b).
+- **Deferred follow-ups:** a decidability probe for uncertain commits, using the once-minted `BirthID` (F6); it gets its own ticket.
