@@ -33,8 +33,11 @@
 #     one;
 #   - any other ref is refused: version.yml releases main or release/vN;
 #   - on every ref, an input that is not blank, patch, minor, major or an
-#     explicit X.Y.Z (optionally -<prerelease>) is refused before any rule
-#     reads it.
+#     explicit X.Y.Z is refused before any rule reads it, and an explicit
+#     X.Y.Z that is not above CURRENT is refused: release-it releases any
+#     valid version it is handed, and a lower one becomes the branch's last
+#     tag, the base of every later bump (7.44.1 cut over main's 8.0.0 makes
+#     main's next release 7.45.0).
 # The release hold (this script, automatic, from the first `!`) and the cut
 # gate (the operator's go/no-go checklist) are two different events; this
 # script is only the former.
@@ -109,21 +112,52 @@ case "$event" in
 esac
 
 # The input's shapes, on every ref: blank, patch, minor, major (refused
-# below with its own message) or an explicit X.Y.Z with an optional
-# prerelease, each number without a leading zero. release-it releases any
-# other input under a version no rule below judges: `v9.0.0` as the tag
-# vv9.0.0, ` 9.0.0` with its space, `7` coerced to 7.0.0, `premajor` as the
-# next major's prerelease.
+# below with its own message) or an explicit X.Y.Z, each number without a
+# leading zero. release-it releases any other input under a version no rule
+# below judges: `v9.0.0` as the tag vv9.0.0, ` 9.0.0` with its space, `7`
+# coerced to 7.0.0, `premajor` as the next major's prerelease. A prerelease
+# is refused too: its tag becomes CURRENT, which no later run of the branch
+# can judge, and `7.44.0-.` is no semver at all — release-it releases
+# nothing and exits 0.
 case "$input" in
   ''|patch|minor|major) ;;
   *)
-    [[ "$input" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]] ||
+    [[ "$input" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
       refuse "the version input is patch, minor or an explicit X.Y.Z version — received ${shown}"
     ;;
 esac
 
 major="${current%%.*}"
 next=$((major + 1))
+
+# number_above A B — decimal strings of any length: true when A > B. It
+# compares digit strings, never bash integers, so an input past the integer
+# range is still ordered.
+number_above() {
+  local a="$1" b="$2"
+  while [ "${#a}" -gt 1 ] && [ "${a#0}" != "$a" ]; do a="${a#0}"; done
+  while [ "${#b}" -gt 1 ] && [ "${b#0}" != "$b" ]; do b="${b#0}"; done
+  [ "${#a}" -ne "${#b}" ] && { [ "${#a}" -gt "${#b}" ]; return; }
+  [[ "$a" > "$b" ]]
+}
+
+# refuse_unless_above_current — the explicit input X.Y.Z is above CURRENT,
+# compared component by component, or the dispatch is refused.
+refuse_unless_above_current() {
+  local i1 i2 i3 c1 c2 c3
+  IFS=. read -r i1 i2 i3 <<<"$input"
+  IFS=. read -r c1 c2 c3 <<<"$current"
+  if [ "$i1" != "$c1" ]; then
+    number_above "$i1" "$c1" && return 0
+    refuse "v${i1}.x ships from release/v${i1}, never from ${ref}, which released v${current} — dispatch with ref release/v${i1}; received ${shown}"
+  fi
+  if [ "$i2" != "$c2" ]; then
+    number_above "$i2" "$c2" && return 0
+  elif number_above "$i3" "$c3"; then
+    return 0
+  fi
+  refuse "an explicit version is cut above the last release v${current} of ${ref} — received ${shown}"
+}
 
 # A major is pending when the recommended bump leaves the current major. The
 # compare is numeric on purpose: a string compare reads 10.0.0 as below 9.x.
@@ -152,6 +186,7 @@ if [[ "$ref" =~ ^release/v([1-9][0-9]{0,3})$ ]]; then
       if [ "$leading" != "$line" ]; then
         refuse "${ref} ships v${line}.x only — received ${shown}; dispatch patch, minor or an explicit ${line}.x.y"
       fi
+      refuse_unless_above_current
       ;;
   esac
   printf 'verdict=release\n'
@@ -191,6 +226,7 @@ case "$leading" in
     if [ "${#leading}" -gt 9 ] || [ "$leading" -gt "$major" ]; then
       refuse "a major is cut by dispatching exactly ${next}.0.0 — received ${shown} claims a version above v${major}"
     fi
+    refuse_unless_above_current
     ;;
 esac
 

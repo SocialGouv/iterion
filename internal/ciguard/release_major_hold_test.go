@@ -69,7 +69,15 @@ func majorHoldVerdict(t *testing.T, facts map[string]string) (verdict, log strin
 //   - the release/vN input check accepting any version (the `-ne "$line"`
 //     compare dropped): "the exact next major on release/v7" releases;
 //   - the release/vN breaking-change refusal removed: "a dispatched patch
-//     over a breaking change on release/v7" releases.
+//     over a breaking change on release/v7" releases;
+//   - the prerelease alternative restored in the input allowlist: "a
+//     prerelease of the current major from main" releases;
+//   - the main call of refuse_unless_above_current removed: "an older
+//     major's version from main" releases;
+//   - the line call of refuse_unless_above_current removed: "a lower minor
+//     on release/v7" releases;
+//   - number_above's length compare dropped (digit strings compared
+//     lexically): "a minor of two digits above one of one digit" is refused.
 func TestTheMajorHoldCutsAMajorOnlyOnItsExactVersion(t *testing.T) {
 	const pending = "8.0.0" // the recommended bump over 7.33.0: a major
 	for _, tc := range []struct {
@@ -209,7 +217,7 @@ func TestTheMajorHoldCutsAMajorOnlyOnItsExactVersion(t *testing.T) {
 				"CURRENT": "7.33.0", "RECOMMENDED": "",
 			},
 			wantCode: 1,
-			wantLog:  "a major is cut by dispatching exactly 8.0.0",
+			wantLog:  "the version input is patch, minor or an explicit X.Y.Z version — received 8.0.0-rc.1",
 		},
 		{
 			name: "a major claim above ten is refused — the compare is numeric",
@@ -502,11 +510,122 @@ func TestTheMajorHoldCutsAMajorOnlyOnItsExactVersion(t *testing.T) {
 			wantCode: 1,
 			wantLog:  "received 07.44.0",
 		},
+		// A prerelease tag becomes CURRENT, which no later run of the branch
+		// can judge; `7.44.0-.` is no semver, and release-it releases nothing
+		// over it with exit 0.
 		{
-			name: "a prerelease of the current major from main releases",
+			name: "a prerelease of the current major from main is refused",
 			facts: map[string]string{
 				"EVENT": "workflow_dispatch", "REF": "main", "INPUT": "7.44.0-rc.1",
 				"CURRENT": "7.43.1", "RECOMMENDED": "",
+			},
+			wantCode: 1,
+			wantLog:  "received 7.44.0-rc.1",
+		},
+		{
+			name: "a prerelease on release/v7 is refused",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "release/v7", "INPUT": "7.44.0-rc.1",
+				"CURRENT": "7.43.1", "RECOMMENDED": "",
+			},
+			wantCode: 1,
+			wantLog:  "received 7.44.0-rc.1",
+		},
+		{
+			name: "a non-semver prerelease shape is refused",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "main", "INPUT": "7.44.0-.",
+				"CURRENT": "7.43.1", "RECOMMENDED": "",
+			},
+			wantCode: 1,
+			wantLog:  "received 7.44.0-.",
+		},
+		// An explicit version is cut above CURRENT: release-it releases any
+		// valid version, and a lower one becomes the branch's last tag, the
+		// base of every later bump.
+		{
+			name: "an older major's version from main is refused and names its line",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "main", "INPUT": "7.44.1",
+				"CURRENT": "8.0.0", "RECOMMENDED": "8.0.1",
+			},
+			wantCode: 1,
+			wantLog:  "v7.x ships from release/v7, never from main, which released v8.0.0",
+		},
+		{
+			name: "an older major's version from main with nothing recommended is refused",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "main", "INPUT": "7.44.1",
+				"CURRENT": "8.0.0", "RECOMMENDED": "",
+			},
+			wantCode: 1,
+			wantLog:  "dispatch with ref release/v7",
+		},
+		{
+			name: "a lower minor on release/v7 is refused",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "release/v7", "INPUT": "7.10.5",
+				"CURRENT": "7.44.3", "RECOMMENDED": "",
+			},
+			wantCode: 1,
+			wantLog:  "an explicit version is cut above the last release v7.44.3 of release/v7 — received 7.10.5",
+		},
+		{
+			name: "the current version itself from main is refused",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "main", "INPUT": "7.43.1",
+				"CURRENT": "7.43.1", "RECOMMENDED": "",
+			},
+			wantCode: 1,
+			wantLog:  "above the last release v7.43.1 of main",
+		},
+		{
+			name: "a lower patch of the current minor from main is refused",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "main", "INPUT": "7.43.0",
+				"CURRENT": "7.43.1", "RECOMMENDED": "",
+			},
+			wantCode: 1,
+			wantLog:  "above the last release v7.43.1 of main",
+		},
+		{
+			name: "a lower minor with a higher patch from main is refused",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "main", "INPUT": "7.42.9",
+				"CURRENT": "7.43.1", "RECOMMENDED": "",
+			},
+			wantCode: 1,
+			wantLog:  "above the last release v7.43.1 of main",
+		},
+		{
+			name: "a higher minor with a lower patch from main releases",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "main", "INPUT": "7.44.0",
+				"CURRENT": "7.43.1", "RECOMMENDED": "",
+			},
+			wantVerdict: "release",
+		},
+		{
+			name: "a minor of two digits above one of one digit releases — the compare is numeric",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "release/v7", "INPUT": "7.10.0",
+				"CURRENT": "7.9.5", "RECOMMENDED": "",
+			},
+			wantVerdict: "release",
+		},
+		{
+			name: "a minor past the integer range is above CURRENT",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "main", "INPUT": "7.99999999999999999999.0",
+				"CURRENT": "7.43.1", "RECOMMENDED": "",
+			},
+			wantVerdict: "release",
+		},
+		{
+			name: "a higher patch on release/v7 releases",
+			facts: map[string]string{
+				"EVENT": "workflow_dispatch", "REF": "release/v7", "INPUT": "7.44.4",
+				"CURRENT": "7.44.3", "RECOMMENDED": "",
 			},
 			wantVerdict: "release",
 		},
