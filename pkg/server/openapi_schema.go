@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/SocialGouv/iterion/pkg/backend/detect"
+	"github.com/SocialGouv/iterion/pkg/botsetup"
 	"github.com/SocialGouv/iterion/pkg/dispatcher/native"
 	"github.com/SocialGouv/iterion/pkg/forge"
 	"github.com/SocialGouv/iterion/pkg/modelcatalog"
@@ -196,6 +197,37 @@ func routeSchemas() map[string]routeOp {
 		"GET /api/admin/llm/oauth/connections":  {response: oauthConnectionsView{}},
 		"POST /api/teams/{id}/credentials/preview": {
 			request: runview.CredentialPreviewRequest{}, response: runview.CredentialPreview{},
+		},
+
+		// The bot setup read model (#3973): a view over the team's stores,
+		// scoped to the team in the path. Each step degrades on its own.
+		"GET /api/teams/{id}/bots/{bot_id}/setup": {
+			response:    botsetup.BotSetup{},
+			description: "What connecting a bot in the team still needs: six steps (source, repositories, triggers, secrets, funding, first_run), each with a state (ok | attention | missing | unknown | n/a), a summary and its typed facts. A step whose store fails is unknown with an error; a store this server does not wire is n/a. No secret value, webhook secret or hook URL is answered. Funding is the caller's own launch (a personal credential preview).",
+			errors: map[int]string{
+				http.StatusForbidden:          "not a member of this team",
+				http.StatusNotFound:           "no tier of this team knows the bot",
+				http.StatusServiceUnavailable: "the bot resolution tier did not answer",
+			},
+		},
+		"GET /api/teams/{id}/bots/setup-summary": {
+			response:    botsetup.BotSetupSummary{},
+			description: "The setup chip of every team bot and every bot the team wired: overall state, attention count, whether anything is configured, and the steps left out (secrets and funding, which would need a compile per bot).",
+			errors: map[int]string{
+				http.StatusForbidden:          "not a member of this team",
+				http.StatusServiceUnavailable: "the bot list did not answer",
+			},
+		},
+		"POST /api/teams/{id}/bot-sources/{slug}/import": {
+			response:    botSourceView{},
+			description: "Import a team bot from a .botz archive or a folder. The body is multipart/form-data with exactly one of `file` (one .botz archive, zip or tar.gz) or `files` (a folder: one part per file, each part's filename its slash-separated path relative to the folder's root), plus `replace` (\"true\" overwrites an existing bot). Both land in a private temporary directory and are read back by botsource.ReadBundleDir (its skip rules, a non-UTF-8 file refused by name), then written through the same path as PUT /bot-sources/{slug} (Validate, compile, fold check, version pin). A warning names a manifest whose name differs from the slug.",
+			errors: map[int]string{
+				http.StatusBadRequest:            "both or neither of file and files, an invalid archive, an unsafe or repeated folder path, a non-UTF-8 file, or a bot that does not compile",
+				http.StatusForbidden:             "bot editor, team admin, or owner required",
+				http.StatusConflict:              "the slug exists and replace is not \"true\", or a concurrent write",
+				http.StatusRequestEntityTooLarge: "the archive is too large",
+				http.StatusNotImplemented:        "bot editing is not enabled on this server",
+			},
 		},
 
 		// Personal access tokens (the CLI mints/lists these).

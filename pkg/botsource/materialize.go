@@ -79,7 +79,7 @@ func ReadBundleDir(dir string) (map[string]string, error) {
 			return berr
 		}
 		if !utf8.Valid(b) {
-			return fmt.Errorf("botsource: %s is not UTF-8 text — binary files cannot be stored in a bot source (the baked bundle keeps serving it)", rel)
+			return fmt.Errorf("botsource: %s is not UTF-8 text — binary files cannot be stored in a bot source, which holds text only", rel)
 		}
 		files[filepath.ToSlash(rel)] = string(b)
 		return nil
@@ -126,9 +126,11 @@ func ExecutableFiles(dir string) []string {
 // skipBundleEntry is the one rule for what the store's walkers leave
 // behind — ReadBundleDir and ExecutableFiles describe the same bundle, so
 // they walk by the same rule: the run store and the generated trees as
-// whole subtrees, Go test files and author documents as files
-// (bundle.IsDraftEntry: a draft is never a member of the bundle, and a
-// warning about one would name a file the store never receives).
+// whole subtrees, Go test files, author documents and operating-system
+// litter as files (bundle.IsDraftEntry: a draft is never a member of the
+// bundle, and a warning about one would name a file the store never
+// receives; .DS_Store and Thumbs.db are binary files the desktop writes into
+// every folder it shows, and would refuse the whole bundle as non-UTF-8).
 func skipBundleEntry(d fs.DirEntry) (skipDir, skipFile bool) {
 	// Operator-owned runtime storage may itself be a symlink. Exclude that
 	// path segment before following or inspecting its contents.
@@ -147,6 +149,10 @@ func skipBundleEntry(d fs.DirEntry) (skipDir, skipFile bool) {
 			return true, false
 		}
 		return false, false
+	}
+	switch d.Name() {
+	case ".DS_Store", "Thumbs.db":
+		return false, true
 	}
 	return false, strings.HasSuffix(d.Name(), "_test.go") || bundle.IsDraftEntry(d.Name(), false)
 }

@@ -468,6 +468,115 @@
         ],
         "type": "object"
       },
+      "BotSetup": {
+        "properties": {
+          "attention_count": {
+            "type": "integer"
+          },
+          "bot": {
+            "type": "string"
+          },
+          "first_run": {
+            "$ref": "#/components/schemas/FirstRunStep"
+          },
+          "funding": {
+            "$ref": "#/components/schemas/FundingStep"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "overall": {
+            "type": "string"
+          },
+          "repositories": {
+            "$ref": "#/components/schemas/RepositoriesStep"
+          },
+          "secrets": {
+            "$ref": "#/components/schemas/SecretsStep"
+          },
+          "source": {
+            "$ref": "#/components/schemas/SourceStep"
+          },
+          "team_id": {
+            "type": "string"
+          },
+          "triggers": {
+            "$ref": "#/components/schemas/TriggersStep"
+          },
+          "viewer": {
+            "$ref": "#/components/schemas/SetupViewer"
+          }
+        },
+        "required": [
+          "team_id",
+          "bot",
+          "origin",
+          "overall",
+          "attention_count",
+          "viewer",
+          "observed_at",
+          "source",
+          "repositories",
+          "triggers",
+          "secrets",
+          "funding",
+          "first_run"
+        ],
+        "type": "object"
+      },
+      "BotSetupSummary": {
+        "properties": {
+          "bots": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/BotSetupSummaryEntry"
+            },
+            "type": "object"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "team_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "team_id",
+          "observed_at",
+          "bots"
+        ],
+        "type": "object"
+      },
+      "BotSetupSummaryEntry": {
+        "properties": {
+          "attention_count": {
+            "type": "integer"
+          },
+          "configured": {
+            "type": "boolean"
+          },
+          "overall": {
+            "type": "string"
+          },
+          "partial": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "overall",
+          "attention_count",
+          "configured",
+          "partial"
+        ],
+        "type": "object"
+      },
       "BotVars": {
         "properties": {
           "updated_at": {
@@ -1077,6 +1186,9 @@
           "pool": {
             "$ref": "#/components/schemas/CredentialPreviewPool"
           },
+          "refusal": {
+            "$ref": "#/components/schemas/CredentialPreviewRefusal"
+          },
           "warnings": {
             "items": {
               "type": "string"
@@ -1238,6 +1350,21 @@
         "required": [
           "considered",
           "wants"
+        ],
+        "type": "object"
+      },
+      "CredentialPreviewRefusal": {
+        "properties": {
+          "conditional": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "conditional"
         ],
         "type": "object"
       },
@@ -1898,6 +2025,31 @@
         ],
         "type": "object"
       },
+      "FirstRunStep": {
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "last_run": {
+            "$ref": "#/components/schemas/SetupRun"
+          },
+          "state": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "window_days": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "state",
+          "summary",
+          "window_days"
+        ],
+        "type": "object"
+      },
       "FleetMember": {
         "properties": {
           "build": {
@@ -2128,6 +2280,54 @@
           "created_by",
           "created_at",
           "updated_at"
+        ],
+        "type": "object"
+      },
+      "FundingStep": {
+        "properties": {
+          "credential_label": {
+            "type": "string"
+          },
+          "credential_tier": {
+            "type": "string"
+          },
+          "daily_cap_reached": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "wants": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "state",
+          "summary",
+          "wants",
+          "warnings",
+          "daily_cap_reached"
         ],
         "type": "object"
       },
@@ -3609,6 +3809,39 @@
         ],
         "type": "object"
       },
+      "RepositoriesStep": {
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "forge_connections": {
+            "type": "integer"
+          },
+          "needs_repo": {
+            "type": "boolean"
+          },
+          "repos": {
+            "items": {
+              "$ref": "#/components/schemas/SetupRepo"
+            },
+            "type": "array"
+          },
+          "state": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "summary",
+          "needs_repo",
+          "forge_connections",
+          "repos"
+        ],
+        "type": "object"
+      },
       "ResumePauseCostReading": {
         "properties": {
           "backend": {
@@ -4354,6 +4587,66 @@
         ],
         "type": "object"
       },
+      "SecretsStep": {
+        "properties": {
+          "bound": {
+            "items": {
+              "$ref": "#/components/schemas/SetupBoundSecret"
+            },
+            "type": "array"
+          },
+          "dangling": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "error": {
+            "type": "string"
+          },
+          "optional": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "required": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "state": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "unbound": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "unbound_optional": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "state",
+          "summary",
+          "required",
+          "optional",
+          "bound",
+          "unbound",
+          "unbound_optional",
+          "dangling"
+        ],
+        "type": "object"
+      },
       "SessionCostObservation": {
         "properties": {
           "backend": {
@@ -4412,6 +4705,212 @@
         },
         "required": [
           "updated_at"
+        ],
+        "type": "object"
+      },
+      "SetupBoundSecret": {
+        "properties": {
+          "binding_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "secret_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "secret_name"
+        ],
+        "type": "object"
+      },
+      "SetupRepo": {
+        "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "connection_status": {
+            "type": "string"
+          },
+          "integration_id": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "provision_pending": {
+            "type": "boolean"
+          },
+          "repo_full_name": {
+            "type": "string"
+          },
+          "web_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "connection_id",
+          "repo_full_name",
+          "provider",
+          "integration_id",
+          "connection_status",
+          "provision_pending"
+        ],
+        "type": "object"
+      },
+      "SetupRun": {
+        "properties": {
+          "finished_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "started_at"
+        ],
+        "type": "object"
+      },
+      "SetupSchedule": {
+        "properties": {
+          "cron": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_error": {
+            "type": "string"
+          },
+          "next_run_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "repo_full_name": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "cron",
+          "timezone",
+          "enabled"
+        ],
+        "type": "object"
+      },
+      "SetupSubscription": {
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "enabled"
+        ],
+        "type": "object"
+      },
+      "SetupViewer": {
+        "properties": {
+          "can_edit_bots": {
+            "type": "boolean"
+          },
+          "can_manage": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "can_edit_bots",
+          "can_manage"
+        ],
+        "type": "object"
+      },
+      "SetupWebhook": {
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_delivery_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "repo_full_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "enabled",
+          "name"
+        ],
+        "type": "object"
+      },
+      "SourceStep": {
+        "properties": {
+          "editable": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "string"
+          },
+          "invocation_warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "schema_error": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "state",
+          "summary",
+          "editable"
         ],
         "type": "object"
       },
@@ -4784,6 +5283,52 @@
           "name",
           "token_last4",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "TriggersStep": {
+        "properties": {
+          "declared": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "error": {
+            "type": "string"
+          },
+          "schedules": {
+            "items": {
+              "$ref": "#/components/schemas/SetupSchedule"
+            },
+            "type": "array"
+          },
+          "state": {
+            "type": "string"
+          },
+          "subscriptions": {
+            "items": {
+              "$ref": "#/components/schemas/SetupSubscription"
+            },
+            "type": "array"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "webhooks": {
+            "items": {
+              "$ref": "#/components/schemas/SetupWebhook"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "state",
+          "summary",
+          "declared",
+          "subscriptions",
+          "schedules",
+          "webhooks"
         ],
         "type": "object"
       },
@@ -16952,6 +17497,99 @@
         ]
       }
     },
+    "/api/teams/{id}/bot-sources/{slug}/import": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "slug",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "description": "Import a team bot from a .botz archive or a folder. The body is multipart/form-data with exactly one of `file` (one .botz archive, zip or tar.gz) or `files` (a folder: one part per file, each part's filename its slash-separated path relative to the folder's root), plus `replace` (\"true\" overwrites an existing bot). Both land in a private temporary directory and are read back by botsource.ReadBundleDir (its skip rules, a non-UTF-8 file refused by name), then written through the same path as PUT /bot-sources/{slug} (Validate, compile, fold check, version pin). A warning names a manifest whose name differs from the slug.",
+        "operationId": "postTeamsByIdBotSourcesBySlugImport",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/botSourceView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "both or neither of file and files, an invalid archive, an unsafe or repeated folder path, a non-UTF-8 file, or a bot that does not compile"
+          },
+          "403": {
+            "description": "bot editor, team admin, or owner required"
+          },
+          "409": {
+            "description": "the slug exists and replace is not \"true\", or a concurrent write"
+          },
+          "413": {
+            "description": "the archive is too large"
+          },
+          "501": {
+            "description": "bot editing is not enabled on this server"
+          }
+        },
+        "summary": "POST /api/teams/{id}/bot-sources/{slug}/import",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/api/teams/{id}/bots/setup-summary": {
+      "get": {
+        "description": "The setup chip of every team bot and every bot the team wired: overall state, attention count, whether anything is configured, and the steps left out (secrets and funding, which would need a compile per bot).",
+        "operationId": "getTeamsByIdBotsSetupSummary",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotSetupSummary"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "description": "not a member of this team"
+          },
+          "503": {
+            "description": "the bot list did not answer"
+          }
+        },
+        "summary": "GET /api/teams/{id}/bots/setup-summary",
+        "tags": [
+          "teams"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
     "/api/teams/{id}/bots/{bot_id}/bindings": {
       "get": {
         "operationId": "getTeamsByIdBotsByBotIdBindings",
@@ -17132,6 +17770,55 @@
           "teams"
         ]
       }
+    },
+    "/api/teams/{id}/bots/{bot_id}/setup": {
+      "get": {
+        "description": "What connecting a bot in the team still needs: six steps (source, repositories, triggers, secrets, funding, first_run), each with a state (ok | attention | missing | unknown | n/a), a summary and its typed facts. A step whose store fails is unknown with an error; a store this server does not wire is n/a. No secret value, webhook secret or hook URL is answered. Funding is the caller's own launch (a personal credential preview).",
+        "operationId": "getTeamsByIdBotsByBotIdSetup",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotSetup"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "description": "not a member of this team"
+          },
+          "404": {
+            "description": "no tier of this team knows the bot"
+          },
+          "503": {
+            "description": "the bot resolution tier did not answer"
+          }
+        },
+        "summary": "GET /api/teams/{id}/bots/{bot_id}/setup",
+        "tags": [
+          "teams"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "bot_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
     },
     "/api/teams/{id}/bots/{bot}/pool-attachment": {
       "delete": {

@@ -4648,6 +4648,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/teams/{id}/bot-sources/{slug}/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /api/teams/{id}/bot-sources/{slug}/import
+         * @description Import a team bot from a .botz archive or a folder. The body is multipart/form-data with exactly one of `file` (one .botz archive, zip or tar.gz) or `files` (a folder: one part per file, each part's filename its slash-separated path relative to the folder's root), plus `replace` ("true" overwrites an existing bot). Both land in a private temporary directory and are read back by botsource.ReadBundleDir (its skip rules, a non-UTF-8 file refused by name), then written through the same path as PUT /bot-sources/{slug} (Validate, compile, fold check, version pin). A warning names a manifest whose name differs from the slug.
+         */
+        post: operations["postTeamsByIdBotSourcesBySlugImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/{id}/bots/setup-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * GET /api/teams/{id}/bots/setup-summary
+         * @description The setup chip of every team bot and every bot the team wired: overall state, attention count, whether anything is configured, and the steps left out (secrets and funding, which would need a compile per bot).
+         */
+        get: operations["getTeamsByIdBotsSetupSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/teams/{id}/bots/{bot_id}/bindings": {
         parameters: {
             query?: never;
@@ -4698,6 +4743,29 @@ export interface paths {
          * @description Patch a binding's mutable payload (the name it resolves under, the secret or pinned source, the egress hosts). The merged record is re-validated against its kind. The kind itself is immutable — a kind in the request is ignored — and the degraded readout is the engine's: a PATCH neither sets nor clears it.
          */
         patch: operations["patchTeamsByIdBotsByBotIdBindingsByBindingId"];
+        trace?: never;
+    };
+    "/api/teams/{id}/bots/{bot_id}/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                bot_id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * GET /api/teams/{id}/bots/{bot_id}/setup
+         * @description What connecting a bot in the team still needs: six steps (source, repositories, triggers, secrets, funding, first_run), each with a state (ok | attention | missing | unknown | n/a), a summary and its typed facts. A step whose store fails is unknown with an error; a store this server does not wire is n/a. No secret value, webhook secret or hook URL is answered. Funding is the caller's own launch (a personal credential preview).
+         */
+        get: operations["getTeamsByIdBotsByBotIdSetup"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/teams/{id}/bots/{bot}/pool-attachment": {
@@ -7534,6 +7602,36 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        BotSetup: {
+            attention_count: number;
+            bot: string;
+            first_run: components["schemas"]["FirstRunStep"];
+            funding: components["schemas"]["FundingStep"];
+            /** Format: date-time */
+            observed_at: string;
+            origin: string;
+            overall: string;
+            repositories: components["schemas"]["RepositoriesStep"];
+            secrets: components["schemas"]["SecretsStep"];
+            source: components["schemas"]["SourceStep"];
+            team_id: string;
+            triggers: components["schemas"]["TriggersStep"];
+            viewer: components["schemas"]["SetupViewer"];
+        };
+        BotSetupSummary: {
+            bots: {
+                [key: string]: components["schemas"]["BotSetupSummaryEntry"];
+            };
+            /** Format: date-time */
+            observed_at: string;
+            team_id: string;
+        };
+        BotSetupSummaryEntry: {
+            attention_count: number;
+            configured: boolean;
+            overall: string;
+            partial: string[];
+        };
         BotVars: {
             /** Format: date-time */
             updated_at: string;
@@ -7780,6 +7878,7 @@ export interface components {
             /** Format: date-time */
             observed_at: string;
             pool: components["schemas"]["CredentialPreviewPool"];
+            refusal?: components["schemas"]["CredentialPreviewRefusal"];
             warnings: string[];
             wires: components["schemas"]["CredentialPreviewWire"][];
         };
@@ -7820,6 +7919,10 @@ export interface components {
             door_wants?: string[];
             reason?: string;
             wants: string[];
+        };
+        CredentialPreviewRefusal: {
+            conditional: boolean;
+            reason: string;
         };
         CredentialPreviewRequest: {
             bot_id?: string;
@@ -8012,6 +8115,13 @@ export interface components {
             timeout: number;
             type: string;
         };
+        FirstRunStep: {
+            error?: string;
+            last_run?: components["schemas"]["SetupRun"];
+            state: string;
+            summary: string;
+            window_days: number;
+        };
         FleetMember: {
             build: string;
             draining: boolean;
@@ -8085,6 +8195,18 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
             webhook_base_url?: string;
+        };
+        FundingStep: {
+            credential_label?: string;
+            credential_tier?: string;
+            daily_cap_reached: boolean;
+            error?: string;
+            provider?: string;
+            reason?: string;
+            state: string;
+            summary: string;
+            wants: string[];
+            warnings: string[];
         };
         GiveUp: {
             /** Format: date-time */
@@ -8530,6 +8652,14 @@ export interface components {
             fingerprint?: string;
             session_id: string;
         };
+        RepositoriesStep: {
+            error?: string;
+            forge_connections: number;
+            needs_repo: boolean;
+            repos: components["schemas"]["SetupRepo"][];
+            state: string;
+            summary: string;
+        };
         ResumePauseCostReading: {
             backend: string;
             session: string;
@@ -8767,6 +8897,17 @@ export interface components {
             updated_at: string;
             updated_by?: string;
         };
+        SecretsStep: {
+            bound: components["schemas"]["SetupBoundSecret"][];
+            dangling: string[];
+            error?: string;
+            optional: string[];
+            required: string[];
+            state: string;
+            summary: string;
+            unbound: string[];
+            unbound_optional: string[];
+        };
         SessionCostObservation: {
             backend: string;
             cost_usd: number;
@@ -8783,6 +8924,65 @@ export interface components {
             updated_at: string;
             updated_by?: string;
             week_pct?: number;
+        };
+        SetupBoundSecret: {
+            binding_id?: string;
+            name: string;
+            secret_name: string;
+        };
+        SetupRepo: {
+            connection_id: string;
+            connection_status: string;
+            integration_id: string;
+            provider: string;
+            provision_pending: boolean;
+            repo_full_name: string;
+            web_url?: string;
+        };
+        SetupRun: {
+            /** Format: date-time */
+            finished_at?: string;
+            id: string;
+            /** Format: date-time */
+            started_at: string;
+            status: string;
+        };
+        SetupSchedule: {
+            cron: string;
+            enabled: boolean;
+            id: string;
+            last_error?: string;
+            /** Format: date-time */
+            next_run_at?: string;
+            repo_full_name?: string;
+            timezone: string;
+        };
+        SetupSubscription: {
+            enabled: boolean;
+            id: string;
+            kind: string;
+        };
+        SetupViewer: {
+            can_edit_bots: boolean;
+            can_manage: boolean;
+        };
+        SetupWebhook: {
+            enabled: boolean;
+            id: string;
+            /** Format: date-time */
+            last_delivery_at?: string;
+            name: string;
+            repo_full_name?: string;
+        };
+        SourceStep: {
+            editable: boolean;
+            error?: string;
+            invocation_warnings?: string[];
+            schema_error?: string;
+            slug?: string;
+            state: string;
+            summary: string;
+            version?: number;
         };
         Spec: {
             cache_read_cost_per_m?: number;
@@ -8911,6 +9111,15 @@ export interface components {
             team_id?: string;
             token_last4: string;
             user_id: string;
+        };
+        TriggersStep: {
+            declared: string[];
+            error?: string;
+            schedules: components["schemas"]["SetupSchedule"][];
+            state: string;
+            subscriptions: components["schemas"]["SetupSubscription"][];
+            summary: string;
+            webhooks: components["schemas"]["SetupWebhook"][];
         };
         UsageComponent: {
             call_id?: string;
@@ -17899,6 +18108,100 @@ export interface operations {
             };
         };
     };
+    postTeamsByIdBotSourcesBySlugImport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["botSourceView"];
+                };
+            };
+            /** @description both or neither of file and files, an invalid archive, an unsafe or repeated folder path, a non-UTF-8 file, or a bot that does not compile */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description bot editor, team admin, or owner required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the slug exists and replace is not "true", or a concurrent write */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the archive is too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description bot editing is not enabled on this server */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getTeamsByIdBotsSetupSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotSetupSummary"];
+                };
+            };
+            /** @description not a member of this team */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the bot list did not answer */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     getTeamsByIdBotsByBotIdBindings: {
         parameters: {
             query?: never;
@@ -18064,6 +18367,50 @@ export interface operations {
             };
             /** @description the new name is already bound on this bot */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getTeamsByIdBotsByBotIdSetup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                bot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotSetup"];
+                };
+            };
+            /** @description not a member of this team */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description no tier of this team knows the bot */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description the bot resolution tier did not answer */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
