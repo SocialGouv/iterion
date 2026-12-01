@@ -1358,8 +1358,9 @@ its row up before it resumes anything, and the lookup says the bot is gone. An
 inline-source cloud run names no bot: it resumes on the source its launch
 recorded on the run, whatever the path it was launched from, as an operator's
 resume does. A launch that recorded no path, or a source too large to be
-recorded, is abandoned at its first due with its reason named: such a launch
-needs an operator, who resumes it with `--file`.
+recorded, is abandoned at its first due with its reason named (a capacity
+park that froze its program is re-admitted on that program instead): such a
+launch needs an operator, who resumes it with `--file`.
 
 An automatic retry, frozen or not, stops at its first due with the reason named
 when the resume needs a person: an effect left undecided, a scratch or a

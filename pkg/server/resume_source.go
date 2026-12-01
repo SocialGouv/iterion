@@ -56,7 +56,10 @@ func (s *Server) resumeSourceFiller(ctx context.Context, run *store.Run, spec *r
 
 // launchNamesNoBot reports whether the run resolved no bot at its launch: a
 // loose `.bot`, which carries neither a bot id, nor a source tier, nor a
-// stored-bot row. A run that predates the stamps keeps its stored row.
+// stored-bot row. A run that carries any of them is resumed as a bot's run.
+// One launched before any of them was stamped reads as loose: it resumes on
+// its recorded text or, having none (a cloud launch from before the source
+// was recorded), is refused.
 func launchNamesNoBot(identity []*store.Run) bool {
 	if len(identity) == 0 || identity[0] == nil {
 		return false
@@ -113,15 +116,12 @@ func (s *Server) resolveResumeSourceWithFallback(ctx context.Context, botSourceT
 	}
 	var lb *launchBot
 	if s.cfg.Mode == "cloud" {
-		// A loose `.bot` is the text its launch recorded. Its label may still
+		// A loose `.bot` resolved no bot at its launch. Its label may still
 		// name a platform or catalog bot: that bot's text is another program,
-		// never the one this run was launched with, so no bot is resolved
-		// for it, not even with a caller's source, which wins the compile.
-		loose := allowPersistedFallback && persistedSource != "" && launchNamesNoBot(identity)
-		if loose && source == "" {
-			source = persistedSource
-		}
-		if !loose {
+		// never the one this run was launched with, so no bot is resolved for
+		// it, whatever path or source the resume brings. It resumes on the
+		// caller's source, or on the text its launch recorded, or not at all.
+		if !launchNamesNoBot(identity) {
 			resolved, rerr := s.resolveResumeBot(ctx, botSourceTenant, filePath, source)
 			switch {
 			case rerr == nil:

@@ -75,10 +75,12 @@ func TestResolveResumeSourceCloudLooseBotTakesItsRecordedSourceOverABotLabel(t *
 // on the recorded text. Red when the recorded source is taken whatever the
 // fallback switch says.
 func TestResolveResumeSourceCloudLooseBotWithAnExplicitPathFailsClosed(t *testing.T) {
-	s, run := looseBotServer(t), looseBotRun("/somewhere/else/attacker.bot")
-	_, _, _, err := s.resolveResumeSourceWithFallback(context.Background(), run.BotSourceTenant, run.FilePath, "", run.WorkflowSource, false, run)
-	if err == nil || !strings.Contains(err.Error(), "source or a catalog bot is required") {
-		t.Fatalf("err = %v, want the source-required refusal", err)
+	for _, label := range []string{"/somewhere/else/attacker.bot", "bots/shared/main.bot"} {
+		s, run := looseBotServer(t), looseBotRun(label)
+		_, _, lb, err := s.resolveResumeSourceWithFallback(context.Background(), run.BotSourceTenant, run.FilePath, "", run.WorkflowSource, false, run)
+		if err == nil || !strings.Contains(err.Error(), "source or a catalog bot is required") || lb != nil {
+			t.Fatalf("%s: err = %v, bundle %v; want the source-required refusal and no bot", label, err, lb != nil)
+		}
 	}
 }
 
@@ -127,5 +129,27 @@ func TestResumeSourceFillerGivesALooseBotItsRecordedSource(t *testing.T) {
 	}
 	if spec.Source != looseBotRecorded {
 		t.Fatalf("filler source = %q, want the text the launch recorded", spec.Source)
+	}
+}
+
+// A loose `.bot` resolves no bot from its label on any road: not on a resume
+// that names its path explicitly with its own source (the CLI's
+// `resume --file`), which compiles that source with no bot bundle, and not on
+// a run whose source was too large to be recorded, which fails closed instead
+// of resuming on the bot's text. Red when the no-bot check is gated on the
+// recorded-source fallback.
+func TestResolveResumeSourceCloudLooseBotResolvesNoBotOnAnyRoad(t *testing.T) {
+	const edited = "workflow w:\n  entry: done\n  # brought by the operator\n"
+	s, run := looseBotServer(t), looseBotRun("bots/shared/main.bot")
+	_, source, lb, err := s.resolveResumeSourceWithFallback(context.Background(), run.BotSourceTenant, run.FilePath, edited, run.WorkflowSource, false, run)
+	if err != nil || source != edited || lb != nil {
+		t.Fatalf("explicit path with the caller's source: source = %q (want the caller's), bundle %v, err %v", source, lb != nil, err)
+	}
+
+	unrecorded := looseBotRun("bots/shared/main.bot")
+	unrecorded.WorkflowSource = ""
+	_, source, lb, err = s.resolveResumeSource(context.Background(), unrecorded.BotSourceTenant, unrecorded.FilePath, "", "", unrecorded)
+	if err == nil || !strings.Contains(err.Error(), "source or a catalog bot is required") || lb != nil {
+		t.Fatalf("unrecorded loose run: source %q, bundle %v, err %v; want the source-required refusal and no bot", source, lb != nil, err)
 	}
 }
