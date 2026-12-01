@@ -89,6 +89,13 @@ type ProviderStatus struct {
 	// precedence. Each entry is a free-form human-readable label
 	// (e.g. "OPENAI_API_KEY (overridden by ChatGPT-OAuth)").
 	OverriddenSources []string `json:"overridden_sources,omitempty"`
+	// ChatGPTOAuth reports, on the openai row only, that the host holds a
+	// ChatGPT subscription login claw can spend (codexChatGPTAvailable):
+	// the credential itself, whichever of it and OPENAI_API_KEY the
+	// precedence above picks, and whether or not a codex CLI is installed.
+	// An in-process fact for the review-family inventory
+	// (pkg/reviewtopology); the studio reads Source and OverriddenSources.
+	ChatGPTOAuth bool `json:"-"`
 }
 
 // DefaultPreferenceOrder is the compiled-in fallback order.
@@ -459,6 +466,9 @@ func piOwnLoginKind() string {
 }
 
 // codexChatGPTAvailable reports whether a ChatGPT-mode Codex login exists.
+// It is the ChatGPT subscription fact: pi's bridge reads it, and so does the
+// openai provider row (ProviderStatus.ChatGPTOAuth), which is where the
+// review-family inventory learns the host holds the ChatGPT forfait.
 //
 // It defers to the SAME authority the pi bridge consumes —
 // CodexCredentialsView.IsChatGPTMode, which requires an access token and an
@@ -802,6 +812,7 @@ func detectOpenAIProvider() ProviderStatus {
 		return st
 	}
 	st.Available = true
+	st.ChatGPTOAuth = codexChatGPTAvailable()
 
 	// Same precedence as pkg/backend/model/registry.go's openai factory.
 	oauthPref := os.Getenv("ITERION_OPENAI_USE_OAUTH")

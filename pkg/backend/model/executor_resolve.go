@@ -638,7 +638,11 @@ func sameRoute(a, b chainElement) bool {
 //     ANTHROPIC_AUTH_TOKEN=$ZAI_API_KEY).
 //   - "moonshot" — force Moonshot routing (the Kimi family, same facade
 //     shape with MOONSHOT_BASE_URL + ANTHROPIC_AUTH_TOKEN=$MOONSHOT_API_KEY).
-//   - "openai" — for claw/OpenAI-compat: force OPENAI_API_KEY direct.
+//   - "openai" — claw routes no credential on it: its openai provider
+//     keeps its own precedence (OPENAI_API_KEY, else the ChatGPT
+//     forfait from the Codex login; ITERION_OPENAI_USE_OAUTH=1 puts the
+//     forfait first, ITERION_OPENAI_USE_OAUTH=0 or OPENAI_BASE_URL rules it
+//     out).
 //   - "auto" / "" — current process-env-driven precedence.
 func (e *ClawExecutor) resolveProvider(node ir.Node) (string, error) {
 	chain := e.resolveProviderChain(node)

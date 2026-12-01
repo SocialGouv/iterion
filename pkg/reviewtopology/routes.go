@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/SocialGouv/iterion/pkg/backend/detect"
+	"github.com/SocialGouv/iterion/pkg/secrets"
 )
 
 // The family inventory: the credential-level fact a bot cannot probe —
@@ -12,9 +13,10 @@ import (
 //
 // The fold (operator decision): {anthropic, zai} are the SAME family
 // "claude" — there is no true cross-family verification between them — and
-// {openai} is "gpt". A backend credential backs the family its nodes run
-// (the claude_code forfait backs claude, codex backs gpt). Cloud providers
-// (foundry/bedrock/vertex) do not participate.
+// {openai} is "gpt". A subscription backs the family of its vendor (the
+// Claude forfait backs claude, the ChatGPT forfait backs gpt), read from the
+// credential itself — never from which harness CLI the host installed. Cloud
+// providers (foundry/bedrock/vertex) do not participate.
 
 // FamilyInventory is the fact set about the review families on one launch
 // surface: what a build read (a host detection report, or a run's sealed
@@ -30,7 +32,7 @@ type routeFacts struct {
 	anthropicKey   bool
 	zaiKey         bool
 	openaiCred     bool // OPENAI_API_KEY or the ChatGPT forfait
-	chatGPTForfait bool
+	chatGPTForfait bool // a ChatGPT subscription login (claw's chatgpt_forfait)
 }
 
 // Families derives the folded family set the plan-review pair and
@@ -47,14 +49,14 @@ func (inv FamilyInventory) Families() FamilySet {
 }
 
 // InventoryFromReport builds the inventory from a host detection report.
+// The ChatGPT forfait is the openai row's ChatGPT login
+// (ProviderStatus.ChatGPTOAuth): a host with the login and no codex CLI
+// holds it, a host with the CLI and no such login does not.
 func InventoryFromReport(rep detect.Report) FamilyInventory {
 	var f routeFacts
 	for _, b := range rep.Backends {
-		switch b.Name {
-		case detect.BackendClaudeCode:
+		if b.Name == detect.BackendClaudeCode {
 			f.claudeForfait = b.Available
-		case detect.BackendCodex:
-			f.chatGPTForfait = b.Available
 		}
 	}
 	for _, p := range rep.Providers {
@@ -68,6 +70,7 @@ func InventoryFromReport(rep detect.Report) FamilyInventory {
 			f.zaiKey = true
 		case "openai":
 			f.openaiCred = true
+			f.chatGPTForfait = p.ChatGPTOAuth
 		}
 	}
 	return FamilyInventory{facts: f}
@@ -75,8 +78,9 @@ func InventoryFromReport(rep detect.Report) FamilyInventory {
 
 // InventoryFromCredentialNames is the cloud publisher's counterpart of
 // InventoryFromReport: it knows what sealed into the run's bundle, not what
-// a host probe would see.
-func InventoryFromCredentialNames(providers, backends []string) FamilyInventory {
+// a host probe would see. providers are the bundle's API-key providers,
+// oauthKinds the kinds of its OAuth subscriptions (secrets.OAuthKind).
+func InventoryFromCredentialNames(providers, oauthKinds []string) FamilyInventory {
 	var f routeFacts
 	for _, p := range providers {
 		switch strings.ToLower(strings.TrimSpace(p)) {
@@ -88,11 +92,11 @@ func InventoryFromCredentialNames(providers, backends []string) FamilyInventory 
 			f.openaiCred = true
 		}
 	}
-	for _, b := range backends {
-		switch strings.ToLower(strings.TrimSpace(b)) {
-		case detect.BackendClaudeCode:
+	for _, k := range oauthKinds {
+		switch secrets.OAuthKind(strings.ToLower(strings.TrimSpace(k))) {
+		case secrets.OAuthKindClaudeCode:
 			f.claudeForfait = true
-		case detect.BackendCodex:
+		case secrets.OAuthKindCodex:
 			f.chatGPTForfait = true
 		}
 	}
