@@ -55,6 +55,9 @@ var nonPerRunCollections = map[string]bool{
 	// that key with its own UpdateMany (runs.go), so the run_id sweep is not
 	// its path.
 	"cred_slots": true,
+	// schema_migrations is the migration ledger (schema_migrations.go): one
+	// document per migration step, platform-wide; no run owns a row of it.
+	"schema_migrations": true,
 }
 
 func TestDeleteRunCoversEveryPerRunCollection(t *testing.T) {

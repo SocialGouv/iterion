@@ -275,6 +275,25 @@ erDiagram
 - **A poller fences what `leases` elects.** Each tick takes the poller's next `generation` by compare-and-swap, and the sequence numbers it reserves and the checkpoint it moves name that generation: a holder that overran its lease writes nothing its successor did not. Two overlapping holders can both accept an item; the intake's derived `_id` makes that one row.
 - **Eligibility is iterion's sequence.** A polled intake is owed to the subscriptions whose `poller_since` is below its `sequence`; a poller's first scan writes `primed` intakes, matched to nothing, which only a subscription's `backfill` pairs.
 
+## Block E — the migration ledger
+
+```mermaid
+erDiagram
+    schema_migrations {
+        string _id PK "the migration step id - never a tenant"
+        string state "censused|applying|applied"
+        int64 revision "bumped by every swap"
+        object census "fingerprint, count, notes, at, actor"
+        object apply "fingerprint, expected, token, capabilities, started_at, finished_at, changed, actor"
+        object verify "remaining, at, actor"
+        array history "census|apply-start|apply-done|apply-noop|apply-failed|resume|verify"
+        datetime updated_at
+    }
+```
+
+- **One document per registered step** of `iterion migrate epoch` ([migration runner](../agents/ops/migration-runner.md)); a swap is a replace filtered on `revision`, `state` and `census.fingerprint`.
+- **The boot floor reads it**: a server refuses a ledger recording a step it does not know as applying or applied. A missing collection is an empty ledger; nothing creates it until a step records.
+
 ## Collections
 
 | Collection | Package | Document struct | Tenant field (values) | Unique / TTL indexes | Twin |
@@ -287,6 +306,7 @@ erDiagram
 | `board_config` | `pkg/dispatcher/boardmongo` | `configDoc` wrapping `native.Board` | the `_id` is the tenant: `<team>`, `seq:<team>`, `trigger-cursor:<team>` | the `_id` index only | file `board.json` (the seq is recovered from `events.jsonl`; the cursor has no twin) |
 | `scheduled_bots` | `pkg/cloudsched` | `ScheduledBot` | `tenant_id` — a team | none unique, none TTL | none (cloud-only) — the in-process store is test-only; `~/.iterion/schedules.yaml` is the host counterpart |
 | `schedule_launch_intents` | `pkg/cloudsched` | `LaunchIntent` | `schedule.tenant_id` — a team | unique slot `_id`; no TTL | `schedule-intents.json` beside the native board (resident trigger scheduler) |
+| `schema_migrations` | `pkg/store/mongo` | `migrate.Entry` | none — deployment-wide step ids | the `_id` index only | file `schema_migrations.json` under the store root (`migrate.FSLedger`) |
 | `leases` | `pkg/lease` | none — `{_id, owner, expires_at, renewed_at}` | none — deployment-wide names | the `_id` index only | memory-only (which elects every process, so it is for one) |
 | `forge_board_bindings` | `pkg/forge` | `BoardBinding` | the `_id` is the team | none unique, none TTL | none (cloud-only) — the in-process store answers the OpenAPI spec generator and tests, no runtime mode |
 | `bot_sources` | `pkg/botsource` | `BotSource` | `tenant_id` — a team, or `platform:` | `tenant_slug_unique` | `memory-only` (local mode and tests); the baked catalog is the filesystem tier |
