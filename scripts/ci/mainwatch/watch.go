@@ -150,6 +150,13 @@ func (w *Watcher) handle(ctx context.Context, run Run) error {
 				return err
 			}
 			if red(first.Conclusion) {
+				unproven, err := w.unproven(ctx, run)
+				if err != nil {
+					return err
+				}
+				if len(unproven) > 0 {
+					return w.regression(ctx, run, unproven)
+				}
 				// The run concluded green whatever its flake pass did: a
 				// failed pass never keeps the red episode or its revert open.
 				return errors.Join(w.flake(ctx, run), w.green(ctx, run))
@@ -169,7 +176,7 @@ func (w *Watcher) handle(ctx context.Context, run Run) error {
 			w.say("run %d (%s) failed on its first attempt: rerunning its failed jobs once", run.ID, short(run.HeadSHA))
 			return w.GH.RerunFailedJobs(ctx, run.ID)
 		}
-		return w.regression(ctx, run)
+		return w.regression(ctx, run, nil)
 	default:
 		if run.Conclusion == "cancelled" && run.Attempt > 1 {
 			first, err := w.GH.Attempt(ctx, run.ID, 1)
@@ -187,6 +194,78 @@ func (w *Watcher) handle(ctx context.Context, run Run) error {
 }
 
 func red(conclusion string) bool { return conclusion == "failure" || conclusion == "timed_out" }
+
+// unproven lists the jobs a run's first attempt saw fail (failed, timed out,
+// or cancelled past their timeout, as failures reads them) that its latest
+// attempt did not pass: skipped, absent, or concluded anything but success.
+// A green rerun proves a failure a flake only through the job that saw it
+// pass, and a skipped job passes nothing: a rerun that came back on the light
+// layer skips the heavy legs, and the aggregators forgive a skipped leg there,
+// so the run concludes green with the failed job never run again. GitHub lists
+// every job of the run under each attempt, once per name, the jobs a rerun
+// did not run again included, and a matrix job its condition skipped once
+// under its bare name. A run on its first attempt has no rerun: nil.
+func (w *Watcher) unproven(ctx context.Context, run Run) ([]Job, error) {
+	if run.Attempt <= 1 {
+		return nil, nil
+	}
+	first, err := w.GH.Jobs(ctx, run.ID, 1)
+	if err != nil {
+		return nil, err
+	}
+	latest, err := w.GH.Jobs(ctx, run.ID, run.Attempt)
+	if err != nil {
+		return nil, err
+	}
+	again := map[string]Job{}
+	for _, j := range latest {
+		again[j.Name] = j
+	}
+	var out []Job
+	for _, j := range first {
+		if !red(j.Conclusion) && j.Conclusion != "cancelled" {
+			continue
+		}
+		rerun, listed := again[j.Name]
+		switch {
+		case listed && rerun.Conclusion != "success":
+			out = append(out, rerun)
+		case !listed:
+			// A matrix job its job-level condition skipped is listed once,
+			// under its bare name, without its legs.
+			if bare, ok := again[matrixBase(j.Name)]; ok && bare.Conclusion != "success" {
+				out = append(out, Job{Name: j.Name, Conclusion: bare.Conclusion, HTMLURL: bare.HTMLURL})
+			} else {
+				out = append(out, Job{Name: j.Name})
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b Job) int { return strings.Compare(a.Name, b.Name) })
+	return out, nil
+}
+
+// matrixBase is a matrix leg's job name without its matrix values: `name`
+// for `name (2)`. A name without them is returned as is.
+func matrixBase(name string) string {
+	if i := strings.LastIndex(name, " ("); i > 0 && strings.HasSuffix(name, ")") {
+		return name[:i]
+	}
+	return name
+}
+
+// notPassed names the jobs unproven returned, each with how the latest
+// attempt left it.
+func notPassed(jobs []Job, attempt int) string {
+	parts := make([]string, len(jobs))
+	for i, j := range jobs {
+		how := j.Conclusion
+		if how == "" {
+			how = fmt.Sprintf("absent from attempt %d", attempt)
+		}
+		parts[i] = fmt.Sprintf("`%s` (%s)", j.Name, how)
+	}
+	return strings.Join(parts, ", ")
+}
 
 // jobFailure is one failing test and the job that saw it. A job that hung
 // with no failing test in its log is one jobFailure with no package, and Hang
@@ -683,9 +762,20 @@ func handled(is Issue, comments []Comment, run Run) bool {
 	return false
 }
 
-// regression files a run that stayed red on its rerun: a main-red ticket
-// naming the failing tests and the suspects, or a comment on the one open.
-func (w *Watcher) regression(ctx context.Context, run Run) error {
+// regression files a run that stayed red on its rerun, or whose green rerun
+// left unproven the jobs its first attempt failed: a main-red ticket naming
+// the failing tests and the suspects, or a comment on the one open. A run with
+// unproven jobs names the failures of its first attempt, the only one that
+// saw them.
+func (w *Watcher) regression(ctx context.Context, run Run, unproven []Job) error {
+	attempt := run.Attempt
+	why := "failed on main and again on its rerun: a regression, not a flake"
+	still := "after its rerun"
+	if len(unproven) > 0 {
+		attempt = 1
+		still = fmt.Sprintf("attempt %d concluded green without passing %s, which attempt 1 failed", run.Attempt, notPassed(unproven, run.Attempt))
+		why = fmt.Sprintf("failed on main on attempt 1, and its %s: the failures are not proven flakes, so main-watch treats them as a regression", still)
+	}
 	issues, err := w.GH.OpenIssues(ctx)
 	if err != nil {
 		return err
@@ -703,15 +793,15 @@ func (w *Watcher) regression(ctx context.Context, run Run) error {
 			w.say("run %d: already recorded on #%d", run.ID, ticket.Number)
 			return nil
 		}
-		fails, err := w.failures(ctx, run, run.Attempt)
+		fails, err := w.failures(ctx, run, attempt)
 		if err != nil {
 			return err
 		}
-		body := fmt.Sprintf("Still red on run %s (commit %s), after its rerun.\n\n%s\nmain-watch: %s\n%s\n", run.HTMLURL, short(run.HeadSHA), failureList(fails), w.SelfURL, runMarker(run))
+		body := fmt.Sprintf("Still red on run %s (commit %s), %s.\n\n%s\nmain-watch: %s\n%s\n", run.HTMLURL, short(run.HeadSHA), still, failureList(fails), w.SelfURL, runMarker(run))
 		w.say("run %d: main still red, recorded on #%d", run.ID, ticket.Number)
 		return w.GH.Comment(ctx, ticket.Number, body)
 	}
-	fails, err := w.failures(ctx, run, run.Attempt)
+	fails, err := w.failures(ctx, run, attempt)
 	if err != nil {
 		return err
 	}
@@ -740,11 +830,15 @@ func (w *Watcher) regression(ctx context.Context, run Run) error {
 	}
 	testsNamed := slices.ContainsFunc(fails, func(f jobFailure) bool { return f.Package != "" })
 	hung := slices.ContainsFunc(fails, func(f jobFailure) bool { return f.Hang != "" })
-	st.Revertable = found && len(st.Suspects) > 0 && testsNamed
+	// A run whose rerun concluded green never proves a change turned main
+	// red: its episode is never reverted, whatever a later run shows.
+	st.Revertable = len(unproven) == 0 && found && len(st.Suspects) > 0 && testsNamed
 	revert := fmt.Sprintf("If main is still red %s after this run started, main-watch opens a revert of the most recently merged suspect, with auto-merge armed.", revertDelay)
 	if !st.Revertable {
 		revert = "main-watch will NOT revert anything: "
 		switch {
+		case len(unproven) > 0:
+			revert += "this run concluded green and its failures are not proven, so no change is known to have turned main red."
 		case !testsNamed && hung:
 			revert += "a job hung and no failing test or package is named in the logs, so main-watch cannot tell which change to blame."
 		case !testsNamed:
@@ -761,8 +855,8 @@ func (w *Watcher) regression(ctx context.Context, run Run) error {
 		return err
 	}
 	title := fmt.Sprintf("main red: 🧪 Tests failing on main since %s", short(run.HeadSHA))
-	body := fmt.Sprintf("Run %s failed on main and again on its rerun: a regression, not a flake.\n\n%s\n%s\n\n%s\n\nThis ticket closes itself on the next green run of main.\n\nOpened by main-watch: %s\n\n<!-- main-watch:red %s -->\n%s\n",
-		run.HTMLURL, failureList(fails), suspects, revert, w.SelfURL, state, runMarker(run))
+	body := fmt.Sprintf("Run %s %s.\n\n%s\n%s\n\n%s\n\nThis ticket closes itself on the next green run of main.\n\nOpened by main-watch: %s\n\n<!-- main-watch:red %s -->\n%s\n",
+		run.HTMLURL, why, failureList(fails), suspects, revert, w.SelfURL, state, runMarker(run))
 	is, err := w.GH.CreateIssue(ctx, title, body, []string{label})
 	if err != nil {
 		return err
@@ -866,6 +960,8 @@ func (w *Watcher) lastGreen(ctx context.Context, run Run) (Run, bool, error) {
 // green closes the open main-red ticket when a run started no earlier than
 // the red one it records comes back green, and first closes every revert pull
 // request of the episode still open, armed or not: main is green without it.
+// A green rerun that left unproven a job its first attempt failed closes
+// nothing: main is not known green.
 func (w *Watcher) green(ctx context.Context, run Run) error {
 	issues, err := w.GH.OpenIssues(ctx)
 	if err != nil {
@@ -877,6 +973,14 @@ func (w *Watcher) green(ctx context.Context, run Run) error {
 	}
 	if run.CreatedAt.Before(st.Since) {
 		w.say("run %d is green but started before the red run %d of #%d: main is not known green", run.ID, st.Run, ticket.Number)
+		return nil
+	}
+	unproven, err := w.unproven(ctx, run)
+	if err != nil {
+		return err
+	}
+	if len(unproven) > 0 {
+		w.say("run %d is green but its attempt %d did not pass %s, which attempt 1 failed: main is not known green, #%d stays open", run.ID, run.Attempt, notPassed(unproven, run.Attempt), ticket.Number)
 		return nil
 	}
 	comments, err := w.GH.Comments(ctx, ticket.Number)
@@ -1292,7 +1396,7 @@ func (w *Watcher) revert(ctx context.Context, ticket Issue, st redState) error {
 		return err
 	}
 	title := "revert: " + suspect.Title
-	body := fmt.Sprintf("Reverts #%d (%s).\n\nmain has been red for more than %s (#%d, first red run %d on %s), and #%d is the most recently merged of the pull requests that landed since the last green run (%s). Merge armed: the queue lands it once its checks pass. To keep #%d, fix main: main-watch closes this pull request on main's next green run.\n\nOpened by main-watch: %s\n",
+	body := fmt.Sprintf("Reverts #%d (%s).\n\nmain has been red for more than %s (#%d, first red run %d on %s), and #%d is the most recently merged of the pull requests that landed since the last green run (%s). Auto-merge armed (squash): it lands once its required checks pass. To keep #%d, fix main: main-watch closes this pull request on main's next green run.\n\nOpened by main-watch: %s\n",
 		suspect.Number, short(suspect.MergeCommitSHA), revertDelay, ticket.Number, st.Run, short(st.SHA), suspect.Number, suspectList(st.Suspects), suspect.Number, w.SelfURL)
 	pr, err := w.GH.CreatePullRequest(ctx, branch, title, body)
 	if err != nil {

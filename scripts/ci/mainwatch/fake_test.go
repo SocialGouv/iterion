@@ -23,7 +23,10 @@ import (
 // line with two lines of context, or a job's last 25 lines when it has none —
 // byte for byte, ANSI escapes and timestamps included. None of these runs was
 // ever rerun: a scenario that needs a second attempt states it with
-// fixtureGitHub.attempts and .jobsOf, on top of the recorded first one.
+// fixtureGitHub.attempts and .jobsOf, on top of the recorded first one. A run
+// restated green on attempt n with no jobs stated for that attempt reads as
+// GitHub lists a green rerun of the failed jobs: attempt 1's jobs, each one
+// that failed, timed out or was cancelled now a success.
 
 // fixtureGitHub serves the recorded reads and records every write.
 type fixtureGitHub struct {
@@ -120,9 +123,23 @@ func (f *fixtureGitHub) Attempt(ctx context.Context, id int64, n int) (Run, erro
 	return Run{}, fmt.Errorf("no attempt %d of run %d in the fixture", n, id)
 }
 
-func (f *fixtureGitHub) Jobs(_ context.Context, id int64, n int) ([]Job, error) {
+func (f *fixtureGitHub) Jobs(ctx context.Context, id int64, n int) ([]Job, error) {
 	if js, ok := f.jobsOf[fmt.Sprintf("%d/%d", id, n)]; ok {
 		return js, nil
+	}
+	if r, ok := f.runs[id]; ok && n > 1 && r.Attempt == n && r.Conclusion == "success" {
+		first, err := f.Jobs(ctx, id, 1)
+		if err != nil {
+			return nil, err
+		}
+		rerun := slices.Clone(first)
+		for i, j := range rerun {
+			switch j.Conclusion {
+			case "failure", "timed_out", "cancelled":
+				rerun[i].Conclusion = "success"
+			}
+		}
+		return rerun, nil
 	}
 	var v struct {
 		Jobs []Job `json:"jobs"`
