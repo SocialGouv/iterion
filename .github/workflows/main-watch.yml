@@ -13,15 +13,17 @@
 #                         "main red" ticket naming the failing tests and the
 #                         pull requests merged since the last green run (the
 #                         last heavy green run for a heavy red)
-#   red for 4 h           when that range holds one pull request and no other
-#                         commit: its revert, auto-merge armed (squash), and a
-#                         comment on it; several suspects go to a person
-#   green                 the episode's open revert pull request closes, then
+#   red for 4 h           when that range is one commit, one pull request's
+#                         merge: a revert PROPOSAL, never armed, which a person
+#                         merges or closes, and a comment on the original;
+#                         several suspects go to a person
+#   green                 the episode's open revert proposal closes, then
 #                         the main-red ticket (a heavy episode: a heavy green)
 #
 # The decisions live in scripts/ci/mainwatch (tested offline on recorded runs);
-# this file only wires them. Every judgement ticks the revert clock, the
-# workflow_run event included; the schedule is a backstop that also judges
+# this file only wires them. Every judgement ticks the revert clock, so each
+# push or schedule run of 🧪 Tests completing on main moves it (the job's `if:`
+# admits no other workflow_run); the schedule is a backstop that also judges
 # main's newest run, so an event this workflow missed is caught within 30
 # minutes; every decision is idempotent, so judging a run twice changes
 # nothing.

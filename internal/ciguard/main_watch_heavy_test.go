@@ -12,12 +12,13 @@ const (
 	mainWatchGitHubPath = "../../scripts/ci/mainwatch/github.go"
 )
 
-// TestMainWatchWeighsRunsAsHeavyGateDoes ties main-watch to heavy-gate.sh:
-// both read the same runs of main as heavy, so a heavy red main-watch keeps
-// open is the one that keeps pushes heavy, and a green heavy run that buys a
-// light window also closes main-watch's heavy episode. The race-shard
-// job-name predicate is the same regular expression in both, and the events
-// main-watch lists runs of are the events heavy_candidate accepts.
+// TestMainWatchWeighsRunsAsHeavyGateDoes ties two readings main-watch shares
+// with heavy-gate.sh: the race-shard job-name predicate that weighs a run
+// heavy is the same regular expression in both, and the events main-watch
+// lists main's runs of are the events heavy_candidate accepts. It ties what
+// each reads, not what each concludes: main-watch also requires a green rerun
+// to have passed the jobs its first attempt failed, which heavy-gate does not
+// check, and it never judges a dispatch run.
 func TestMainWatchWeighsRunsAsHeavyGateDoes(t *testing.T) {
 	gate := string(mustRead(t, heavyGateScriptPath))
 	watch := string(mustRead(t, mainWatchWatchPath))

@@ -90,7 +90,7 @@ func TestARedRerunIsARegressionTicketNamingTestsAndSuspects(t *testing.T) {
 		"main red: 🧪 Tests failing on main since d49ced5d4",
 		"`github.com/SocialGouv/iterion/pkg/store/mongo` `TestRunMetadataPublicWireGuard/acquisition/malformed` — job [mongo-conformance]",
 		"Merged since the last heavy green run https://github.com/SocialGouv/iterion/actions/runs/45550686629 (commit 8f2068563): #3644",
-		"opens a revert of #3644, the only change merged since the last heavy green run",
+		"proposes a revert of #3644, the only change merged since the last heavy green run: a pull request it does not arm",
 		`"suspects":[3644],"revertable":true,"weight":"heavy"`,
 		"A light green run, which skips the heavy legs, does not close it.",
 		runMarker(Run{ID: redMongoRun, Attempt: 2}),
@@ -459,11 +459,10 @@ func TestARunOutsideMainsTrustBoundaryIsRefused(t *testing.T) {
 }
 
 // redEpisode opens the main-red ticket of redMongoRun, as regression files
-// it, with a marker that records no weight: a ticket filed before the weight,
-// read as heavy.
+// it for a heavy red.
 func redEpisode(t *testing.T, f *fixtureGitHub, suspects []int) Issue {
 	t.Helper()
-	return weighedEpisode(t, f, suspects, "")
+	return weighedEpisode(t, f, suspects, weightHeavy)
 }
 
 // weighedEpisode is redEpisode with the red run's weight recorded. git's
@@ -511,7 +510,9 @@ func lightGreen(t *testing.T, f *fixtureGitHub) Run {
 	return recorded(t, f, lightGreenRun, 1, "success")
 }
 
-func TestMainRedForFourHoursRevertsTheOnlySuspect(t *testing.T) {
+// Four hours on, main-watch PROPOSES the revert of the only suspect: it opens
+// the pull request and never arms it, a person merges or closes it.
+func TestMainRedForFourHoursProposesTheRevertOfTheOnlySuspect(t *testing.T) {
 	f := newFixture(t)
 	redEpisode(t, f, []int{3688})
 	redMain(t, f)
@@ -524,11 +525,14 @@ func TestMainRedForFourHoursRevertsTheOnlySuspect(t *testing.T) {
 	if !slices.Equal(git.reverts, []string{"294110a7b4d4aa276f412b47a15a250e2ae25ec5 main-watch/revert-3688"}) {
 		t.Fatalf("reverts = %v, want #3688, the only suspect", git.reverts)
 	}
-	if got := f.kinds(); !slices.Equal(got, []string{"pr", "auto-merge", "comment", "comment"}) {
-		t.Fatalf("writes = %v, want the revert armed before the ticket records it", got)
+	if got := f.kinds(); !slices.Equal(got, []string{"pr", "comment", "comment"}) {
+		t.Fatalf("writes = %v, want the revert proposal opened and recorded, no auto-merge armed", got)
+	}
+	if pr := f.pulls[8001]; pr.AutoMerge != nil || len(f.history[8001]) != 0 {
+		t.Fatalf("revert #8001: auto-merge %v, timeline %v: a proposal is never armed", pr.AutoMerge != nil, f.history[8001])
 	}
 	pr := f.write("pr main-watch/revert-3688 revert: ci: run race/e2e legs")
-	for _, want := range []string{"Reverts #3688", "Auto-merge armed (squash): it lands once its required checks pass."} {
+	for _, want := range []string{"Reverts #3688", "A revert PROPOSAL: main-watch does not arm it, a person merges it or closes it.", "since the last heavy green run (#3688)", "One commit in the range does not prove it the culprit: an environment red, a date or an external service also turns main red. Check that #3688 can affect the failing tests before merging."} {
 		if !strings.Contains(pr, want) {
 			t.Errorf("the revert body lacks %q:\n%s", want, pr)
 		}
@@ -881,10 +885,10 @@ func TestAGreenMainClosesTheEpisodesOpenRevert(t *testing.T) {
 	}
 }
 
-// A revert step that fails after arming the revert (here the comment on the
-// suspect pull request) leaves the revert recorded on the ticket: main's next
-// green run closes it instead of letting it merge.
-func TestAGreenMainClosesARevertWhoseStepFailedAfterArming(t *testing.T) {
+// A revert step that fails after opening the proposal (here the comment on
+// the suspect pull request) leaves it recorded on the ticket: main's next
+// green run closes it.
+func TestAGreenMainClosesARevertWhoseStepFailedAfterOpening(t *testing.T) {
 	f := newFixture(t)
 	redEpisode(t, f, []int{3688})
 	redMain(t, f)
@@ -894,8 +898,8 @@ func TestAGreenMainClosesARevertWhoseStepFailedAfterArming(t *testing.T) {
 	if err := w.Sweep(context.Background()); err == nil {
 		t.Fatal("the sweep hides the failed comment on the suspect")
 	}
-	if pr := f.pulls[8001]; pr.State != "open" || pr.AutoMerge == nil {
-		t.Fatalf("revert #8001 = state %q, armed %v: want it open and armed before the failure", pr.State, pr.AutoMerge != nil)
+	if pr := f.pulls[8001]; pr.State != "open" || pr.AutoMerge != nil {
+		t.Fatalf("revert #8001 = state %q, armed %v: want it open, not armed, before the failure", pr.State, pr.AutoMerge != nil)
 	}
 	f.writes = nil
 	recorded(t, f, redRaceRun, 1, "success")
@@ -1275,43 +1279,6 @@ func TestAClosedQuarantinePullRequestGetsNoPushEvenWithItsBranchGone(t *testing.
 	}
 }
 
-// A revert whose auto-merge cannot be armed is recorded on the ticket for a
-// person, marker included: the sweep fails loudly, the revert step does not
-// run again, and main's next green run closes the unarmed revert.
-func TestARevertThatCannotBeArmedIsHandedToAPerson(t *testing.T) {
-	f := newFixture(t)
-	redEpisode(t, f, []int{3688})
-	redMain(t, f)
-	f.failOnce["auto-merge"] = errors.New("enable auto-merge on #8001: Pull request is in clean status")
-	git := &recordingGit{}
-	w, _ := newWatcher(t, f, git)
-	w.Now = func() time.Time { return time.Date(2026, 11, 25, 12, 39, 0, 0, time.UTC) }
-	if err := w.Sweep(context.Background()); err == nil || !strings.Contains(err.Error(), "clean status") {
-		t.Fatalf("sweep err = %v, want the arming failure", err)
-	}
-	if got := f.kinds(); !slices.Equal(got, []string{"pr", "comment"}) {
-		t.Fatalf("writes = %v, want the revert opened and the ticket told, nothing on the suspect", got)
-	}
-	c := f.write("comment #7000")
-	if !strings.Contains(c, "could NOT arm its auto-merge") || !strings.Contains(c, revertOpenedMarker(8001)) {
-		t.Errorf("the ticket does not hand the unarmed revert to a person:\n%s", c)
-	}
-	f.writes = nil
-	if err := w.Sweep(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if len(f.writes) != 0 || len(git.reverts) != 1 {
-		t.Fatalf("a second sweep wrote %v and reverted %v", f.kinds(), git.reverts)
-	}
-	recorded(t, f, redRaceRun, 1, "success")
-	if err := w.HandleRun(context.Background(), redRaceRun); err != nil {
-		t.Fatal(err)
-	}
-	if pr := f.pulls[8001]; pr.State != "closed" {
-		t.Fatalf("the unarmed revert after main's green run: state %q; writes %v", pr.State, f.kinds())
-	}
-}
-
 // A revert the ticket never recorded (its comment failed) is still found by
 // main's next green run, through its branch, closed and named on the ticket.
 func TestAGreenMainClosesARevertTheTicketNeverRecorded(t *testing.T) {
@@ -1361,14 +1328,14 @@ func TestARevertWhoseRecordFailedIsRecordedByTheNextSweep(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := f.kinds(); !slices.Equal(got, []string{"comment", "comment"}) {
-		t.Fatalf("writes = %v, want the ticket and the suspect told, nothing re-armed", got)
+		t.Fatalf("writes = %v, want the ticket and the suspect told, nothing armed", got)
 	}
 	c := f.write("comment #7000")
-	if strings.Contains(c, "revert-refused") || !strings.Contains(c, revertOpenedMarker(8001)) || !strings.Contains(c, "Opened https://github.com/SocialGouv/iterion/pull/8001, reverting #3688") {
-		t.Errorf("the ticket does not record the armed revert:\n%s", c)
+	if strings.Contains(c, "revert-refused") || !strings.Contains(c, revertOpenedMarker(8001)) || !strings.Contains(c, "Opened https://github.com/SocialGouv/iterion/pull/8001, a revert proposal of #3688") {
+		t.Errorf("the ticket does not record the revert proposal:\n%s", c)
 	}
-	if s := f.write("comment #3688"); !strings.Contains(s, "with auto-merge armed") {
-		t.Errorf("the suspect is not told of its armed revert:\n%s", s)
+	if s := f.write("comment #3688"); !strings.Contains(s, "not armed: a person merges it or closes it") {
+		t.Errorf("the suspect is not told of the revert proposal:\n%s", s)
 	}
 	if len(git.reverts) != 1 {
 		t.Fatalf("reverts = %v, want the first one only", git.reverts)
@@ -1376,34 +1343,6 @@ func TestARevertWhoseRecordFailedIsRecordedByTheNextSweep(t *testing.T) {
 	f.writes = nil
 	if err := w.Sweep(context.Background()); err != nil || len(f.writes) != 0 {
 		t.Fatalf("a third sweep: err %v, writes %v", err, f.kinds())
-	}
-}
-
-// A revert whose arming a person stopped before the next sweep recorded it is
-// recorded unarmed, for a person: never re-armed, never refused.
-func TestARevertDisarmedBeforeItsRecordIsHandedToAPerson(t *testing.T) {
-	f := newFixture(t)
-	redEpisode(t, f, []int{3688})
-	redMain(t, f)
-	f.failOnce["comment #7000"] = errors.New("POST /repos/SocialGouv/iterion/issues/7000/comments: HTTP 502")
-	w, _ := newWatcher(t, f, &recordingGit{})
-	w.Now = func() time.Time { return time.Date(2026, 11, 25, 12, 39, 0, 0, time.UTC) }
-	if err := w.Sweep(context.Background()); err == nil {
-		t.Fatal("the sweep hides the failed record")
-	}
-	pr := f.pulls[8001]
-	pr.AutoMerge = nil
-	f.pulls[8001] = pr
-	f.writes = nil
-	if err := w.Sweep(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if got := f.kinds(); !slices.Equal(got, []string{"comment"}) {
-		t.Fatalf("writes = %v, want the ticket told only", got)
-	}
-	c := f.write("comment #7000")
-	if strings.Contains(c, "revert-refused") || !strings.Contains(c, revertOpenedMarker(8001)) || !strings.Contains(c, "its auto-merge is not armed") {
-		t.Errorf("the ticket does not hand the unarmed revert to a person:\n%s", c)
 	}
 }
 
@@ -1464,33 +1403,6 @@ func revertRecordFailed(t *testing.T) (*fixtureGitHub, *Watcher, *recordingGit) 
 	return f, w, git
 }
 
-// GitHub clears a pull request's auto_merge once the merge queue takes it: a
-// revert the queue holds when the next sweep records it is recorded armed,
-// and its suspect is told.
-func TestARevertTheMergeQueueHoldsIsRecordedArmed(t *testing.T) {
-	f, w, git := revertRecordFailed(t)
-	pr := f.pulls[8001]
-	pr.AutoMerge = nil
-	f.pulls[8001] = pr
-	f.history[8001] = append(f.history[8001], AutoMergeEvent{Kind: AddedToQueue, Actor: selfLogin})
-	if err := w.Sweep(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if got := f.kinds(); !slices.Equal(got, []string{"comment", "comment"}) {
-		t.Fatalf("writes = %v, want the ticket and the suspect told", got)
-	}
-	c := f.write("comment #7000")
-	if strings.Contains(c, "not armed") || !strings.Contains(c, revertOpenedMarker(8001)) {
-		t.Errorf("the ticket records the queued revert as not armed:\n%s", c)
-	}
-	if s := f.write("comment #3688"); !strings.Contains(s, "in the merge queue") {
-		t.Errorf("the suspect is not told its revert is in the merge queue:\n%s", s)
-	}
-	if len(git.reverts) != 1 {
-		t.Fatalf("reverts = %v, want the first one only", git.reverts)
-	}
-}
-
 // A revert that merged before the next sweep recorded it is the revert step
 // done, its branch kept or deleted on merge: recorded and told, never
 // refused, never opened again.
@@ -1526,14 +1438,11 @@ func TestARevertMergedBeforeItsRecordIsRecordedDone(t *testing.T) {
 }
 
 // The merge queue drops a pull request on its own (failed checks, a
-// conflict): a revert it dropped after the ticket recorded it is told on the
-// ticket by the next sweep, once, and never re-armed.
+// conflict): a revert proposal a person armed, then the queue dropped, is
+// told on the ticket by the next sweep, once, and never armed by main-watch.
 func TestARevertTheMergeQueueDroppedIsToldOnce(t *testing.T) {
 	f, w := openedRevert(t)
-	pr := f.pulls[8001]
-	pr.AutoMerge = nil
-	f.pulls[8001] = pr
-	f.history[8001] = append(f.history[8001], AutoMergeEvent{Kind: AddedToQueue, Actor: selfLogin}, AutoMergeEvent{Kind: RemovedFromQueue, Reason: "failed checks"})
+	f.history[8001] = append(f.history[8001], AutoMergeEvent{Kind: AutoMergeEnabled, Actor: "devthejo"}, AutoMergeEvent{Kind: AddedToQueue, Actor: "devthejo"}, AutoMergeEvent{Kind: RemovedFromQueue, Reason: "failed checks"})
 	if err := w.Sweep(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -2496,5 +2405,149 @@ func TestAnUnprovenTicketIsWeighedByTheAttemptThatFailed(t *testing.T) {
 	}
 	if is := f.write("issue"); !strings.Contains(is, `"weight":"heavy"`) || !strings.Contains(is, "Merged since the last heavy green run") {
 		t.Errorf("the ticket of a light rerun of heavy failures is not heavy:\n%s", is)
+	}
+}
+
+// A ticket that records no weight predates main-watch weighing runs: its
+// suspects may start from a light green run, short of a heavy red's range,
+// so it gets no revert proposal.
+func TestAWeightlessTicketGetsNoRevertProposal(t *testing.T) {
+	f := newFixture(t)
+	weighedEpisode(t, f, []int{3688}, "")
+	redMain(t, f)
+	git := &recordingGit{}
+	w, _ := newWatcher(t, f, git)
+	w.Now = fourHoursOn
+	if err := w.Sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(git.reverts) != 0 {
+		t.Fatalf("proposed %v on a weightless ticket", git.reverts)
+	}
+	if c := f.write("comment #7000"); !strings.Contains(c, "this ticket records no weight") || !strings.Contains(c, "<!-- main-watch:revert-refused -->") {
+		t.Errorf("the refusal does not say why:\n%s", c)
+	}
+}
+
+// failingJobs fails the jobs listing of one run for its first fails reads,
+// as GitHub's API does transiently.
+type failingJobs struct {
+	*fixtureGitHub
+	id    int64
+	fails int
+}
+
+func (g *failingJobs) Jobs(ctx context.Context, id int64, n int) ([]Job, error) {
+	if id == g.id && g.fails > 0 {
+		g.fails--
+		return nil, fmt.Errorf("GET /actions/runs/%d/attempts/%d/jobs: HTTP 502", id, n)
+	}
+	return g.fixtureGitHub.Jobs(ctx, id, n)
+}
+
+// A GREEN run whose weight or proof the clock cannot read stops the clock for
+// this pass: passing over it would read an older red as main's state while
+// main may be green.
+func TestAGreenRunTheClockCannotReadStopsTheClock(t *testing.T) {
+	for name, attempt := range map[string]int{"its weight": 1, "its proof": 2} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			redEpisode(t, f, []int{3688})
+			redMain(t, f)
+			red := f.mainRuns[0]
+			g := red
+			g.ID, g.RunNumber, g.Attempt, g.Conclusion = 996, red.RunNumber+1, attempt, "success"
+			g.CreatedAt = red.CreatedAt.Add(time.Hour)
+			f.runs[996] = g
+			first := g
+			first.Attempt, first.Conclusion = 1, "failure"
+			f.attempts["996/1"] = first
+			heavy, err := f.Jobs(context.Background(), heavyGreenRun, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.jobsOf["996/1"], f.jobsOf["996/2"] = heavy, heavy
+			f.mainRuns = []Run{g, red}
+			gh := &failingJobs{fixtureGitHub: f, id: 996, fails: 2} // the judgement's read, then the clock's
+			git := &recordingGit{}
+			w, out := newWatcher(t, gh, git)
+			w.Now = fourHoursOn
+			if err := w.Sweep(context.Background()); err == nil || !strings.Contains(err.Error(), "the clock stops this pass: green run 996") {
+				t.Fatalf("sweep err = %v, want the clock stopped on green run 996; log:\n%s", err, out)
+			}
+			if len(git.reverts) != 0 {
+				t.Fatalf("proposed %v behind a green run the clock could not read", git.reverts)
+			}
+		})
+	}
+}
+
+// A heavy run that stays red in a light episode upgrades it even when the
+// comment carrying the upgrade marker fails to post: the clock reads the
+// heavy red verdict itself and refuses the proposal.
+func TestAnUpgradeWhoseMarkerFailedStillRefusesTheProposal(t *testing.T) {
+	f := newFixture(t)
+	weighedEpisode(t, f, []int{3688}, weightLight)
+	heavyRed := recorded(t, f, redRaceRun, 2, "failure")
+	failedJobsAgain(t, f, redRaceRun, 2)
+	f.mainRuns = []Run{heavyRed}
+	f.failOnce["comment #7000"] = errors.New("POST /repos/SocialGouv/iterion/issues/7000/comments: HTTP 502")
+	git := &recordingGit{}
+	w, _ := newWatcher(t, f, git)
+	w.Now = fourHoursOn
+	if err := w.HandleRun(context.Background(), redRaceRun); err == nil {
+		t.Fatal("the judgement hides the failed upgrade comment")
+	}
+	if len(git.reverts) != 0 {
+		t.Fatalf("proposed %v on the light blame of an episode a heavy run kept red", git.reverts)
+	}
+	if c := f.write("comment #7000"); !strings.Contains(c, upgradedBlame) {
+		t.Errorf("the refusal does not give the upgrade reason:\n%s", c)
+	}
+}
+
+// green()'s own guard: a run whose attempt 1 was cancelled (not red, so the
+// flake route never sees it) and whose green rerun skipped `race-shard (2)`,
+// which attempt 1 did not pass, does not close the episode.
+func TestAGreenRerunOfACancelledAttemptThatSkippedAJobKeepsTheEpisodeOpen(t *testing.T) {
+	f := newFixture(t)
+	weighedEpisode(t, f, []int{3644}, weightHeavy)
+	r := recorded(t, f, redRaceRun, 2, "success")
+	first := r
+	first.Attempt, first.Conclusion = 1, "cancelled"
+	f.attempts[fmt.Sprintf("%d/1", redRaceRun)] = first
+	rerunWithout(t, f, redRaceRun, 2, "race-shard (2)", "skipped")
+	r.CreatedAt = time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	f.runs[redRaceRun] = r
+	f.mainRuns = []Run{r}
+	w, out := newWatcher(t, f, &recordingGit{})
+	if err := w.HandleRun(context.Background(), redRaceRun); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(f.kinds(), "close") {
+		t.Fatalf("closed the episode on a green rerun that left race-shard (2) unrun: writes %v", f.kinds())
+	}
+	if !strings.Contains(out.String(), "which attempt 1 did not pass either (failed, timed out or cancelled): main is not known green") {
+		t.Errorf("the guard does not say why:\n%s", out)
+	}
+}
+
+// The upgrade comment on an episode whose revert step already ran does not
+// say no revert comes: the proposal it opened stands for a person.
+func TestTheUpgradeCommentAfterAProposalSaysItStands(t *testing.T) {
+	f := newFixture(t)
+	weighedEpisode(t, f, []int{3688}, weightLight)
+	f.comments[7000] = []Comment{ownComment("Opened https://github.com/SocialGouv/iterion/pull/8001, a revert proposal of #3688.\n" + revertOpenedMarker(8001))}
+	f.pulls[8001] = PullRequest{Number: 8001, State: "open", HTMLURL: "https://github.com/SocialGouv/iterion/pull/8001", Head: Head{Ref: "main-watch/revert-3688"}}
+	heavyRed := recorded(t, f, redRaceRun, 2, "failure")
+	failedJobsAgain(t, f, redRaceRun, 2)
+	f.mainRuns = []Run{heavyRed}
+	w, _ := newWatcher(t, f, &recordingGit{})
+	if err := w.HandleRun(context.Background(), redRaceRun); err != nil {
+		t.Fatal(err)
+	}
+	c := f.write("comment #7000")
+	if strings.Contains(c, "proposes no revert") || !strings.Contains(c, "the revert step already ran: a revert proposal it opened is a person's to merge or close") {
+		t.Errorf("the upgrade comment misstates the open proposal:\n%s", c)
 	}
 }
