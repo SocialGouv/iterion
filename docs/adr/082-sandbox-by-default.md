@@ -1,6 +1,6 @@
 # ADR-082 — Sandbox by default
 
-- Status: accepted (Phases 1–3 shipped; Phase 3 opt-in per-environment via `runner.sandbox.enabled`)
+- **Status**: Accepted (Phases 1–3 shipped; Phase 3 opt-in per-environment via `runner.sandbox.enabled`)
 - Date: 2026-07-22
 - Deciders: devthejo
 

@@ -34,6 +34,47 @@ notes. That is why a number, once published, is never reassigned and never
 renumbered: doing so repairs the links inside this tree by silently breaking
 every citation outside it.
 
+## Header grammar
+
+A record's header is everything above its first `## ` section. The map
+generator reads it (`pkg/repomap/adrheader.go`) and refuses a header it cannot
+read, naming the file and the line: `task map:gen` and `task map:check` fail
+until the header is fixed.
+
+- **One status line**, exactly once:
+
+  ```markdown
+  - **Status**: <Word>
+  ```
+
+  `<Word>` is one of `Proposed`, `Accepted`, `Deprecated`, `Superseded`,
+  written so. A note may follow the word after a non-letter — a date in
+  parentheses, a dash and a sentence — and the next lines may continue it.
+  Any other spelling of a status (`Status: accepted`, `- Status:`,
+  `**Status:**`, a status inside the date sentence) is refused.
+- **Relation lines**, optional, one key per line, as many lines as needed:
+
+  ```markdown
+  - **Supersedes**: [ADR-NNN](NNN-slug.md)
+  - **Superseded by**: [ADR-NNN](NNN-slug.md)
+  - **Amends**: [ADR-NNN](NNN-slug.md)
+  - **Amended by**: [ADR-NNN](NNN-slug.md)
+  ```
+
+  The value opens with links to the records' **files**, separated by `, ` or
+  ` and `; a note may follow. A relation is keyed on the file name, never on
+  the number: the numbers below are used twice, so `ADR-098` alone names no
+  record.
+- **Relations are reciprocal.** `Supersedes` pairs with `Superseded by`, and
+  `Amends` with `Amended by`: when one record names another, the other names
+  it back, so a reader on either side finds the link.
+- **Superseded means replaced whole.** A record's status is `Superseded`
+  exactly when it carries a `Superseded by` line. A record that stays in force
+  in part is `Amended by` the newer one, and keeps its status.
+
+Other header bullets (`- **Date**:`, `- **Authors**:`, `- **Code**:`,
+`- **Relates to**:`, …) are free metadata the grammar does not read.
+
 ## Numbers used twice
 
 Eight numbers were nevertheless taken twice, by decisions written in parallel.

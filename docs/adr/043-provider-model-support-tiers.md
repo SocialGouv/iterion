@@ -1,6 +1,6 @@
 # ADR-043 — Provider/model support tiers: Anthropic + OpenAI first-class, z.ai/GLM as an opt-in fallback lane
 
-Status: accepted (2026-06-23)
+- **Status**: Accepted (2026-06-23)
 
 ## Context
 

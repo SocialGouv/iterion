@@ -1,6 +1,6 @@
 # ADR-150: attachments reach cloud runs — a staging seam on the store, a copy where no bind exists, a typed refusal where neither
 
-Status: accepted (ARB-111, session-vagues46, 2026-10-29)
+- **Status**: Accepted (ARB-111, session-vagues46, 2026-10-29)
 Date: 2026-10-29
 Issue: SocialGouv/iterion#2086
 

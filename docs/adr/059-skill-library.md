@@ -1,6 +1,6 @@
 # ADR-059 — Skill library: a first-class, referenceable store of skills
 
-Status: **accepted** (2026-07-05).
+- **Status**: Accepted (2026-07-05).
 
 ## Context
 

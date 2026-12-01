@@ -1,7 +1,7 @@
 # ADR-099: Public contracts, bound to the program
 
-**Status:** Accepted (2026-09-15, lot 4bis of #1010; harvests #1216 / #1165)
-**Amends:** ADR-098 § 16 (the reserved `runtime_semantics` axis)
+- **Status**: Accepted (2026-09-15, lot 4bis of #1010; harvests #1216 / #1165)
+- **Amends**: [ADR-098](098-dsl-versioning-and-authoring-surface.md) § 16 (the reserved `runtime_semantics` axis)
 
 ## Context
 

@@ -1,6 +1,6 @@
 # ADR-091 — The assistant is a shell-level dock with implicit route context, not a route
 
-- Status: accepted
+- **Status**: Accepted
 - Date: 2026-08-01
 - Deciders: jo (direction), Claude (analysis + implementation)
 

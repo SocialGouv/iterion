@@ -1,6 +1,6 @@
 # ADR-075 — IRRef fallback: offload an oversized compiled IR out-of-band at cloud dispatch
 
-- Status: accepted
+- **Status**: Accepted
 - Date: 2026-07-16
 - Deciders: jo (direction), Claude (analysis + implementation)
 

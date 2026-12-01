@@ -1,6 +1,6 @@
 # ADR-122 — A gateway's models are resolved exactly: the operator's table, then a qualified catalog key, offline included
 
-- Status: accepted (2026-10-01, #2028 slice 4; amended 2026-10-13 — provider-first gateway ids, see Amendment)
+- **Status**: Accepted (2026-10-01, #2028 slice 4; amended 2026-10-13 — provider-first gateway ids, see Amendment)
 - Date: 2026-09-30
 - Deciders: jo (direction), Claude (analysis)
 - Note: numbered 122 — 118 is the merge-gate ADR on main, 119/120/121 are claimed (#2062, the agent-tree slice, and #2119's adaptive-routing ADR, merged 2026-10-02)

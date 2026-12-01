@@ -1,0 +1,386 @@
+package repomap
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// The ADR corpus was written in five status spellings before the header
+// grammar existed. normalizeADRCorpus is the mechanical rewrite that brought
+// it into the grammar: run once with -normalize-adr-headers, it rewrote the
+// headers in place; run without it, it asserts the committed corpus is its
+// fixed point, so a record merged in a legacy spelling is named here as well
+// as by the map's refusal.
+//
+//	go test ./pkg/repomap/ -run TestTheADRCorpusIsTheNormalizersFixedPoint -args -normalize-adr-headers
+var normalizeADRHeaders = flag.Bool("normalize-adr-headers", false,
+	"rewrite docs/adr headers into the status grammar, in place")
+
+// adrLegacyStatusForms are the status spellings the corpus carried, each
+// with the value it captures. The first is the grammar's own prefix, which
+// the rewrite still visits to map a word outside the closed set.
+var adrLegacyStatusForms = []struct {
+	name string
+	re   *regexp.Regexp
+}{
+	{"- **Status**:", regexp.MustCompile(`^- \*\*Status\*\*: (.*)$`)},
+	{"Status:", regexp.MustCompile(`^Status: (.*)$`)},
+	{"- Status:", regexp.MustCompile(`^- Status: (.*)$`)},
+	{"**Status:**", regexp.MustCompile(`^\*\*Status:\*\* (.*)$`)},
+}
+
+// adrLegacyStatusWords maps the words the corpus used to the grammar's.
+// Arbitrated (ADR-121, ADR-129) records an operator's decision on a design:
+// it is Accepted.
+var adrLegacyStatusWords = map[string]string{
+	"accepted":   "Accepted",
+	"proposed":   "Proposed",
+	"arbitrated": "Accepted",
+}
+
+// adrHeaderEdit is one record no generic rule reads. It applies once: its old
+// text is replaced, or its new text is already there.
+type adrHeaderEdit struct {
+	file, old, new, why string
+}
+
+// adrHeaderEdits are the corpus's: a header that has no status line, an
+// inline one, and the relation lines whose spelling or target the grammar
+// refuses.
+var adrHeaderEdits = []adrHeaderEdit{
+	{
+		file: "002-editor-runview-separation.md",
+		old:  "# ADR-002: Separating the Run console from the Workflow editor\n\n## Context",
+		new:  "# ADR-002: Separating the Run console from the Workflow editor\n\n- **Status**: Accepted\n\n## Context",
+		why:  "no header at all; the record documents a shipped design (its Decision: the run console \"is implemented as a separate page\")",
+	},
+	{
+		file: "123-run-bundle-dek-in-envelope.md",
+		old:  "Date: 2026-10-06. Status: accepted (operator decision, sovereign pools P4-b / D13).\n",
+		new:  "Date: 2026-10-06.\n- **Status**: Accepted (operator decision, sovereign pools P4-b / D13).\n",
+		why:  "the status is inline in the date sentence",
+	},
+	{
+		file: "061-per-backend-system-prompt-composition-mode.md",
+		old:  "- **Amended by** [119-ambient-context-policy.md](119-ambient-context-policy.md): the\n",
+		new:  "- **Amended by**: [119-ambient-context-policy.md](119-ambient-context-policy.md) — the\n",
+		why:  "the key's colon sits after the target",
+	},
+	{
+		file: "085-pi-as-execution-backend.md",
+		old:  "- **Supersedes nothing; extends** [ADR-065]",
+		new:  "- **Extends**: [ADR-065]",
+		why:  "a relation key that states no relation; the extension it records keeps the key ADR-089 uses",
+	},
+	{
+		file: "087-cross-backend-model-fallback-chain.md",
+		old:  "- **Supersedes**: the deferral recorded in\n  [ADR-004](004-provider-fallback-chain.md) §Decision (5) and Alternative #1\n",
+		new:  "- **Amends**: [ADR-004](004-provider-fallback-chain.md) — supersedes the deferral recorded in its §Decision (5) and Alternative #1\n",
+		why:  "a partial supersession: ADR-004 stays in force, so the relation is Amends",
+	},
+	{
+		file: "089-session-persist.md",
+		old:  "- **Supersedes**: nothing\n",
+		new:  "",
+		why:  "a relation line naming no record",
+	},
+	{
+		file: "099-public-contracts.md",
+		old:  "**Amends:** ADR-098 § 16 (the reserved `runtime_semantics` axis)\n",
+		new:  "- **Amends**: [ADR-098](098-dsl-versioning-and-authoring-surface.md) § 16 (the reserved `runtime_semantics` axis)\n",
+		why:  "a bare number two records share; § 16 and `runtime_semantics` are 098-dsl-versioning-and-authoring-surface.md's",
+	},
+}
+
+// normalizeADRStatusValue writes one status value in the grammar: an opening
+// bold span is unwrapped, the word mapped, the note after it kept.
+func normalizeADRStatusValue(value string) (string, error) {
+	if strings.HasPrefix(value, "**") {
+		end := strings.Index(value[2:], "**")
+		if end < 0 {
+			return "", fmt.Errorf("unclosed bold span in %q", value)
+		}
+		value = value[2:2+end] + value[4+end:]
+	}
+	word := adrStatusWordRe.FindString(value)
+	mapped, ok := adrLegacyStatusWords[strings.ToLower(word)]
+	if !ok {
+		return "", fmt.Errorf("status word %q has no mapping into %v", word, adrStatuses)
+	}
+	return adrStatusPrefix + " " + mapped + value[len(word):], nil
+}
+
+// normalizeADRStatus rewrites the status line of one record's header.
+func normalizeADRStatus(text string) (string, error) {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		if strings.HasPrefix(line, "## ") {
+			break
+		}
+		for _, form := range adrLegacyStatusForms {
+			m := form.re.FindStringSubmatch(line)
+			if m == nil {
+				continue
+			}
+			out, err := normalizeADRStatusValue(m[1])
+			if err != nil {
+				return "", fmt.Errorf("line %d: %w", i+1, err)
+			}
+			lines[i] = out
+			return strings.Join(lines, "\n"), nil
+		}
+	}
+	return text, nil
+}
+
+// normalizeADRCorpus rewrites every record's header into the grammar —
+// explicit edits, then the status line, then the reciprocal relation line a
+// record's target is missing — and returns the corpus the map reads without
+// a problem.
+func normalizeADRCorpus(corpus map[string]string, edits []adrHeaderEdit) (map[string]string, error) {
+	out := make(map[string]string, len(corpus))
+	for file, text := range corpus {
+		out[file] = text
+	}
+	for _, e := range edits {
+		text, ok := out[e.file]
+		switch {
+		case !ok:
+			return nil, fmt.Errorf("edit for %s: no such record", e.file)
+		case strings.Contains(text, e.old):
+			out[e.file] = strings.Replace(text, e.old, e.new, 1)
+		case e.new == "" || strings.Contains(text, e.new):
+		default:
+			return nil, fmt.Errorf("edit for %s (%s) matches neither its old nor its new text", e.file, e.why)
+		}
+	}
+	files := make([]string, 0, len(out))
+	for file := range out {
+		files = append(files, file)
+	}
+	sort.Strings(files)
+	for _, file := range files {
+		text, err := normalizeADRStatus(out[file])
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", file, err)
+		}
+		out[file] = text
+	}
+
+	headers, err := readADRHeaders(out, files)
+	if err != nil {
+		return nil, err
+	}
+	byFile := map[string]*adrHeader{}
+	for _, h := range headers {
+		byFile[h.file] = h
+	}
+	missing := map[string][]string{}
+	for _, h := range headers {
+		for _, rel := range adrRelations {
+			for _, t := range h.relations[rel] {
+				target, ok := byFile[t.file]
+				if !ok || names(target.relations[rel.inverse()], h.file) {
+					continue
+				}
+				number, _, _ := strings.Cut(h.file, "-")
+				missing[t.file] = append(missing[t.file],
+					fmt.Sprintf("%s [ADR-%s](%s)", rel.inverse().prefix(), number, h.file))
+			}
+		}
+	}
+	for file, add := range missing {
+		sort.Strings(add)
+		text, err := insertAfterStatus(out[file], add)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", file, err)
+		}
+		out[file] = text
+	}
+
+	headers, err = readADRHeaders(out, files)
+	if err != nil {
+		return nil, err
+	}
+	if problems := checkADRCorpus(headers); len(problems) > 0 {
+		return nil, fmt.Errorf("the normalized corpus is still refused:\n  %s", strings.Join(problems, "\n  "))
+	}
+	return out, nil
+}
+
+// insertAfterStatus places lines after a header's status bullet and the
+// lines continuing it.
+func insertAfterStatus(text string, add []string) (string, error) {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		if !strings.HasPrefix(line, adrStatusPrefix) {
+			continue
+		}
+		j := i + 1
+		for j < len(lines) && strings.TrimSpace(lines[j]) != "" &&
+			!strings.HasPrefix(lines[j], "- ") && !strings.HasPrefix(lines[j], "## ") {
+			j++
+		}
+		out := append(append(append([]string{}, lines[:j]...), add...), lines[j:]...)
+		return strings.Join(out, "\n"), nil
+	}
+	return "", fmt.Errorf("no status line to place %v after", add)
+}
+
+func readADRHeaders(corpus map[string]string, files []string) ([]*adrHeader, error) {
+	headers := make([]*adrHeader, 0, len(files))
+	for _, file := range files {
+		row, err := readDocRowFrom(strings.NewReader(corpus[file]), "docs/adr/"+file)
+		if err != nil {
+			return nil, err
+		}
+		headers = append(headers, row.ADR)
+	}
+	return headers, nil
+}
+
+// adrStatusFormCounts counts the header lines in each status spelling,
+// plus the records with none of them.
+func adrStatusFormCounts(corpus map[string]string) map[string]int {
+	counts := map[string]int{}
+	for _, text := range corpus {
+		found := false
+		for _, line := range strings.Split(text, "\n") {
+			if strings.HasPrefix(line, "## ") {
+				break
+			}
+			for _, form := range adrLegacyStatusForms {
+				if form.re.MatchString(line) {
+					counts[form.name]++
+					found = true
+				}
+			}
+		}
+		if !found {
+			counts["none or inline"]++
+		}
+	}
+	return counts
+}
+
+func readADRCorpus(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	corpus := map[string]string{}
+	for _, e := range entries {
+		if e.IsDir() || !isADRFile("docs/adr/"+e.Name()) {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		corpus[e.Name()] = string(b)
+	}
+	if len(corpus) == 0 {
+		t.Fatalf("no record read from %s", dir)
+	}
+	return corpus
+}
+
+func TestTheADRCorpusIsTheNormalizersFixedPoint(t *testing.T) {
+	dir := filepath.Join("..", "..", "docs", "adr")
+	corpus := readADRCorpus(t, dir)
+	normalized, err := normalizeADRCorpus(corpus, adrHeaderEdits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var changed []string
+	for file, text := range normalized {
+		if text != corpus[file] {
+			changed = append(changed, file)
+		}
+	}
+	sort.Strings(changed)
+	if *normalizeADRHeaders {
+		t.Logf("%d records, status forms before: %v", len(corpus), adrStatusFormCounts(corpus))
+		for _, file := range changed {
+			if err := os.WriteFile(filepath.Join(dir, file), []byte(normalized[file]), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Logf("rewrote %d records, status forms after: %v", len(changed), adrStatusFormCounts(normalized))
+		return
+	}
+	if len(changed) > 0 {
+		t.Fatalf("%d record(s) are not written in the header grammar — run with -args -normalize-adr-headers, then review the diff: %v",
+			len(changed), changed)
+	}
+}
+
+// Each legacy spelling the corpus carried comes out in the grammar, and the
+// map's own reader then reads it.
+func TestTheNormalizerWritesEveryLegacyStatusFormInTheGrammar(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"Status: accepted", "- **Status**: Accepted"},
+		{"Status: **accepted** (2026-07-03). Supersedes the lineage +", "- **Status**: Accepted (2026-07-03). Supersedes the lineage +"},
+		{"Status: **accepted (partial)** (2026-06-23) — the quad", "- **Status**: Accepted (partial) (2026-06-23) — the quad"},
+		{"Status: proposed · 2026-07-17", "- **Status**: Proposed · 2026-07-17"},
+		{"- Status: accepted (2026-09-05)", "- **Status**: Accepted (2026-09-05)"},
+		{"**Status:** Accepted (2026-09-17)", "- **Status**: Accepted (2026-09-17)"},
+		{"- **Status**: Arbitrated (2026-10-02 — the operator's decisions)", "- **Status**: Accepted (2026-10-02 — the operator's decisions)"},
+		{"- **Status**: Proposed", "- **Status**: Proposed"},
+	} {
+		t.Run(tc.in, func(t *testing.T) {
+			got, err := normalizeADRStatus("# ADR-001: A decision\n\n" + tc.in + "\n\n## Context\n\nBecause.\n")
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "# ADR-001: A decision\n\n" + tc.want + "\n\n## Context\n\nBecause.\n"
+			if got != want {
+				t.Fatalf("got\n%s\nwant\n%s", got, want)
+			}
+			row, err := readDocRowFrom(strings.NewReader(got), "docs/adr/001-a-decision.md")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p := checkADRCorpus([]*adrHeader{row.ADR}); len(p) > 0 {
+				t.Fatalf("the rewrite is refused by the map's reader: %v", p)
+			}
+		})
+	}
+	if _, err := normalizeADRStatus("# ADR-001\n\nStatus: implemented\n"); err == nil {
+		t.Fatal("a word outside the mapping was rewritten instead of refused")
+	}
+}
+
+// A relation one side declares gains its reciprocal line on the other,
+// after the status bullet and its continuation, naming the record by file.
+func TestTheNormalizerWritesTheMissingReciprocal(t *testing.T) {
+	corpus := map[string]string{
+		"004-provider-fallback-chain.md":            "# ADR-004\n\n- **Status**: Accepted (amended, see\n  below)\n- **Date**: 2026-05-26\n\n## Context\n",
+		"087-cross-backend-model-fallback-chain.md": "# ADR-087\n\n- **Status**: Accepted\n- **Amends**: [ADR-004](004-provider-fallback-chain.md) — in part\n\n## Context\n",
+		"098-connector-catalog.md":                  "# ADR-098\n\n- **Status**: Proposed\n\n## Context\n",
+		"098-dsl-versioning.md":                     "# ADR-098\n\n- **Status**: Accepted\n\n## Context\n",
+		"099-public-contracts.md":                   "# ADR-099\n\n- **Status**: Accepted\n- **Amended by**: [ADR-100](100-next.md)\n\n## Context\n",
+		"100-next.md":                               "# ADR-100\n\n- **Status**: Accepted\n- **Amends**: [ADR-098](098-dsl-versioning.md), [ADR-099](099-public-contracts.md)\n\n## Context\n",
+	}
+	out, err := normalizeADRCorpus(corpus, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "# ADR-004\n\n- **Status**: Accepted (amended, see\n  below)\n- **Amended by**: [ADR-087](087-cross-backend-model-fallback-chain.md)\n- **Date**: 2026-05-26\n\n## Context\n"
+	if out["004-provider-fallback-chain.md"] != want {
+		t.Fatalf("the reciprocal is not placed after the status bullet:\n%s", out["004-provider-fallback-chain.md"])
+	}
+	if !strings.Contains(out["098-dsl-versioning.md"], "- **Amended by**: [ADR-100](100-next.md)\n") {
+		t.Fatalf("the reciprocal is missing on the record the file names:\n%s", out["098-dsl-versioning.md"])
+	}
+	if out["098-connector-catalog.md"] != corpus["098-connector-catalog.md"] || out["099-public-contracts.md"] != corpus["099-public-contracts.md"] {
+		t.Fatal("a record the relations do not name, or one already reciprocal, was rewritten")
+	}
+}

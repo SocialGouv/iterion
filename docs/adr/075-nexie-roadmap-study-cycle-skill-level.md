@@ -1,6 +1,6 @@
 # ADR-075 — Nexie v3: the roadmap-study cycle as a skill-level behavior
 
-Status: **accepted** (2026-07-16). Ships with the whats-next 0.3.0
+- **Status**: Accepted (2026-07-16). Ships with the whats-next 0.3.0
 upgrade (skills rewrite + prompt/effort/budget deltas; no graph
 change). Extends ADR-060 (conversational single-agent bots) without
 modifying it.

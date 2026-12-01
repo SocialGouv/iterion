@@ -3,6 +3,7 @@
 - **Status**: Accepted (amended 2026-06-22 — per-element model shipped, see
   below; the cross-API deferral recorded here is discharged by
   [ADR-087](087-cross-backend-model-fallback-chain.md))
+- **Amended by**: [ADR-087](087-cross-backend-model-fallback-chain.md)
 - **Date**: 2026-05-26
 - **Authors**: devthejo
 - **Code**: [pkg/backend/model/executor_retry.go](../../pkg/backend/model/executor_retry.go)

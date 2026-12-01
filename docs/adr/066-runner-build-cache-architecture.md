@@ -1,6 +1,6 @@
 # ADR-066 — Runner build-cache architecture: shared RWX Go caches now, Nix binary-cache substituter next
 
-- Status: accepted
+- **Status**: Accepted
 - Date: 2026-07-10
 - Deciders: jo (direction), Claude (analysis + implementation)
 

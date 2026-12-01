@@ -1,6 +1,7 @@
 # ADR-123: Run bundles seal under a per-run DEK carried in the queue envelope
 
-Date: 2026-10-06. Status: accepted (operator decision, sovereign pools P4-b / D13).
+Date: 2026-10-06.
+- **Status**: Accepted (operator decision, sovereign pools P4-b / D13).
 
 ## Context
 

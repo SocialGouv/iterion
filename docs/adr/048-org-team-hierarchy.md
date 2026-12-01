@@ -1,7 +1,8 @@
 # ADR-048 — Org → Teams two-level hierarchy
 
-Status: **Accepted** (implemented — P0→P2)
+- **Status**: Accepted (implemented — P0→P2)
 Date: 2026-06-27 (implemented 2026-06-28)
+- **Amended by**: [ADR-175](175-the-org-is-the-envelope-of-budget-and-capacity.md)
 
 ## Context
 

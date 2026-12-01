@@ -1,6 +1,6 @@
 # ADR-052 — Mono/dual review topology for bi-model review-loop bots
 
-Status: **accepted → implemented** (2026-07-01); **amended by ADR-169** (2026-11-18).
+- **Status**: Accepted → implemented (2026-07-01); **amended by ADR-169** (2026-11-18).
 
 [ADR-169](169-a-run-reads-no-environment-and-the-catalogue-names-roles-not-vendors.md)
 renames the modes to `single | paired` and retires the

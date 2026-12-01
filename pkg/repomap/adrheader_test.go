@@ -1,0 +1,224 @@
+package repomap
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/SocialGouv/iterion/internal/gittest"
+)
+
+// writeDocsTree writes a git repository holding the given docs pages and
+// returns its root.
+func writeDocsTree(t *testing.T, pages map[string]string) string {
+	t.Helper()
+	root := t.TempDir()
+	for rel, body := range pages {
+		abs := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(abs, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gittest.Run(t, root, "init")
+	gittest.Run(t, root, "add", ".")
+	return root
+}
+
+const adrSection = "\n## Context\n\nBecause of the reason.\n"
+
+// The self-bite: a tree carrying one record the grammar cannot read fails
+// the docs map, and the refusal names that record's file. One case per rule,
+// each isolated, so every refusal is seen to fire on its own.
+func TestAnUnreadableADRHeaderFailsTheMap(t *testing.T) {
+	good := "# ADR-001: A decision\n\n- **Status**: Accepted\n" + adrSection
+	for _, tc := range []struct {
+		name  string
+		pages map[string]string
+		file  string
+		want  string
+	}{
+		{
+			name:  "legacy status spelling",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\nStatus: accepted\n" + adrSection},
+			file:  "docs/adr/002-b.md:3",
+			want:  "a status written outside the grammar",
+		},
+		{
+			name:  "bold-colon status spelling",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n**Status:** Accepted\n" + adrSection},
+			file:  "docs/adr/002-b.md:3",
+			want:  "a status written outside the grammar",
+		},
+		{
+			name:  "status inline in the date sentence",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\nDate: 2026-10-06. Status: accepted.\n" + adrSection},
+			file:  "docs/adr/002-b.md:3",
+			want:  "a status written outside the grammar",
+		},
+		{
+			name:  "status spelled on a line continuing a bullet",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Date**: 2026-12-01\nStatus: accepted\n" + adrSection},
+			file:  "docs/adr/002-b.md:4",
+			want:  "a status written outside the grammar",
+		},
+		{
+			name:  "no status line",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Date**: 2026-12-01\n" + adrSection},
+			file:  "docs/adr/002-b.md:",
+			want:  "no `- **Status**: <Word>` line above the first section",
+		},
+		{
+			name:  "no status line and no section",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\nBecause.\n"},
+			file:  "docs/adr/002-b.md:",
+			want:  "no `- **Status**: <Word>` line above the first section",
+		},
+		{
+			name:  "status word outside the closed set",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Implemented (2026-12-01)\n" + adrSection},
+			file:  "docs/adr/002-b.md:3",
+			want:  `status "Implemented" is not one of`,
+		},
+		{
+			name:  "status word in the wrong case",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: accepted\n" + adrSection},
+			file:  "docs/adr/002-b.md:3",
+			want:  `status "accepted" is not one of`,
+		},
+		{
+			name:  "two status lines",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n- **Status**: Proposed\n" + adrSection},
+			file:  "docs/adr/002-b.md:4",
+			want:  "a second status line",
+		},
+		{
+			name:  "relation naming a bare number",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n- **Amends**: ADR-001\n" + adrSection},
+			file:  "docs/adr/002-b.md:4",
+			want:  "Amends names no record",
+		},
+		{
+			name:  "relation naming a path, not a file name",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n- **Amends**: [ADR-001](../adr/001-a.md)\n" + adrSection},
+			file:  "docs/adr/002-b.md:4",
+			want:  `Amends target "../adr/001-a.md" is not a record's file name`,
+		},
+		{
+			name:  "relation in another spelling",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n**Amends:** [ADR-001](001-a.md)\n" + adrSection},
+			file:  "docs/adr/002-b.md:4",
+			want:  "a relation written outside the grammar",
+		},
+		{
+			name:  "relation to a record that does not exist",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n- **Amends**: [ADR-009](009-gone.md)\n" + adrSection},
+			file:  "docs/adr/002-b.md:4",
+			want:  "Amends 009-gone.md, which is not a record in docs/adr",
+		},
+		{
+			name:  "relation the target does not name back",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n- **Amends**: [ADR-001](001-a.md)\n" + adrSection},
+			file:  "docs/adr/002-b.md:4",
+			want:  "but docs/adr/001-a.md has no `- **Amended by**: [ADR-NNN](002-b.md)` line",
+		},
+		{
+			name:  "Superseded with no successor",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Superseded\n" + adrSection},
+			file:  "docs/adr/002-b.md:3",
+			want:  "status Superseded with no",
+		},
+		{
+			name: "a successor while the status says Accepted",
+			pages: map[string]string{
+				"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n- **Superseded by**: [ADR-003](003-c.md)\n" + adrSection,
+				"docs/adr/003-c.md": "# ADR-003\n\n- **Status**: Accepted\n- **Supersedes**: [ADR-002](002-b.md)\n" + adrSection,
+			},
+			file: "docs/adr/002-b.md:4",
+			want: "Superseded by a record while the status says Accepted",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pages := map[string]string{"docs/adr/001-a.md": good}
+			for rel, body := range tc.pages {
+				pages[rel] = body
+			}
+			_, err := docsPages{}.Extract(writeDocsTree(t, pages))
+			if err == nil {
+				t.Fatal("the map was generated over an unreadable ADR header")
+			}
+			if !strings.Contains(err.Error(), tc.file) || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("the refusal does not name %s with %q:\n%v", tc.file, tc.want, err)
+			}
+			if strings.Contains(err.Error(), "docs/adr/001-a.md:") {
+				t.Fatalf("the readable record was refused too:\n%v", err)
+			}
+		})
+	}
+}
+
+// The whole grammar, read: notes after the word, continuation lines, several
+// targets on one line, both reciprocal pairs, a Superseded record — and the
+// header metadata never becomes the page's opening sentence.
+func TestTheADRGrammarReadsAWellFormedCorpus(t *testing.T) {
+	root := writeDocsTree(t, map[string]string{
+		"docs/adr/README.md": "# Architecture decision records\n\nThe index.\n",
+		"docs/adr/001-a.md": "# ADR-001: First\n\n- **Status**: Superseded (2026-12-01) — see\n  the record that replaced it\n" +
+			"- **Superseded by**: [ADR-003](003-c.md)\n- **Code**: [x.go](../../x.go)\n  (`Symbol`),\n" + adrSection,
+		"docs/adr/002-b.md": "# ADR-002: Second\n\nDate: 2026-11-30.\n- **Status**: Accepted\n- **Amended by**: [ADR-003](003-c.md) (in part)\n" + adrSection,
+		"docs/adr/003-c.md": "# ADR-003: Third\n\n- **Status**: Proposed. Lands with its PR.\n" +
+			"- **Supersedes**: [ADR-001](001-a.md)\n- **Amends**: [ADR-002](002-b.md) — its clause 2\n" + adrSection,
+	})
+	out, err := docsPages{}.Extract(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"| ADR-001: First | Because of the reason. | Superseded (2026-12-01) — see |",
+		"| ADR-002: Second | Date: 2026-11-30. | Accepted |",
+		"| ADR-003: Third | Because of the reason. | Proposed. |",
+		"| Architecture decision records | The index. | — |",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing row cells %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "the record that replaced it") || strings.Contains(out, "(`Symbol`)") {
+		t.Fatalf("a header bullet's continuation became a page's opening sentence:\n%s", out)
+	}
+}
+
+// Acceptance over the real tree: every record under docs/adr reads under the
+// grammar, with its status, and the corpus-wide checks pass.
+func TestEveryRecordInTheTreeReadsUnderTheGrammar(t *testing.T) {
+	dir := filepath.Join("..", "..", "docs", "adr")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var headers []*adrHeader
+	for _, e := range entries {
+		rel := "docs/adr/" + e.Name()
+		if e.IsDir() || !isADRFile(rel) {
+			continue
+		}
+		row, err := readDocRow(filepath.Join(dir, e.Name()), rel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row.ADR == nil || row.ADR.status == "" {
+			t.Errorf("%s: no status read", rel)
+		}
+		headers = append(headers, row.ADR)
+	}
+	if len(headers) < 175 {
+		t.Fatalf("read %d records, the tree holds at least 175", len(headers))
+	}
+	if problems := checkADRCorpus(headers); len(problems) > 0 {
+		t.Fatalf("%d problem(s):\n  %s", len(problems), strings.Join(problems, "\n  "))
+	}
+	t.Logf("%d/%d records readable", len(headers), len(headers))
+}

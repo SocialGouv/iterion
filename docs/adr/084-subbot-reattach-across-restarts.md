@@ -1,7 +1,7 @@
 # ADR-084 — Subbot parents re-attach to their child across a restart
 
 Date: 2026-07-22
-Status: accepted
+- **Status**: Accepted
 
 ## Context
 

@@ -1,6 +1,6 @@
 # ADR-101: The App withdraws the review request its own review answered
 
-**Status:** Accepted (2026-09-17)
+- **Status**: Accepted (2026-09-17)
 **Relates to:** `forge.ReviewerAssigner` (#604 / #605, the opening half of the same gesture), the per-product write attribution settled 2026-09-10
 
 ## Context

@@ -173,7 +173,13 @@ func rewordPackage(rel string) func(*testing.T, string) {
 
 func addPage(rel string) func(*testing.T, string) {
 	return func(t *testing.T, root string) {
-		write(t, root, rel, "# "+filepath.Base(rel)+"\n\nIt says one thing.\n")
+		header := ""
+		if strings.HasPrefix(rel, "docs/adr/") {
+			// A record states its status: the docs map refuses one that
+			// does not (docs/adr/README.md, "Header grammar").
+			header = "- **Status**: Accepted\n\n"
+		}
+		write(t, root, rel, "# "+filepath.Base(rel)+"\n\n"+header+"It says one thing.\n")
 	}
 }
 

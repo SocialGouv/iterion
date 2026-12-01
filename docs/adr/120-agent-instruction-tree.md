@@ -1,6 +1,6 @@
 # ADR-120 — One canonical instruction root, with its size gated
 
-- Status: accepted
+- **Status**: Accepted
 - Date: 2026-10-01
 - Deciders: jo (direction: one root for every harness, a two-level tree, budgets enforced), Claude (analysis)
 - Relates to: [097-github-projects-v2-board-sync.md](097-github-projects-v2-board-sync.md)

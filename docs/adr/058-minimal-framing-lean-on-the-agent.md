@@ -1,6 +1,6 @@
 # ADR-058 — Minimal framing: lean on the agent, don't cage it in a graph
 
-Status: **accepted** (2026-07-03). Amends the improve-loop lineage
+- **Status**: Accepted (2026-07-03). Amends the improve-loop lineage
 (ADR-011 chunking → ADR-055 per-unit convergence → ADR-057 axis-sweep) with the
 lesson those three iterations kept re-learning the hard way: for a code-writing
 campaign bot, **the deficit is framing, not capability**. Piloted by rewriting

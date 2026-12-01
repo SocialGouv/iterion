@@ -1,6 +1,6 @@
 # ADR-079 — Cloud-portable plugin & library skills
 
-Status: **accepted** (2026-07-20).
+- **Status**: Accepted (2026-07-20).
 
 ## Context
 
