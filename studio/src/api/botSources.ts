@@ -67,6 +67,32 @@ export function putBotSource(
   });
 }
 
+// BotSourceView is what a bundle write answers (PUT and import): the stored
+// bundle plus the warnings the write raised (a slug that differs from the
+// manifest name, …).
+export interface BotSourceView extends BotSourceFull {
+  warnings?: string[];
+}
+
+// importBotSource uploads a .botz archive (zip or tar.gz) into the team store
+// under `slug`, through the same compile the editor's writes pass. An existing
+// slug is refused (409) unless `replace` is set. The browser types the
+// multipart body itself (apiRequest leaves FormData's Content-Type alone).
+export function importBotSource(
+  teamID: string,
+  slug: string,
+  file: File,
+  opts: { replace?: boolean } = {},
+): Promise<BotSourceView> {
+  const form = new FormData();
+  form.append("file", file);
+  if (opts.replace) form.append("replace", "true");
+  return apiRequest<BotSourceView>(`${base(teamID)}/${encodeURIComponent(slug)}/import`, {
+    method: "POST",
+    body: form,
+  });
+}
+
 // forkBotSource copies a read-only baked catalog bot into the team store under a
 // new slug, so it becomes editable.
 export function forkBotSource(

@@ -105,7 +105,7 @@ export default function BindingsTab({ teamID, canManage }: Props) {
   if (unavailable) {
     return (
       <EmptyState
-        title="Bot bindings not enabled on this server"
+        title="Bot secrets not enabled on this server"
         message="Bot-secret bindings require a multi-tenant deployment."
       />
     );
@@ -124,7 +124,7 @@ export default function BindingsTab({ teamID, canManage }: Props) {
 
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
-          <div className="font-medium">Bot bindings</div>
+          <div className="font-medium">Bot secrets</div>
           <p className="text-xs text-fg-subtle">
             Map a team secret to the name a bot's workflow declares in its <code>secrets:</code>{" "}
             block (optionally narrowing the egress hosts) — or pin a context document (a file in a
@@ -200,7 +200,7 @@ export default function BindingsTab({ teamID, canManage }: Props) {
       {(noBots ? (
           <EmptyState
             title="No bots in your catalog yet"
-            message="Bindings target bots discovered from your workspace or the marketplace. Once a bot exists on this server, pick it above to manage its bindings."
+            message="Bot secrets target bots discovered from your workspace or the marketplace. Once a bot exists on this server, pick it above to manage its secrets."
             action={
               <Button size="sm" variant="secondary" onClick={() => navigate("/bots")}>
                 Open the Bots catalog
@@ -208,7 +208,7 @@ export default function BindingsTab({ teamID, canManage }: Props) {
             }
           />
         ) : !activeBot ? (
-          <EmptyState message="Pick a bot to view its bindings." />
+          <EmptyState message="Pick a bot to view its secrets." />
         ) : loading ? (
           <TableSkeleton rows={4} cols={6} />
         ) : bindings.length === 0 ? (

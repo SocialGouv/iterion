@@ -77,7 +77,7 @@ export default function SecretsTab({ teamID, canManage }: Props) {
     const ok = await confirm({
       title: `Delete ${rec.name}?`,
       message:
-        "Bot bindings that reference this secret will stop resolving immediately. Workflows that need it will fail until you add a new secret with the same workflow name.",
+        "Bot secrets that reference this secret will stop resolving immediately. Workflows that need it will fail until you add a new secret with the same workflow name.",
       confirmLabel: "Delete",
       confirmVariant: "danger",
     });
@@ -119,7 +119,7 @@ export default function SecretsTab({ teamID, canManage }: Props) {
           className="text-accent-text hover:underline"
           onClick={() => navigate("/integrations?tab=bindings")}
         >
-          Bot bindings
+          Bot secrets
         </button>
         .
       </p>
