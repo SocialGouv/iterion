@@ -185,6 +185,13 @@ func (s *Service) Fork(ctx context.Context, spec ForkSpec) (*ForkResult, error) 
 	child.BundleVersion = parent.BundleVersion
 	child.BundleWorkflow = parent.BundleWorkflow
 	child.BundleDisplayName = parent.BundleDisplayName
+	// The bot that served the launch, whatever the workspace arm below: a
+	// resume re-resolves the SAME bot row from these, and a run that carries
+	// none of them reads as a loose `.bot`, resumed on its recorded text
+	// without the bot's bundle.
+	child.BotID = parent.BotID
+	child.BotSourceTier = parent.BotSourceTier
+	child.BotSourceTenant = parent.BotSourceTenant
 	child.LaunchEnv = parent.LaunchEnv
 	child.IterionVersion = parent.IterionVersion
 	child.TenantID = parent.TenantID
@@ -310,7 +317,6 @@ func (s *Service) Fork(ctx context.Context, spec ForkSpec) (*ForkResult, error) 
 		child.RepoURL = parent.RepoURL
 		child.RepoSHA = parent.RepoSHA
 		child.ProjectPath = parent.ProjectPath
-		child.BotID = parent.BotID
 		child.SecretOverrides = parent.SecretOverrides
 		// The pin belongs HERE and not above the branch, beside the
 		// RepoURL/RepoSHA it certifies. Hoisted, it produced a child with an
