@@ -99,12 +99,5 @@ func tryStreamReadLock(path, label string) (RunLock, streamReadLockOutcome, erro
 // Match Go's long-path support when calling the native sharing-aware opener.
 // The input is the already captured canonical store path, not a fresh alias.
 func streamWindowsReadPath(path string) (string, error) {
-	if hasExtendedPrefix(path) {
-		return path, nil
-	}
-	absolute, e := filepath.Abs(path)
-	if e != nil {
-		return "", e
-	}
-	return windowsExtendedPath(absolute), nil
+	return windowsExtendedName(path, filepath.Abs)
 }

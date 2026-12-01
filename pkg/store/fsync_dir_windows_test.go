@@ -30,32 +30,75 @@ func TestExtendedLengthPath(t *testing.T) {
 	}
 }
 
-// A short relative name is long once resolved against a deep working
-// directory: os measures the absolute path, and so must fsyncDir.
-//
-// The working directory is built to an exact length so the verdict does not
-// depend on the host's TEMP: at windowsMaxDirPath-2 bytes it is itself below
-// the threshold and within SetCurrentDirectory's MAX_PATH-2 limit, while the
-// absolute form of "rel" (4 bytes more) is past it and must be prefixed.
-func TestExtendedLengthPath_MeasuresARelativePathFromTheWorkingDirectory(t *testing.T) {
-	const cwdLen = windowsMaxDirPath - 2
+// chdirToLength makes the working directory a fresh directory of exactly n
+// bytes under the test's temp dir, skipping when that dir is too long.
+func chdirToLength(t *testing.T, n int) string {
+	t.Helper()
 	base := t.TempDir()
-	pad := cwdLen - len(base) - 1
+	pad := n - len(base) - 1
 	if pad < 1 {
-		t.Skipf("temp dir is %d bytes, no room for a %d-byte working directory", len(base), cwdLen)
+		t.Skipf("temp dir is %d bytes, no room for a %d-byte working directory", len(base), n)
 	}
 	cwd := filepath.Join(base, strings.Repeat("c", pad))
-	if len(cwd) != cwdLen {
-		t.Fatalf("working directory is %d bytes, want %d", len(cwd), cwdLen)
+	if len(cwd) != n {
+		t.Fatalf("working directory is %d bytes, want %d", len(cwd), n)
 	}
 	if err := os.MkdirAll(cwd, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Chdir(cwd)
-	got := extendedLengthPath("rel")
+	return cwd
+}
+
+// A short relative name is long once resolved against a deep working
+// directory: os measures the absolute path, and so must fsyncDir. The
+// lengths are literal, not derived from windowsMaxDirPath, so they pin the
+// threshold through the real filepath.Abs: Abs("rel") is the working
+// directory plus 4 bytes, 248 (prefixed) under 244 bytes and 247 (left
+// alone) under 243.
+func TestExtendedLengthPath_MeasuresARelativePathFromTheWorkingDirectory(t *testing.T) {
+	t.Run("absolute 248 bytes", func(t *testing.T) {
+		cwd := chdirToLength(t, 244)
+		if got, want := extendedLengthPath("rel"), `\\?\`+filepath.Join(cwd, "rel"); got != want {
+			t.Fatalf("extendedLengthPath(%q) under a %d-byte cwd = %.60q…, want %.60q…", "rel", len(cwd), got, want)
+		}
+	})
+	t.Run("absolute 247 bytes", func(t *testing.T) {
+		cwd := chdirToLength(t, 243)
+		if got := extendedLengthPath("rel"); got != "rel" {
+			t.Fatalf("extendedLengthPath(%q) under a %d-byte cwd = %.60q…, want it unchanged", "rel", len(cwd), got)
+		}
+	})
+}
+
+// Under a working directory in \\?\ form, filepath.Abs returns a \\?\
+// path: both openers must hand it over as is, never wrapped into
+// \\?\UNC\?\…, and the sync must reach the directory.
+func TestWindowsOpeners_KeepAnExtendedWorkingDirectory(t *testing.T) {
+	cwd := chdirToLength(t, 244)
+	t.Chdir(`\\?\` + cwd)
 	want := `\\?\` + filepath.Join(cwd, "rel")
-	if got != want {
-		t.Fatalf("extendedLengthPath(%q) under a %d-char cwd = %.60q…, want %.60q…", "rel", len(cwd), got, want)
+	if got := extendedLengthPath("rel"); got != want {
+		t.Errorf("extendedLengthPath(%q) under an extended cwd = %.60q…, want %.60q…", "rel", got, want)
+	}
+	if got, err := streamWindowsReadPath("rel"); err != nil || got != want {
+		t.Errorf("streamWindowsReadPath(%q) under an extended cwd = %.60q…, %v; want %.60q…, nil", "rel", got, err, want)
+	}
+	if err := os.Mkdir("rel", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := SyncDir("rel"); err != nil {
+		t.Fatalf("SyncDir(%q) under an extended cwd = %v, want nil", "rel", err)
+	}
+}
+
+// The stream opener passes an extended or device path through on its
+// prefix alone, whichever separator it is written with.
+func TestStreamWindowsReadPath_KeepsPrefixedPaths(t *testing.T) {
+	for _, p := range []string{`\\?\C:\x`, `//?/C:/x`, `\??\C:\x`, `\\.\X`, `//./X`} {
+		if got, err := streamWindowsReadPath(p); err != nil || got != p {
+			t.Errorf("streamWindowsReadPath(%q) = %q, %v; want it unchanged, nil", p, got, err)
+		}
 	}
 }
 

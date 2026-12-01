@@ -47,23 +47,10 @@ func fsyncDir(dir string) error {
 	return closeErr
 }
 
-// windowsMaxDirPath is MAX_PATH less room for an 8.3 file name: the length
-// from which the os package prefixes a path it hands to Windows.
-const windowsMaxDirPath = 248
-
 // extendedLengthPath gives CreateFile the \\?\ form of a path too long for
 // MAX_PATH, as the os package does for its own calls: without it a host
 // that has not enabled long paths would refuse to sync a directory the os
-// package has just written into. Like os, it measures the absolute path
-// (a short relative name under a deep working directory is long too) and
-// leaves a path that already carries a \\?\, \??\ or \\.\ prefix alone.
+// package has just written into. windowsLongPath holds the rule.
 func extendedLengthPath(p string) string {
-	if hasExtendedPrefix(p) {
-		return p
-	}
-	abs, err := filepath.Abs(p)
-	if err != nil || len(abs) < windowsMaxDirPath {
-		return p
-	}
-	return windowsExtendedPath(abs)
+	return windowsLongPath(p, filepath.Abs)
 }
