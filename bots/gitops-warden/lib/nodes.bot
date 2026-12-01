@@ -833,14 +833,26 @@ try:
     with urllib.request.urlopen(req, timeout=60) as resp:
         res = json.loads(resp.read().decode('utf-8', 'replace'))
 except urllib.error.HTTPError as e:
-    detail = ''
+    raw = ''
     try:
-        detail = e.read().decode('utf-8', 'replace')[:400]
+        raw = e.read().decode('utf-8', 'replace')
     except Exception:
         pass
+    detail = raw[:400]
+    # The 502 of a verdict that did not land still says what became of the
+    # gate: the server posts the status before giving up on the review, and a
+    # status it posted, or holds, is not one this run lost.
+    try:
+        answered = json.loads(raw) if raw else {}
+    except ValueError:
+        answered = {}
+    if not isinstance(answered, dict):
+        answered = {}
     emit({'requested': True, 'outcome': 'refused', 'verdict_refused_reason': 'l' + chr(39) + 'endpoint publish a répondu ' + str(e.code) + ' : ' + detail,
-          'review_url': '', 'gate_requested': gate_enabled, 'gate_posted': False, 'gate_state': '',
-          'gate_skipped_reason': 'publish en échec', 'approve_posted': False, 'reviewers_added': '',
+          'review_url': '', 'gate_requested': gate_enabled, 'gate_posted': bool(answered.get('gate_posted')),
+          'gate_state': str(answered.get('gate_state') or ''),
+          'gate_disposition': str(answered.get('gate_disposition') or ''),
+          'gate_skipped_reason': str(answered.get('gate_error') or '') or 'publish en échec', 'approve_posted': False, 'reviewers_added': '',
           'merge_armed': False, 'merge_state': '', 'escalate_reasons': reasons_out, 'blocking': blocking})
 except Exception as e:
     emit({'requested': True, 'outcome': 'refused', 'verdict_refused_reason': 'l' + chr(39) + 'endpoint publish était injoignable : ' + str(e),
@@ -871,6 +883,7 @@ emit({'requested': True,
       'gate_requested': gate_enabled, 'gate_posted': bool(res.get('gate_posted')),
       'gate_state': str(res.get('gate_state', '')),
       'gate_skipped_reason': str(res.get('gate_error', '')),
+      'gate_disposition': str(res.get('gate_disposition') or ''),
       'approve_posted': bool(vr.get('approve_posted')),
       'reviewers_added': chr(10).join(vr.get('reviewers_added') or []),
       'merge_armed': bool(vr.get('merge_armed')), 'merge_state': str(vr.get('merge_state', '')),
@@ -887,11 +900,12 @@ emit({'requested': True,
 ## skipped is a loud VERDICT NOT ENFORCED; a refusal with no gesture at
 ## all names its reason.
 tool publish_health:
-  command: `OUTCOME={{input.outcome}} REFUSED={{input.verdict_refused_reason}} GATE_REQUESTED={{input.gate_requested}} GATE_POSTED={{input.gate_posted}} GATE_SKIP={{input.gate_skipped_reason}} BLOCKING={{input.blocking}} APPROVE_POSTED={{input.approve_posted}} MERGE_ARMED={{input.merge_armed}} MODE={{vars.mode}} python3 -I -c "
+  command: `OUTCOME={{input.outcome}} REFUSED={{input.verdict_refused_reason}} REVIEW_URL={{input.review_url}} GATE_DISPOSITION={{input.gate_disposition}} CLAIMED={{vars.forge_publish_url}} GATE_REQUESTED={{input.gate_requested}} GATE_POSTED={{input.gate_posted}} GATE_SKIP={{input.gate_skipped_reason}} BLOCKING={{input.blocking}} APPROVE_POSTED={{input.approve_posted}} MERGE_ARMED={{input.merge_armed}} MODE={{vars.mode}} python3 -I -c "
 import os, json
 
 def emit(ok, banner, degraded):
-    print(json.dumps({'healthy': ok, 'banner': banner, 'degraded': degraded}))
+    print(json.dumps({'healthy': ok, 'banner': banner, 'degraded': degraded,
+                      'gate_outcome': gate_outcome, 'gate_reason': gate_reason}))
     raise SystemExit(0)
 
 def truth(v):
@@ -904,6 +918,26 @@ refused = os.environ.get('REFUSED', '').strip()
 approved = truth(os.environ.get('APPROVE_POSTED'))
 armed = truth(os.environ.get('MERGE_ARMED'))
 mode = os.environ.get('MODE', 'dry_run').strip()
+
+# The run's own end says whether its gate claim was answered: the edges after
+# this node type it GATE_STATUS_NOT_POSTED or VERDICT_NOT_PUBLISHED, whichever
+# banner reads first below. A gate the server holds (deferred) or answers
+# (superseded; refused, which the reconciler answers with its own diagnosis)
+# is not this run's to type: a head that moved while the review ran is the
+# ordinary case, never a failure.
+answered_elsewhere = os.environ.get('GATE_DISPOSITION', '').strip() in ('deferred', 'superseded', 'refused')
+review_url = os.environ.get('REVIEW_URL', '').strip()
+# A run without the server's publish grant (a local run) holds no claim:
+# nothing answers or relaunches it, and the banner above already says what
+# did not land.
+claimed = os.environ.get('CLAIMED', '').strip() != ''
+gate_outcome, gate_reason = '', ''
+if gate_requested and not gate_posted and not answered_elsewhere and claimed:
+    cause = os.environ.get('GATE_SKIP', '') or 'no reason recorded'
+    if review_url:
+        gate_outcome, gate_reason = 'status_not_posted', cause + '; the verdict is in ' + review_url
+    else:
+        gate_outcome, gate_reason = 'nothing_published', cause + '; no verdict landed either (' + (refused or 'no reason recorded') + ')'
 
 if gate_requested and not gate_posted:
     emit(False, 'GATE DE MERGE NON POSTÉ : ' + (os.environ.get('GATE_SKIP', '') or 'la forge a refusé le statut'), True)

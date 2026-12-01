@@ -312,6 +312,10 @@ schema publish_output:
   gate_requested: bool
   gate_posted: bool
   gate_skipped_reason: string
+  ## gate_disposition: what the iterion server says became of the gate:
+  ## posted | deferred | superseded | refused | failed ('' when the server
+  ## was not reached, or no gate was asked for).
+  gate_disposition: string
   ## evaluation: the review was built and publish_mode=off withheld it --
   ## no request reached the forge-publish endpoint, by design. False on every
   ## other exit; gate_requested is false on every exit of such a run, since
@@ -346,6 +350,7 @@ schema publish_health_input:
   gate_requested: bool
   gate_posted: bool
   gate_skipped_reason: string
+  gate_disposition: string
   ## publish_output.evaluation: a review withheld by publish_mode=off reads
   ## as evaluation mode, neither a lost publish nor a healthy one.
   evaluation: bool
@@ -358,3 +363,10 @@ schema publish_health_input:
 schema publish_health_output:
   degraded: bool
   banner: string
+  ## gate_outcome: how the merge-gate claim ended, read by the run's last
+  ## edges. '' = answered (posted, or held or answered by the server), or no
+  ## gate was asked for; 'status_not_posted' = the review landed and its
+  ## status did not; 'nothing_published' = neither did. gate_reason: the
+  ## cause, then where the verdict is: the message the run's failure carries.
+  gate_outcome: string
+  gate_reason: string

@@ -80,6 +80,9 @@ schema verdict_output:
   gate_posted: bool
   gate_state: string
   gate_skipped_reason: string
+  ## What the iterion server says became of the gate: posted | deferred |
+  ## superseded | refused | failed ('' when the server was not reached).
+  gate_disposition: string
   ## The verdict verbs, as the server executed (or refused) them.
   approve_posted: bool
   reviewers_added: string
@@ -94,3 +97,10 @@ schema health_output:
   healthy: bool
   banner: string
   degraded: bool
+  ## How the merge-gate claim ended, read by the run's last edges: '' =
+  ## answered (posted, held or answered by the server) or no gate asked for;
+  ## 'status_not_posted' = the verdict landed and its status did not;
+  ## 'nothing_published' = neither did. gate_reason: the cause, then where
+  ## the verdict is — the message the run's failure carries.
+  gate_outcome: string
+  gate_reason: string

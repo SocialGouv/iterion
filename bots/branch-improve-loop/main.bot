@@ -1281,6 +1281,13 @@ schema post_feedback_output:
   ## Echoed from the input so the graph can route on it (a `when` reads a
   ## boolean off the SOURCE node's own output).
   superseded: bool
+  ## How the merge-gate claim ended, read by the run's last edges: '' =
+  ## answered, held or answered by the server, or no claim held;
+  ## 'status_not_posted' = the verdict landed and its status did not;
+  ## 'nothing_published' = neither did. gate_reason: the cause, then where
+  ## the verdict is — the message the run's failure carries.
+  gate_outcome: string
+  gate_reason: string
 
 ## forge_auth_probe output — deterministic "can we push?" so finalize_mr (an
 ## LLM agent) is only ever entered when a push credential actually exists.
@@ -2696,9 +2703,19 @@ def flag(name):
 def emit(posted, note):
     # superseded is echoed from the input so the graph can route the run to its
     # typed terminal: a pull request that merged mid-campaign takes a comment,
-    # never a verdict on the head it left behind.
-    print(json.dumps({'posted': posted, 'note': note, 'superseded': flag('SUPERSEDED')}))
+    # never a verdict on the head it left behind. gate_outcome says how the
+    # merge-gate claim ended, for the edges that type a claim left unanswered.
+    print(json.dumps({'posted': posted, 'note': note, 'superseded': flag('SUPERSEDED'),
+                      'gate_outcome': gate_outcome, 'gate_reason': gate_reason}))
     raise SystemExit(0)
+
+# How the merge-gate claim ended: '' = answered (posted, or held or answered by
+# the server: deferred, superseded, refused), or no gate asked for, or no claim
+# held; 'status_not_posted' = the verdict landed and its status did not;
+# 'nothing_published' = neither did. Only a run that POSTed a gate with the
+# server's grant holds a claim: every exit before that keeps the defaults.
+gate_outcome, gate_reason = '', ''
+ANSWERED_ELSEWHERE = ('deferred', 'superseded', 'refused')
 
 nl = chr(10)
 pr = os.environ.get('PR_URL', '').strip()
@@ -2871,13 +2888,32 @@ try:
         res = json.loads(resp.read().decode())
 except urllib.error.HTTPError as e:
     try:
-        detail = e.read().decode()[:500].strip()
+        raw = e.read().decode()
     except Exception:
-        detail = ''
+        raw = ''
+    detail = raw[:500].strip()
+    # The 502 of a verdict that did not land still says what became of the
+    # gate: the server posts the status before giving up on the review, and a
+    # status it posted, or holds, is not one this run lost.
+    try:
+        answered = json.loads(raw) if raw else {}
+    except ValueError:
+        answered = {}
+    if not isinstance(answered, dict):
+        answered = {}
+    if 'gate' in payload and not answered.get('gate_posted') and str(answered.get('gate_disposition') or '') not in ANSWERED_ELSEWHERE:
+        gate_outcome = 'nothing_published'
+        gate_reason = (str(answered.get('gate_error') or '') or 'forge publish endpoint HTTP ' + str(e.code)) + '; no verdict landed either (' + (detail or 'no reason recorded') + ')'
     emit(False, 'forge publish endpoint HTTP ' + str(e.code) + ': ' + detail)
 except Exception as e:
+    if 'gate' in payload:
+        gate_outcome = 'nothing_published'
+        gate_reason = 'forge publish endpoint unreachable: ' + str(e)[:200]
     emit(False, 'forge publish endpoint unreachable: ' + str(e)[:200])
 
+if 'gate' in payload and not res.get('gate_posted') and str(res.get('gate_disposition') or '') not in ANSWERED_ELSEWHERE:
+    gate_outcome = 'status_not_posted'
+    gate_reason = (str(res.get('gate_error') or '') or 'no reason recorded') + '; the verdict is in ' + (str(res.get('review_url') or '') or 'the pull request')
 note = 'verdict posted'
 if res.get('gate_posted'):
     note = note + '; ' + str(res.get('gate_context') or '') + '=' + str(res.get('gate_state') or '') + ' on ' + str(res.get('gate_sha') or '')[:12]
@@ -3070,6 +3106,22 @@ fail pr_superseded:
   description: "the pull request merged or closed while the fixer was working"
   code: DECLINED
   message: "{{outputs.push_back_tool.reason}}"
+
+## A run that POSTed its merge-gate verdict with the server's grant and did
+## not get the status posted, typed on the RUN: the run list, the studio and
+## the server's gate reconciler read `failure_code`. The reconciler answers
+## the claim with a status that says the verdict is on the pull request.
+## Terminal: a resume re-reads the same publish answer.
+fail gate_status_not_posted:
+  description: "the verdict landed on the pull request, but its merge-gate status did not"
+  code: GATE_STATUS_NOT_POSTED
+  message: "{{outputs.publish_verdict.gate_reason}}"
+
+## Neither the verdict nor its status reached the pull request.
+fail verdict_not_published:
+  description: "neither the verdict nor the merge-gate status reached the pull request"
+  code: VERDICT_NOT_PUBLISHED
+  message: "{{outputs.publish_verdict.gate_reason}}"
 
 ## ─── Workflow ───────────────────────────────────────────────────
 workflow branch_improve_loop:
@@ -3380,6 +3432,12 @@ PRIOR REVIEW the triage folded in (empty = none):
   ## no relaunch, no dead-review repair, no verdict on the head that left the
   ## merge decision.
   publish_verdict -> pr_superseded when superseded
+
+  ## The gate claim left unanswered, typed on the run. After the superseded
+  ## edge: a merged pull request owes no verdict at all.
+  publish_verdict -> gate_status_not_posted when "outputs.publish_verdict.gate_outcome == 'status_not_posted'"
+
+  publish_verdict -> verdict_not_published when "outputs.publish_verdict.gate_outcome == 'nothing_published'"
 
   publish_verdict -> done
 

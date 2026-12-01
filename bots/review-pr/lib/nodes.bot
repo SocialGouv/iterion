@@ -396,7 +396,7 @@ def finding_id(f):
     # does not change.
     return 'R' + hashlib.sha256(key.encode('utf-8', 'surrogatepass')).hexdigest()[:6]
 
-def emit(published, forge='unknown', review_url='', posted=0, sugg=0, skipped='', summary='', gate_requested=False, gate_posted=False, gate_skipped_reason='', body_missing=False, fallback='', evaluation=False):
+def emit(published, forge='unknown', review_url='', posted=0, sugg=0, skipped='', summary='', gate_requested=False, gate_posted=False, gate_skipped_reason='', body_missing=False, fallback='', evaluation=False, gate_disposition=''):
     # The gate travels STRUCTURED, not only folded into the summary string. A
     # required check that never lands blocks the pull request for good, so the
     # run must be able to say so with a predicate rather than with prose a
@@ -422,7 +422,8 @@ def emit(published, forge='unknown', review_url='', posted=0, sugg=0, skipped=''
                       'findings_reclassified': int(findings_reclassified),
                       'skipped_reason': skipped, 'summary': summary,
                       'gate_requested': bool(gate_requested) and not evaluation_mode, 'gate_posted': bool(gate_posted),
-                      'gate_skipped_reason': gate_skipped_reason, 'evaluation': bool(evaluation)}))
+                      'gate_skipped_reason': gate_skipped_reason, 'evaluation': bool(evaluation),
+                      'gate_disposition': str(gate_disposition or '')}))
     raise SystemExit(0)
 
 # EVALUATION MODE (publish_mode=off): the review is built whole, then nothing
@@ -1248,10 +1249,22 @@ try:
         res = json.loads(resp.read().decode())
 except urllib.error.HTTPError as e:
     try:
-        detail = e.read().decode()[:500].strip()
+        raw = e.read().decode()
     except Exception:
-        detail = ''
-    emit(False, gate_requested=gate_enabled, gate_skipped_reason='forge publish endpoint HTTP ' + str(e.code), skipped='forge publish endpoint HTTP ' + str(e.code) + ': ' + detail, summary='deterministic publish FAILED: the iterion forge-publish endpoint refused the request (HTTP ' + str(e.code) + ').')
+        raw = ''
+    detail = raw[:500].strip()
+    # The 502 of a review that did not land still says what became of the
+    # gate: the server posts the status before giving up on the review, and a
+    # status it posted, or holds, is not one this run lost.
+    try:
+        answered = json.loads(raw) if raw else {}
+    except ValueError:
+        answered = {}
+    if not isinstance(answered, dict):
+        answered = {}
+    emit(False, gate_requested=gate_enabled, gate_posted=bool(answered.get('gate_posted')),
+         gate_disposition=str(answered.get('gate_disposition') or ''),
+         gate_skipped_reason=str(answered.get('gate_error') or '') or 'forge publish endpoint HTTP ' + str(e.code), skipped='forge publish endpoint HTTP ' + str(e.code) + ': ' + detail, summary='deterministic publish FAILED: the iterion forge-publish endpoint refused the request (HTTP ' + str(e.code) + ').')
 except Exception as e:
     emit(False, gate_requested=gate_enabled, gate_skipped_reason='forge publish endpoint unreachable', skipped='forge publish endpoint unreachable: ' + str(e)[:300], summary='deterministic publish FAILED: could not reach the iterion forge-publish endpoint.')
 
@@ -1285,7 +1298,7 @@ emit(bool(res.get('published')), forge=str(res.get('provider') or 'unknown'),
      review_url=str(res.get('review_url') or ''), posted=posted, sugg=sugg, skipped='', summary=s,
      gate_requested=gate_enabled, gate_posted=bool(res.get('gate_posted')),
      gate_skipped_reason=str(res.get('gate_error') or ''), body_missing=body_missing,
-     fallback=fallback)
+     fallback=fallback, gate_disposition=str(res.get('gate_disposition') or ''))
 "`
   input: publish_input
   output: publish_output
@@ -1304,7 +1317,7 @@ emit(bool(res.get('published')), forge=str(res.get('provider') or 'unknown'),
 ## as the merge step's: the merge floor restores findings converge dropped,
 ## and a converge count of 0 must not hide their loss.
 tool publish_health:
-  command: `TOTAL={{input.total_findings}} IN_REVIEW={{input.findings_in_review}} SENT={{input.comments_sent}} RECLASSIFIED={{input.findings_reclassified}} POSTED={{input.comments_posted}} PUBLISHED={{input.published}} BODY_MISSING={{input.body_missing}} FALLBACK={{input.fallback}} REVIEW_URL={{input.review_url}} SKIPPED={{input.skipped_reason}} GATE_REQ={{input.gate_requested}} GATE_POSTED={{input.gate_posted}} GATE_SKIPPED={{input.gate_skipped_reason}} EVALUATION={{input.evaluation}} python3 -I -c "
+  command: `TOTAL={{input.total_findings}} IN_REVIEW={{input.findings_in_review}} SENT={{input.comments_sent}} RECLASSIFIED={{input.findings_reclassified}} POSTED={{input.comments_posted}} PUBLISHED={{input.published}} BODY_MISSING={{input.body_missing}} FALLBACK={{input.fallback}} REVIEW_URL={{input.review_url}} SKIPPED={{input.skipped_reason}} GATE_REQ={{input.gate_requested}} GATE_POSTED={{input.gate_posted}} GATE_SKIPPED={{input.gate_skipped_reason}} GATE_DISPOSITION={{input.gate_disposition}} CLAIMED={{vars.forge_publish_url}} EVALUATION={{input.evaluation}} python3 -I -c "
 import os, json, sys
 converge_total = int(os.environ.get('TOTAL', '0') or '0')
 posted = int(os.environ.get('POSTED', '0') or '0')
@@ -1425,8 +1438,28 @@ if withheld and degraded:
     banner = 'evaluation mode (publish_mode=off): nothing was sent to the pull request, and the review as built is degraded (judged as if every inline comment had landed): ' + banner
 elif withheld:
     banner = (held or 'evaluation mode (publish_mode=off): review built and not published') + '. Nothing was sent to the pull request: no review, no inline comment, no merge gate status (board filing is off in this mode).'
+# The run's own end says whether its gate claim was answered: a run that held
+# one and posted no status does not end as a plain success (the edges after
+# this node type it GATE_STATUS_NOT_POSTED or VERDICT_NOT_PUBLISHED). A gate
+# the server holds (deferred) or answers (superseded; refused, which the
+# reconciler answers with its own diagnosis) is not this run's to type: a head
+# that moved while the review ran is the ordinary case, never a failure.
+answered_elsewhere = os.environ.get('GATE_DISPOSITION', '') in ('deferred', 'superseded', 'refused')
+# A run without the server's publish grant (a local run) holds no claim:
+# nothing answers or relaunches it, and the banner above already says what
+# did not land.
+claimed = os.environ.get('CLAIMED', '').strip() != ''
+gate_outcome, gate_reason = '', ''
+if gate_missing and not answered_elsewhere and claimed:
+    cause = os.environ.get('GATE_SKIPPED', '') or 'no reason recorded'
+    if published:
+        gate_outcome = 'status_not_posted'
+        gate_reason = cause + '; the verdict is in ' + (review_url or 'the pull request review')
+    else:
+        gate_outcome = 'nothing_published'
+        gate_reason = cause + '; no review landed either (' + (skipped or 'no reason recorded') + ')'
 sys.stderr.write(banner + chr(10))
-print(json.dumps({'degraded': degraded, 'banner': banner}))
+print(json.dumps({'degraded': degraded, 'banner': banner, 'gate_outcome': gate_outcome, 'gate_reason': gate_reason}))
 "`
   input: publish_health_input
   output: publish_health_output

@@ -655,6 +655,15 @@ type publishReviewResponse struct {
 	// says when refusing an unpinned gate outright becomes safe: while any
 	// bundle in the fleet still omits the pin, this is true somewhere.
 	GateSHAUnpinned bool `json:"gate_sha_unpinned,omitempty"`
+	// GateDisposition says, for a requested gate, what became of it — the
+	// fact the caller cannot rebuild from GatePosted and the error text:
+	// "posted"; "deferred" (held, and posted when the forge allows);
+	// "superseded" (a newer verdict owns the head); "refused" (the gate
+	// declined the verdict's pin, and the reconciler answers the head with
+	// that diagnosis); "failed" (nothing will post it — the caller's run is
+	// the one left holding an unanswered claim). Empty when no gate was
+	// requested.
+	GateDisposition string `json:"gate_disposition,omitempty"`
 	// Verdict reports the merge-gate gestures (nil: none requested).
 	Verdict *verdictResult `json:"verdict,omitempty"`
 	// SkippedReason explains a publish that did not land (a forge error).
@@ -813,7 +822,8 @@ func (s *Server) handleForgePublishReview(w http.ResponseWriter, r *http.Request
 		// "never reviewed", and unblockable by another review.
 		decision := newGateDecision(s.gateNow())
 		gate := s.postGateStatus(r.Context(), conn, grant.Repo, number, req.Gate, "", decision)
-		if !s.deferGateVerdict(token, grant.Repo, number, req.Gate, "", decision, &gate) && !gate.posted && !gate.superseded {
+		deferred := s.deferGateVerdict(token, grant.Repo, number, req.Gate, "", decision, &gate)
+		if !deferred && !gate.posted && !gate.superseded {
 			s.releaseGateDecision(r.Context(), gate.markKey, decision)
 		}
 		s.recordGateVerdict(token, gate, decision)
@@ -843,6 +853,7 @@ func (s *Server) handleForgePublishReview(w http.ResponseWriter, r *http.Request
 			GateSHA:           gate.sha,
 			GateError:         gate.errText,
 			GateSHAUnpinned:   gate.shaUnpinned,
+			GateDisposition:   gateDisposition(gate, deferred),
 			Verdict:           verdict,
 		})
 		return
@@ -881,7 +892,8 @@ func (s *Server) handleForgePublishReview(w http.ResponseWriter, r *http.Request
 	// already landed), it is reported in the response + logged.
 	decision := newGateDecision(s.gateNow())
 	gate := s.postGateStatus(r.Context(), conn, grant.Repo, number, req.Gate, res.URL, decision)
-	if !s.deferGateVerdict(token, grant.Repo, number, req.Gate, res.URL, decision, &gate) && !gate.posted && !gate.superseded {
+	deferred := s.deferGateVerdict(token, grant.Repo, number, req.Gate, res.URL, decision, &gate)
+	if !deferred && !gate.posted && !gate.superseded {
 		s.releaseGateDecision(r.Context(), gate.markKey, decision)
 	}
 	s.recordGateVerdict(token, gate, decision)
@@ -917,6 +929,7 @@ func (s *Server) handleForgePublishReview(w http.ResponseWriter, r *http.Request
 		GateSHA:           gate.sha,
 		GateError:         gate.errText,
 		GateSHAUnpinned:   gate.shaUnpinned,
+		GateDisposition:   gateDisposition(gate, deferred),
 		Verdict:           verdict,
 	})
 
@@ -1247,6 +1260,29 @@ func boundedRunes(s string, n int) string {
 		return s
 	}
 	return string(r[:n-1]) + "…"
+}
+
+// gateDisposition is GateDisposition for one publish: what became of the gate
+// it requested. The order is the precedence of the facts: a status that landed
+// is posted whatever else was recorded; a deferral holds the verdict for a
+// later post; a superseded or refused one is answered by a newer verdict or by
+// the reconciler's refusal diagnosis. Only "failed" leaves the claim to the
+// run that made it.
+func gateDisposition(gate gateOutcome, deferred bool) string {
+	switch {
+	case !gate.requested:
+		return ""
+	case gate.posted:
+		return "posted"
+	case deferred:
+		return "deferred"
+	case gate.superseded:
+		return "superseded"
+	case gate.refusal != nil:
+		return "refused"
+	default:
+		return "failed"
+	}
 }
 
 type gateOutcome struct {

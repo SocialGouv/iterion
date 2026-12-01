@@ -98,6 +98,34 @@ const forgePreflightUnavailableFailureCode store.FailureCode = "FORGE_PREFLIGHT_
 // names one), so the remedy sends the reader there.
 const gatePreflightUnavailableRemedy = ") — the run's reason names the cure, then relaunch"
 
+// gateStatusNotPostedFailureCode is the code a BOT stamps on its own `fail`
+// node when its review completed and its verdict reached the pull request (a
+// comment, or a review), but the merge-gate status that verdict owed did not
+// land. Same family as forgePreflightUnavailableFailureCode: the bot is the
+// one that knows — it read its own publish step's answer — so it writes the
+// code, and the platform only reads it.
+const gateStatusNotPostedFailureCode store.FailureCode = "GATE_STATUS_NOT_POSTED"
+
+// gateNotPostedDescriptionPrefix and gateNotPostedRemedy frame the synthetic
+// status such a run's claim is answered with. The generic "review ended
+// without a verdict" is false there: the verdict is on the pull request, and
+// a reader told otherwise re-runs a review whose answer is already on the
+// page. The reason is what gives way to the 140-rune budget, never the remedy.
+const (
+	gateNotPostedDescriptionPrefix = "verdict on the PR, status not posted ("
+	gateNotPostedRemedy            = ") — read it there; re-run the bot to post it"
+)
+
+// gateNotPostedDescription renders that status from the run's reason (the
+// bot's own message: why its publish step could not post the status).
+func gateNotPostedDescription(reason string) string {
+	if reason == "" {
+		reason = "no reason recorded"
+	}
+	budget := 140 - utf8.RuneCountInString(gateNotPostedDescriptionPrefix) - utf8.RuneCountInString(gateNotPostedRemedy)
+	return gateNotPostedDescriptionPrefix + boundedRunes(reason, budget) + gateNotPostedRemedy
+}
+
 // gateBudgetRemedy replaces the generic remedy when the run died on its own
 // budget. "Push again or comment the bot's command" is the one instruction
 // that cannot work: the next run reviews the same diff against the same cap
@@ -146,6 +174,9 @@ func gateInterruptedDescriptionFor(run *store.Run) string {
 				reason, stripped = next, true
 			}
 		}
+	}
+	if run != nil && run.FailureCode == gateStatusNotPostedFailureCode {
+		return gateNotPostedDescription(reason)
 	}
 	if reason == "" {
 		return gateInterruptedDescription
@@ -207,14 +238,17 @@ func gateRefusalDescription(r *gateRefusal) string {
 }
 
 // isSyntheticGateInterruption reports whether a gate status description is one
-// of the reconciler's own synthetic failures — a review that never happened —
-// as opposed to a real verdict a bot posted. The auto-fix lane keys off it:
-// there are no findings behind a synthetic failure for a fixer to address.
+// of the reconciler's own synthetic failures — a status no bot's verdict wrote
+// — as opposed to a real verdict a bot posted. The auto-fix lane keys off it:
+// a fixer acts on a red verdict, and a synthetic failure is not one, even when
+// the bot's verdict sits on the pull request beside it (a `clean` verdict
+// whose status was not posted reads red here).
 //
 // Accepted collision: a bot's `gate.note` REPLACES the verdict description, so
 // a note beginning with one of these prefixes classifies a REAL verdict as
 // synthetic and denies it an auto-fix pass. The prefixes are iterion's own
-// vocabulary ("review died (", "review refused to certify ("), the note is the
+// vocabulary ("review died (", "review refused to certify (",
+// "verdict on the PR, status not posted ("), the note is the
 // bot's free text, and the failure direction is a skipped fixer launch — loud
 // in the lane's own logs, never a wrong verdict. Accepted deliberately rather
 // than escaped: a bot is told its prefixes are taken the day one collides.
@@ -224,6 +258,7 @@ func isSyntheticGateInterruption(description string) bool {
 		d == gateDeclineDescription ||
 		strings.HasPrefix(d, gateDiedDescriptionPrefix) ||
 		strings.HasPrefix(d, gateRefusedDescriptionPrefix) ||
+		strings.HasPrefix(d, gateNotPostedDescriptionPrefix) ||
 		strings.HasPrefix(d, gatePausedDescriptionPrefix)
 }
 

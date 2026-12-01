@@ -655,6 +655,7 @@ func TestRgaaReviewPublishHealthDetectsPartialDelivery(t *testing.T) {
 				"input.comments_posted": tc.posted, "input.comments_sent": tc.sent, "input.fallback": tc.fallback,
 				"input.body_missing": false, "input.skipped_reason": "", "input.review_url": "https://forge/review/1",
 				"input.gate_requested": false, "input.gate_posted": false, "input.gate_skipped_reason": "",
+				"input.gate_disposition": "", "vars.forge_publish_url": "https://iterion.example/api/v1/forge/publish-review",
 			})
 			if r.Code != 0 || r.Out["degraded"] != tc.want {
 				t.Fatalf("delivery health: %+v", r)

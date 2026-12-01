@@ -182,6 +182,13 @@ func TestPublishModeBundlesRefuseAServerThatCannotReadIt(t *testing.T) {
 // last body, and the node's publish_output.
 func reviewPRPublishOnce(t *testing.T, refs map[string]string, resp map[string]any) (int, []byte, map[string]any) {
 	t.Helper()
+	return reviewPRPublishOnceStatus(t, refs, http.StatusOK, resp)
+}
+
+// reviewPRPublishOnceStatus is reviewPRPublishOnce against an endpoint that
+// answers with HTTP status code.
+func reviewPRPublishOnceStatus(t *testing.T, refs map[string]string, code int, resp map[string]any) (int, []byte, map[string]any) {
+	t.Helper()
 	var mu sync.Mutex
 	hits := 0
 	var sent []byte
@@ -191,6 +198,7 @@ func reviewPRPublishOnce(t *testing.T, refs map[string]string, resp map[string]a
 		hits++
 		sent = body
 		mu.Unlock()
+		w.WriteHeader(code)
 		_ = json.NewEncoder(w).Encode(resp)
 	}))
 	defer srv.Close()
