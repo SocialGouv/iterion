@@ -193,7 +193,7 @@ on the integrated tree.
   `native_exec_runner_test.go` to the same base with its own
   `CI_NATIVE_EXEC_RUNNER` tail, whatever class its neighbours take: no class
   variable can send its Bubblewrap mount to an ARC pod. The other workflows on
-  `arc-runners` (`arc-canary`, `arc-kind-probe`, `test-quarantine`) are
+  `arc-runners` (`arc-canary`, `test-quarantine`) are
   outside this guard and stay on `arc-runners`. `arc-canary` probes
   `arc-runners` only: once a class variable is set, a dead scale set behind
   it stalls that class unpaged — for `CI_SMALL_RUNNER`, the required `test`,

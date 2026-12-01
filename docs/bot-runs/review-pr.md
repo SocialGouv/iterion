@@ -345,8 +345,8 @@ weakened.
   new `Publisher.SubmitLaunch` to old `Runner.executeRun` probe, using an
   immutable bundle snapshot and old code `882c76afbb` (3.143.0): queue schema
   and AST decode, then admission rejects `BOT_REQUIRES_NEWER_ENGINE` before
-  backend execution. Reproduction instructions live in
-  [scripts/compat/tool-aliases/](../../scripts/compat/tool-aliases/).
+  backend execution. The reproduction instructions left the tree with the
+  temporary harnesses (#3560): `git show 25f74bf34:scripts/compat/tool-aliases/README.md`.
 - Billy: the red gate launched run `01a09e96-bcc7-7414-8108-5fc3b5aa5988`,
   blocked before execution by the hard seven-day cap at 99%. It was cancelled
   before any manual push; see the [Billy bilan](branch-improve-loop.md).
