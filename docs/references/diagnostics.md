@@ -365,6 +365,8 @@ accepts cannot go unjudged.
 Every back-edge (edge that creates a cycle) needs `as loop_name(N)`. This is the shape that fails:
 
 ```iter invalid:C019
+dsl: 2
+
 schema verdict:
   approved: bool
 

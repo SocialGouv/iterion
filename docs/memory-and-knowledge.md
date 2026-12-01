@@ -232,6 +232,8 @@ maintain one from a prompt section plus their ordinary file tools.
 `auto_memory:` is the switch for that mechanism.
 
 ```iter fragment
+dsl: 2
+
 workflow main:
   auto_memory: off          # workflow default
 

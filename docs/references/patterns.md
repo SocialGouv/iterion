@@ -12,6 +12,8 @@ snippet on this page), so it can be copied into a `.bot` and adapted. A
 The simplest pattern: nodes execute sequentially.
 
 ```iter
+dsl: 2
+
 schema request:
   request: string
 
@@ -49,6 +51,8 @@ workflow pipeline:
 An agent produces work, a judge evaluates it. If rejected, loop back with feedback. Bounded to prevent infinite execution.
 
 ```iter
+dsl: 2
+
 schema task_input:
   task: string
   feedback: string
@@ -107,6 +111,8 @@ workflow review_loop:
 A router sends work to multiple agents in parallel. A downstream node waits for all results.
 
 ```iter
+dsl: 2
+
 schema analysis_input:
   data: string
 
@@ -172,6 +178,8 @@ workflow parallel_analysis:
 A router forwards to different agents based on conditions from upstream output.
 
 ```iter
+dsl: 2
+
 schema classification:
   is_complex: bool
 
@@ -216,6 +224,8 @@ workflow conditional:
 An LLM decides which target to route to. No `when` conditions on edges.
 
 ```iter
+dsl: 2
+
 schema handled:
   result: string
 
@@ -259,6 +269,8 @@ workflow llm_routed:
 Pause execution for human approval before proceeding.
 
 ```iter
+dsl: 2
+
 schema work_output:
   summary: string
 
@@ -335,6 +347,8 @@ agent implementer:
 Use a `tool` node to run shell commands directly (no LLM), combined with a judge for feedback loops.
 
 ```iter
+dsl: 2
+
 schema ci_result:
   passed: bool
   logs: string
@@ -403,6 +417,8 @@ workflow ci_fix:
 Fork a session to let multiple readonly agents extract information without consuming the parent session.
 
 ```iter
+dsl: 2
+
 agent worker:
   backend: "claude_code"
   session: fresh
@@ -450,6 +466,8 @@ workflow fork_extract:
 Cycle through agents one at a time, useful for dual-model approaches.
 
 ```iter
+dsl: 2
+
 schema task_input:
   task: string
 

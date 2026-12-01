@@ -155,6 +155,8 @@ The shortest path to a sandboxed run:
 2. Set `sandbox: auto` on your workflow:
 
    ```iter fragment
+   dsl: 2
+
    workflow review:
      worktree: auto
      sandbox: auto
@@ -960,6 +962,8 @@ Blocked requests surface to the run as a `network_blocked` event in
 The DSL accepts both short-form modes and block-form inline specs:
 
 ```iter fragment
+dsl: 2
+
 workflow x:
   # Short form: read .devcontainer/devcontainer.json, or fall back to
   # the default image when no devcontainer is present.

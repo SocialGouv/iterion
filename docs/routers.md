@@ -55,6 +55,8 @@ router uses its built-in fallback model.
 This is the default mode. The router sends execution to **every** outgoing edge simultaneously. Each target runs in its own branch, and branches converge at a downstream node that declares `await: wait_all` or `await: best_effort` — executed once, after every branch has settled (see [Convergence with `await`](#convergence-with-await)).
 
 ```iter fragment
+dsl: 2
+
 router review_fanout:
   mode: fan_out_all
 
@@ -87,6 +89,8 @@ An `llm multi: true` router is checked more tightly than the other two. `fan_out
 `fan_out_each` resolves `over:` to an array at runtime and replays its single outgoing template branch once per item. The current item is exposed on the router output under the binding named by `as:` (default `item`).
 
 ```iter fragment
+dsl: 2
+
 router dispatch:
   mode: fan_out_each
   over: "{{outputs.plan.tickets}}"
@@ -142,6 +146,8 @@ When item paths reconverge into one collector, declare `await: wait_all` or `awa
 A condition router picks a single target based on boolean fields in the upstream node's output. The routing logic is expressed on the edges, not in the router itself.
 
 ```iter fragment
+dsl: 2
+
 router decision:
   mode: condition
 
@@ -163,6 +169,8 @@ When the `judge` node produces `{ "approved": true }`, the edge `decision -> don
 Each time the router is traversed, it selects the **next** outgoing edge in declaration order, wrapping around after the last one.
 
 ```iter fragment
+dsl: 2
+
 router refine_selector:
   mode: round_robin
 
@@ -200,6 +208,8 @@ An LLM reads the workflow context and decides which route to take. This is the o
 ### Single route example
 
 ```iter fragment
+dsl: 2
+
 prompt routing_prompt:
   Based on the review findings, decide whether
   the code, the docs, or the tests need fixing.
@@ -221,6 +231,8 @@ workflow example:
 With `multi: true`, the LLM can select several routes at once. Selected targets run in parallel and converge at a downstream node that declares `await: wait_all` or `await: best_effort`. Those parallel bodies use the same branch-local bounded-loop semantics as `fan_out_all`; on restart the persisted route selection and branch cursors are reused instead of asking the model to route again.
 
 ```iter fragment
+dsl: 2
+
 router fix_router:
   mode: llm
   backend: "claude_code"

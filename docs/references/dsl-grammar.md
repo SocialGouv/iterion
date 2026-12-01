@@ -406,6 +406,8 @@ json_value = "null" | bool_value | INT_LIT | FLOAT_LIT | STRING_LIT
 A `contract` is the bot's public face — inputs, outputs, delivered files, deterministic criteria, visible effects — declared once at top level, named by the workflow's `contract:`, and checked against the program: an input is a declared var, required exactly when the var has no default (C300), an output names the node and field that produce it — `from: build.pr_url`, or `from: build` for a file (C301) — and a criterion names a port in the singular (`input.goal`, `output.pr_url`) and a registered `kind` (C302; an unregistered kind is declared, not evaluated, C303). `default:` and `params:` take **one JSON value on one line** — `"text"`, `12`, `true`, `null`, `[...]` or `{key: value}` — with no bare word (unlike every string property), no signed number and no exponent, which the `.bot` text cannot write. The full productions are in [iterion_v1.ebnf](../grammar/iterion_v1.ebnf); the decision and its bounds in [ADR-099](../adr/099-public-contracts.md). A bare `contract` header, or a bare `inputs:` / `outputs:` / `criteria:` / `effects:` header and a port's bare `file:`, declares an empty one under the rule of every [empty declaration and block](#prompts-and-schemas): a blank line, the parent's dedent or the end of the file must follow the bare header. A comment survives a studio save where it was written — inside a contract as inside any declaration — carried by the declaration it was written around.
 
 ```iter
+dsl: 2
+
 vars:
   goal: string
 
