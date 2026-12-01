@@ -5,38 +5,57 @@ import (
 	"fmt"
 	"time"
 
-	"go.mongodb.org/mongo-driver/v2/mongo"
+	"github.com/spf13/cobra"
 
 	iterlog "github.com/SocialGouv/iterion/pkg/log"
 	"github.com/SocialGouv/iterion/pkg/migrate"
 	"github.com/SocialGouv/iterion/pkg/migrate/epoch"
-	mongostore "github.com/SocialGouv/iterion/pkg/store/mongo"
 )
-
-// skipMigrationFloor is the boot floor's escape hatch on `iterion server`.
-var skipMigrationFloor bool
 
 // migrationFloorRead bounds the boot read of the ledger: one find on a
 // collection of a few documents, after the store has already pinged.
 const migrationFloorRead = 30 * time.Second
 
+// migrationFloor is the boot floor of one cloud process that serves the
+// database, with that process's escape hatch. The server and the runner
+// pods each check it as soon as their store is open: after the store's own
+// index ensure (mongostore.New), before every other schema ensure, the
+// fleet registry join and, for a runner, the queue consumer and the
+// rollout epoch claim. The runners are the main writers of run records.
+type migrationFloor struct {
+	process string
+	skip    bool
+}
+
+var (
+	serverMigrationFloor = &migrationFloor{process: "server"}
+	runnerMigrationFloor = &migrationFloor{process: "runner"}
+)
+
 func init() {
-	serverCmd.Flags().BoolVar(&skipMigrationFloor, migrate.FloorHatchFlag, false,
+	serverMigrationFloor.register(serverCmd)
+	runnerMigrationFloor.register(runnerCmd)
+}
+
+// register adds the escape hatch, --skip-migration-floor, to cmd.
+func (f *migrationFloor) register(cmd *cobra.Command) {
+	cmd.Flags().BoolVar(&f.skip, migrate.FloorHatchFlag, false,
 		"Cloud mode: boot even when the migration ledger records a step this binary does not know, a capability it lacks, or a boot-required step not applied; each overridden refusal is logged")
 }
 
-// enforceMigrationFloor is the cloud server's boot floor: it refuses to
-// serve a database whose migration ledger this binary cannot honour
-// (migrate.CheckFloor), unless --skip-migration-floor is set.
-func enforceMigrationFloor(ctx context.Context, db *mongo.Database, logger *iterlog.Logger) error {
+// enforce refuses to serve a store whose migration ledger this binary
+// cannot honour (migrate.CheckFloor), unless the process's
+// --skip-migration-floor is set; each refusal the hatch overrides is
+// logged as a warning.
+func (f *migrationFloor) enforce(ctx context.Context, ledger migrate.Ledger, logger *iterlog.Logger) error {
 	reg, err := epoch.Registry()
 	if err != nil {
-		return err
+		return fmt.Errorf("%s: %w", f.process, err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, migrationFloorRead)
 	defer cancel()
-	if err := migrate.EnforceFloor(ctx, mongostore.NewSchemaMigrations(db), reg, epoch.Capabilities(), skipMigrationFloor, logger.Warn); err != nil {
-		return fmt.Errorf("server: %w", err)
+	if err := migrate.EnforceFloor(ctx, ledger, reg, epoch.Capabilities(), f.skip, logger.Warn); err != nil {
+		return fmt.Errorf("%s: %w", f.process, err)
 	}
 	return nil
 }

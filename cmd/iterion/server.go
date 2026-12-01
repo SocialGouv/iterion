@@ -454,7 +454,7 @@ func runServer(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("server: build mongo store: %w", err)
 	}
 	defer closeCloudStoreWithTimeout(st)
-	if err := enforceMigrationFloor(rootCtx, st.DB(), logger); err != nil {
+	if err := serverMigrationFloor.enforce(rootCtx, mongostore.NewSchemaMigrations(st.DB()), logger); err != nil {
 		return err
 	}
 

@@ -76,7 +76,8 @@ type Requirements struct {
 	// refuses a binary missing one of them once the step is applying or
 	// applied: data written under a capability is unreadable without it.
 	Capabilities []string `json:"capabilities,omitempty"`
-	// Boot makes the boot floor refuse a server until the step is applied.
+	// Boot makes the boot floor refuse a server or a runner until the step
+	// is applied.
 	Boot bool `json:"boot,omitempty"`
 }
 

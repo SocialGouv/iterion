@@ -7,8 +7,9 @@ import (
 	"strings"
 )
 
-// FloorHatchFlag is the boot floor's escape hatch: the server flag that
-// boots past a refusal and logs every refusal it overrode.
+// FloorHatchFlag is the boot floor's escape hatch: the flag of each
+// process that checks the floor (the server, a runner) that boots it past
+// a refusal and logs every refusal it overrode.
 const FloorHatchFlag = "skip-migration-floor"
 
 // ErrFloor marks a boot refused by the migration floor.

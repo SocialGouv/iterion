@@ -1,7 +1,7 @@
 # Migration runner — `iterion migrate epoch` and the boot floor
 
 **Read it when** you add a persisted-data migration, run one against a store,
-or a server refuses to boot on its migration ledger.
+or a server or runner pod refuses to boot on its migration ledger.
 
 Every data migration is a registered **step** of one runner
 ([`pkg/migrate`](../../../pkg/migrate/migrate.go)), never a one-off script and
@@ -76,14 +76,18 @@ census opens the database without the store's `EnsureSchema`.
 
 ## The boot floor
 
-The cloud server reads the ledger right after connecting to Mongo
-(`enforceMigrationFloor`, `cmd/iterion/migrate_floor.go`) and refuses to boot
-when an entry is `applying`/`applied` for a step this binary does not know (a
-newer binary migrated the store), was applied under a capability it does not
-compile in, carries a state it does not know, or when a `Boot` step is not
-applied. A `censused` entry of an unknown step passes: a newer binary's census
-rehearsal must not stop the running fleet.
+The cloud server and every runner pod read the ledger right after opening
+the Mongo store (`migrationFloor.enforce`, `cmd/iterion/migrate_floor.go`) —
+after the store's own index ensure, before any other schema ensure, the fleet
+registry join and, for a runner, the queue consumer bind and the rollout epoch
+claim — and refuse to boot when an entry is `applying`/`applied` for a step
+this binary does not know (a newer binary migrated the store), was applied
+under a capability it does not compile in, carries a state it does not know,
+or when a `Boot` step is not applied. A `censused` entry of an unknown step
+passes: a newer binary's census rehearsal must not stop the running fleet.
 
-**Escape hatch:** `iterion server --skip-migration-floor` boots anyway and
-logs each overridden refusal (`migration floor skipped`). Local mode and the
-runner pods do not check the floor.
+**Escape hatch:** `--skip-migration-floor`, one flag per process —
+`iterion server --skip-migration-floor`, `iterion runner
+--skip-migration-floor` — boots that process anyway and logs each overridden
+refusal (`migration floor skipped`); setting it on one leaves the other's floor
+closed. Local mode does not check the floor.

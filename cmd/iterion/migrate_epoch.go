@@ -50,8 +50,8 @@ default: the store the working directory resolves to).
             every step is applied and at zero.
 
 A step needing a capability this binary does not compile in refuses to
-apply. The server's boot floor reads the same ledger (see
---` + migrate.FloorHatchFlag + ` on 'iterion server').`,
+apply. The boot floor of 'iterion server' and 'iterion runner' reads the
+same ledger (see --` + migrate.FloorHatchFlag + ` on either).`,
 	Args: cobra.NoArgs,
 	RunE: runMigrateEpoch,
 }
