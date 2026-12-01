@@ -2,16 +2,20 @@
 // four first-party readers do — every tracked .md, .yaml and .yml outside the
 // skipped trees that git does not mark linguist-generated, hashed under
 // mdcode.Mask and mdcode.FenceScanner.Code — and
-// keeps the golden internal/mdcode's witness pins it against. One
-// implementation serves the witness, `task corpus:reading`, and the release
-// cut, which re-pins its own CHANGELOG.md and chart edits from release-it's
-// before:git:beforeRelease hook so the commit pins what it ships.
+// keeps the golden internal/mdcode's witness pins it against. A pin is keyed
+// by the hash of the content it was read from: a file whose content is
+// unchanged must read as pinned, a file edited since the pin is not checked,
+// so an ordinary doc edit moves no golden line and only a reader change
+// does. One implementation serves the witness, `task corpus:reading`, and the
+// release cut, which re-pins the whole corpus from release-it's
+// before:git:beforeRelease hook — the golden's periodic re-pin.
 package corpusreading
 
 import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -42,14 +46,15 @@ var skippedDirs = map[string]bool{
 	"dispatch_bots": true,
 }
 
-// Entry is one file's reading.
+// Entry is one file's reading, keyed by the content it was read from.
 type Entry struct {
-	Path string   // slash-separated, relative to the repository root
-	Mask [32]byte // sha256 of mdcode.Mask over the body
-	Code [32]byte // sha256 of the per-line FenceScanner.Code verdicts, '1' or '0'
+	Path    string   // slash-separated, relative to the repository root
+	Content [32]byte // sha256 of the bytes the walk read: the key the pin holds for
+	Mask    [32]byte // sha256 of mdcode.Mask over the body
+	Code    [32]byte // sha256 of the per-line FenceScanner.Code verdicts, '1' or '0'
 }
 
-// Reading is the entry's golden form: the two hashes, hex, space-separated.
+// Reading is the entry's reading: the two hashes, hex, space-separated.
 func (e Entry) Reading() string {
 	return fmt.Sprintf("%x %x", e.Mask, e.Code)
 }
@@ -199,80 +204,188 @@ func readingOf(path string, body []byte) Entry {
 		}
 	}
 	return Entry{
-		Path: path,
-		Mask: sha256.Sum256([]byte(mdcode.Mask(string(body)))),
-		Code: sha256.Sum256(code),
+		Path:    path,
+		Content: sha256.Sum256(body),
+		Mask:    sha256.Sum256([]byte(mdcode.Mask(string(body)))),
+		Code:    sha256.Sum256(code),
 	}
 }
 
-// Format renders entries as the golden: one "mask code path" line per file.
+// Format renders entries as the golden: one "content mask code path" line
+// per file, in the order given — Read's walk order.
 func Format(entries []Entry) []byte {
 	var b bytes.Buffer
 	for _, e := range entries {
-		fmt.Fprintf(&b, "%s %s%s\n", e.Reading(), goldenPrefix, e.Path)
+		fmt.Fprintf(&b, "%x %s %s%s\n", e.Content, e.Reading(), goldenPrefix, e.Path)
 	}
 	return b.Bytes()
 }
 
-// Parse reads a golden into path → reading, keyed like Entry.Path. A line is
-// two 64-digit hex hashes and a path, which may itself hold spaces; a path
-// pinned twice is refused, since the second pin would silently win.
-func Parse(data []byte) (map[string]string, error) {
-	out := map[string]string{}
-	text := strings.TrimSpace(string(data))
-	if text == "" {
-		return out, nil
+// walkLess orders two root-relative slash paths as filepath.WalkDir visits
+// them: component by component, so docs/inner.md comes before docs.md.
+func walkLess(a, b string) bool {
+	return slices.Compare(strings.Split(a, "/"), strings.Split(b, "/")) < 0
+}
+
+// Parse reads a golden as the generator writes it: each line three 64-digit
+// lowercase hex hashes (content, mask, code) and a path, which may itself
+// hold spaces; every line newline-terminated; the paths strictly in walk
+// order. A path pinned twice is refused, since the second pin would silently
+// win; a golden out of order is refused, since the next rewrite would move
+// lines no pin changed.
+func Parse(data []byte) ([]Entry, error) {
+	if len(data) == 0 {
+		return nil, nil
 	}
-	for _, line := range strings.Split(text, "\n") {
-		parts := strings.SplitN(line, " ", 3)
-		if len(parts) != 3 || !isHash(parts[0]) || !isHash(parts[1]) {
-			return nil, fmt.Errorf("golden line %q is not two hashes and a path", line)
+	if !bytes.HasSuffix(data, []byte("\n")) {
+		return nil, fmt.Errorf("the golden does not end with a newline")
+	}
+	var out []Entry
+	for i, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+		parts := strings.SplitN(line, " ", 4)
+		if len(parts) != 4 || strings.Contains(line, "\r") {
+			return nil, fmt.Errorf("golden line %d %q is not three hashes and a path", i+1, line)
 		}
-		path, ok := strings.CutPrefix(parts[2], goldenPrefix)
+		var e Entry
+		for j, dst := range []*[32]byte{&e.Content, &e.Mask, &e.Code} {
+			if !decodeHash(parts[j], dst) {
+				return nil, fmt.Errorf("golden line %d %q is not three hashes and a path", i+1, line)
+			}
+		}
+		path, ok := strings.CutPrefix(parts[3], goldenPrefix)
 		if !ok || path == "" {
-			return nil, fmt.Errorf("golden path %q does not start with %q", parts[2], goldenPrefix)
+			return nil, fmt.Errorf("golden path %q does not start with %q", parts[3], goldenPrefix)
 		}
-		if _, dup := out[path]; dup {
-			return nil, fmt.Errorf("golden pins %s twice", path)
+		e.Path = path
+		if n := len(out); n > 0 {
+			switch prev := out[n-1].Path; {
+			case prev == path:
+				return nil, fmt.Errorf("golden pins %s twice", path)
+			case !walkLess(prev, path):
+				return nil, fmt.Errorf("golden line %d pins %s after %s, out of the walk's order", i+1, path, prev)
+			}
 		}
-		out[path] = parts[0] + " " + parts[1]
+		out = append(out, e)
 	}
 	return out, nil
 }
 
-func isHash(s string) bool {
+func decodeHash(s string, dst *[32]byte) bool {
 	if len(s) != 64 || strings.ToLower(s) != s {
 		return false
 	}
-	_, err := hex.DecodeString(s)
+	_, err := hex.Decode(dst[:], []byte(s))
 	return err == nil
+}
+
+// MinCheckedPercent is the floor of the witness: the share of the walked
+// files that must read against a pin whose content is unchanged. Edited,
+// new and departed files are not checked, so without a floor the pins would
+// decay, edit after edit, into a vacuous pass. The release cut re-pins the
+// whole corpus; between two cuts the drift peaked at 63 of the ~1070 files
+// (6 %) over the last 40 releases, and a whole week of main with no cut moves
+// about 225 (21 %). 75 % tolerates more than a week without any re-pin and
+// still checks about 800 files on every run.
+const MinCheckedPercent = 75
+
+// Verdict is the walk's reading set against the golden's pins.
+type Verdict struct {
+	Walked  int      // files the walk read
+	Checked int      // pinned, content unchanged, reading unchanged
+	Moved   []string // pinned, content unchanged, reading moved: the readers changed their verdict
+	Edited  []string // pinned, content changed since the pin: not checked
+	New     []string // walked, not pinned: not checked
+	Gone    []string // pinned, no longer walked
+}
+
+// Compare sets entries against the pins. A pin holds for its content: a
+// file whose bytes changed since the pin says nothing about the readers, a
+// file whose bytes did not must read exactly as pinned.
+func Compare(pins, entries []Entry) Verdict {
+	byPath := make(map[string]Entry, len(pins))
+	for _, p := range pins {
+		byPath[p.Path] = p
+	}
+	v := Verdict{Walked: len(entries)}
+	seen := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		seen[e.Path] = true
+		p, ok := byPath[e.Path]
+		switch {
+		case !ok:
+			v.New = append(v.New, e.Path)
+		case p.Content != e.Content:
+			v.Edited = append(v.Edited, e.Path)
+		case p.Mask != e.Mask || p.Code != e.Code:
+			v.Moved = append(v.Moved, e.Path)
+		default:
+			v.Checked++
+		}
+	}
+	for _, p := range pins {
+		if !seen[p.Path] {
+			v.Gone = append(v.Gone, p.Path)
+		}
+	}
+	return v
+}
+
+// Err refuses a moved reading, and a check that reads too few pinned files
+// to witness anything.
+func (v Verdict) Err() error {
+	var errs []error
+	if len(v.Moved) > 0 {
+		errs = append(errs, fmt.Errorf("the readers' verdict moved on %d file(s) whose content the golden pins unchanged: %s — internal/mdcode reads them differently now; if that is the change's point, re-pin deliberately (`task corpus:reading -- --write`) and review the moved lines", len(v.Moved), sample(v.Moved)))
+	}
+	// A moved reading was read against its pin too: the floor counts it, so
+	// a reader change is named as one, not as a decayed golden.
+	if read := v.Checked + len(v.Moved); v.Walked == 0 || read*100 < v.Walked*MinCheckedPercent {
+		errs = append(errs, fmt.Errorf("only %d of %d walked file(s) read against a pin whose content is unchanged, under the %d%% floor (%d edited since the pin, %d new) — the witness is decaying into a vacuous pass; re-pin: `task corpus:reading -- --write`", read, v.Walked, MinCheckedPercent, len(v.Edited), len(v.New)))
+	}
+	return errors.Join(errs...)
+}
+
+// Summary is the verdict's counts, one line.
+func (v Verdict) Summary() string {
+	return fmt.Sprintf("%d of %d file(s) checked against their pin; %d edited and %d new since the pin, %d gone — not checked until the next re-pin", v.Checked, v.Walked, len(v.Edited), len(v.New), len(v.Gone))
+}
+
+// sample names at most 20 paths, then how many it left out.
+func sample(paths []string) string {
+	const shown = 20
+	if len(paths) <= shown {
+		return strings.Join(paths, ", ")
+	}
+	return fmt.Sprintf("%s, and %d more", strings.Join(paths[:shown], ", "), len(paths)-shown)
 }
 
 // Options configures Run. Without Write or Cut the run only checks.
 type Options struct {
 	Root string // repository root
 
-	// Write rewrites the golden over the whole corpus: the gesture of a
-	// change that edits a pinned file, reviewed with its diff. A golden that
-	// no longer parses — a merge conflict in it — is rebuilt from the corpus.
+	// Write re-pins the whole corpus: every file's current content and
+	// reading. A doc edit does not need it; a change that moves a reading on
+	// purpose (a reader change) does, reviewed with its diff, and so does a
+	// golden below the floor. A golden that no longer parses — a merge
+	// conflict in it — is rebuilt from the corpus.
 	Write bool
 
-	// Cut is the release cut's rewrite: it re-pins only the files the cut
-	// itself edited (the uncommitted changes against HEAD) and refuses any
-	// other drift, which aborts the cut — a reading change main carries
-	// without its golden is a change nobody reviewed, and an unattended
-	// commit must not be the one to pin it.
+	// Cut is the release cut's rewrite, the golden's periodic re-pin: it
+	// re-pins the whole corpus like Write, but refuses — aborting the cut —
+	// a reading that moved on a file whose content the golden pins
+	// unchanged: a reader change main carries without its re-pin is a change
+	// nobody reviewed, and an unattended commit must not be the one to pin it.
 	Cut bool
 
 	Stdout io.Writer
 }
 
-// Run compares the corpus's reading with the golden. A check refuses any
-// difference — a moved, joined or departed file, or lines out of the walk's
-// order — naming what differs. Write and Cut rewrite the golden in place (a
-// sibling temporary file renamed over it); a golden that already matches
-// byte for byte is left untouched. Corpus candidates the index does not
-// carry yet are listed, since they are pinned only once added.
+// Run sets the corpus's reading against the golden. A check refuses what
+// Verdict.Err refuses, and a golden that does not parse. Write and Cut
+// rewrite the golden in place (a sibling temporary file renamed over it); a
+// golden that already matches byte for byte is left untouched. Corpus
+// candidates the index does not carry yet are listed, since they are pinned
+// only once added.
 func Run(opts Options) error {
 	root, err := filepath.EvalSymlinks(opts.Root)
 	if err != nil {
@@ -295,88 +408,50 @@ func Run(opts Options) error {
 	if err := reportUntracked(root, opts.Stdout); err != nil {
 		return err
 	}
+	pins, parseErr := Parse(old)
+	switch {
+	case parseErr != nil && opts.Write && !opts.Cut:
+		fmt.Fprintf(opts.Stdout, "the golden does not parse (%v); rebuilding it from the corpus — review the whole diff\n", parseErr)
+		pins = nil
+	case parseErr != nil:
+		return fmt.Errorf("parse the golden %s: %w", Golden, parseErr)
+	}
+	v := Compare(pins, entries)
+	switch {
+	case opts.Cut:
+		if len(v.Moved) > 0 {
+			return fmt.Errorf("the readers' verdict moved on %d file(s) whose content the golden pins unchanged: %s — main carries a reader change without its re-pin, which nobody reviewed; land the re-pin through a reviewed change (`task corpus:reading -- --write`) before cutting", len(v.Moved), sample(v.Moved))
+		}
+	case !opts.Write:
+		if err := v.Err(); err != nil {
+			return fmt.Errorf("the golden %s: %w", Golden, err)
+		}
+		fmt.Fprintf(opts.Stdout, "corpus reading holds: %s\n", v.Summary())
+		return nil
+	}
 	fresh := Format(entries)
 	if bytes.Equal(old, fresh) {
 		fmt.Fprintf(opts.Stdout, "corpus reading unchanged (%d files)\n", len(entries))
 		return nil
 	}
-	pinned, parseErr := Parse(old)
-	switch {
-	case parseErr != nil && opts.Write && !opts.Cut:
-		fmt.Fprintf(opts.Stdout, "the golden does not parse (%v); rebuilding it from the corpus — review the whole diff\n", parseErr)
-		pinned = map[string]string{}
-	case parseErr != nil:
-		return fmt.Errorf("parse the golden %s: %w", Golden, parseErr)
-	}
-	moved := movedPaths(pinned, entries)
-	switch {
-	case opts.Cut:
-		changed, err := gitPaths(root, "diff", "--name-only", "--no-renames", "--relative", "-z", "HEAD")
-		if err != nil {
-			return err
-		}
-		var foreign []string
-		for _, p := range moved {
-			if !changed[p] {
-				foreign = append(foreign, p)
-				continue
-			}
-			// The cut edited p, but the drift may predate it: HEAD's own copy
-			// must read as the golden pins it (or be absent and unpinned),
-			// otherwise main already carried an unpinned change to p.
-			ok, err := headMatchesPin(root, p, pinned[p])
-			if err != nil {
-				return err
-			}
-			if !ok {
-				foreign = append(foreign, p)
-			}
-		}
-		if len(foreign) > 0 {
-			return fmt.Errorf("the corpus drifted outside this cut: %s read differently than the golden pins and the cut did not edit them — main carries a reading change nobody reviewed; land its golden through a reviewed change (`task corpus:reading -- --write`) before cutting", strings.Join(foreign, ", "))
-		}
-	case !opts.Write:
-		if len(moved) == 0 {
-			return fmt.Errorf("the golden %s pins every file right but its bytes are not the walk's (line order, or the final newline) — run `task corpus:reading -- --write`", Golden)
-		}
-		return fmt.Errorf("the golden %s is stale for %d file(s): %s — run `task corpus:reading -- --write` and review the moved lines", Golden, len(moved), strings.Join(moved, ", "))
-	}
 	if err := writeAtomic(goldenPath, fresh); err != nil {
 		return err
 	}
-	fmt.Fprintf(opts.Stdout, "corpus reading rewritten: %d file(s) moved\n", len(moved))
-	for _, p := range moved {
-		fmt.Fprintf(opts.Stdout, "  %s\n", p)
+	fmt.Fprintf(opts.Stdout, "corpus reading re-pinned (%d files): %d reading(s) moved with unchanged content, %d edited, %d new, %d gone\n", len(entries), len(v.Moved), len(v.Edited), len(v.New), len(v.Gone))
+	for _, group := range []struct {
+		label string
+		paths []string
+	}{{"reading moved", v.Moved}, {"edited", v.Edited}, {"new", v.New}, {"gone", v.Gone}} {
+		for _, p := range group.paths {
+			fmt.Fprintf(opts.Stdout, "  %s: %s\n", group.label, p)
+		}
 	}
 	return nil
 }
 
-// headMatchesPin reports whether HEAD's copy of p reads as the golden pins
-// it — or, for a path HEAD does not carry, whether the golden pins nothing.
-func headMatchesPin(root, p, pin string) (bool, error) {
-	ls := exec.Command("git", gitlib.NoRunHooks("-C", root, "ls-tree", "-z", "--name-only", "HEAD", "--", p)...)
-	ls.Env = gitlib.SanitizeEnv(os.Environ())
-	var lsOut, lsErr bytes.Buffer
-	ls.Stdout, ls.Stderr = &lsOut, &lsErr
-	if err := ls.Run(); err != nil {
-		return false, fmt.Errorf("git ls-tree HEAD %s in %s: %v: %s", p, root, err, strings.TrimSpace(lsErr.String()))
-	}
-	if lsOut.Len() == 0 {
-		return pin == "", nil
-	}
-	show := exec.Command("git", gitlib.NoRunHooks("-C", root, "cat-file", "blob", "HEAD:"+p)...)
-	show.Env = gitlib.SanitizeEnv(os.Environ())
-	var blob, showErr bytes.Buffer
-	show.Stdout, show.Stderr = &blob, &showErr
-	if err := show.Run(); err != nil {
-		return false, fmt.Errorf("git cat-file blob HEAD:%s in %s: %v: %s", p, root, err, strings.TrimSpace(showErr.String()))
-	}
-	return readingOf(p, blob.Bytes()).Reading() == pin, nil
-}
-
 // reportUntracked names the corpus candidates the index does not carry: a
-// new page is pinned only once added, and a green check over a tree that
-// holds one would otherwise go red on the clean checkout CI runs.
+// new page is pinned only once added, and a re-pin over a tree that holds
+// one would leave it out of the golden it writes.
 func reportUntracked(root string, w io.Writer) error {
 	others, err := gitPaths(root, "ls-files", "--others", "--exclude-standard", "-z")
 	if err != nil {
@@ -393,27 +468,6 @@ func reportUntracked(root string, w io.Writer) error {
 		fmt.Fprintf(w, "not pinned (untracked; `git add` it to pin it): %s\n", p)
 	}
 	return nil
-}
-
-// movedPaths lists, in walk order then path order, every path whose reading
-// differs from the pin, joined the corpus, or left it.
-func movedPaths(pinned map[string]string, entries []Entry) []string {
-	var moved []string
-	seen := map[string]bool{}
-	for _, e := range entries {
-		seen[e.Path] = true
-		if pinned[e.Path] != e.Reading() {
-			moved = append(moved, e.Path)
-		}
-	}
-	var gone []string
-	for p := range pinned {
-		if !seen[p] {
-			gone = append(gone, p)
-		}
-	}
-	slices.Sort(gone)
-	return append(moved, gone...)
 }
 
 // writeAtomic replaces path with data through a temporary file created in the

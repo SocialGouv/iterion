@@ -1,10 +1,13 @@
 // Command corpus-reading checks, or rewrites, the committed corpus reading
-// internal/mdcode's witness pins. `task corpus:reading -- --write` rewrites it
-// for a change that edits a pinned file; release-it runs it with -cut from its
-// before:git:beforeRelease hook, after release-floors, so the release commit
-// re-pins the CHANGELOG.md and chart edits it ships and refuses — aborting the
-// cut — any drift it did not make. A check over a stale golden exits 1 naming
-// every moved path.
+// internal/mdcode's witness pins. Each pin is keyed by its file's content
+// hash, so a doc edit needs nothing here: the check refuses only a reading
+// that moved on a file whose content is unchanged (a reader change), or a
+// golden whose unchanged pins fell under the floor. `task corpus:reading --
+// --write` re-pins the whole corpus, for a deliberate reader change or a
+// decayed golden; release-it runs it with -cut from its
+// before:git:beforeRelease hook, after release-floors, so every release
+// commit re-pins the corpus and refuses — aborting the cut — a reader change
+// main carries without its re-pin.
 package main
 
 import (
@@ -18,8 +21,8 @@ import (
 func main() {
 	var opts corpusreading.Options
 	flag.StringVar(&opts.Root, "root", ".", "repository root")
-	flag.BoolVar(&opts.Write, "write", false, "rewrite the golden over the whole corpus (a reviewed change's gesture); without -write or -cut, check only")
-	flag.BoolVar(&opts.Cut, "cut", false, "rewrite only the pins of the files the uncommitted release cut edited, refusing any other drift (release-it's before:git:beforeRelease hook)")
+	flag.BoolVar(&opts.Write, "write", false, "re-pin the whole corpus (a deliberate reader change, or a golden under the floor; a doc edit does not need it); without -write or -cut, check only")
+	flag.BoolVar(&opts.Cut, "cut", false, "re-pin the whole corpus, refusing a reading that moved on a file whose content the golden pins unchanged (release-it's before:git:beforeRelease hook)")
 	flag.Parse()
 	opts.Stdout = os.Stdout
 	if err := corpusreading.Run(opts); err != nil {

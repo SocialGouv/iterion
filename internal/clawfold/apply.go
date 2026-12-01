@@ -357,7 +357,7 @@ func (p *Plan) Apply(root string, k int, tool GoTool) (*ApplyReport, error) {
 		}
 		report.Written = append(report.Written, m.Dest)
 	}
-	report.Owes = owes(p.members(slice), slice.Kind)
+	report.Owes = owes(slice.Kind)
 	if slice.Kind == SliceGo {
 		before, err := requirements(root, tool)
 		if err != nil {
@@ -381,23 +381,14 @@ func (p *Plan) Apply(root string, k int, tool GoTool) (*ApplyReport, error) {
 	return report, nil
 }
 
-// owes names the committed indexes a slice's files change: the corpus
-// reading pins every tracked .md/.yaml/.yml, the package map every package.
-func owes(members []*Member, kind SliceKind) []string {
-	var out []string
-	for _, m := range members {
-		switch path.Ext(m.Path) {
-		case ".md", ".yaml", ".yml":
-			out = append(out, "git add the slice, then `task corpus:reading -- --write` (it pins every tracked .md/.yaml/.yml)")
-		}
-		if len(out) > 0 {
-			break
-		}
-	}
+// owes names the committed indexes a slice's files change: the package map
+// lists every package. The corpus reading pins by content, so a new
+// .md/.yaml/.yml needs no re-pin.
+func owes(kind SliceKind) []string {
 	if kind == SliceGo {
-		out = append(out, "git add the slice, then `task map:gen` (the package map lists every package)")
+		return []string{"git add the slice, then `task map:gen` (the package map lists every package)"}
 	}
-	return out
+	return nil
 }
 
 func perm(mode string) os.FileMode {

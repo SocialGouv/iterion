@@ -645,10 +645,13 @@ gate.** What it owes:
    policy never does. Measured on 2026-11-10 with four branches: `main` had
    re-pinned `docs/merge-gate.md` in the reading golden and one branch changed the
    **adjacent** line (`docs/merge-policy.md`), so the hunks overlapped — green
-   apart, conflicting combined. Resolve a golden conflict by regenerating it
-   (`git checkout --ours`, then `corpus-reading --write`, then check only your own
-   files moved), never by picking a side; and note `rerere` will offer a replay
-   from the train merge that is not valid for a rebase.
+   apart, conflicting combined. Since #3932 the golden pins by content and a
+   doc edit no longer moves it; it conflicts only between two re-pins (a
+   reader change against a release cut). Resolve such a conflict by
+   regenerating it (`git checkout --ours`, then `corpus-reading --write`, then
+   check the moved readings are your own), never by picking a side; and note
+   `rerere` will offer a replay from the train merge that is not valid for a
+   rebase.
 4. **The trailers, greppable** — `Adversarial-Rounds:` / `Adversarial-Model:`
    (the reviewer marked **self** when the loop was a self-review), plus
    `Gate-Bypass: revi/review parked (quota) — #<pr>` in the squash body, since
@@ -1029,8 +1032,8 @@ shape, and lands the pull requests **without waiting for their CI**:
    meanwhile means a new train. A `chore: release` commit the release bot
    pushes during the landing is not such an advance only when `git show
    --stat` lists `CHANGELOG.md`, `charts/iterion/Chart.yaml`, `package.json`
-   and the reading golden alone (the cut moves two of its reading-golden
-   lines). A cut that realigns a `"next"` floor — a Go pin under `pkg/`, or a
+   and the reading golden alone (the cut may move any of its reading-golden
+   lines: it re-pins the whole corpus). A cut that realigns a `"next"` floor — a Go pin under `pkg/`, or a
    bot or example manifest; see [release](agents/workflow/release.md) — moves
    code, and the pull requests not yet landed are trained again on it. The
    landing carries the lane's trailers

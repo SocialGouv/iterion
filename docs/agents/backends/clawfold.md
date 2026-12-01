@@ -126,8 +126,8 @@ go run -mod=vendor ./scripts/clawfold rewrite <paths…>    # and unrewrite: the
 - After a Go slice `apply` runs `go mod tidy` + `go mod vendor` (with
   `GOWORK=off`; tidy needs the module proxy), prints the go.mod delta it made
   (a **version that moved** is named) and what the landing **owes** before its
-  commit: `task map:gen`, and `task corpus:reading -- --write` when it adds
-  `.md`/`.yaml`/`.yml`.
+  commit: `task map:gen`. A new `.md`/`.yaml`/`.yml` needs no reading-golden
+  re-pin: the golden pins by content.
 - `apply -switch` refuses (exit 2) a Go file the go tool compiles that git does
   not track — untracked or ignored alike —, a tracked Go file changed or
   missing on disk (a sparse checkout; `plan` then prints the slices without the

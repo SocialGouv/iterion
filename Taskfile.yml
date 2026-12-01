@@ -728,8 +728,8 @@ tasks:
       - task: prompt:parity
       - golangci-lint run --fast-only
 
-  # The reading golden is review-only at the release cut (corpus-reading --cut).
-  # Never include corpus/golden rewrites in these everyday generators.
+  # The reading golden is re-pinned by the release cut (corpus-reading --cut)
+  # and by a deliberate reader change, never by these everyday generators.
   gen:
     desc: Regenerate repository maps, OpenAPI, the shared skills and the embedded dispatcher catalogue
     cmds:
@@ -1518,7 +1518,7 @@ tasks:
       - go run ./cmd/release-floors {{.CLI_ARGS}}
 
   corpus:reading:
-    desc: "Check the committed-reading golden internal/mdcode's witness pins over every tracked .md, .yaml and .yml; `task corpus:reading -- --write` rewrites it — a change that edits a pinned file carries the update, and the release cut runs `cmd/corpus-reading --cut` from release-it's before:git:beforeRelease hook, re-pinning only its own edits"
+    desc: "Check the committed-reading golden internal/mdcode's witness pins over every tracked .md, .yaml and .yml, each pin keyed by its file's content hash: a doc edit needs no re-pin, only a reading that moved on unchanged content (a reader change) or a golden under the floor fails; `task corpus:reading -- --write` re-pins the whole corpus for those, and the release cut re-pins it on every release (`cmd/corpus-reading --cut`, release-it's before:git:beforeRelease hook)"
     cmds:
       - go run ./cmd/corpus-reading {{.CLI_ARGS}}
 

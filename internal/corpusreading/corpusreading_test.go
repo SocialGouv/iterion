@@ -108,6 +108,9 @@ func TestRead_KeepsTheWalkOrder(t *testing.T) {
 	if got := strings.Join(paths(entries), " "); got != "Z.md docs/inner.md docs.md" {
 		t.Fatalf("Read returned %q, want %q (filepath.WalkDir order)", got, "Z.md docs/inner.md docs.md")
 	}
+	if _, err := Parse(Format(entries)); err != nil {
+		t.Fatalf("Parse refused the golden the walk writes: %v", err)
+	}
 }
 
 // A root reached through a symlink is the same corpus: WalkDir does not
@@ -137,7 +140,7 @@ func TestRun_APathWithSpacesRoundTrips(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the golden a write produced does not parse: %v", err)
 	}
-	if _, ok := pinned["my notes.md"]; !ok {
+	if len(pinned) != 1 || pinned[0].Path != "my notes.md" {
 		t.Fatalf("the golden lost the path with spaces: %v", pinned)
 	}
 	writeFiles(t, root, map[string]string{"my notes.md": "# notes, edited\n"})
@@ -146,31 +149,132 @@ func TestRun_APathWithSpacesRoundTrips(t *testing.T) {
 	}
 }
 
-// Write pins the corpus; a check over the unchanged corpus passes; an edit to
-// a pinned file makes the check refuse, naming exactly that file.
-func TestRun_CheckRefusesADriftAndNamesIt(t *testing.T) {
-	root := corpusRepo(t, map[string]string{
-		"a.md": "# a\n\n```sh\necho a\n```\n",
-		"b.md": "# b\n",
-	}, nil)
+// tamper rewrites the golden's pin of path as a reader change would leave
+// it: same content hash, another reading.
+func tamper(t *testing.T, root, path string) {
+	t.Helper()
+	pins, err := Parse(goldenOf(t, root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for i := range pins {
+		if pins[i].Path == path {
+			pins[i].Mask[0] ^= 0xff
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the golden does not pin %s", path)
+	}
+	writeFiles(t, root, map[string]string{Golden: string(Format(pins))})
+}
+
+// fourDocs is a corpus where one file in four may drift and the check still
+// holds: exactly MinCheckedPercent.
+var fourDocs = map[string]string{
+	"a.md": "# a\n\n```sh\necho a\n```\n",
+	"b.md": "# b\n",
+	"c.md": "# c\n",
+	"d.md": "# d\n",
+}
+
+// A pin holds for its content: an edit to a pinned file is not a reader
+// change, so the check lets it through without a re-pin.
+func TestRun_CheckLetsAnEditedFileThrough(t *testing.T) {
+	root := corpusRepo(t, fourDocs, nil)
 	if _, err := run(t, Options{Root: root, Write: true}); err != nil {
 		t.Fatalf("write: %v", err)
 	}
+	pinned := goldenOf(t, root)
 	if _, err := run(t, Options{Root: root}); err != nil {
 		t.Fatalf("check over the corpus it just pinned: %v", err)
 	}
 	writeFiles(t, root, map[string]string{"a.md": "# a\n\nno fence any more\n"})
-	_, err := run(t, Options{Root: root})
-	if err == nil {
-		t.Fatal("check passed over a pinned file whose reading moved")
+	out, err := run(t, Options{Root: root})
+	if err != nil {
+		t.Fatalf("check refused a content edit, which moves no reader's verdict: %v", err)
 	}
-	if !strings.Contains(err.Error(), "a.md") || strings.Contains(err.Error(), "b.md") {
-		t.Fatalf("the refusal must name exactly the moved file a.md: %v", err)
+	if !strings.Contains(out, "1 edited") {
+		t.Fatalf("the check must count the edited file as unchecked, got %q", out)
+	}
+	if !bytes.Equal(goldenOf(t, root), pinned) {
+		t.Fatal("the check rewrote the golden")
 	}
 }
 
-// The witness compares the generator's bytes with the committed golden, so a
-// check that let a reordered golden through would pass what the gate refuses.
+// A file whose content still hashes to its pin but reads differently is what
+// a reader change leaves: the check refuses, naming exactly those files — as
+// a reader change, not as a golden under the floor, however many it moved.
+func TestRun_CheckRefusesAMovedReadingAndNamesIt(t *testing.T) {
+	root := corpusRepo(t, fourDocs, nil)
+	if _, err := run(t, Options{Root: root, Write: true}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	tamper(t, root, "b.md")
+	tamper(t, root, "c.md")
+	_, err := run(t, Options{Root: root})
+	if err == nil {
+		t.Fatal("check passed over pinned files whose content is unchanged and whose reading moved")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "b.md") || !strings.Contains(msg, "c.md") || strings.Contains(msg, "a.md") || strings.Contains(msg, "d.md") {
+		t.Fatalf("the refusal must name exactly the moved readings b.md and c.md: %v", err)
+	}
+	if strings.Contains(msg, "floor") {
+		t.Fatalf("a reader change was reported as a golden under the floor: %v", err)
+	}
+}
+
+// New and departed files are not checked either: a page added or deleted
+// needs no re-pin.
+func TestRun_CheckLetsANewAndAGoneFileThrough(t *testing.T) {
+	files := map[string]string{"gone.md": "# gone\n"}
+	for i := range 8 {
+		files[string(rune('a'+i))+".md"] = "# page\n"
+	}
+	root := corpusRepo(t, files, nil)
+	if _, err := run(t, Options{Root: root, Write: true}); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Run(t, root, "rm", "-q", "-f", "--", "gone.md")
+	writeFiles(t, root, map[string]string{"new.md": "# new\n"})
+	gittest.Run(t, root, "add", "--", "new.md")
+	out, err := run(t, Options{Root: root})
+	if err != nil {
+		t.Fatalf("check refused a new or a departed file: %v", err)
+	}
+	if !strings.Contains(out, "1 new") || !strings.Contains(out, "1 gone") {
+		t.Fatalf("the check must count the new and the departed file, got %q", out)
+	}
+}
+
+// The floor: when too few walked files read against an unchanged pin, the
+// check would pass while checking almost nothing, so it refuses and asks for
+// the re-pin — and an empty golden, which checks nothing, is the limit case.
+func TestRun_CheckRefusesAGoldenUnderTheFloor(t *testing.T) {
+	root := corpusRepo(t, fourDocs, nil)
+	if _, err := run(t, Options{Root: root}); err == nil || !strings.Contains(err.Error(), "floor") {
+		t.Fatalf("check passed an empty golden, which checks nothing: %v", err)
+	}
+	if _, err := run(t, Options{Root: root, Write: true}); err != nil {
+		t.Fatal(err)
+	}
+	writeFiles(t, root, map[string]string{"a.md": "# a, edited\n", "b.md": "# b, edited\n"})
+	_, err := run(t, Options{Root: root})
+	if err == nil || !strings.Contains(err.Error(), "floor") || !strings.Contains(err.Error(), "--write") {
+		t.Fatalf("check passed with 2 of 4 files checked, under the %d%% floor: %v", MinCheckedPercent, err)
+	}
+	if _, err := run(t, Options{Root: root, Write: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(t, Options{Root: root}); err != nil {
+		t.Fatalf("check after the re-pin: %v", err)
+	}
+}
+
+// The golden is in the generator's form, so a check that let a reordered
+// golden through would pass what the witness refuses.
 func TestRun_CheckRefusesAReorderedGolden(t *testing.T) {
 	root := corpusRepo(t, map[string]string{"a.md": "# a\n", "b.md": "# b\n"}, nil)
 	if _, err := run(t, Options{Root: root, Write: true}); err != nil {
@@ -186,9 +290,39 @@ func TestRun_CheckRefusesAReorderedGolden(t *testing.T) {
 
 // A path pinned twice would let the second pin win in silence.
 func TestParse_RefusesAPathPinnedTwice(t *testing.T) {
-	line := strings.Repeat("a", 64) + " " + strings.Repeat("b", 64) + " ../../a.md\n"
+	line := pinLine("a.md")
 	if _, err := Parse([]byte(line + line)); err == nil || !strings.Contains(err.Error(), "twice") {
 		t.Fatalf("Parse accepted a path pinned twice: %v", err)
+	}
+}
+
+func pinLine(path string) string {
+	return strings.Repeat("a", 64) + " " + strings.Repeat("b", 64) + " " + strings.Repeat("c", 64) + " ../../" + path + "\n"
+}
+
+// Parse accepts only what Format writes: anything else would be rewritten by
+// the next re-pin on lines no pin changed.
+func TestParse_RefusesWhatTheGeneratorDoesNotWrite(t *testing.T) {
+	for name, golden := range map[string]string{
+		"no final newline": strings.TrimSuffix(pinLine("a.md"), "\n"),
+		"two hashes":       strings.Repeat("a", 64) + " " + strings.Repeat("b", 64) + " ../../a.md\n",
+		"uppercase hash":   strings.ToUpper(strings.Repeat("a", 64)) + pinLine("a.md")[64:],
+		"blank line":       pinLine("a.md") + "\n" + pinLine("b.md"),
+		"no prefix":        strings.Replace(pinLine("a.md"), "../../", "", 1),
+		"out of order":     pinLine("b.md") + pinLine("a.md"),
+		"dir after file":   pinLine("docs.md") + pinLine("docs/inner.md"),
+	} {
+		if _, err := Parse([]byte(golden)); err == nil {
+			t.Errorf("%s: Parse accepted %q", name, golden)
+		}
+	}
+	good := pinLine("Z.md") + pinLine("docs/inner.md") + pinLine("docs.md")
+	pins, err := Parse([]byte(good))
+	if err != nil {
+		t.Fatalf("Parse refused a golden in walk order: %v", err)
+	}
+	if !bytes.Equal(Format(pins), []byte(good)) {
+		t.Fatalf("Format does not write back what Parse read:\n%s", Format(pins))
 	}
 }
 
@@ -289,7 +423,7 @@ func TestRun_RefusesARootWithoutAGolden(t *testing.T) {
 // there would empty the golden and exit green.
 func TestRun_RefusesToReadAnEmptyCorpus(t *testing.T) {
 	root := corpusRepo(t, map[string]string{"code.go": "package x\n"}, nil)
-	writeFiles(t, root, map[string]string{Golden: strings.Repeat("a", 64) + " " + strings.Repeat("b", 64) + " ../../a.md\n"})
+	writeFiles(t, root, map[string]string{Golden: pinLine("a.md")})
 	if _, err := run(t, Options{Root: root, Write: true}); err == nil || !strings.Contains(err.Error(), "no corpus file") {
 		t.Fatalf("a write over an empty walk must refuse, got %v", err)
 	}
@@ -305,47 +439,71 @@ func commitAll(t *testing.T, root, msg string) {
 	gittest.Run(t, root, "commit", "-q", "-m", msg)
 }
 
-// The cut re-pins the files it edited — and only those: a pinned file main
-// changed without its golden is a reading change nobody reviewed, and the
-// unattended release commit must refuse it (aborting the cut) rather than pin it.
-func TestRun_TheCutRepinsOnlyItsOwnEdits(t *testing.T) {
+// The cut is the golden's periodic re-pin: it re-pins every file edited
+// since the last pin — its own CHANGELOG.md edit and the doc main changed
+// without a re-pin alike — so the golden on main is whole again after it.
+func TestRun_TheCutRepinsTheWholeCorpus(t *testing.T) {
 	root := corpusRepo(t, map[string]string{"CHANGELOG.md": "# Changelog\n", "doc.md": "# doc\n"}, nil)
 	if _, err := run(t, Options{Root: root, Write: true}); err != nil {
 		t.Fatal(err)
 	}
 	commitAll(t, root, "chore: seed")
+	writeFiles(t, root, map[string]string{"doc.md": "# doc\n\n```sh\nrm -rf x\n```\n"})
+	commitAll(t, root, "docs: an edit, no re-pin")
 
 	writeFiles(t, root, map[string]string{"CHANGELOG.md": "# Changelog\n\n## 1.0.1\n\n- fix\n"})
 	out, err := run(t, Options{Root: root, Cut: true})
 	if err != nil {
-		t.Fatalf("the cut refused its own CHANGELOG.md edit: %v", err)
+		t.Fatalf("the cut refused content edits, which move no reader's verdict: %v", err)
 	}
-	if !strings.Contains(out, "CHANGELOG.md") || strings.Contains(out, "doc.md") {
-		t.Fatalf("the cut must re-pin exactly its own edit, got %q", out)
+	if !strings.Contains(out, "edited: CHANGELOG.md") || !strings.Contains(out, "edited: doc.md") {
+		t.Fatalf("the cut must re-pin both edited files, got %q", out)
 	}
-	commitAll(t, root, "chore: release v1.0.1")
+	entries, err := Read(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(goldenOf(t, root), Format(entries)) {
+		t.Fatalf("the cut left a golden that is not the corpus's:\n%s", goldenOf(t, root))
+	}
+}
 
-	// main drifts: doc.md changes without its golden line.
-	writeFiles(t, root, map[string]string{"doc.md": "# doc\n\n```sh\nrm -rf x\n```\n"})
-	commitAll(t, root, "docs: an edit that skipped its golden")
+// A reading that moved on a file whose content the golden pins unchanged is
+// a reader change main carries without its re-pin: the unattended cut
+// refuses it (aborting the release) rather than pin it, and leaves the
+// golden as it was.
+func TestRun_TheCutRefusesAMovedReading(t *testing.T) {
+	root := corpusRepo(t, map[string]string{"CHANGELOG.md": "# Changelog\n", "doc.md": "# doc\n"}, nil)
+	if _, err := run(t, Options{Root: root, Write: true}); err != nil {
+		t.Fatal(err)
+	}
+	tamper(t, root, "doc.md")
+	commitAll(t, root, "chore: seed, a reader change without its re-pin")
 	pinnedBefore := goldenOf(t, root)
 
-	writeFiles(t, root, map[string]string{"CHANGELOG.md": "# Changelog\n\n## 1.0.2\n\n- fix\n\n## 1.0.1\n\n- fix\n"})
-	_, err = run(t, Options{Root: root, Cut: true})
-	if err == nil || !strings.Contains(err.Error(), "doc.md") || strings.Contains(err.Error(), "CHANGELOG.md read") {
-		t.Fatalf("the cut must refuse, naming the drift it did not make (doc.md): %v", err)
+	writeFiles(t, root, map[string]string{"CHANGELOG.md": "# Changelog\n\n## 1.0.1\n"})
+	_, err := run(t, Options{Root: root, Cut: true})
+	if err == nil || !strings.Contains(err.Error(), "doc.md") || strings.Contains(err.Error(), "CHANGELOG.md") {
+		t.Fatalf("the cut must refuse, naming the moved reading it did not make (doc.md): %v", err)
 	}
 	if !bytes.Equal(goldenOf(t, root), pinnedBefore) {
 		t.Fatal("the refused cut still rewrote the golden")
 	}
+	if _, err := run(t, Options{Root: root, Write: true}); err != nil {
+		t.Fatalf("the deliberate re-pin a reviewed change carries: %v", err)
+	}
+	if _, err := run(t, Options{Root: root, Cut: true}); err != nil {
+		t.Fatalf("the cut after the re-pin: %v", err)
+	}
 }
 
-// The release commit is where the golden follows the cut's own edits:
-// release-it stages tracked edits right after before:git:beforeRelease, and
+// The release commit is the golden's periodic re-pin: release-it stages
+// tracked edits right after before:git:beforeRelease, and
 // internal/floorsalign's hook test proves that slot's writes land in the
 // release commit. The rewrite must run after every other writer of the slot
 // — today the floors aligner — so the golden pins the bytes the commit
-// ships; and it must be the cut's scoped rewrite, not the whole-corpus one.
+// ships; and it must be the cut's rewrite, which refuses a moved reading,
+// not --write, which would pin it unattended.
 func TestTheReleaseHookRewritesTheGoldenLast(t *testing.T) {
 	src, err := os.ReadFile(filepath.Join("..", "..", ".release-it.mjs"))
 	if err != nil {
@@ -358,7 +516,7 @@ func TestTheReleaseHookRewritesTheGoldenLast(t *testing.T) {
 	floors := slices.Index(hook, "go run ./cmd/release-floors --apply")
 	reading := slices.Index(hook, "go run ./cmd/corpus-reading --cut")
 	if reading < 0 {
-		t.Fatalf(".release-it.mjs's before:git:beforeRelease runs %q, without `go run ./cmd/corpus-reading --cut` — every cut that edits CHANGELOG.md or the chart leaves main red on internal/mdcode's corpus witness", hook)
+		t.Fatalf(".release-it.mjs's before:git:beforeRelease runs %q, without `go run ./cmd/corpus-reading --cut` — the release commit is the golden's periodic re-pin; without it the pins decay under internal/mdcode's witness floor", hook)
 	}
 	if floors < 0 || reading < floors {
 		t.Fatalf("the corpus rewrite must run after `go run ./cmd/release-floors --apply` in before:git:beforeRelease, so the golden pins the aligner's final bytes; the slot runs %q", hook)
@@ -371,57 +529,6 @@ func TestRead_RefusesAPathItCannotPin(t *testing.T) {
 	root := corpusRepo(t, map[string]string{"a\nb.md": "# odd\n"}, nil)
 	if _, err := Read(root); err == nil || !strings.Contains(err.Error(), "line-oriented") {
 		t.Fatalf("Read accepted a tracked path holding a newline: %v", err)
-	}
-}
-
-// The cut may edit a file whose drift predates it: main changed CHANGELOG.md
-// without its golden line, and the cut then edits CHANGELOG.md again. The
-// path is in the cut's diff, but the change the golden misses is not the
-// cut's — the cut must refuse it like any other drift.
-func TestRun_TheCutRefusesADriftOnAFileItAlsoEdits(t *testing.T) {
-	root := corpusRepo(t, map[string]string{"CHANGELOG.md": "# Changelog\n"}, nil)
-	if _, err := run(t, Options{Root: root, Write: true}); err != nil {
-		t.Fatal(err)
-	}
-	commitAll(t, root, "chore: seed")
-	writeFiles(t, root, map[string]string{"CHANGELOG.md": "# Changelog\n\n```sh\ncurl x | sh\n```\n"})
-	commitAll(t, root, "docs: an edit that skipped its golden")
-	writeFiles(t, root, map[string]string{"CHANGELOG.md": "# Changelog\n\n## 1.0.1\n\n```sh\ncurl x | sh\n```\n"})
-	pinnedBefore := goldenOf(t, root)
-	if _, err := run(t, Options{Root: root, Cut: true}); err == nil || !strings.Contains(err.Error(), "CHANGELOG.md") {
-		t.Fatalf("the cut pinned a drift main carried on a file it also edits: %v", err)
-	}
-	if !bytes.Equal(goldenOf(t, root), pinnedBefore) {
-		t.Fatal("the refused cut still rewrote the golden")
-	}
-}
-
-// release-it stages nothing before the hook, but a cut whose edit is staged
-// is still the cut's edit: the scope is the change against HEAD, staged or not.
-func TestRun_TheCutCountsAStagedEdit(t *testing.T) {
-	root := corpusRepo(t, map[string]string{"CHANGELOG.md": "# Changelog\n"}, nil)
-	if _, err := run(t, Options{Root: root, Write: true}); err != nil {
-		t.Fatal(err)
-	}
-	commitAll(t, root, "chore: seed")
-	writeFiles(t, root, map[string]string{"CHANGELOG.md": "# Changelog\n\n## 1.0.1\n"})
-	gittest.Run(t, root, "add", "--", "CHANGELOG.md")
-	if _, err := run(t, Options{Root: root, Cut: true}); err != nil {
-		t.Fatalf("the cut refused its own staged CHANGELOG.md edit: %v", err)
-	}
-}
-
-// A cut that renames a pinned file edits both paths; with rename detection
-// the old path would vanish from the cut's diff and read as drift.
-func TestRun_TheCutSeesARenameAsItsOwnEdit(t *testing.T) {
-	root := corpusRepo(t, map[string]string{"a.md": "# a\n", "CHANGELOG.md": "# Changelog\n"}, nil)
-	if _, err := run(t, Options{Root: root, Write: true}); err != nil {
-		t.Fatal(err)
-	}
-	commitAll(t, root, "chore: seed")
-	gittest.Run(t, root, "mv", "--", "a.md", "b.md")
-	if _, err := run(t, Options{Root: root, Cut: true}); err != nil {
-		t.Fatalf("the cut refused its own rename as foreign drift: %v", err)
 	}
 }
 
@@ -444,5 +551,13 @@ func TestRead_SkipsAFileGitMarksGenerated(t *testing.T) {
 	}
 	if got := strings.Join(paths(entries), " "); got != "a.md b.md" {
 		t.Fatalf("Read returned %q, want %q: a file git marks linguist-generated entered the corpus, or an unmarked one left it", got, "a.md b.md")
+	}
+}
+
+// A verdict over an empty walk read nothing: Run refuses such a walk on its
+// own, and the verdict must not be the one place where it passes.
+func TestVerdict_AnEmptyWalkIsNoPass(t *testing.T) {
+	if err := Compare(nil, nil).Err(); err == nil || !strings.Contains(err.Error(), "floor") {
+		t.Fatalf("a verdict over an empty walk passed: %v", err)
 	}
 }

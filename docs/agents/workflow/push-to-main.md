@@ -29,7 +29,8 @@ devbox run -- pnpm -C studio install --prefer-offline
 # Stage intended new/deleted documentation: generators enumerate git ls-files.
 devbox run -- task gen
 devbox run -- task corpus:reading
-# Only if a deliberately edited pinned document changes the reading corpus:
+# A doc edit needs no re-pin. Only for a deliberate reader change (internal/mdcode)
+# or a golden the check reports under its floor:
 devbox run -- task corpus:reading -- --write
 # Inspect generated diffs before validation.
 devbox run -- task check
