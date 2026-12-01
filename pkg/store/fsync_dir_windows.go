@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"golang.org/x/sys/windows"
 )
@@ -44,6 +43,10 @@ func fsyncDir(dir string) error {
 	return closeErr
 }
 
+// windowsMaxDirPath is MAX_PATH less room for an 8.3 file name: the length
+// from which the os package prefixes a path it hands to Windows.
+const windowsMaxDirPath = 248
+
 // extendedLengthPath gives CreateFile the \\?\ form of a path too long for
 // MAX_PATH, as the os package does for its own calls: without it a host
 // that has not enabled long paths would refuse to sync a directory the os
@@ -51,29 +54,12 @@ func fsyncDir(dir string) error {
 // (a short relative name under a deep working directory is long too) and
 // leaves a path that already carries a \\?\, \??\ or \\.\ prefix alone.
 func extendedLengthPath(p string) string {
-	const maxDirPath = 248 // MAX_PATH less room for an 8.3 file name, as os uses
 	if hasExtendedPrefix(p) {
 		return p
 	}
 	abs, err := filepath.Abs(p)
-	if err != nil || len(abs) < maxDirPath {
+	if err != nil || len(abs) < windowsMaxDirPath {
 		return p
 	}
-	if strings.HasPrefix(abs, `\\`) {
-		return `\\?\UNC\` + abs[2:]
-	}
-	return `\\?\` + abs
-}
-
-// hasExtendedPrefix reports a path os would pass through unprefixed:
-// \??\, or \\?\ and \\.\ written with either separator.
-func hasExtendedPrefix(p string) bool {
-	if len(p) < 4 {
-		return false
-	}
-	if p[:4] == `\??\` {
-		return true
-	}
-	sep := func(c byte) bool { return c == '\\' || c == '/' }
-	return sep(p[0]) && sep(p[1]) && (p[2] == '?' || p[2] == '.') && sep(p[3])
+	return windowsExtendedPath(abs)
 }

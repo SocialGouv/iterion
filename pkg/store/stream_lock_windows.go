@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 )
 
 // A reader never creates/removes a PID entry. Handles permit normal writer
@@ -100,15 +99,12 @@ func tryStreamReadLock(path, label string) (RunLock, streamReadLockOutcome, erro
 // Match Go's long-path support when calling the native sharing-aware opener.
 // The input is the already captured canonical store path, not a fresh alias.
 func streamWindowsReadPath(path string) (string, error) {
-	if strings.HasPrefix(path, `\\?\`) {
+	if hasExtendedPrefix(path) {
 		return path, nil
 	}
 	absolute, e := filepath.Abs(path)
 	if e != nil {
 		return "", e
 	}
-	if strings.HasPrefix(absolute, `\\`) {
-		return `\\?\UNC\` + absolute[2:], nil
-	}
-	return `\\?\` + absolute, nil
+	return windowsExtendedPath(absolute), nil
 }
