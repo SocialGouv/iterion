@@ -78,7 +78,7 @@ var WriterFenceNotRunScoped = map[string]string{
 	"EnsureRouterWatermark": "writes the deployment-wide router activation instant once, keyed by no run",
 	"IRBlobBackend":         "names the IR blob backend; writes nothing",
 	"PruneDeletionMarkers":  "reaps every tombstone older than its cutoff; the filesystem reap checks an unbound header by value format only (checkDeletionHeaderLocked), so it removes a protocol-1 run whose run.json survived beside its marker",
-	"PutIRBlob":             "writes the compiled IR blob under its logical ID before any run exists",
+	"PutIRBlob":             "writes ir/<logicalID>.json, and logicalID is the run ID or one of its -bundle- IDs (IRBlobStore), so it writes the named run's legacy IR key space; mongo.Store reads no data header first, and FreezeProgram calls it for a started run, so it writes a protocol-1 run's IR",
 	"ReapStagedUploads":     "removes the pre-launch staged uploads older than its cutoff; their records name no run",
 	"ReattributeRunNotes":   "the erasure rewrites the matching author in the notes of every run, whatever its data protocol, so it rewrites a protocol-1 run's notes on both stores",
 	"RecordRetrySuccess":    "resets the retry circuit keyed by its circuit key",

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/SocialGouv/iterion/pkg/store"
+	"github.com/SocialGouv/iterion/pkg/store/blob"
 	"github.com/SocialGouv/iterion/pkg/store/storetest"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -160,6 +161,7 @@ const writerFenceNoteAuthor = "alice"
 // TestWriterFenceMongoCrossRunWritersWriteProtocolOne shows each one writing
 // and fails once it stops, so the record cannot outlive the gap.
 var mongoWriterFenceCrossRunGaps = map[string]string{
+	"PutIRBlob":           "writes ir/<logicalID>.json in the run's legacy IR key space with no data-header read, for the run ID and its -bundle- IDs",
 	"ReattributeRunNotes": "the erasure rewrites the matching author in both note domains with no run filter, a protocol-1 run's notes included",
 }
 
@@ -171,9 +173,11 @@ func TestWriterFenceMongoCrossRunWritersWriteProtocolOne(t *testing.T) {
 	if os.Getenv("ITERION_TEST_MONGO_URI") == "" {
 		t.Skip("ITERION_TEST_MONGO_URI not set; skipping the Mongo writer fence")
 	}
+	// changed, when set, is the exact digest change a recorded gap makes.
 	type twin struct {
-		setup func(ctx context.Context, s *Store) error
-		call  func(ctx context.Context, s *Store) error
+		setup   func(ctx context.Context, s *Store) error
+		call    func(ctx context.Context, s *Store) error
+		changed []string
 	}
 	cases := map[string]twin{
 		"PruneDeletionMarkers": {
@@ -186,6 +190,16 @@ func TestWriterFenceMongoCrossRunWritersWriteProtocolOne(t *testing.T) {
 				t.Logf("PruneDeletionMarkers reaped %d", n)
 				return err
 			},
+		},
+		"PutIRBlob": {
+			call: func(ctx context.Context, s *Store) error {
+				key, err := s.PutIRBlob(ctx, blob.FrozenProgramLogicalKey(storetest.FenceRun, "d"), []byte("x"))
+				if want := "ir/" + storetest.FenceRun + "-bundle-program-d.json"; err == nil && key != want {
+					return fmt.Errorf("PutIRBlob key = %q, want %q", key, want)
+				}
+				return err
+			},
+			changed: []string{"added blob/ir/" + storetest.FenceRun + "-bundle-program-d.json"},
 		},
 		"ReattributeRunNotes": {
 			call: func(ctx context.Context, s *Store) error {
@@ -225,6 +239,8 @@ func TestWriterFenceMongoCrossRunWritersWriteProtocolOne(t *testing.T) {
 				t.Fatalf("%s no longer writes the protocol-1 run (err=%v): remove it from mongoWriterFenceCrossRunGaps", name, err)
 			case err != nil:
 				t.Fatalf("%s wrote the protocol-1 run and failed: %v (%v)", name, err, changed)
+			case tc.changed != nil && !slices.Equal(changed, tc.changed):
+				t.Fatalf("%s changed %v on the protocol-1 run, want %v", name, changed, tc.changed)
 			default:
 				t.Logf("recorded gap %s wrote the protocol-1 run (%s): %v", name, gap, changed)
 			}
