@@ -235,10 +235,11 @@ func (l *Lander) readReview(ctx context.Context, head, description string) (revi
 // revi/review on gated, the head the train gated — always that head, even
 // once the train pushed its resolution: the server posts a verdict only on a
 // pull request's current head, so a status on gated never comes from Revi
-// reacting to the train's push. The pre-flight's read (pre) is a snapshot: a
-// record removed, or a newer Revi verdict, since then stops the landing,
-// unless the operator's override covers it. It returns the review the landing
-// records.
+// reacting to the train's push. The pre-flight's read (pre) is a snapshot:
+// evidence that no longer holds — the record gone with no Revi green, or Revi
+// no longer green with no record — stops the landing, unless the operator's
+// override covers it; a Revi failure does not stop a pull request whose
+// description still records a loop. It returns the review the landing records.
 func (l *Lander) reviewHolds(ctx context.Context, rep *Report, n int, gated, description string, pre review, override string) (string, error) {
 	r, err := l.readReview(ctx, gated, description)
 	if err != nil {

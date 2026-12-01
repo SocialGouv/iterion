@@ -1057,8 +1057,10 @@ parity bar (`Adversarial-Rounds:` of 2 or more with `Adversarial-Model:`, in
 its description: a commit trailer does not count, and a single round is
 below the [bar](agents/workflow/adversarial-review-loop.md#where-the-loop-meets-the-gate)).
 The evidence is read again, always on the gated head, before the train
-pushes its resolution onto a branch and right before each merge: a record
-removed or a newer Revi failure since the check stops the landing there.
+pushes its resolution onto a branch and right before each merge: evidence
+that no longer holds stops the landing there — the record gone with no Revi
+green, or Revi no longer green with no record. A Revi failure does not stop a
+pull request whose description still records a loop.
 `-override-review "<reason>"`, given once, lands it anyway and writes
 `review: OVERRIDE (<reason>)` into its `Landing-Train:` line and the comment
 on the pull request; a recorded loop writes its rounds and model there. A Revi finding
