@@ -45,8 +45,8 @@ import {
   signOutRequested,
   type SignOutRecord,
 } from "@/api/signOutMachine";
+import { LATER_EXPIRES_AT as FED_BOUND } from "@/__tests__/sessionExpiry";
 
-const FED_BOUND = "2027-06-01T00:00:00.000Z";
 
 const stored = (): SignOutRecord | null => {
   const raw = localStorage.getItem(SIGN_OUT_PENDING_KEY);

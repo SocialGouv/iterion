@@ -59,6 +59,7 @@ vi.mock("@/components/Runs/RunsTabsView", () => ({ default: function RequestedRu
 import App from "@/App";
 import { cancelScheduledRefresh, SIGN_OUT_PENDING_KEY } from "@/api/client";
 import { readRecord, heldnessOf, stopLoop, SESSION_RENEWED_AT_KEY, type SignOutRecord } from "@/api/signOutMachine";
+import { SESSION_EXPIRES_AT, LATER_EXPIRES_AT } from "@/__tests__/sessionExpiry";
 import { useServerInfoStore } from "@/store/serverInfo";
 import type { ServerInfo } from "@/api/types";
 
@@ -70,7 +71,6 @@ const account = {
 
 interface Row { lineage: string; revoked: boolean }
 
-const SESSION_EXPIRES_AT = "2026-12-01T00:00:00.000Z";
 
 let jar: { refresh: string | null; access: string | null };
 let liveAccess: Set<string>;
@@ -717,13 +717,13 @@ describe("sign out everywhere, cleanup failed (the 503 signout_cleanup_failed co
 describe("the /auth/me bound and the degraded wire", () => {
   it("the /auth/me answer's bound lands in the record and in the notice", async () => {
     logoutMode = "500";
-    meExpiresAt = "2027-06-01T00:00:00.000Z";
+    meExpiresAt = LATER_EXPIRES_AT;
     render(app());
     await screen.findByRole("heading", { name: "Requested run review-123" }, { timeout: 8000 });
     screen.getByRole("button", { name: "Sign out" }).click();
     await screen.findByText("Sign-out not confirmed", {}, { timeout: 8000 });
-    expect(storedRecord()?.expires_at).toBe("2027-06-01T00:00:00.000Z");
-    expect(document.body.textContent).toContain("until 2027-06-01T00:00:00.000Z");
+    expect(storedRecord()?.expires_at).toBe(LATER_EXPIRES_AT);
+    expect(document.body.textContent).toContain(`until ${LATER_EXPIRES_AT}`);
   }, 30000);
 
   it("today's wire names no bound: the delivery-resolved record stands and offers the acknowledge, not a dead retry", async () => {
