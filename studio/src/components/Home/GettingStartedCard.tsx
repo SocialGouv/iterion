@@ -2,24 +2,43 @@ import { CheckIcon } from "@radix-ui/react-icons";
 import { Link } from "wouter";
 
 import type { ForgeTeamRepo } from "@/api/forgeConnections";
+import type { BotSetupSummary } from "@/api/botSetup";
 import type { RunSummary } from "@/api/runs";
 
-// GettingStartedCard is the cloud golden path, rendered on Home while
-// any step is incomplete: connect a repository → enable a bot on it →
-// launch a first run. Each step checks off from live state, so the card
-// doubles as onboarding progress and disappears once the operator is
-// productive (no permanent chrome).
+// GettingStartedCard is the cloud golden path, rendered on Home while any
+// step is incomplete. It starts from the bot, the unit the studio connects:
+// pick or upload a bot → finish its setup on its page (repositories,
+// triggers, secrets, funding) → a first run. Each step checks off from live
+// state, so the card doubles as onboarding progress and disappears once the
+// operator is productive (no permanent chrome).
 export default function GettingStartedCard({
   repos,
   runs,
+  summary,
 }: {
   repos: ForgeTeamRepo[];
   runs: RunSummary[];
+  /** The team's bot setup summary; null while unknown (absent or failed). */
+  summary: BotSetupSummary | null;
 }) {
-  const hasRepo = repos.length > 0;
-  const hasBot = repos.some((r) => (r.bot_ids?.length ?? 0) > 0);
+  // The bots the team wired something for. Without a summary, the repos'
+  // bots are the evidence the studio holds.
+  const configured = summary
+    ? Object.entries(summary.bots)
+        .filter(([, b]) => b.configured)
+        .map(([name, b]) => ({ name, ready: b.overall === "ok" || b.overall === "n/a" }))
+    : [...new Set(repos.flatMap((r) => r.bot_ids ?? []))].map((name) => ({
+        name,
+        ready: true,
+      }));
+  const hasBot = configured.length > 0;
+  const setUp = configured.some((b) => b.ready);
   const hasRun = runs.length > 0;
-  if (hasRepo && hasBot && hasRun) return null;
+  if (hasBot && setUp && hasRun) return null;
+
+  // The bot to finish: the first one still needing the operator, else any.
+  const focus = configured.find((b) => !b.ready) ?? configured[0];
+  const botHref = focus ? `/bots/${encodeURIComponent(focus.name)}` : "/bots";
 
   const steps: Array<{
     label: string;
@@ -28,21 +47,21 @@ export default function GettingStartedCard({
     done: boolean;
   }> = [
     {
-      label: "Connect a repository",
-      detail: "Link a GitHub / GitLab / Forgejo repo to this team.",
-      href: "/integrations/connect",
-      done: hasRepo,
-    },
-    {
-      label: "Enable a bot on it",
-      detail: "Pick which bots may work on the repo.",
-      href: "/integrations",
+      label: "Pick or upload a bot",
+      detail: "Choose one from the catalog, or upload your own.",
+      href: "/bots",
       done: hasBot,
     },
     {
-      label: "Launch your first run",
-      detail: "Start a bot and watch it work.",
-      href: "/bots",
+      label: "Finish its setup",
+      detail: "Its page lists what is left: repositories, triggers, secrets, funding.",
+      href: focus ? `${botHref}#setup` : "/bots",
+      done: setUp,
+    },
+    {
+      label: "First run",
+      detail: "Test it, or let its first event start it.",
+      href: botHref,
       done: hasRun,
     },
   ];
