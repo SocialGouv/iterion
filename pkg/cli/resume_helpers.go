@@ -180,7 +180,10 @@ func buildResumeExecutor(
 	exec, err := runview.BuildExecutor(runview.ExecutorSpec{
 		Ctx:      ctx,
 		Workflow: wf,
-		Vars:     nil,
+		// A resume passes no launch vars; the run's minted grant (its forge
+		// publish bearer and endpoints) is replayed from its record, where the
+		// engine reads every other input.
+		Vars:     store.MintedLaunchVarsOfRun(r),
 		Store:    s,
 		RunID:    opts.RunID,
 		Logger:   logger,

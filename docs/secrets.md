@@ -154,6 +154,16 @@ script body: the single-quoted form the command path swaps is shell, and each
 interpreter's env read is its own expression, python's needing an import the
 body may not have). One form keeps the value in the text, by
 the author's own choice: the raw `{{!vars.x}}` form, whose quoting is theirs.
+
+The env-only narrowing holds on **every attempt** of a run. A resume carries
+no launch vars: the cloud runner builds the resumed executor from a message
+that has none, and `iterion resume` and the studio's in-process resume pass
+none. Each replays the run's minted launch vars from its record
+(`store.MintedLaunchVarsOfRun`), so the guard is built with the bearer and its
+endpoints as it is at launch. Without that read a resumed cloud run posts its
+verdict comment and cannot post its gate status, and a resumed local run puts
+the bearer on the tool's command line: its executor is seeded with the run's
+stored inputs only after the guard is built (#3909).
 The compiler says it first: `C331` warns on that reference at authoring time
 (`iterion validate`, the studio's badge), where the run would only refuse it
 mid-node, after the spend upstream — a warning and not a refusal, because the
