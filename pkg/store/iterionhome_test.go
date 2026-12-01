@@ -338,23 +338,36 @@ func TestIterionHome_ExplicitWinsAbsolute(t *testing.T) {
 		t.Fatalf("relative ITERION_HOME, production resolution: iterionHome(\"rel\") = %q, %v; want %q", got, err, filepath.Join(cwd, "rel"))
 	}
 
-	// A filesystem root is an explicit choice like any other: trimming its
-	// separator away leaves "" (the home tier) on / and "C:" — the working
-	// directory of drive C — on C:\.
+	// A filesystem root is refused, not resolved: the home's consumers bound
+	// what lies under it with home+separator, which a root already ends
+	// with, so a root home would switch their containment checks off. Nor
+	// is it replaced by another home: trimming its separator away left ""
+	// (the home tier) on / and "C:" — the working directory of drive C — on
+	// C:\. "." spells the root only once made absolute.
 	envtrust.ResetForTest()
 	t.Cleanup(envtrust.ResetForTest)
 	t.Setenv(envtrust.EnvPlantedNames, "")
 	root := rootDir()
-	for _, given := range []string{root, root + string(filepath.Separator)} {
-		if got, err := iterionHome(given, liveEnvironment); err != nil || got != root {
-			t.Errorf("root ITERION_HOME, production resolution: iterionHome(%q) = %q, %v; want %q", given, got, err, root)
+	sep := string(filepath.Separator)
+	for _, given := range []string{root, root + sep, root + "." + sep} {
+		if got, err := iterionHome(given, liveEnvironment); err == nil || !strings.Contains(err.Error(), "filesystem root") {
+			t.Errorf("root ITERION_HOME, production resolution: iterionHome(%q) = %q, %v; want a filesystem-root error", given, got, err)
 		}
 		t.Setenv("ITERION_HOME", given)
-		if got, err := IterionHome(); err != nil || got != root {
-			t.Errorf("root ITERION_HOME: IterionHome() = %q, %v; want %q", got, err, root)
+		if got, err := IterionHome(); err == nil || !strings.Contains(err.Error(), "filesystem root") {
+			t.Errorf("root ITERION_HOME: IterionHome() = %q, %v; want a filesystem-root error", got, err)
 		}
-		if got := InheritedIterionDataDir(); got != root {
-			t.Errorf("root ITERION_HOME: InheritedIterionDataDir() = %q; want %q", got, root)
+		if got, err := resolveIterionHome(false, liveEnvironment); err == nil || !strings.Contains(err.Error(), "filesystem root") {
+			t.Errorf("root ITERION_HOME: resolveIterionHome(production) = %q, %v; want a filesystem-root error", got, err)
+		}
+		if got := GlobalIterionDataDir(); got == root {
+			t.Errorf("root ITERION_HOME: GlobalIterionDataDir() = %q; want anything but the root", got)
+		}
+		if got := InheritedIterionDataDir(); got != "" {
+			t.Errorf("root ITERION_HOME: InheritedIterionDataDir() = %q; want \"\" (no home the operator chose)", got)
+		}
+		if got := inheritedIterionDataDir(false); got != "" {
+			t.Errorf("root ITERION_HOME: inheritedIterionDataDir(production) = %q; want \"\"", got)
 		}
 	}
 }

@@ -132,7 +132,8 @@ func GlobalIterionDataDir() string {
 // may start on the launcher of a sandboxed run — use this one.
 //
 // Returns "" when the inherited environment names no home — ITERION_HOME
-// and the home dir unset or planted — which no caller may read as
+// and the home dir unset or planted, or an ITERION_HOME naming a filesystem
+// root, which IterionHome refuses — which no caller may read as
 // "anywhere": it means "the operator said nothing", and a trust decision on
 // it fails closed. The <tmp>/iterion-data fallback GlobalIterionDataDir's
 // writers take without a home is never the answer: any local user can create
@@ -160,8 +161,10 @@ func inheritedIterionDataDir(underTest bool) string {
 			return ""
 		}
 	}
-	if dir := trimSeparators(env); dir != "" {
-		return absOrAsGiven(dir)
+	if dir, err := explicitIterionHome(env); err != nil {
+		return ""
+	} else if dir != "" {
+		return dir
 	}
 	// The home tier of GlobalIterionDataDir, read from the inherited
 	// environment and through the same variable os.UserHomeDir reads. A tier
@@ -198,9 +201,10 @@ func homeEnvName() string {
 //  1. $ITERION_HOME — operator escape hatch
 //  2. ~/.iterion    — matches the convention iterion already uses
 //
-// It fails when no home dir resolves. The result is absolute, so every reader
-// and writer agrees on it whatever its working directory, and trailing path
-// separators are normalised away so callers can join safely.
+// It fails when no home dir resolves, and when $ITERION_HOME names a
+// filesystem root. The result is absolute, so every reader and writer agrees
+// on it whatever its working directory, and never ends with a path separator,
+// so callers can join and bound paths with home+separator safely.
 //
 // Under `go test` a test never reads nor writes the operator's: an
 // ITERION_HOME inherited from the operator is ignored and the fallback is the
@@ -242,8 +246,8 @@ func resolveIterionHome(underTest bool, env environment) (string, error) {
 		explicit = ""
 	}
 	if !testHomeOff.Load() {
-		if dir := trimSeparators(explicit); dir != "" {
-			return absOrAsGiven(dir), nil
+		if dir, err := explicitIterionHome(explicit); err != nil || dir != "" {
+			return dir, err
 		}
 		return testIterionHome(), nil
 	}
@@ -257,14 +261,31 @@ func resolveIterionHome(underTest bool, env environment) (string, error) {
 // value), else ~/.iterion — the home dir read from env, as os.UserHomeDir
 // reads it — else an error.
 func iterionHome(explicit string, env environment) (string, error) {
-	if dir := trimSeparators(explicit); dir != "" {
-		return absOrAsGiven(dir), nil
+	if dir, err := explicitIterionHome(explicit); err != nil || dir != "" {
+		return dir, err
 	}
 	home := env.getenv(homeEnvName())
 	if home == "" {
 		return "", fmt.Errorf("store: resolve the iterion home: %s is not set in %s", homeEnvName(), env.name)
 	}
 	return filepath.Join(absOrAsGiven(home), StoreDirName), nil
+}
+
+// explicitIterionHome resolves an ITERION_HOME value: "" when it names no
+// home, else its absolute form. A filesystem root ("/", `C:\`, a UNC share
+// root) is refused: the home's consumers join its children and bound what
+// lies under it with home+separator, a prefix a root already ends with, so a
+// root home would switch their containment checks off.
+func explicitIterionHome(v string) (string, error) {
+	dir := trimSeparators(v)
+	if dir == "" {
+		return "", nil
+	}
+	abs := absOrAsGiven(dir)
+	if filepath.Dir(abs) == abs {
+		return "", fmt.Errorf("store: ITERION_HOME=%q names the filesystem root %s; name a directory under it", v, abs)
+	}
+	return abs, nil
 }
 
 // trimSeparators drops the trailing path separators of p but keeps a root's
