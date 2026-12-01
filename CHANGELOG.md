@@ -3,6 +3,28 @@
 Generated from Conventional Commits at each release. Older majors are archived
 under [docs/changelog/](https://github.com/SocialGouv/iterion/tree/main/docs/changelog).
 
+## [7.43.0](https://github.com/SocialGouv/iterion/compare/v7.42.1...v7.43.0) (2026-12-01)
+
+### Features
+
+* **rgaa-review:** RGAA review of pull requests, scoped to the diff (0.1.0) ([#3901](https://github.com/SocialGouv/iterion/issues/3901)) ([09a75b8](https://github.com/SocialGouv/iterion/commit/09a75b8d455abfa63e7f75cfe83fed90b82e490e)), closes [#3905](https://github.com/SocialGouv/iterion/issues/3905)
+
+    <details><summary>why</summary>
+
+    Add Inclusion, the diff-scoped RGAA pull-request reviewer, with ultra11y 9.7.0 and monorepo support. Harden filename handling, containment, attribution and partial publication after local adversarial review. Findings outside added lines remain visible as unattributed, with an incomplete status and no automatic fixer handoff.
+
+    </details>
+
+### Bug Fixes
+
+* **runner,cli,runview:** a resumed run carries its forge publish grant again ([#3912](https://github.com/SocialGouv/iterion/issues/3912)) ([da8b3ea](https://github.com/SocialGouv/iterion/commit/da8b3ea2131f93d464c4223ef36f379564d4b733)), closes [#3909](https://github.com/SocialGouv/iterion/issues/3909), references [iterion#3785](https://github.com/iterion/issues/3785) [buildkit-operator#114](https://github.com/buildkit-operator/issues/114)
+
+    <details><summary>why</summary>
+
+    A resume carries no launch vars: the cloud runner builds the resumed executor from a message that has none, and `iterion resume` and the studio's in-process resume pass none. The guard serves a server-minted bearer to a tool process only from the executor's own launch vars; a grant read from a run record is redaction-only, by design. Two failures follow.
+
+    </details>
+
 ## [7.42.1](https://github.com/SocialGouv/iterion/compare/v7.42.0...v7.42.1) (2026-11-29)
 
 ### Bug Fixes
