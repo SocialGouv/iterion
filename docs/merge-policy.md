@@ -638,7 +638,10 @@ gate.** What it owes:
    chasing. So **build the integrated tree locally and run the gate on it**: a
    fresh worktree on `origin/main`, `git merge --no-ff` each branch going in, then
    `task ci:gate` on that tree — not `task check` alone, which runs nothing
-   under `-race`. That tests the merge ref, which the non-strict
+   under `-race`. The gate prepares that tree before its first member — the
+   map's `prepare`, which fetches the chart's untracked sub-chart archives as
+   CI does before its Go suites — and a step that fails is a refusal (exit 2),
+   never a red member (#3892). That tests the merge ref, which the non-strict
    policy never does. Measured on 2026-11-10 with four branches: `main` had
    re-pinned `docs/merge-gate.md` in the reading golden and one branch changed the
    **adjacent** line (`docs/merge-policy.md`), so the hunks overlapped — green
