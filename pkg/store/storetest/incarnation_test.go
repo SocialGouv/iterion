@@ -1,6 +1,7 @@
 package storetest
 
 import (
+	"errors"
 	"fmt"
 	"runtime"
 	"strings"
@@ -56,6 +57,25 @@ func TestRequireIncarnationFollowsTheBuild(t *testing.T) {
 	}
 	if returned || !strings.HasPrefix(rec.skipped, LaneSkipMarker+": ") || !strings.Contains(rec.skipped, "dormant") {
 		t.Fatalf("default build: returned=%v skipped=%q, want a %q skip naming the dormant capability", returned, rec.skipped, LaneSkipMarker)
+	}
+}
+
+// TestRequireIncarnationActsOnTheVerdict drives the helper's core with each
+// verdict store.QualifyIncarnation can return, whatever this build is: only a
+// dormant refusal skips, and every other refusal fails the test.
+func TestRequireIncarnationActsOnTheVerdict(t *testing.T) {
+	dormant := fmt.Errorf("%w: %w", store.ErrIncarnationDormant, store.ErrRunDataCapability)
+	refused := fmt.Errorf("store: an iterion_exact build refuses protocol 1: %w", store.ErrRunDataCapability)
+	if returned, rec := endedBy(t, func(tb testing.TB) { requireIncarnationOn(tb, nil) }); !returned || rec.skipped != "" || rec.failed != "" {
+		t.Errorf("admitted: returned=%v skipped=%q failed=%q, want the test to run", returned, rec.skipped, rec.failed)
+	}
+	if returned, rec := endedBy(t, func(tb testing.TB) { requireIncarnationOn(tb, dormant) }); returned || rec.failed != "" || !strings.HasPrefix(rec.skipped, LaneSkipMarker+": ") {
+		t.Errorf("dormant: returned=%v skipped=%q failed=%q, want a lane-marked skip", returned, rec.skipped, rec.failed)
+	}
+	for _, err := range []error{refused, store.ErrRunDataCapability, errors.New("other")} {
+		if returned, rec := endedBy(t, func(tb testing.TB) { requireIncarnationOn(tb, err) }); returned || rec.skipped != "" || !strings.HasPrefix(rec.failed, LaneSkipMarker+": ") {
+			t.Errorf("refused (%v): returned=%v skipped=%q failed=%q, want a lane-marked failure", err, returned, rec.skipped, rec.failed)
+		}
 	}
 }
 

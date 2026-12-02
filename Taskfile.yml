@@ -136,8 +136,8 @@ tasks:
     vars:
       # The lane's packages, in two invocations. internal/ciguard
       # TestExactLanePackagesAreComplete derives the set from the tree (a Go
-      # file referencing a lane helper, or an iterion_exact build constraint)
-      # and holds the union of both lists to it.
+      # file the lane compiles that references a lane helper, or a file only
+      # the lane's build compiles) and holds the union of both lists to it.
       EXACT_PACKAGES: ./pkg/cli ./pkg/dispatcher ./pkg/runner ./pkg/runtime ./pkg/runview ./pkg/runview/runstream ./pkg/store ./pkg/store/storetest
       # The Mongo store harness runs alone afterwards, as in CI's
       # mongo-conformance job: its transactions and change streams saturate a
@@ -147,6 +147,10 @@ tasks:
     preconditions:
       - sh: '[ -n "${ITERION_TEST_MONGO_URI:-}" ] && [ -n "${ITERION_TEST_NATS_URI:-}" ]'
         msg: "the iterion_exact lane runs its Mongo and NATS suites instead of skipping them: export ITERION_TEST_MONGO_URI (a replica set) and ITERION_TEST_NATS_URI (JetStream); recipe in docs/agents/engine/run-value-formats.md, Qualification lane"
+      # An if, not `! go env … | grep …`: go-task fails a negated-pipeline
+      # precondition even when it evaluates to 0.
+      - sh: 'if go env GOFLAGS | grep -Eq -- "(^|[[:space:]])--?(test\.)?(run|skip|short|list)([=[:space:]]|$)"; then exit 1; fi'
+        msg: "GOFLAGS selects or shortens tests (-run, -skip, -short or -list): the iterion_exact lane runs every test of its packages; drop them from GOFLAGS (go env GOFLAGS)"
     cmds:
       - |
         # go-task runs a block under errexit: a red invocation must still
@@ -181,6 +185,10 @@ tasks:
     preconditions:
       - sh: '[ -n "${ITERION_TEST_NATS_URI:-}" ]'
         msg: "the iterion_exact lane runs its NATS suites instead of skipping them: export ITERION_TEST_NATS_URI (JetStream); recipe in docs/agents/engine/run-value-formats.md, Qualification lane"
+      # An if, not `! go env … | grep …`: go-task fails a negated-pipeline
+      # precondition even when it evaluates to 0.
+      - sh: 'if go env GOFLAGS | grep -Eq -- "(^|[[:space:]])--?(test\.)?(run|skip|short|list)([=[:space:]]|$)"; then exit 1; fi'
+        msg: "GOFLAGS selects or shortens tests (-run, -skip, -short or -list): the iterion_exact lane runs every test of its packages; drop them from GOFLAGS (go env GOFLAGS)"
     cmds:
       - |
         # go-task runs a block under errexit: a red conformance run must still

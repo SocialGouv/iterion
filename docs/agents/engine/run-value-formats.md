@@ -219,7 +219,11 @@ this tree advertises one, the tagged build included; only the flip mints
 runs, and a refusal fails it. A Mongo or NATS fixture whose URI variable is
 unset calls `storetest.MissingInfrastructure(t, name)`: it skips without the
 tag and fails under it. `TestNoInlineAdmissionSkip` (`internal/ciguard`)
-refuses any other skip conditioned on protocol-1 admission.
+refuses, outside these helpers, a skip whose argument or enclosing `if`,
+`switch` or `case` condition reads protocol-1 admission, directly or through a
+local, or whose reason names it. It reads syntax only: a predicate in another
+function, an early `return`, a skip through a method value or a helper, and a
+skip keyed on a refused birth escape it.
 
 **The tasks.**
 
@@ -233,13 +237,24 @@ The package lists live in the internal task `test:exact:run`. The Mongo
 store harness (`EXACT_ALONE_PACKAGES`) runs in a second invocation, alone on
 the services, as in CI's `mongo-conformance` job: sharing a `mongod` with the
 other packages, it runs past its budget. `TestExactLanePackagesAreComplete`
-derives the set from the tree and holds the union of both lists to it, both
-ways. A package belongs to the set when one of its Go
-files references a lane helper or carries an `iterion_exact` build constraint.
+derives the set and holds both lists' union to it, both ways. It evaluates
+each file's name and `//go:build` line with `go/build` for linux/amd64, with
+and without the tag: a package belongs when the lane's build compiles one of
+its files that calls a lane helper, or a file the default build does not. A
+helper call in a file the lane's build excludes is refused; the one named
+exception is `pkg/store/stream_filesystem_pid_windows_test.go`, since every
+job that runs tests runs them on linux.
+
 The skip census, `TestExactLaneSkipCensus`, reads the `go test -json` stream.
-It fails on any admission or infrastructure skip, and on a listed package
-that reported nothing. Each task accepts only the census's own PASS line as a
-verdict.
+It fails on an admission or infrastructure skip, on a test that never ended
+(its package crashed or timed out), and on a listed package that reported
+nothing, has no test files or ran no test to a pass or a fail. A task accepts
+only the census's PASS line, and refuses a `GOFLAGS` holding `-run`, `-skip`,
+`-short` or `-list`. Two `internal/ciguard` tests run each task's block under
+bash with a stub `go`: it exits 0 only when the tests and the census pass.
+`TestExactBuildCompiles` runs `go test -tags iterion_exact -run '^$'` on the
+packages holding a tag-only file, so a tagged file that stops compiling fails
+`task test` without services.
 
 **Services.** Under the tag a missing service fails the lane. `test:exact` and
 `test:exact:race` need `ITERION_TEST_MONGO_URI`, a replica set as in

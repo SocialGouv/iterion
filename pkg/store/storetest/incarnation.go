@@ -23,17 +23,25 @@ const LaneSkipMarker = "iterion_exact lane"
 //
 // pkg/store's own tests cannot import this package (it imports pkg/store) and
 // use their twin requireIncarnation, which acts on the same verdict. A guard
-// (internal/ciguard, TestNoInlineAdmissionSkip) refuses any other skip
-// conditioned on protocol-1 admission.
+// (internal/ciguard, TestNoInlineAdmissionSkip) refuses a skip outside these
+// helpers whose argument, enclosing if, switch or case condition, or a local
+// assigned from one, reads protocol-1 admission, and a skip whose reason
+// names it.
 func RequireIncarnation(t testing.TB) {
 	t.Helper()
-	err := store.QualifyIncarnation()
+	requireIncarnationOn(t, store.QualifyIncarnation())
+}
+
+// requireIncarnationOn ends t as one QualifyIncarnation verdict says: it
+// returns on nil, skips on a dormant refusal and fails on any other error.
+func requireIncarnationOn(t testing.TB, verdict error) {
+	t.Helper()
 	switch {
-	case err == nil:
-	case errors.Is(err, store.ErrIncarnationDormant):
-		t.Skipf("%s: %v (task test:exact runs this test)", LaneSkipMarker, err)
+	case verdict == nil:
+	case errors.Is(verdict, store.ErrIncarnationDormant):
+		t.Skipf("%s: %v (a build with the iterion_exact tag runs this test)", LaneSkipMarker, verdict)
 	default:
-		t.Fatalf("%s: %v", LaneSkipMarker, err)
+		t.Fatalf("%s: %v", LaneSkipMarker, verdict)
 	}
 }
 

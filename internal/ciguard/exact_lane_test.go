@@ -7,18 +7,21 @@ import (
 	"flag"
 	"fmt"
 	"go/ast"
-	"go/build/constraint"
+	"go/build"
 	"go/parser"
 	"go/token"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"testing"
+	"text/template"
 
 	"gopkg.in/yaml.v3"
 
@@ -27,16 +30,21 @@ import (
 
 // The iterion_exact qualification lane (ADR-181 D9, run-value-formats.md
 // "Qualification lane") runs the protocol-1 incarnation suites under the tag
-// that admits protocol 1. It must not pass vacuously, and four things here
-// keep it honest:
-//   - TestNoInlineAdmissionSkip: a test skips on protocol-1 admission only
-//     through the shared helpers, which fail instead of skipping under the tag;
+// that admits protocol 1. It must not pass vacuously, and these guards keep
+// it honest:
+//   - TestNoInlineAdmissionSkip: outside the shared helpers, which fail
+//     instead of skipping under the tag, no skip whose argument or enclosing
+//     condition reads protocol-1 admission, or whose reason names it;
 //   - TestExactLanePackagesAreComplete: the lane lists every package whose
-//     tests are admission-gated, derived from the tree;
-//   - TestExactLaneTasksKeepTheirShape: the lane tasks keep the tag, the
-//     package list and the census;
+//     tests are admission-gated, derived from the tree, and no gated test sits
+//     in a file the lane's build excludes;
+//   - TestExactLaneTasksKeepTheirShape, and the block tests that run each
+//     task's shell with a stub go: the tag, the package list, the census, and
+//     an exit that is 0 only when the tests and the census both pass;
 //   - TestExactLaneSkipCensus: the lane's go test stream holds no admission or
-//     infrastructure skip, and every listed package reported.
+//     infrastructure skip and no test that never ended, and every listed
+//     package ran a test;
+//   - TestExactBuildCompiles: the tag-only files compile, in every go test.
 
 const (
 	exactLaneRunTask     = "test:exact:run"
@@ -61,12 +69,13 @@ var exactLaneHelpers = map[string]bool{
 }
 
 // sanctionedLaneSkips are the only functions that may skip on protocol-1
-// admission or on the lane tag: storetest's helpers, and pkg/store's internal
-// twin (pkg/store's own tests cannot import storetest).
+// admission or on the lane tag: storetest.MissingInfrastructure, and the
+// cores of storetest.RequireIncarnation and of its pkg/store twin
+// requireIncarnation (pkg/store's own tests cannot import storetest).
 var sanctionedLaneSkips = map[string]bool{
-	"pkg/store/storetest/incarnation.go RequireIncarnation":    true,
+	"pkg/store/storetest/incarnation.go requireIncarnationOn":  true,
 	"pkg/store/storetest/incarnation.go MissingInfrastructure": true,
-	"pkg/store/exact_capability_test.go requireIncarnation":    true,
+	"pkg/store/exact_capability_test.go requireIncarnationOn":  true,
 }
 
 // admissionIdents name protocol-1 admission. A skip whose argument, or whose
@@ -98,17 +107,17 @@ type goSource struct {
 	src []byte
 }
 
-// treeGoFiles returns every Go file of the tree whose bytes satisfy keep,
+// treeGoFiles returns every Go file under root whose bytes satisfy keep,
 // pruning the trees treeskip names (vendor, sibling worktrees, testdata).
-func treeGoFiles(t *testing.T, keep func([]byte) bool) []goSource {
+func treeGoFiles(t *testing.T, root string, keep func([]byte) bool) []goSource {
 	t.Helper()
 	var out []goSource
-	err := filepath.WalkDir(repoRoot, func(p string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() {
-			if p != repoRoot && treeskip.Dir(d.Name()) {
+			if p != root && treeskip.Dir(d.Name()) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -123,7 +132,7 @@ func treeGoFiles(t *testing.T, keep func([]byte) bool) []goSource {
 		if !keep(src) {
 			return nil
 		}
-		rel, err := filepath.Rel(repoRoot, p)
+		rel, err := filepath.Rel(root, p)
 		if err != nil {
 			return err
 		}
@@ -298,13 +307,17 @@ func inlineAdmissionSkips(fset *token.FileSet, f *ast.File) []admissionSkip {
 	return out
 }
 
-// TestNoInlineAdmissionSkip refuses a skip conditioned on protocol-1
-// admission anywhere but the sanctioned helpers. An inline skip keeps
-// skipping when an iterion_exact build regresses to refusing protocol 1, so
-// the lane would read green over suites that never ran; the helpers fail
-// there instead.
+// TestNoInlineAdmissionSkip refuses, anywhere but the sanctioned helpers, a
+// skip the detector (inlineAdmissionSkips) ties to protocol-1 admission: its
+// argument or an enclosing if, switch or case condition reads an admission
+// identifier, directly or through a local assigned from one, or its reason
+// names admission. It reads syntax only: a predicate declared in another
+// function, an early return, a skip through a method value or a helper, and a
+// skip keyed on a refused birth escape it. An inline skip keeps skipping when
+// an iterion_exact build regresses to refusing protocol 1, so the lane would
+// read green over suites that never ran; the helpers fail there instead.
 func TestNoInlineAdmissionSkip(t *testing.T) {
-	sources := treeGoFiles(t, func(src []byte) bool { return bytes.Contains(src, []byte("Skip")) })
+	sources := treeGoFiles(t, repoRoot, func(src []byte) bool { return bytes.Contains(src, []byte("Skip")) })
 	if len(sources) < 100 {
 		t.Fatalf("only %d Go files mention Skip: the walk is broken", len(sources))
 	}
@@ -406,10 +419,36 @@ func benign(t *testing.T) {
 	}
 }
 
+// TestExactBuildCompiles compiles, with the iterion_exact tag and their tests
+// included, the packages holding a file only the lane's build compiles. The
+// lane needs services and no gate runs it; this test runs in every `go test`
+// of the tree, so a tag-only file that stops compiling fails here.
+func TestExactBuildCompiles(t *testing.T) {
+	d := deriveExactLane(t, repoRoot, exactLaneExcludedFiles)
+	pkgs := slices.Sorted(maps.Keys(d.tagOnly))
+	if len(pkgs) == 0 {
+		t.Fatal("no package holds a file only the lane's build compiles: the derivation is broken")
+	}
+	gobin, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatalf("the compile witness runs the go command: %v", err)
+	}
+	args := append([]string{"test", "-tags", "iterion_exact", "-count=1", "-run", "^$"}, pkgs...)
+	cmd := exec.Command(gobin, args...) // #nosec G204 -- the go command on fixed flags and derived package paths
+	cmd.Dir = repoRoot
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+}
+
 // exactLaneTasks reads the lane tasks from the Taskfile.
 type exactLaneTask struct {
-	Vars map[string]string `yaml:"vars"`
-	Cmds []yaml.Node       `yaml:"cmds"`
+	Vars          map[string]string `yaml:"vars"`
+	Preconditions []struct {
+		Sh  string `yaml:"sh"`
+		Msg string `yaml:"msg"`
+	} `yaml:"preconditions"`
+	Cmds []yaml.Node `yaml:"cmds"`
 }
 
 func readExactLaneTasks(t *testing.T) map[string]exactLaneTask {
@@ -468,29 +507,42 @@ func taskText(t *testing.T, task exactLaneTask) string {
 	return b.String()
 }
 
-// tagsIterionExact reports whether a build constraint expression names the
-// iterion_exact tag.
-func tagsIterionExact(x constraint.Expr) bool {
-	switch e := x.(type) {
-	case *constraint.TagExpr:
-		return e.Tag == "iterion_exact"
-	case *constraint.NotExpr:
-		return tagsIterionExact(e.X)
-	case *constraint.AndExpr:
-		return tagsIterionExact(e.X) || tagsIterionExact(e.Y)
-	case *constraint.OrExpr:
-		return tagsIterionExact(e.X) || tagsIterionExact(e.Y)
-	}
-	return false
+// exactLaneExcludedFiles reference a lane helper in a file the lane's build
+// never compiles. Each entry names why no lane runs it; any other such file is
+// a gated test that runs in no build of the lane.
+var exactLaneExcludedFiles = map[string]string{
+	"pkg/store/stream_filesystem_pid_windows_test.go": "Windows only: the lane and every CI job that runs tests run them on linux only",
 }
 
-// TestExactLanePackagesAreComplete derives the lane's packages from the tree
-// — every package with a Go file that references a lane helper or carries an
-// iterion_exact build constraint — and holds the Taskfile's list to it, both
-// ways: a missing package is a suite the lane never runs, an extra one a list
-// nobody derived.
-func TestExactLanePackagesAreComplete(t *testing.T) {
-	sources := treeGoFiles(t, func(src []byte) bool {
+// exactBuildContext is the build `task test` (no tag) or the lane (the
+// iterion_exact tag) compiles on CI's platform: linux/amd64, cgo, gc.
+func exactBuildContext(tags ...string) build.Context {
+	ctx := build.Default
+	ctx.GOOS, ctx.GOARCH, ctx.CgoEnabled, ctx.Compiler = "linux", "amd64", true, "gc"
+	ctx.BuildTags = tags
+	return ctx
+}
+
+// exactLaneDerivation is what a tree says about the lane.
+type exactLaneDerivation struct {
+	// packages: every package with a Go file the lane's build compiles that
+	// references a lane helper, or a file only the lane's build compiles.
+	packages map[string]bool
+	// tagOnly: the packages holding a file only the lane's build compiles.
+	tagOnly map[string]bool
+	// hidden: files that reference a lane helper and that the lane's build
+	// excludes, outside the excluded list; stale: entries of that list that
+	// no longer name such a file.
+	hidden, stale []string
+}
+
+// deriveExactLane walks root and evaluates every candidate file, its file
+// name's GOOS/GOARCH and its //go:build line, in the default build and in the
+// lane's build (go/build MatchFile). excludedFiles holds the lane-excluded
+// files allowed to call a lane helper, by root-relative path.
+func deriveExactLane(t *testing.T, root string, excludedFiles map[string]string) exactLaneDerivation {
+	t.Helper()
+	sources := treeGoFiles(t, root, func(src []byte) bool {
 		if bytes.Contains(src, []byte("iterion_exact")) {
 			return true
 		}
@@ -501,36 +553,100 @@ func TestExactLanePackagesAreComplete(t *testing.T) {
 		}
 		return false
 	})
-	derived := map[string]bool{}
+	lane, plain := exactBuildContext("iterion_exact"), exactBuildContext()
+	d := exactLaneDerivation{packages: map[string]bool{}, tagOnly: map[string]bool{}}
+	excluded := map[string]bool{}
 	for _, s := range sources {
-		fset := token.NewFileSet()
-		f, err := parser.ParseFile(fset, filepath.Join(repoRoot, s.rel), s.src, parser.ParseComments|parser.SkipObjectResolution)
+		path := filepath.Join(root, filepath.FromSlash(s.rel))
+		f, err := parser.ParseFile(token.NewFileSet(), path, s.src, parser.SkipObjectResolution)
 		if err != nil {
 			t.Fatalf("parse %s: %v", s.rel, err)
 		}
+		dir, name := filepath.Split(path)
+		inLane, err := lane.MatchFile(dir, name)
+		if err != nil {
+			t.Fatalf("%s in the lane's build: %v", s.rel, err)
+		}
+		inPlain, err := plain.MatchFile(dir, name)
+		if err != nil {
+			t.Fatalf("%s in the default build: %v", s.rel, err)
+		}
+		pkg := "./" + filepath.ToSlash(filepath.Dir(s.rel))
 		gated := referencesAny(f, exactLaneHelpers)
-		for _, group := range f.Comments {
-			if group.Pos() > f.Package {
-				break
+		switch {
+		case gated && !inLane:
+			if _, ok := excludedFiles[s.rel]; ok {
+				excluded[s.rel] = true
+			} else {
+				d.hidden = append(d.hidden, s.rel)
 			}
-			for _, c := range group.List {
-				if !constraint.IsGoBuild(c.Text) {
-					continue
-				}
-				expr, err := constraint.Parse(c.Text)
-				if err != nil {
-					t.Fatalf("%s: build constraint %q: %v", s.rel, c.Text, err)
-				}
-				gated = gated || tagsIterionExact(expr)
-			}
-		}
-		if gated {
-			derived["./"+filepath.ToSlash(filepath.Dir(s.rel))] = true
+		case inLane && !inPlain:
+			d.packages[pkg] = true
+			d.tagOnly[pkg] = true
+		case gated:
+			d.packages[pkg] = true
 		}
 	}
-	if !derived["./pkg/store"] || !derived["./pkg/store/storetest"] {
-		t.Fatalf("derived %v without pkg/store or pkg/store/storetest: the derivation is broken", derived)
+	for rel := range excludedFiles {
+		if !excluded[rel] {
+			d.stale = append(d.stale, rel)
+		}
 	}
+	sort.Strings(d.hidden)
+	sort.Strings(d.stale)
+	return d
+}
+
+// TestExactLaneDerivationBites pins deriveExactLane on a fixture tree: a
+// helper behind a constraint the lane's build excludes is hidden, and a
+// negated tag alone gates nothing.
+func TestExactLaneDerivationBites(t *testing.T) {
+	root := t.TempDir()
+	call := "import \"testing\"\n\nfunc TestX(t *testing.T) { RequireIncarnation(t) }\n"
+	writeFiles(t, root, map[string]string{
+		"plain/x_test.go":           "package plain\n\n" + call,
+		"hidden/x_test.go":          "//go:build !iterion_exact\n\npackage hidden\n\n" + call,
+		"windows/x_windows_test.go": "package windows\n\n" + call,
+		"allowed/x_windows_test.go": "package allowed\n\n" + call,
+		"negated/x.go":              "//go:build !iterion_exact\n\npackage negated\n",
+		"tagged/x.go":               "//go:build iterion_exact\n\npackage tagged\n",
+		"either/x.go":               "//go:build iterion_exact || !iterion_exact\n\npackage either\n",
+	})
+	d := deriveExactLane(t, root, map[string]string{
+		"allowed/x_windows_test.go": "fixture",
+		"gone/x_test.go":            "fixture",
+	})
+	if want := []string{"hidden/x_test.go", "windows/x_windows_test.go"}; !slices.Equal(d.hidden, want) {
+		t.Errorf("hidden %v, want %v", d.hidden, want)
+	}
+	if want := []string{"gone/x_test.go"}; !slices.Equal(d.stale, want) {
+		t.Errorf("stale %v, want %v", d.stale, want)
+	}
+	if want := map[string]bool{"./plain": true, "./tagged": true}; !maps.Equal(d.packages, want) {
+		t.Errorf("packages %v, want %v", d.packages, want)
+	}
+	if want := map[string]bool{"./tagged": true}; !maps.Equal(d.tagOnly, want) {
+		t.Errorf("tag-only %v, want %v", d.tagOnly, want)
+	}
+}
+
+// TestExactLanePackagesAreComplete derives the lane's packages from the tree
+// (deriveExactLane) and holds the Taskfile's list to it, both ways: a missing
+// package is a suite the lane never runs, an extra one a list nobody derived.
+// A lane helper in a file the lane's build excludes is refused too: that test
+// skips in the default build and is compiled by no lane build.
+func TestExactLanePackagesAreComplete(t *testing.T) {
+	d := deriveExactLane(t, repoRoot, exactLaneExcludedFiles)
+	if !d.packages["./pkg/store"] || !d.packages["./pkg/store/storetest"] || !d.tagOnly["./pkg/store"] {
+		t.Fatalf("derived %v (tag-only %v) without pkg/store, its tag-only files or pkg/store/storetest: the derivation is broken", d.packages, d.tagOnly)
+	}
+	if len(d.hidden) > 0 {
+		t.Errorf("files that call a lane helper but that the lane's build (linux/amd64, -tags iterion_exact) excludes — their tests run in no lane build; drop the constraint, or move the test: %v", d.hidden)
+	}
+	if len(d.stale) > 0 {
+		t.Errorf("exactLaneExcludedFiles entries that no longer name a lane-excluded file calling a lane helper: %v", d.stale)
+	}
+	derived := d.packages
 	listed := map[string]bool{}
 	for _, p := range exactLanePackages(t) {
 		if listed[p] {
@@ -593,6 +709,204 @@ func TestExactLaneTasksKeepTheirShape(t *testing.T) {
 	}
 }
 
+// laneStubGo stands in for go in a lane task's block: it logs each call to
+// $STUB_CALLS and answers as the scenario's variables say.
+const laneStubGo = `#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$STUB_CALLS"
+case " $* " in
+  *" env GOFLAGS "*) printf '%s\n' "$GOFLAGS"; exit 0 ;;
+  *" tool test2json "*) cat; exit 0 ;;
+  *" ./internal/ciguard "*) printf '%s\n' "$STUB_CENSUS_OUTPUT"; exit "$STUB_CENSUS_EXIT" ;;
+  *" ./alone "*) printf '{"Action":"pass","Package":"alone"}\n'; exit "$STUB_ALONE_EXIT" ;;
+  *" ./shared "*) printf '{"Action":"pass","Package":"shared"}\n'; exit "$STUB_SHARED_EXIT" ;;
+esac
+echo "stub go: unexpected call: $*" >&2
+exit 97
+`
+
+// laneStubConformance stands in for scripts/ci/mongo-conformance.sh: it logs
+// the GOFLAGS it runs under, writes one invocation log unless STUB_NO_LOG is
+// set, and exits as the scenario says.
+const laneStubConformance = `printf 'GOFLAGS=%s\n' "$GOFLAGS" >> "$STUB_CALLS"
+if [ -z "${STUB_NO_LOG:-}" ]; then
+  printf '=== RUN   TestX\n--- PASS: TestX (0.00s)\nPASS\n' > "$ITERION_CI_GATE_EVIDENCE/mongo-conformance.1.log"
+fi
+exit "$STUB_CONFORMANCE_EXIT"
+`
+
+// laneScenario runs one lane task's command block, rendered with vars, under
+// bash with the stub go first on PATH, and returns its exit code and the
+// calls the stubs logged.
+func laneScenario(t *testing.T, task exactLaneTask, vars map[string]string, env ...string) (int, string) {
+	t.Helper()
+	if len(task.Cmds) != 1 || task.Cmds[0].Kind != yaml.ScalarNode {
+		t.Fatalf("a lane task runs one shell block, got %d commands", len(task.Cmds))
+	}
+	tmpl, err := template.New("block").Option("missingkey=error").Parse(task.Cmds[0].Value)
+	if err != nil {
+		t.Fatalf("parse the block's template: %v", err)
+	}
+	var block strings.Builder
+	if err := tmpl.Execute(&block, vars); err != nil {
+		t.Fatalf("render the block: %v", err)
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Fatalf("the lane blocks run under bash: %v", err)
+	}
+	dir, stubs := t.TempDir(), t.TempDir()
+	writeFiles(t, dir, map[string]string{"scripts/ci/mongo-conformance.sh": laneStubConformance})
+	if err := os.WriteFile(filepath.Join(stubs, "go"), []byte(laneStubGo), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	calls := filepath.Join(t.TempDir(), "calls")
+	cmd := exec.Command(bash, "--noprofile", "--norc", "-e", "-c", block.String())
+	cmd.Dir = dir
+	cmd.Env = append([]string{
+		"PATH=" + stubs + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"HOME=" + t.TempDir(), "TMPDIR=" + t.TempDir(), "LC_ALL=C", "STUB_CALLS=" + calls,
+	}, env...)
+	out, err := cmd.CombinedOutput()
+	code := 0
+	if exit, ok := err.(*exec.ExitError); ok {
+		code = exit.ExitCode()
+	} else if err != nil {
+		t.Fatalf("run the block: %v", err)
+	}
+	logged, err := os.ReadFile(calls)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if bytes.Contains(out, []byte("stub go: unexpected call")) {
+		t.Fatalf("the block made a go call the stub does not know:\n%s", out)
+	}
+	return code, string(logged)
+}
+
+const (
+	censusPass   = "--- PASS: TestExactLaneSkipCensus (0.01s)\nPASS"
+	censusFail   = "--- FAIL: TestExactLaneSkipCensus (0.01s)\nFAIL"
+	censusSkip   = "--- SKIP: TestExactLaneSkipCensus (0.00s)\nPASS"
+	censusSilent = "testing: warning: no tests to run\nPASS"
+)
+
+// TestExactLaneRunBlockExitsOnBothVerdicts runs test:exact:run's block with a
+// stub go: it exits 0 only when both invocations pass and the census prints
+// its own PASS line, and it hands the census both streams.
+func TestExactLaneRunBlockExitsOnBothVerdicts(t *testing.T) {
+	task := readExactLaneTasks(t)[exactLaneRunTask]
+	vars := map[string]string{"EXACT_RACE": "", exactLanePackagesVar: "./shared", exactLaneAloneVar: "./alone"}
+	for _, sc := range []struct {
+		name                 string
+		shared, alone, cexit string
+		census               string
+		green                bool
+	}{
+		{"green", "0", "0", "0", censusPass, true},
+		{"shared red", "1", "0", "0", censusPass, false},
+		{"alone red", "0", "1", "0", censusPass, false},
+		{"census red", "0", "0", "1", censusFail, false},
+		{"census skipped", "0", "0", "0", censusSkip, false},
+		{"census ran nothing", "0", "0", "0", censusSilent, false},
+	} {
+		code, calls := laneScenario(t, task, vars, "STUB_SHARED_EXIT="+sc.shared, "STUB_ALONE_EXIT="+sc.alone,
+			"STUB_CENSUS_EXIT="+sc.cexit, "STUB_CENSUS_OUTPUT="+sc.census)
+		if (code == 0) != sc.green {
+			t.Errorf("%s: the block exits %d, want green=%v; calls:\n%s", sc.name, code, sc.green, calls)
+		}
+		if sc.green {
+			for _, want := range []string{
+				"test -tags iterion_exact -count=1 -json -timeout 1200s ./shared",
+				"test -tags iterion_exact -count=1 -json -timeout 1800s ./alone",
+				"/lane.json,", "/alone.json -exact-census-lane",
+			} {
+				if !strings.Contains(calls, want) {
+					t.Errorf("%s: no call holds %q:\n%s", sc.name, want, calls)
+				}
+			}
+		}
+	}
+}
+
+// TestExactLaneMongoBlockExitsOnBothVerdicts runs test:exact:mongo's block
+// with a stub conformance member and a stub go: it exits 0 only when the
+// member passes and the census prints its own PASS line, 2 when the member
+// refused, and it compiles the member's invocations with the tag.
+func TestExactLaneMongoBlockExitsOnBothVerdicts(t *testing.T) {
+	task := readExactLaneTasks(t)["test:exact:mongo"]
+	for _, sc := range []struct {
+		name, conformance, cexit, census string
+		noLog                            bool
+		want                             func(int) bool
+	}{
+		{"green", "0", "0", censusPass, false, func(c int) bool { return c == 0 }},
+		{"conformance red", "1", "0", censusPass, false, func(c int) bool { return c != 0 }},
+		{"member refused", "2", "0", censusPass, false, func(c int) bool { return c == 2 }},
+		{"census red", "0", "1", censusFail, false, func(c int) bool { return c != 0 }},
+		{"census skipped", "0", "0", censusSkip, false, func(c int) bool { return c != 0 }},
+		{"census ran nothing", "0", "0", censusSilent, false, func(c int) bool { return c != 0 }},
+		{"no invocation log", "0", "0", censusPass, true, func(c int) bool { return c != 0 }},
+	} {
+		env := []string{"GOFLAGS=-mod=vendor", "STUB_CONFORMANCE_EXIT=" + sc.conformance, "STUB_CENSUS_EXIT=" + sc.cexit, "STUB_CENSUS_OUTPUT=" + sc.census}
+		if sc.noLog {
+			env = append(env, "STUB_NO_LOG=1")
+		}
+		code, calls := laneScenario(t, task, nil, env...)
+		if !sc.want(code) {
+			t.Errorf("%s: the block exits %d; calls:\n%s", sc.name, code, calls)
+		}
+		if sc.name == "green" {
+			for _, want := range []string{"GOFLAGS=-mod=vendor -tags=iterion_exact", "tool test2json", "/mongo-conformance.1.log.json"} {
+				if !strings.Contains(calls, want) {
+					t.Errorf("%s: no call holds %q:\n%s", sc.name, want, calls)
+				}
+			}
+		}
+	}
+}
+
+// TestExactLaneRefusesTestFiltersInGOFLAGS runs each lane task's GOFLAGS
+// precondition with a stub go: a GOFLAGS that selects or shortens tests is
+// refused, any other passes.
+func TestExactLaneRefusesTestFiltersInGOFLAGS(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Fatalf("the preconditions run under a POSIX shell: %v", err)
+	}
+	stubs := t.TempDir()
+	if err := os.WriteFile(filepath.Join(stubs, "go"), []byte(laneStubGo), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tasks := readExactLaneTasks(t)
+	for _, name := range []string{exactLaneRunTask, "test:exact:mongo"} {
+		var checks []string
+		for _, p := range tasks[name].Preconditions {
+			if strings.Contains(p.Sh, "go env GOFLAGS") {
+				checks = append(checks, p.Sh)
+			}
+		}
+		if len(checks) != 1 {
+			t.Errorf("task %s holds %d GOFLAGS preconditions, want 1", name, len(checks))
+			continue
+		}
+		for flags, refused := range map[string]bool{
+			"": false, "-mod=vendor": false, "-mod=vendor -tags=x -timeout=5m": false, "-count=1 -shuffle=on": false,
+			"-run=^TestA$": true, "-mod=vendor -skip=B": true, "-short": true, "-short=true": true,
+			"--run=X": true, "-test.run=X": true, "-list=.": true, "-mod=vendor -test.short": true,
+		} {
+			cmd := exec.Command(bash, "--noprofile", "--norc", "-c", checks[0])
+			cmd.Env = []string{"PATH=" + stubs + string(os.PathListSeparator) + os.Getenv("PATH"), "GOFLAGS=" + flags, "STUB_CALLS=" + filepath.Join(t.TempDir(), "calls"), "LC_ALL=C"}
+			out, err := cmd.CombinedOutput()
+			if _, isExit := err.(*exec.ExitError); err != nil && !isExit {
+				t.Fatalf("run the precondition: %v", err)
+			}
+			if (err != nil) != refused {
+				t.Errorf("task %s, GOFLAGS=%q: precondition error %v, want refused=%v; %s", name, flags, err, refused, out)
+			}
+		}
+	}
+}
+
 // testEvent is one line of a go test -json stream.
 type testEvent struct {
 	Action  string
@@ -603,9 +917,11 @@ type testEvent struct {
 
 // laneCensus is what a set of lane streams held.
 type laneCensus struct {
-	tests      int
+	tests      int               // tests that ended: pass, fail or skip
+	ran        map[string]int    // package → its tests that passed or failed
+	unfinished []string          // tests that started and never ended
 	results    map[string]string // package → its final pass or fail
-	noTests    []string          // lane packages reported as "no test files"
+	noTests    []string          // packages reported as "no test files"
 	laneSkips  []string          // admission or infrastructure skips
 	otherSkips []string
 }
@@ -617,11 +933,11 @@ func censusStreams(streams ...io.Reader) (laneCensus, error) {
 	type testRecord struct {
 		pkg, test string
 		output    strings.Builder
-		skipped   bool
+		ended     string // the test's pass, fail or skip
 	}
 	records := map[string]*testRecord{}
 	var order []string
-	c := laneCensus{results: map[string]string{}}
+	c := laneCensus{results: map[string]string{}, ran: map[string]int{}}
 	for _, r := range streams {
 		sc := bufio.NewScanner(r)
 		sc.Buffer(make([]byte, 0, 1<<20), 1<<26)
@@ -653,8 +969,8 @@ func censusStreams(streams ...io.Reader) (laneCensus, error) {
 			switch ev.Action {
 			case "output":
 				rec.output.WriteString(ev.Output)
-			case "skip":
-				rec.skipped = true
+			case "pass", "fail", "skip":
+				rec.ended = ev.Action
 			}
 		}
 		if err := sc.Err(); err != nil {
@@ -664,10 +980,16 @@ func censusStreams(streams ...io.Reader) (laneCensus, error) {
 	sort.Strings(order)
 	for _, key := range order {
 		rec := records[key]
-		c.tests++
-		if !rec.skipped {
+		switch rec.ended {
+		case "":
+			c.unfinished = append(c.unfinished, rec.pkg+" "+rec.test)
+			continue
+		case "pass", "fail":
+			c.tests++
+			c.ran[rec.pkg]++
 			continue
 		}
+		c.tests++
 		var reason []string
 		for _, l := range strings.Split(rec.output.String(), "\n") {
 			l = strings.TrimSpace(l)
@@ -686,10 +1008,39 @@ func censusStreams(streams ...io.Reader) (laneCensus, error) {
 	return c, nil
 }
 
+// refusals returns what the census refuses: no ended test, a test that
+// started and never ended (its package crashed or timed out, so nothing
+// vouches for it), an admission or infrastructure skip, and for each of
+// lanePackages (import paths) no result, no test files, or no test that
+// passed or failed.
+func (c laneCensus) refusals(lanePackages []string) []string {
+	var out []string
+	if c.tests == 0 {
+		out = append(out, "the lane streams hold no test that ended")
+	}
+	if len(c.unfinished) > 0 {
+		out = append(out, fmt.Sprintf("%d tests started and never ended (their package crashed or timed out):\n  %s", len(c.unfinished), strings.Join(c.unfinished, "\n  ")))
+	}
+	if len(c.laneSkips) > 0 {
+		out = append(out, fmt.Sprintf("the iterion_exact lane skipped %d admission or infrastructure tests; it must run them:\n  %s", len(c.laneSkips), strings.Join(c.laneSkips, "\n  ")))
+	}
+	for _, path := range lanePackages {
+		switch _, reported := c.results[path]; {
+		case slices.Contains(c.noTests, path):
+			out = append(out, fmt.Sprintf("lane package %s has no test files", path))
+		case !reported:
+			out = append(out, fmt.Sprintf("lane package %s reported no result", path))
+		case c.ran[path] == 0:
+			out = append(out, fmt.Sprintf("lane package %s ran no test to pass or fail (a -run, -skip or -short filter?)", path))
+		}
+	}
+	return out
+}
+
 // TestExactLaneSkipCensus is the lane's skip census (ADR-181 D9): the
-// test:exact tasks run it over their streams. It refuses any admission or
-// infrastructure skip, and with -exact-census-lane a lane package that
-// reported nothing or holds no test.
+// test:exact tasks run it over their streams and accept only its PASS line.
+// It fails on every refusal of laneCensus.refusals, the per-package ones for
+// the lane's list with -exact-census-lane.
 func TestExactLaneSkipCensus(t *testing.T) {
 	if *exactCensusFiles == "" {
 		t.Skip("no lane stream to census: the test:exact tasks pass -exact-census")
@@ -707,32 +1058,25 @@ func TestExactLaneSkipCensus(t *testing.T) {
 	if err != nil {
 		t.Fatalf("census: %v", err)
 	}
-	t.Logf("census: %d tests, %d admission or infrastructure skips, %d other skips", c.tests, len(c.laneSkips), len(c.otherSkips))
+	t.Logf("census: %d tests ended, %d started and never ended, %d admission or infrastructure skips, %d other skips", c.tests, len(c.unfinished), len(c.laneSkips), len(c.otherSkips))
 	for _, s := range c.otherSkips {
 		t.Logf("skip outside the census: %s", s)
 	}
-	if c.tests == 0 {
-		t.Error("the lane streams hold no test")
-	}
-	if len(c.laneSkips) > 0 {
-		t.Errorf("the iterion_exact lane skipped %d admission or infrastructure tests; it must run them:\n  %s", len(c.laneSkips), strings.Join(c.laneSkips, "\n  "))
-	}
+	var lane []string
 	if *exactCensusLane {
 		for _, p := range exactLanePackages(t) {
-			path := exactLaneModule + strings.TrimPrefix(p, ".")
-			if _, ok := c.results[path]; !ok {
-				t.Errorf("lane package %s reported no result", path)
-			}
-			if slices.Contains(c.noTests, path) {
-				t.Errorf("lane package %s has no test files", path)
-			}
+			lane = append(lane, exactLaneModule+strings.TrimPrefix(p, "."))
 		}
+	}
+	for _, r := range c.refusals(lane) {
+		t.Error(r)
 	}
 }
 
 // TestExactLaneSkipCensusClassifies pins the census on a synthetic stream,
 // read forward and reversed: an admission skip and a service skip are
-// refused, a platform skip is not, and a missing package is seen.
+// refused, a platform skip is not, a test that never ended is refused, and
+// a lane package that is absent, has no test files or ran no test is seen.
 func TestExactLaneSkipCensusClassifies(t *testing.T) {
 	lines := []string{
 		`{"Action":"run","Package":"m/a","Test":"TestAdmission"}`,
@@ -745,9 +1089,14 @@ func TestExactLaneSkipCensusClassifies(t *testing.T) {
 		`{"Action":"output","Package":"m/a","Test":"TestPlatform/mongo","Output":"    c_test.go:5: symlinks unsupported on this filesystem\n"}`,
 		`{"Action":"output","Package":"m/a","Test":"TestPlatform/mongo","Output":"--- SKIP: TestPlatform/mongo (0.00s)\n"}`,
 		`{"Action":"skip","Package":"m/a","Test":"TestPlatform/mongo"}`,
+		`{"Action":"run","Package":"m/a","Test":"TestRan"}`,
 		`{"Action":"pass","Package":"m/a","Test":"TestRan"}`,
+		`{"Action":"run","Package":"m/a","Test":"TestStarted"}`,
+		`{"Action":"pause","Package":"m/a","Test":"TestStarted"}`,
 		`{"Action":"pass","Package":"m/a"}`,
 		`{"Action":"skip","Package":"m/empty"}`,
+		`{"Action":"output","Package":"m/none","Output":"testing: warning: no tests to run\n"}`,
+		`{"Action":"pass","Package":"m/none"}`,
 	}
 	reversed := slices.Clone(lines)
 	slices.Reverse(reversed)
@@ -762,9 +1111,35 @@ func TestExactLaneSkipCensusClassifies(t *testing.T) {
 		if len(c.otherSkips) != 1 || !strings.Contains(c.otherSkips[0], "TestPlatform/mongo") {
 			t.Errorf("%s: other skips %q, want the platform skip alone (its test name holds mongo, its reason does not)", name, c.otherSkips)
 		}
-		if c.results["m/a"] != "pass" || !slices.Contains(c.noTests, "m/empty") || c.tests != 4 {
-			t.Errorf("%s: results %v, no tests %v, tests %d", name, c.results, c.noTests, c.tests)
+		if c.results["m/a"] != "pass" || !slices.Contains(c.noTests, "m/empty") || c.tests != 4 || c.ran["m/a"] != 1 || c.ran["m/none"] != 0 {
+			t.Errorf("%s: results %v, no tests %v, tests %d, ran %v", name, c.results, c.noTests, c.tests, c.ran)
 		}
+		if want := []string{"m/a TestStarted"}; !slices.Equal(c.unfinished, want) {
+			t.Errorf("%s: unfinished %v, want %v", name, c.unfinished, want)
+		}
+		got := strings.Join(c.refusals([]string{"m/a", "m/empty", "m/none", "m/absent"}), "\n")
+		for _, want := range []string{
+			"1 tests started and never ended", "skipped 2 admission or infrastructure tests",
+			"m/empty has no test files", "m/none ran no test to pass or fail", "m/absent reported no result",
+		} {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s: refusals lack %q:\n%s", name, want, got)
+			}
+		}
+		if strings.Contains(got, "package m/a ") {
+			t.Errorf("%s: m/a ran a test, yet a refusal names it:\n%s", name, got)
+		}
+	}
+	clean, err := censusStreams(strings.NewReader(strings.Join([]string{
+		`{"Action":"run","Package":"m/a","Test":"TestRan"}`,
+		`{"Action":"pass","Package":"m/a","Test":"TestRan"}`,
+		`{"Action":"pass","Package":"m/a"}`,
+	}, "\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := clean.refusals([]string{"m/a"}); len(r) != 0 {
+		t.Errorf("a clean stream is refused: %q", r)
 	}
 	if _, err := censusStreams(strings.NewReader("ok  \tm/a\t0.1s\n")); err == nil {
 		t.Error("a plain-text line passed as a go test -json stream")
