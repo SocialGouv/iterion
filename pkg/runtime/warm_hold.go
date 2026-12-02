@@ -137,16 +137,32 @@ func (e *Engine) notePause(rs *runState, nodeID, interactionID string, info paus
 
 // offerWarmHold hands a sandbox whose run just paused at a warm-eligible
 // gate to the warm holder. It reports whether the holder took it.
-func (e *Engine) offerWarmHold(runID string, active *activeSandbox, c sandboxClosers) bool {
+func (e *Engine) offerWarmHold(ctx context.Context, runID string, active *activeSandbox, c sandboxClosers) bool {
 	p := e.warmPause
 	e.warmPause = nil
 	if p == nil || e.warmHolder == nil || p.runID != runID {
 		return false
 	}
-	return e.warmHolder.HoldSandbox(&HeldSandbox{
+	if !e.warmHolder.HoldSandbox(&HeldSandbox{
 		runID: runID, nodeID: p.nodeID, interactionID: p.interactionID, pausedAt: p.at,
 		active: active, closers: c,
-	})
+	}) {
+		return false
+	}
+	// A held pod's scratch lives only in it, unbanked: recorded as such, so
+	// a cold resume after the holder died refuses its loss by name (ADR-106)
+	// rather than meet an empty scratch. The park's bank, or the
+	// continuation's own teardown, records over it; an in-place resume never
+	// reads it.
+	if active != nil && active.run != nil && active.scratchHostDir == "" {
+		if err := e.emitRecord(ctx, runID, store.EventSandboxScratchBanked, map[string]any{
+			"banked": false, "held": true,
+			"reason": fmt.Sprintf("held warm at %q: no teardown banked the scratch before its sandbox was lost", p.nodeID),
+		}); err != nil && e.logger != nil {
+			e.logger.Warn("runtime: run %s: record its held scratch: %v", runID, err)
+		}
+	}
+	return true
 }
 
 // adoptHeldSandbox settles the engine on a sandbox a warm pause kept, which

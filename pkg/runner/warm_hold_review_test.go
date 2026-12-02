@@ -287,8 +287,16 @@ func TestWarmHoldReview_AnswerParkDrainRace(t *testing.T) {
 		}
 	}
 	wg.Add(3)
-	go func() { defer wg.Done(); r, e := send(queue.WarmCommand{Kind: queue.WarmAnswer, Answers: map[string]any{"ok": true}, ExpectedCASVersion: paused.CASVersion}); ans <- res{r, e} }()
-	go func() { defer wg.Done(); r, e := send(queue.WarmCommand{Kind: queue.WarmPark, Reason: warmEvicted}); park <- res{r, e} }()
+	go func() {
+		defer wg.Done()
+		r, e := send(queue.WarmCommand{Kind: queue.WarmAnswer, Answers: map[string]any{"ok": true}, ExpectedCASVersion: paused.CASVersion})
+		ans <- res{r, e}
+	}()
+	go func() {
+		defer wg.Done()
+		r, e := send(queue.WarmCommand{Kind: queue.WarmPark, Reason: warmEvicted})
+		park <- res{r, e}
+	}()
 	go func() { defer wg.Done(); _ = g.r.Shutdown(context.Background()) }()
 	wg.Wait()
 	derr := g.wait(done)

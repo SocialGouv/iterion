@@ -3129,7 +3129,7 @@ type sandboxClosers struct {
 // then owns the sandbox, and tears everything down otherwise.
 func (e *Engine) sandboxCleanup(ctx context.Context, runID string, active *activeSandbox, c sandboxClosers) func() {
 	return func() {
-		if e.offerWarmHold(runID, active, c) {
+		if e.offerWarmHold(ctx, runID, active, c) {
 			return
 		}
 		e.teardownSandbox(ctx, runID, active, c)

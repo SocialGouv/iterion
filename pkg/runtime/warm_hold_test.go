@@ -145,8 +145,8 @@ func TestWarmPause_anAnswerContinuesInTheSandboxItsPauseKept(t *testing.T) {
 	if pods, shutdowns := f.d.counts(); pods != 1 || shutdowns != 0 {
 		t.Fatalf("after the warm pause: %d pod(s), %d shutdown(s), want 1 and 0", pods, shutdowns)
 	}
-	if banked := eventsOf(t, f.s, runID, store.EventSandboxScratchBanked); len(banked) != 0 {
-		t.Fatalf("a held sandbox banked its scratch: %v", dataOf(banked))
+	if banked := eventsOf(t, f.s, runID, store.EventSandboxScratchBanked); len(banked) != 1 || banked[0].Data["banked"] != false || banked[0].Data["held"] != true {
+		t.Fatalf("a held sandbox's records: %v, want one, unbanked and held", dataOf(banked))
 	}
 	paused := mustLoadRun(t, f.s, runID)
 	if paused.Status != store.RunStatusPausedWaitingHuman {
@@ -251,7 +251,7 @@ func TestWarmPause_aRunThatMovedIsRefusedBeforeAnyWrite(t *testing.T) {
 	if _, shutdowns := f.d.counts(); shutdowns != 1 {
 		t.Fatalf("the park shut the held pod down %d time(s), want once", shutdowns)
 	}
-	if banked := eventsOf(t, f.s, runID, store.EventSandboxScratchBanked); len(banked) != 1 || banked[0].Data["banked"] != true {
+	if banked := eventsOf(t, f.s, runID, store.EventSandboxScratchBanked); len(banked) == 0 || banked[len(banked)-1].Data["banked"] != true {
 		t.Fatalf("the park did not bank the scratch: %v", dataOf(banked))
 	}
 }
@@ -347,5 +347,32 @@ func TestWarmPause_aWarmPauseAfterAColdParkKeepsTheLiveScratch(t *testing.T) {
 	}
 	if pods, _ := f.d.counts(); pods != 2 {
 		t.Fatalf("%d pods, want 2 (the launch's, then the cold resume's, kept warm)", pods)
+	}
+}
+
+// A runner that dies while it holds a run never tears its sandbox down: the
+// scratch only that pod held is gone. The hold's own record makes the cold
+// resume refuse that loss by name (ADR-106) instead of handing the next node
+// an empty scratch — and the surface's pre-claim check lets the answer
+// through while the hold may still be live.
+func TestWarmPause_aHolderThatDiesLeavesALossTheColdResumeNames(t *testing.T) {
+	f := newWarmFixture(t)
+	ctx := context.Background()
+	const runID = "run-warm-holder-dies"
+	holder := &recordingHolder{take: true}
+	if err := f.engine(scratchWorkflow(), WithWarmHolder(holder)).Run(ctx, runID, nil); !errors.Is(err, ErrRunPaused) {
+		t.Fatalf("Run: %v", err)
+	}
+	holder.last(t) // never adopted, never torn down: the runner died
+	r := mustLoadRun(t, f.s, runID)
+	if err := ValidateResumeScratch(ctx, f.s, r, scratchWorkflow(), false); err != nil {
+		t.Fatalf("the surface refused an answer to a run held warm: %v", err)
+	}
+	err := f.engine(scratchWorkflow()).Resume(ctx, runID, map[string]any{"ok": true})
+	if !isScratchRefusal(err) {
+		t.Fatalf("cold resume after the holder died: %v, want the scratch's loss refused by name", err)
+	}
+	if *f.report != "" {
+		t.Fatalf("report ran on an empty scratch: %q", *f.report)
 	}
 }
