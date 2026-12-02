@@ -2,6 +2,7 @@ package store
 
 import (
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -113,8 +114,18 @@ func globalProjectStoreDir(absWorkDir string) string {
 // home dir (CI containers without HOME, etc.). Writers use it; a reader that
 // trusts what it finds there resolves IterionHome instead, because the
 // fallback is a shared location anyone on the host can pre-create.
+//
+// An ITERION_HOME naming a filesystem root, which IterionHome refuses, does
+// not count as "no home": its writers keep the home tier (~/.iterion), the
+// operator's own, and reach <tmp>/iterion-data only when no home dir
+// resolves either — a secrets.key planted there would seal their secrets.
+// The refusal itself is IterionHome's error, which the readers surface.
 func GlobalIterionDataDir() string {
-	if dir, err := IterionHome(); err == nil {
+	dir, err := IterionHome()
+	if errors.Is(err, errRootIterionHome) {
+		dir, err = resolveIterionHome(testing.Testing(), withoutExplicitHome(liveEnvironment))
+	}
+	if err == nil {
 		return dir
 	}
 	return filepath.Join(os.TempDir(), "iterion-data")
@@ -235,6 +246,16 @@ var (
 	inheritedEnvironment = environment{name: "the environment the process inherited (a value a project .env set does not count)", getenv: envtrust.Inherited}
 )
 
+// withoutExplicitHome is env with ITERION_HOME unset: the home tier alone.
+func withoutExplicitHome(env environment) environment {
+	return environment{name: env.name, getenv: func(name string) string {
+		if name == "ITERION_HOME" {
+			return ""
+		}
+		return env.getenv(name)
+	}}
+}
+
 // resolveIterionHome is IterionHome read from env, with the test binary's
 // resolution switched by underTest, so a test drives the production one too.
 func resolveIterionHome(underTest bool, env environment) (string, error) {
@@ -271,11 +292,16 @@ func iterionHome(explicit string, env environment) (string, error) {
 	return filepath.Join(absOrAsGiven(home), StoreDirName), nil
 }
 
+// errRootIterionHome marks the refusal of an ITERION_HOME naming a
+// filesystem root.
+var errRootIterionHome = errors.New("names a filesystem root")
+
 // explicitIterionHome resolves an ITERION_HOME value: "" when it names no
-// home, else its absolute form. A filesystem root ("/", `C:\`, a UNC share
-// root) is refused: the home's consumers join its children and bound what
-// lies under it with home+separator, a prefix a root already ends with, so a
-// root home would switch their containment checks off.
+// home, else its absolute form. A home whose absolute form is its own parent
+// ("/", `C:\`, `\\server\share`) is refused with errRootIterionHome: the
+// home's consumers join its children and bound what lies under it with
+// home+separator, a prefix a root already ends with, so a root home would
+// switch their containment checks off.
 func explicitIterionHome(v string) (string, error) {
 	dir := trimSeparators(v)
 	if dir == "" {
@@ -283,7 +309,7 @@ func explicitIterionHome(v string) (string, error) {
 	}
 	abs := absOrAsGiven(dir)
 	if filepath.Dir(abs) == abs {
-		return "", fmt.Errorf("store: ITERION_HOME=%q names the filesystem root %s; name a directory under it", v, abs)
+		return "", fmt.Errorf("store: ITERION_HOME=%q %w %s; name a directory under it", v, errRootIterionHome, abs)
 	}
 	return abs, nil
 }
