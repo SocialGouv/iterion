@@ -28,10 +28,10 @@ import (
 	"github.com/SocialGouv/iterion/internal/treeskip"
 )
 
-// The iterion_exact qualification lane (ADR-181 D9, run-value-formats.md
-// "Qualification lane") runs the protocol-1 incarnation suites under the tag
-// that admits protocol 1. It must not pass vacuously, and these guards keep
-// it honest:
+// The iterion_exact qualification lane (ADR-181 D9,
+// docs/agents/engine/exact-qualification-lane.md) runs the protocol-1
+// incarnation suites under the tag that admits protocol 1. It must not pass
+// vacuously, and these guards keep it honest:
 //   - TestNoInlineAdmissionSkip: outside the shared helpers, which fail
 //     instead of skipping under the tag, no skip whose argument or enclosing
 //     condition reads protocol-1 admission, or whose reason names it;
@@ -517,7 +517,7 @@ func taskText(t *testing.T, task exactLaneTask) string {
 // never compiles. Each entry names why no lane runs it; any other such file is
 // a gated test that runs in no build of the lane.
 var exactLaneExcludedFiles = map[string]string{
-	"pkg/store/stream_filesystem_pid_windows_test.go": "Windows only: the lane and every CI job that runs tests run them on linux only",
+	"pkg/store/stream_filesystem_lock_windows_test.go": "Windows only: the lane runs on linux only, and windows.yml compiles it without the tag, where it skips",
 }
 
 // exactBuildContext is the build `task test` (no tag) or the lane (the

@@ -118,7 +118,7 @@ tasks:
       - go test -race -timeout "${ITERION_TEST_TIMEOUT:-1200s}" ./...
 
   test:exact:
-    desc: "The iterion_exact qualification lane, unit leg (ADR-181 D9): every package with an admission-gated test, compiled with the tag that admits protocol 1, then the skip census (internal/ciguard TestExactLaneSkipCensus) refusing any admission or service skip. Needs ITERION_TEST_MONGO_URI (a replica set) and ITERION_TEST_NATS_URI (JetStream): under the tag a missing service fails, never skips. Owed by every Exact PR until a CI job runs it; docs/agents/engine/run-value-formats.md, Qualification lane"
+    desc: "The iterion_exact qualification lane, unit leg (ADR-181 D9): every package with an admission-gated test, compiled with the tag that admits protocol 1, then the skip census (internal/ciguard TestExactLaneSkipCensus) refusing any admission or service skip. Needs ITERION_TEST_MONGO_URI (a replica set) and ITERION_TEST_NATS_URI (JetStream): under the tag a missing service fails, never skips. Owed by every Exact PR until a CI job runs it; docs/agents/engine/exact-qualification-lane.md"
     deps: [templates:dispatch-bots]
     cmds:
       - task: test:exact:run
@@ -146,7 +146,7 @@ tasks:
       EXACT_ALONE_PACKAGES: ./pkg/store/mongo
     preconditions:
       - sh: '[ -n "${ITERION_TEST_MONGO_URI:-}" ] && [ -n "${ITERION_TEST_NATS_URI:-}" ]'
-        msg: "the iterion_exact lane runs its Mongo and NATS suites instead of skipping them: export ITERION_TEST_MONGO_URI (a replica set) and ITERION_TEST_NATS_URI (JetStream); recipe in docs/agents/engine/run-value-formats.md, Qualification lane"
+        msg: "the iterion_exact lane runs its Mongo and NATS suites instead of skipping them: export ITERION_TEST_MONGO_URI (a replica set) and ITERION_TEST_NATS_URI (JetStream); recipe in docs/agents/engine/exact-qualification-lane.md"
       # An if, not `! go env … | grep …`: go-task fails a negated-pipeline
       # precondition even when it evaluates to 0.
       - sh: 'if go env GOFLAGS | grep -Eq -- "(^|[[:space:]])--?(test\.)?(run|skip|short|list)([=[:space:]]|$)"; then exit 1; fi'
@@ -198,7 +198,7 @@ tasks:
     desc: "The iterion_exact lane's mongo-conformance leg (ADR-181 D9): CI's mongo-conformance job through its local member (scripts/ci/mongo-conformance.sh, invocations read from the job, its own replica set), compiled with -tags=iterion_exact and run with -json, both through GOFLAGS, then the skip census over each invocation's go test -json stream. Needs docker and ITERION_TEST_NATS_URI (JetStream). A member refusal (nothing was tested) prints 'the conformance member refused' and exits 2 under task -x; plain task exits 201 on every failure (docs/development.md)"
     preconditions:
       - sh: '[ -n "${ITERION_TEST_NATS_URI:-}" ]'
-        msg: "the iterion_exact lane runs its NATS suites instead of skipping them: export ITERION_TEST_NATS_URI (JetStream); recipe in docs/agents/engine/run-value-formats.md, Qualification lane"
+        msg: "the iterion_exact lane runs its NATS suites instead of skipping them: export ITERION_TEST_NATS_URI (JetStream); recipe in docs/agents/engine/exact-qualification-lane.md"
       # An if, not `! go env … | grep …`: go-task fails a negated-pipeline
       # precondition even when it evaluates to 0.
       - sh: 'if go env GOFLAGS | grep -Eq -- "(^|[[:space:]])--?(test\.)?(run|skip|short|list)([=[:space:]]|$)"; then exit 1; fi'
