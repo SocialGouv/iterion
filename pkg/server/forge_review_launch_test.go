@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"github.com/SocialGouv/iterion/pkg/cloudsched"
 	"github.com/SocialGouv/iterion/pkg/connection"
 	"github.com/SocialGouv/iterion/pkg/forge"
+	"github.com/SocialGouv/iterion/pkg/runview"
 	"github.com/SocialGouv/iterion/pkg/store"
 	"github.com/SocialGouv/iterion/pkg/webhooks"
 )
@@ -89,7 +91,7 @@ func newReviewWorld(t *testing.T) *reviewWorld {
 	// The judge's own rule admits Renovate's pull requests only: the review
 	// launch must reach it without that filter being widened.
 	if err := s.webhookConfigs.Create(context.Background(), webhooks.Config{
-		ID: "w1", TenantID: "t1", Provider: webhooks.ProviderGitHub, BotIDs: []string{"security-posture", "dep-update-guard"},
+		ID: "w1", TenantID: "t1", Provider: webhooks.ProviderGitHub, Enabled: true, BotIDs: []string{"security-posture", "dep-update-guard"},
 		BotRules: []webhooks.BotRule{{BotID: "dep-update-guard", Events: []string{bundle.ForgeEventPullRequest}, AuthorAllowlist: []string{"renovate[bot]"}}},
 	}); err != nil {
 		t.Fatal(err)
@@ -251,6 +253,10 @@ func TestReviewLaunch_AHeadAlreadyReviewedIsADuplicate(t *testing.T) {
 	if n := len(w.launched()); n != 1 {
 		t.Fatalf("%d launches, want 1", n)
 	}
+	// The duplicate started nothing: it takes no slot of run-2's grant.
+	if g, _ := w.s.forgePublishTokens.lookup(w.token); len(g.ReviewLaunches) != 0 {
+		t.Fatalf("run-2's claims = %+v, want none after a duplicate", g.ReviewLaunches)
+	}
 }
 
 // Each refusal alone, before anything is launched.
@@ -299,6 +305,13 @@ func TestReviewLaunch_EachRefusalAlone(t *testing.T) {
 		{name: "rule claims no PR", code: reviewRefusedBotDisabled, edit: func(t *testing.T, w *reviewWorld, _ *launchReviewRequest) {
 			cfg, _ := w.s.webhookConfigs.Get(context.Background(), "w1")
 			cfg.BotRules[0].Events = []string{bundle.ForgeEventPullRequestComment}
+			if err := w.s.webhookConfigs.Update(context.Background(), cfg); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "webhook disabled", code: reviewRefusedBotDisabled, edit: func(t *testing.T, w *reviewWorld, _ *launchReviewRequest) {
+			cfg, _ := w.s.webhookConfigs.Get(context.Background(), "w1")
+			cfg.Enabled = false
 			if err := w.s.webhookConfigs.Update(context.Background(), cfg); err != nil {
 				t.Fatal(err)
 			}
@@ -366,6 +379,43 @@ func TestReviewLaunch_TheRowCapsLaunchesAndAFailedLaunchGivesItsSlotBack(t *test
 	w.gc.mu.Unlock()
 	if code, out, raw := w.launch(t, w.req(next)); code != http.StatusConflict || out.Code != reviewRefusedCapReached {
 		t.Fatalf("launch past the cap = %d %s, want 409 %s", code, raw, reviewRefusedCapReached)
+	}
+}
+
+// A launch that failed after its run may have started (a persisted run
+// document, a publish that may have landed) keeps its slot: the run may
+// exist and review, so giving the slot back would let the grant launch past
+// its cap.
+//
+// Mutation witnessed: the claim released on every launch error → red.
+func TestReviewLaunch_ALaunchThatMayHaveStartedKeepsItsSlot(t *testing.T) {
+	for name, lerr := range map[string]error{
+		"run persisted":     &runview.RunPersistedError{RunID: "run-judge-p", Err: errors.New("the budget override could not be written")},
+		"queue unavailable": &runview.QueueUnavailableError{Cause: errors.New("publish acknowledged late")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newReviewWorld(t)
+			v := map[string]string{reviewLaunchMaxVar: "1"}
+			if _, err := w.scheds.Update(context.Background(), "sch-1", cloudsched.SchedulePatch{Vars: &v}); err != nil {
+				t.Fatal(err)
+			}
+			w.s.webhookLaunchBot = func(context.Context, string, map[string]string, string, string, string, map[string]string, map[string]string) (string, error) {
+				return "", lerr
+			}
+			if code, out, raw := w.launch(t, w.req(reviewHead)); out.Launched || out.Code != reviewLaunchUncertain || code != http.StatusBadGateway {
+				t.Fatalf("launch whose run may have started = %d %s, want 502 %s", code, raw, reviewLaunchUncertain)
+			}
+			if g, _ := w.s.forgePublishTokens.lookup(w.token); len(g.ReviewLaunches) != 1 {
+				t.Fatalf("claims after an uncertain launch = %+v, want the one kept", g.ReviewLaunches)
+			}
+			next := strings.Repeat("d", 40)
+			w.gc.mu.Lock()
+			w.gc.pr.HeadSHA = next
+			w.gc.mu.Unlock()
+			if code, out, raw := w.launch(t, w.req(next)); code != http.StatusConflict || out.Code != reviewRefusedCapReached {
+				t.Fatalf("launch after an uncertain one at a cap of 1 = %d %s, want 409 %s", code, raw, reviewRefusedCapReached)
+			}
+		})
 	}
 }
 

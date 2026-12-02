@@ -52,9 +52,18 @@ The bot is launched through the **same tail a pull-request webhook takes**.
 It gets the same vars (`pr_url`, `head_sha`, `source_branch`, `pr_author`, the
 integration's and the operator's launch vars, `gate_context` included), the
 same publish grant, and the same admission. Its idempotency key is the
-webhook lane's own (`gh|team|webhook|repo|PR|head`), so the bot reviews a head
-**once, whichever door fired it**: a second door answers
-`review_launch_duplicate` with the run already reviewing it.
+pull-request webhook lane's own (`gh|team|webhook|repo|PR|head`), so the bot
+reviews a head **once, whichever automatic door fired it**: a second door
+answers `review_launch_duplicate` with the run already reviewing it, and that
+call takes no slot of the cap. A human command (`/vetty` on the pull request)
+keys on its comment instead: it is a deliberate re-review, and it runs.
+
+The run fetches the pull request's branch, as every trusted pull-request lane
+does, and its verdict is pinned to the commit it read (`audited_sha`). If the
+branch moved after the call, the run reviews the new tip, and the server
+refuses any verdict whose audited commit is no longer the head. The commit is
+not pinned at the fetch: a pin on a trusted launch is refused by the
+single-process run service, which cannot persist it.
 
 The launched run carries `review_launched_by=<the asking run>` in its inputs:
 the provenance, and what the chain guard reads.
@@ -63,7 +72,8 @@ the provenance, and what the chain guard reads.
 |---|---|
 | `200 {"launched": true, "run_id": …}` | launched |
 | `200 {"code": "review_launch_duplicate", "run_id": …}` | that head is already reviewed by the bot |
-| `422`/`502` `review_launch_not_started` | the tail started no run (an admission denial, a launch error). The claim is released, so the next call may retry |
+| `422`/`502` `review_launch_not_started` | the tail started no run (an admission denial, a launch error proven to start nothing). The claim is released, so the next call may retry |
+| `502` `review_launch_uncertain` | the launch failed after its run may have started (a persisted run, a publish that may have landed). The claim keeps its slot, and the head is not relaunched through this grant |
 
 Every launch is audited (`forge.review.launch`) with the pull request, the
 head, the bot, the outcome and the launched run.

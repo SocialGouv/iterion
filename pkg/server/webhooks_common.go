@@ -947,6 +947,10 @@ type webhookLaunchResult struct {
 	// run only once the launch returns), or died mid-launch. It is the row's
 	// latest stamp, so a reader can tell the two apart by age.
 	claimedAt time.Time
+	// mayHaveStarted is set on a launch error after which a run may exist
+	// (runview.RunMayHaveStarted): the launch kept its metered slot, and a
+	// caller counting launches keeps its own.
+	mayHaveStarted bool
 }
 
 // duplicateOf fills out as a duplicate of the existing claim row.
@@ -1594,6 +1598,7 @@ func (s *Server) prepareWebhookTarget(
 			}
 			out.Status = webhooks.StatusLaunchError
 			out.Error = fmt.Sprintf("launch failed: %v", lerr)
+			out.mayHaveStarted = runview.RunMayHaveStarted(lerr)
 			out.DeliveryID = delivery.ID
 			out.attempts = delivery.Attempts
 			out.httpStatus = http.StatusBadGateway

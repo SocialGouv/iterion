@@ -43,7 +43,9 @@ import (
 // The launch goes through the same tail a pull-request webhook takes
 // (forgePREventTargets + launchWebhookTarget), so the launched run gets the
 // same vars, gate context and publish grant. Its idempotency key is the
-// webhook lane's own: one run of the bot per head, whichever door fired it.
+// pull-request webhook lane's own: one run of the bot per head, whichever
+// automatic door fired it. A human command keys on its comment and is a
+// deliberate re-review.
 // ---------------------------------------------------------------------------
 
 const forgeLaunchReviewPath = "/api/v1/forge/launch-review"
@@ -87,6 +89,7 @@ const (
 	reviewRefusedRepeat       = "review_launch_repeat"
 	reviewRefusedCapReached   = "review_launch_cap_reached"
 	reviewLaunchNotStarted    = "review_launch_not_started"
+	reviewLaunchUncertain     = "review_launch_uncertain"
 	reviewLaunchDuplicate     = "review_launch_duplicate"
 	auditActionReviewLaunch   = "forge.review.launch"
 )
@@ -214,13 +217,27 @@ func (s *Server) handleForgeLaunchReview(w http.ResponseWriter, r *http.Request)
 	case webhooks.StatusLaunched:
 		out.Launched, out.RunID = true, res.RunID
 	case webhooks.StatusDuplicate:
-		// The same head is already reviewed by this bot (a webhook, a
-		// command or an earlier launch): one run per head, and that is it.
+		// The same head is already reviewed by this bot (the pull-request
+		// webhook or an earlier launch): one run per head, and that is it.
+		// This call started nothing, so its claim is given back: the run
+		// another door started does not take a slot of this grant's cap.
+		s.releaseReviewLaunch(call.token, req)
 		out.Code, out.RunID = reviewLaunchDuplicate, res.RunID
 		out.Reason = "this head is already being reviewed, or was, by " + req.Bot
 	default:
+		if res.mayHaveStarted {
+			// The launch failed after its run may have started (a persisted
+			// document, a publish that may have landed): that run may review,
+			// so the claim keeps its slot and this head is not relaunched
+			// through this grant. The delivery row holds the same fact, so no
+			// other door relaunches it either.
+			status, out.Code = http.StatusBadGateway, reviewLaunchUncertain
+			out.Reason = "the launch failed after its run may have started, so the claim keeps its slot: " + res.Error
+			break
+		}
 		// Nothing was launched (an admission denial, a filtered target, a
-		// launch error): the claim is released, so the next call may retry.
+		// launch error proven to start nothing): the claim is released, so
+		// the next call may retry.
 		s.releaseReviewLaunch(call.token, req)
 		status, out.Code = http.StatusUnprocessableEntity, reviewLaunchNotStarted
 		out.Reason = fmt.Sprintf("the launch did not start a run (%s): %s", res.Status, res.Error)
@@ -269,6 +286,15 @@ func (s *Server) reviewLaunchRule(ctx context.Context, g ForgePublishGrant, bot 
 	cfg, err := s.webhookConfigs.Get(store.WithoutTenantFilter(ctx), integ.WebhookID)
 	if err != nil {
 		return fail(http.StatusServiceUnavailable, reviewUnavailable, "the integration's webhook "+integ.WebhookID+" could not be read: "+err.Error())
+	}
+	// The webhook's own liveness, as ingress reads it: a disabled or retired
+	// webhook launches nothing through this door either.
+	if status, why := s.webhookLiveness(ctx, cfg); status != 0 {
+		code := reviewRefusedBotDisabled
+		if status >= 500 {
+			code = reviewUnavailable
+		}
+		return fail(status, code, "the integration's webhook does not launch: "+why)
 	}
 	if cfg.TenantID != g.TeamID || !cfg.AllowsBot(bot) {
 		return fail(http.StatusForbidden, reviewRefusedBotDisabled, fmt.Sprintf("the integration's webhook does not launch %q", bot))
