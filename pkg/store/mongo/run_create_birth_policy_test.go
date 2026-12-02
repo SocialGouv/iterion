@@ -3,9 +3,14 @@ package mongo
 import (
 	"context"
 	"errors"
+	"net/url"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/SocialGouv/iterion/pkg/store"
+	"github.com/SocialGouv/iterion/pkg/store/storetest"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
@@ -80,4 +85,45 @@ func TestMongoNewRunInvocationBirthsLegacy(t *testing.T) {
 		t.Fatalf("child of a format-2 parent on a store that births legacy: %v, want ErrBirthRefused", err)
 	}
 	requireNoMongoRun(t, s, "exact-child")
+}
+
+// TestMongoChildBirthReadsItsParentOnThePrimary: the creation transaction
+// reads the parent on the primary whatever the URI prefers. The driver
+// refuses a read inside a transaction under a non-primary preference, so a
+// store opened with readPreference=secondaryPreferred births a child only
+// through a primary transaction read preference.
+func TestMongoChildBirthReadsItsParentOnThePrimary(t *testing.T) {
+	t.Parallel()
+	uri := os.Getenv("ITERION_TEST_MONGO_URI")
+	if uri == "" {
+		storetest.MissingInfrastructure(t, "ITERION_TEST_MONGO_URI")
+	}
+	u, err := url.Parse(uri)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	q.Set("readPreference", "secondaryPreferred")
+	u.RawQuery = q.Encode()
+	ctx := store.WithIdentity(t.Context(), "format-tenant", "tester")
+	s, err := New(ctx, Config{URI: u.String(), Database: "birth_readpref_" + bsonNonce(t), Blob: newInMemoryBlob(), RunFilesScratchDir: filepath.Join(t.TempDir(), "runfiles")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = s.db.Drop(c)
+		_ = s.Close(c)
+	})
+	if _, err := s.CreateRun(ctx, "parent", "wf", nil); err != nil {
+		t.Fatal(err)
+	}
+	child, err := s.CreateChildRun(ctx, "child", "wf", "parent", nil)
+	if err != nil {
+		t.Fatalf("child birth on a secondaryPreferred URI: %v", err)
+	}
+	if child.ParentRunID != "parent" {
+		t.Fatalf("child born with parent %q, want parent", child.ParentRunID)
+	}
 }

@@ -158,10 +158,11 @@ func RequireLegacyBirth(ctx context.Context, s RunStore) error {
 	return nil
 }
 
-// ResolveBirth is the creation boundary every spec birth crosses inside the
-// store's own birth lock or transaction (ADR-181 D2, D4, D5a). It reads
-// BirthPolicyOf there, loads the parent spec names and returns spec with the
-// binding the store mints, and the parent it read.
+// ResolveBirth is the creation boundary every spec birth crosses (ADR-181
+// D2, D4, D5a): inside the FS store lock or the Mongo creation transaction,
+// and for a reserved FS Publish under its per-ID reservation, before it takes
+// the store lock. It reads BirthPolicyOf there, loads the parent spec names
+// and returns spec with the binding the store mints, and the parent it read.
 //
 // A NewRunInvocation spec leaves the binding to the store: the policy's, and
 // a child shares its parent's full binding (format, protocol and the parent

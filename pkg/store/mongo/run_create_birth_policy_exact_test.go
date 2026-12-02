@@ -76,7 +76,12 @@ func TestMongoBirthPolicyIsReadInsideTheBirth(t *testing.T) {
 	if _, err := birth("censused"); !errors.Is(err, store.ErrBirthRefused) {
 		t.Fatalf("censused ledger: %v, want ErrBirthRefused", err)
 	}
-	requireNoMongoRun(t, s, "unlinked", "created", "legacy-child", "format-2-protocol-0", "saved", "parked", "censused")
+	// A stale save of a missing run is a conflict, not a birth: the FS twin
+	// answers the same (TestWholeDocumentConflictIsNoBirth).
+	if err := s.SaveRun(ctx, &store.Run{ID: "gone", WorkflowName: "wf", Status: store.RunStatusRunning, CASVersion: 5}); !errors.Is(err, store.ErrRunConflict) || errors.Is(err, store.ErrBirthRefused) {
+		t.Fatalf("stale save of a missing run on a censused ledger: %v, want ErrRunConflict and no birth refusal", err)
+	}
+	requireNoMongoRun(t, s, "unlinked", "created", "legacy-child", "format-2-protocol-0", "saved", "parked", "censused", "gone")
 }
 
 // TestMongoExactBirthNeedsThePlatform: a blob store without exact-format

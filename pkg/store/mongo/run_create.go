@@ -9,6 +9,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/mongo/readpref"
 	"time"
 )
 
@@ -28,7 +29,9 @@ func (s *Store) AtomicExactBirth() bool {
 // CreateRunWithValueFormat births one run in one transaction. The birth
 // policy and the parent are read inside it (store.ResolveBirth), never when
 // the store was constructed. Identity is minted once, before it: a retried
-// transaction inserts the same birth.
+// transaction inserts the same birth. The transaction reads the primary
+// whatever the URI prefers: a read inside a transaction under any other
+// preference fails ("read preference in a transaction must be primary").
 func (s *Store) CreateRunWithValueFormat(ctx context.Context, spec store.RunCreateSpec) (*store.Run, error) {
 	spec, err := spec.Normalize(ctx)
 	if err != nil {
@@ -99,7 +102,7 @@ func (s *Store) CreateRunWithValueFormat(ctx context.Context, spec store.RunCrea
 		}
 		born = r
 		return nil, nil
-	})
+	}, options.Transaction().SetReadPreference(readpref.Primary()))
 	if refused != nil {
 		return nil, refused
 	}

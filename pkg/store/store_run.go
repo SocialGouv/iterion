@@ -1659,13 +1659,6 @@ func (s *FilesystemRunStore) writeRunLockedWithNextEpoch(ctx context.Context, r 
 	if loadErr != nil && !errors.Is(loadErr, ErrRunNotFound) {
 		return loadErr
 	}
-	if current == nil {
-		// A whole-document write that finds no run births one: the birth
-		// policy is read here, under the store lock and the run's write lock.
-		if err := RequireLegacyBirth(ctx, s); err != nil {
-			return err
-		}
-	}
 	preservedFormat, err := CheckRunFormatReplacement(ctx, current, r)
 	if err != nil {
 		return err
@@ -1678,6 +1671,15 @@ func (s *FilesystemRunStore) writeRunLockedWithNextEpoch(ctx context.Context, r 
 	}
 	if current != nil && current.CASVersion != r.CASVersion || current == nil && r.CASVersion != 0 {
 		return fmt.Errorf("store: run %s: %w", r.ID, ErrRunConflict)
+	}
+	if current == nil {
+		// Past the conflict checks, a write that finds no run is at version 0
+		// with no expected epoch: it births one, as Mongo's insert-only
+		// upsert does. The birth policy is read here, under the store lock
+		// and the run's write lock.
+		if err := RequireLegacyBirth(ctx, s); err != nil {
+			return err
+		}
 	}
 	if current != nil && r.BirthID != "" && r.BirthID != current.BirthID {
 		return fmt.Errorf("store: run %s birth identity: %w", r.ID, ErrRunConflict)

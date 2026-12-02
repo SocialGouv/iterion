@@ -172,14 +172,28 @@ func TestExactBirthIsExactTimesIncarnation(t *testing.T) {
 // port shares its parent's full binding, format and protocol, never the
 // format alone, and links to the parent incarnation its context observed. A
 // context that does not carry the incarnation parent's data binding, or
-// carries another birth's, refuses the child.
+// carries another birth's, refuses the child. A format-2 × protocol-0 parent,
+// born explicitly while the store births legacy, shares the format the store
+// births exact and not the protocol: its child is refused, never born
+// format 2 × protocol 0.
 func TestChildInheritsParentProtocol(t *testing.T) {
 	s, err := New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.CreateRunWithValueFormat(t.Context(), RunCreateSpec{ID: "format-2-protocol-0", WorkflowName: "wf", Format: ExactValueFormat}); err != nil {
+		t.Fatal(err)
+	}
+	formatTwoProtocolZero, _, err := LoadRunWithValueFormat(t.Context(), s, "format-2-protocol-0")
+	if err != nil {
+		t.Fatal(err)
+	}
 	grantExactBirths(t)
 	setExactBirthsLedger(t, s, ExactBirthsApplied)
+	if _, err := PrepareRunInvocation(formatTwoProtocolZero, s, NewRunInvocation{Spec: RunCreateSpec{ID: "child-of-protocol-0", WorkflowName: "wf", ParentRunID: "format-2-protocol-0"}}); !errors.Is(err, ErrBirthRefused) {
+		t.Errorf("child of a format-2 × protocol-0 parent on a store that births exact: %v, want ErrBirthRefused", err)
+	}
+	requireNoRun(t, s, "child-of-protocol-0")
 	parent, err := PrepareRunInvocation(t.Context(), s, NewRunInvocation{Spec: RunCreateSpec{ID: "parent", WorkflowName: "wf"}})
 	if err != nil {
 		t.Fatal(err)
@@ -224,4 +238,21 @@ func TestChildInheritsParentProtocol(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireBoundBirth(t, grandchild, "grandchild", "child", ExactValueFormat, IncarnationRunData)
+}
+
+// TestWholeDocumentConflictIsNoBirth: a whole-document save that names a
+// missing run at a nonzero version is a conflict, not a birth. The birth
+// policy is read only for a save that births (no run, version 0), as on
+// Mongo, so a refusing ledger leaves its error ErrRunConflict.
+func TestWholeDocumentConflictIsNoBirth(t *testing.T) {
+	s, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	setExactBirthsLedger(t, s, ExactBirthsCensused)
+	err = s.SaveRun(t.Context(), &Run{ID: "gone", WorkflowName: "wf", Status: RunStatusRunning, CASVersion: 5})
+	if !errors.Is(err, ErrRunConflict) || errors.Is(err, ErrBirthRefused) {
+		t.Fatalf("stale save of a missing run on a censused ledger: %v, want ErrRunConflict and no birth refusal", err)
+	}
+	requireNoRun(t, s, "gone")
 }

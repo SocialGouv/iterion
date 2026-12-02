@@ -34,8 +34,10 @@ func (s *FilesystemRunStore) CreateRunWithValueFormat(ctx context.Context, spec 
 // newRunFromSpec resolves canonical birth metadata against this store's real
 // parent namespace. Staged publication uses it without constructing a second
 // store rooted at its private staging directory. It is the filesystem's
-// creation boundary (ResolveBirth), called under the birth's lock: the store
-// lock for CreateRunWithValueFormat, the reservation for a staged Publish.
+// creation boundary (ResolveBirth). CreateRunWithValueFormat calls it under
+// the store lock. A staged Publish calls it under its per-ID reservation,
+// before it takes the store lock, so a ledger transition between this read
+// and the publication is not excluded (an open window of the birth policy).
 func (s *FilesystemRunStore) newRunFromSpec(ctx context.Context, spec RunCreateSpec) (*Run, error) {
 	spec, err := spec.Normalize(ctx)
 	if err != nil {
