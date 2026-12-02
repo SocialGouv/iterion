@@ -44,4 +44,5 @@ func TestMongoCounter(t *testing.T) {
 		t.Fatalf("EnsureSchema (second): %v", err)
 	}
 	runCounterSuite(t, NewMongoCounter(db))
+	runPurgeSuite(t, NewMongoCounter(db))
 }

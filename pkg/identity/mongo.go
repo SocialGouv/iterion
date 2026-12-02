@@ -515,6 +515,12 @@ func (s *MongoStore) PatchTeam(ctx context.Context, id string, p TeamPatch) (Tea
 	if p.LaunchRatePerMin != nil {
 		set["launch_rate_per_min"] = *p.LaunchRatePerMin
 	}
+	if p.MonthlyRunQuota != nil {
+		set["ceiling_monthly_run_quota"] = *p.MonthlyRunQuota
+	}
+	if p.MonthlyCostCapUSD != nil {
+		set["ceiling_monthly_cost_cap_usd"] = *p.MonthlyCostCapUSD
+	}
 	var out Team
 	err := s.teams.FindOneAndUpdate(ctx, bson.M{"_id": id}, bson.M{"$set": set},
 		options.FindOneAndUpdate().SetReturnDocument(options.After)).Decode(&out)

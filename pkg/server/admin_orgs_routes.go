@@ -85,6 +85,10 @@ type teamSummaryView struct {
 	Personal          bool   `json:"personal,omitempty"`
 	MaxConcurrentRuns int    `json:"max_concurrent_runs,omitempty"`
 	LaunchRatePerMin  int    `json:"launch_rate_per_min,omitempty"`
+	// MonthlyRunQuota and MonthlyCostCapUSD are the team's ceilings under
+	// its org's month (ADR-175 D2), as stored: 0 none, -1 explicitly none.
+	MonthlyRunQuota   int     `json:"monthly_run_quota,omitempty"`
+	MonthlyCostCapUSD float64 `json:"monthly_cost_cap_usd,omitempty"`
 	// RunnerPool is the team's sovereign-pool mapping (#2029) — a boundary
 	// an operator sets through the admin route; reading it back is how the
 	// write is confirmed and audited.
@@ -108,6 +112,8 @@ func toTeamSummaryView(t identity.Team) teamSummaryView {
 		Personal:          t.Personal,
 		MaxConcurrentRuns: t.MaxConcurrentRuns,
 		LaunchRatePerMin:  t.LaunchRatePerMin,
+		MonthlyRunQuota:   t.MonthlyRunQuota,
+		MonthlyCostCapUSD: t.MonthlyCostCapUSD,
 		RunnerPool:        t.RunnerPool,
 		LLMFallback:       t.LLMFallback,
 		RunVisibility:     t.RunVisibility,
@@ -229,12 +235,12 @@ func applyNonNegative[T int | int64 | float64](w http.ResponseWriter, p *T, dst 
 	return true
 }
 
-// applyForkAuthorBound is applyNonNegative's fork-lane sibling: the bound's
-// ladder reads a NEGATIVE value as the explicit `unbounded` escape hatch
-// (ADR-162 Q4), so it accepts -1 (normalising any negative to -1) where the
-// org's own quotas reject every negative. 0 keeps its inherit-the-default
-// meaning on both.
-func applyForkAuthorBound[T int | float64](w http.ResponseWriter, p *T, dst *T, field string) bool {
+// applyTenantLimit writes one tenant limit in the resolver's convention
+// (ADR-175 D0): a NEGATIVE value is the explicit `unbounded` escape hatch,
+// normalised to -1; 0 inherits the next layer; a positive value is the
+// limit. It is the writer of every org and team limit field, the fork
+// lane's bound included (ADR-162 Q4).
+func applyTenantLimit[T int | float64](w http.ResponseWriter, p *T, dst *T, field string) bool {
 	if p == nil {
 		return true
 	}
@@ -246,19 +252,19 @@ func applyForkAuthorBound[T int | float64](w http.ResponseWriter, p *T, dst *T, 
 	return true
 }
 
-// applyForkAuthorCostCap is applyForkAuthorBound for the dollar cap, which
-// also refuses — 400, nothing written — a positive value the counter cannot
+// applyTenantCostLimit is applyTenantLimit for a dollar limit, which also
+// refuses — 400, nothing written — a positive value the counter cannot
 // enforce as a cap (orgusage.CostCapMillis): one that rounds to no
 // millidollar, or one past int64 millidollars, reaches AllowRun as "no cap",
 // a second spelling of the `unbounded` hatch the operator did not write.
-func applyForkAuthorCostCap(w http.ResponseWriter, p *float64, dst *float64, field string) bool {
+func applyTenantCostLimit(w http.ResponseWriter, p *float64, dst *float64, field string) bool {
 	if p != nil && *p > 0 {
 		if _, ok := orgusage.CostCapMillis(*p); !ok {
-			httpError(w, http.StatusBadRequest, "%s %v is not a cap the usage counter can enforce (it rounds to no millidollar, or past what it holds) — set at least 0.001, 0 to inherit the platform default, or -1 for unbounded", field, *p)
+			httpError(w, http.StatusBadRequest, "%s %v is not a cap the usage counter can enforce (it rounds to no millidollar, or past what it holds) — set at least 0.001, 0 to inherit, or -1 for unbounded", field, *p)
 			return false
 		}
 	}
-	return applyForkAuthorBound(w, p, dst, field)
+	return applyTenantLimit(w, p, dst, field)
 }
 
 // ---- handlers ----
@@ -385,24 +391,24 @@ func (s *Server) handleAdminUpdateOrg(w http.ResponseWriter, r *http.Request) {
 	if req.Slug != nil {
 		o.Slug = *req.Slug
 	}
-	if !applyNonNegative(w, req.MonthlyRunQuota, &o.MonthlyRunQuota, "monthly_run_quota") {
+	// The org's limits read the resolver's convention (ADR-175 D0): -1 is
+	// the explicit `unbounded` escape hatch, distinct from 0, which inherits
+	// the platform default. For the fork review lane's per-contributor
+	// bound (ADR-162 Q4) the distinction is a perimeter: the bound guards
+	// against an outside party, so "unset" can never mean "open".
+	if !applyTenantLimit(w, req.MonthlyRunQuota, &o.MonthlyRunQuota, "monthly_run_quota") {
 		return
 	}
 	if !applyNonNegative(w, req.MemoryQuotaBytes, &o.MemoryQuotaBytes, "memory_quota_bytes") {
 		return
 	}
-	if !applyNonNegative(w, req.MonthlyCostCapUSD, &o.MonthlyCostCapUSD, "monthly_cost_cap_usd") {
+	if !applyTenantCostLimit(w, req.MonthlyCostCapUSD, &o.MonthlyCostCapUSD, "monthly_cost_cap_usd") {
 		return
 	}
-	// The fork review lane's per-contributor bound (ADR-162 Q4). Unlike the
-	// rows above it accepts NEGATIVE values: -1 is the explicit
-	// `unbounded` escape hatch, distinct from 0, which inherits the
-	// platform default — the bound is a perimeter against an outside
-	// party, so "unset" can never mean "open".
-	if !applyForkAuthorBound(w, req.ForkAuthorRunQuota, &o.ForkAuthorRunQuota, "fork_author_run_quota") {
+	if !applyTenantLimit(w, req.ForkAuthorRunQuota, &o.ForkAuthorRunQuota, "fork_author_run_quota") {
 		return
 	}
-	if !applyForkAuthorCostCap(w, req.ForkAuthorCostCapUSD, &o.ForkAuthorCostCapUSD, "fork_author_cost_cap_usd") {
+	if !applyTenantCostLimit(w, req.ForkAuthorCostCapUSD, &o.ForkAuthorCostCapUSD, "fork_author_cost_cap_usd") {
 		return
 	}
 	o.UpdatedAt = time.Now().UTC()
@@ -529,8 +535,8 @@ func (s *Server) buildOrgUsageView(ctx context.Context, st identity.Store, o ide
 		Members:                   len(orgMembers),
 		Teams:                     len(teams),
 		EffectiveMemoryQuotaBytes: effectiveOrgMemoryQuota(o),
-		MonthlyRunQuota:           orValue(o.MonthlyRunQuota, s.orgDefaults.MonthlyRunQuota),
-		MonthlyCostCapUSD:         orValue(o.MonthlyCostCapUSD, s.orgDefaults.MonthlyCostCapUSD),
+		MonthlyRunQuota:           s.resolveLimit(limitOrgMonthlyRuns, o, identity.Team{}).runs(),
+		MonthlyCostCapUSD:         s.resolveLimit(limitOrgMonthlyCostUSD, o, identity.Team{}).usd(),
 	}
 	now := time.Now().UTC()
 

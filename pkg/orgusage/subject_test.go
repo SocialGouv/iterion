@@ -110,3 +110,30 @@ func TestForkAuthorSubject_SeparatorInASegmentCannotMergeTwoContributors(t *test
 		t.Fatalf("plain key = %q — escaping must not change the ordinary spelling", got)
 	}
 }
+
+// A team's subject names its org second, escapes both ids, and is refused
+// when either is missing: a team with no org has no ceiling under it.
+func TestTeamSubject_SpellingEscapingAndAbsence(t *testing.T) {
+	when := time.Now().UTC()
+	if s, ok := TeamSubject("acme", "t1"); !ok || usageKey(s, when) != "team|acme|t1|"+monthKey(when) {
+		t.Fatalf("TeamSubject(acme, t1) = (%q, %v), want team|acme|t1", s, ok)
+	}
+	for _, ids := range [][2]string{{"", "t1"}, {"acme", ""}, {"", ""}} {
+		if s, ok := TeamSubject(ids[0], ids[1]); ok || s != "" {
+			t.Fatalf("TeamSubject(%q, %q) = (%q, %v), want no subject", ids[0], ids[1], s, ok)
+		}
+	}
+	a, _ := TeamSubject("a|b", "c")
+	b, _ := TeamSubject("a", "b|c")
+	if a == b {
+		t.Fatalf("a separator inside an id merged two teams on %q", a)
+	}
+	c, _ := TeamSubject("o", "%7C")
+	d, _ := TeamSubject("o", "|")
+	if c == d {
+		t.Fatalf("a literal %%7C and a separator built the same team subject %q", c)
+	}
+	if o, _ := TeamSubject("x", "y"); o == OrgSubject("x") || o == ForkAuthorSubject("x", "y", "") {
+		t.Fatalf("team subject %q collides with another kind", o)
+	}
+}

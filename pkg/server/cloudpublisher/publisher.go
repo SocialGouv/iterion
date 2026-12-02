@@ -320,10 +320,35 @@ type orgCacheEntry struct {
 
 const orgCacheTTL = 5 * time.Minute
 
-// orgIDForTeam mirrors the launch gate's orgForTeam fallback: team →
-// OrgID, "" on any miss (resolver absent, unknown team, org-less
-// pre-backfill team) so the runner charges the tenant key — the same
-// key the gate metered such a launch on.
+// spendOrgIDForTeam is the org id stamped on a run's queue message, the
+// one its spend is charged on: the runner charges the org's budget on it
+// and DERIVES the team's ceiling counter from it (ADR-175 D2), which the
+// launch gate composes from the same Team.OrgID read fresh. So it is read
+// fresh too, like the runner pool and the fallback policy, and a store
+// error refuses the launch: a cached answer could name the org the team
+// left, and a swallowed error would charge the run's dollars on neither
+// the org nor the team the gate charged it on. "" when no team row answers,
+// the team has no org, or no resolver is wired — the gate then meters the
+// launch on the team's own key, and so does the runner.
+func (p *Publisher) spendOrgIDForTeam(ctx context.Context, teamID string) (string, error) {
+	if teamID == "" || p.identity == nil {
+		return "", nil
+	}
+	t, err := p.identity.GetTeam(ctx, teamID)
+	if errors.Is(err, identity.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("cloudpublisher: resolve the org of team %s: %w (refusing the launch — its spend is charged on the team's org, never on a guess)", teamID, err)
+	}
+	return t.OrgID, nil
+}
+
+// orgIDForTeam is a cached team → OrgID resolve, "" on any miss
+// (resolver absent, unknown team, org-less team, a failed read). Only the
+// credential preview and the platform-tier catalog read it; the org a run
+// is charged on is spendOrgIDForTeam, read fresh. The two can disagree for
+// the cache's TTL (#4009).
 func (p *Publisher) orgIDForTeam(ctx context.Context, teamID string) string {
 	if p.identity == nil || teamID == "" {
 		return ""
@@ -1840,9 +1865,11 @@ func (p *Publisher) resolveAndSealCredentials(ctx context.Context, runID, orgID,
 	//
 	// The fold reads the org this resolution's fresh team read names, and
 	// orgID only when that read names none (no identity seam, no team row,
-	// an org-less team). orgID comes from a cached resolve that answers ""
-	// after a failed identity read as it does for an org-less team: folded
-	// under it, the org level's declarations would leave the run's table.
+	// an org-less team). orgID is the launch's or the resume's fresh stamp
+	// (spendOrgIDForTeam), "" for an org-less team or no team row; a failed
+	// identity read refused the launch before this point. Folded under an
+	// org-less answer, the org level's declarations would leave the run's
+	// table.
 	//
 	// A fold that could not read a level refuses, launch and resume alike,
 	// as the identity and pool reads above do: a table sealed without the
@@ -4228,7 +4255,10 @@ func (p *Publisher) SubmitLaunch(ctx context.Context, runID string, spec runview
 	//     run record is persisted so a required-secret launch failure leaves
 	//     NO run record behind (never a stray queued/running run for a launch
 	//     that could not resolve its mandatory credentials).
-	orgID := p.orgIDForTeam(ctx, tenantID)
+	orgID, err := p.spendOrgIDForTeam(ctx, tenantID)
+	if err != nil {
+		return runview.LaunchSubmission{}, err
+	}
 	// The pinned set is derived ONCE, here, and stamped on the document
 	// before it is persisted: every later resolution of this run (every
 	// resume) replays it from the doc instead of re-reading a source that
@@ -5107,7 +5137,10 @@ func (p *Publisher) SubmitResume(ctx context.Context, spec runview.ResumeSpec, w
 	// secret bindings remain durable across pause/failure/TTL republishes.
 	secretsCtx := store.WithTenant(ctx, prior.TenantID)
 	secretsCtx = store.WithOwner(secretsCtx, prior.OwnerID)
-	priorOrgID := p.orgIDForTeam(ctx, prior.TenantID)
+	priorOrgID, err := p.spendOrgIDForTeam(ctx, prior.TenantID)
+	if err != nil {
+		return err
+	}
 	if err := p.resumePoolRefusal(ctx, prior); err != nil {
 		return err
 	}

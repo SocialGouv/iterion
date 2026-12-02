@@ -77,6 +77,10 @@ type Counter interface {
 	// Usage returns the month's counters for the org. A month with no
 	// activity returns the zero value (Month still filled).
 	Usage(ctx context.Context, subject Subject, when time.Time) (MonthlyUsage, error)
+	// PurgeSubject deletes every month of one subject: the counter of a
+	// team that no longer exists. Purging a subject with no document is
+	// not an error.
+	PurgeSubject(ctx context.Context, subject Subject) error
 }
 
 // RetentionDays bounds how long monthly usage documents are retained
@@ -136,10 +140,33 @@ func ForkAuthorSubject(tenantID, provider, authorID string) Subject {
 	// injective: with only "|" replaced, a segment holding the literal
 	// "%7C" and one holding "|" produce the same key — the collision moves
 	// rather than closes. Percent first, then the separator.
-	esc := func(s string) string {
-		return strings.ReplaceAll(strings.ReplaceAll(s, "%", "%25"), "|", "%7C")
+	return Subject("forkauthor|" + escapeSegment(tenantID) + "|" + escapeSegment(provider) + "|" + escapeSegment(authorID))
+}
+
+// TeamSubject is one team's share of its org's month (ADR-175 D2): the
+// counter a team ceiling is checked against, charged beside the org's. It
+// is composed from the team's OWN org link (identity.Team.OrgID, the value
+// the queue message carries as OrgID), never from a read of the org
+// document, so the gate, which charges runs, and the runner, which charges
+// dollars, name the same document without either telling the other.
+//
+// ok is false when either id is empty: a team linked to no org meters its
+// whole budget on OrgSubject(teamID), and has no ceiling under it.
+//
+// Both segments are escaped like ForkAuthorSubject's, and the org id comes
+// second, so pkg/cloud/orgsweep's purge by org id reaches it.
+func TeamSubject(orgID, teamID string) (subject Subject, ok bool) {
+	if orgID == "" || teamID == "" {
+		return "", false
 	}
-	return Subject("forkauthor|" + esc(tenantID) + "|" + esc(provider) + "|" + esc(authorID))
+	return Subject("team|" + escapeSegment(orgID) + "|" + escapeSegment(teamID)), true
+}
+
+// escapeSegment makes a caller-supplied segment unable to forge a
+// separator: the escape character first, then the separator, or a segment
+// holding the literal "%7C" and one holding "|" would build the same key.
+func escapeSegment(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "%", "%25"), "|", "%7C")
 }
 
 // usageKey is the document id for one subject-month.

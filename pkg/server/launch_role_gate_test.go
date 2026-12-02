@@ -368,7 +368,7 @@ func TestRetryDenialSwitchDefaultsToPermanent(t *testing.T) {
 		}
 	}
 	// Control: the caps that DO clear on their own stay transient.
-	for _, reason := range []string{denyMonthlyRunQuota, denyConcurrencyCap} {
+	for _, reason := range []string{denyMonthlyRunQuota, denyConcurrencyCap, denyTeamMonthlyRunQuota, denyTeamMonthlyCostCap} {
 		if !retryDenialIsTransient(reason) {
 			t.Fatalf("%s must stay transient", reason)
 		}

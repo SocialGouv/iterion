@@ -36,7 +36,7 @@ func forkGateSubject() launchSubject {
 }
 
 // patchOrgForkBound sets the org's per-contributor bound through the REAL
-// super-admin route (applyForkAuthorBound) and returns what it persisted.
+// super-admin route (applyTenantLimit) and returns what it persisted.
 func patchOrgForkBound(t *testing.T, s *Server, body string) (runs int, usd float64) {
 	t.Helper()
 	w := httptest.NewRecorder()
@@ -53,14 +53,14 @@ func patchOrgForkBound(t *testing.T, s *Server, body string) (runs int, usd floa
 
 // TestGateLaunch_TheOrgLadderOfTheForkAuthorBound: the org's own bound
 // (ADR-162 Q4), set through PATCH /api/admin/orgs/{id} and read by the gate
-// (forkAuthorCaps): a POSITIVE value is the cap over the platform default,
+// (resolveLimit, limitForkAuthor*): a POSITIVE value is the cap over the platform default,
 // -1 is the explicit `unbounded` hatch (any negative normalises to it), and 0
 // inherits the default. One row per rung, per axis.
 //
-// Mutations, each reddening its own row: forkAuthorCaps ignores a positive
+// Mutations, each reddening its own row: the resolver ignores a positive
 // org run cap (the "cap" row admits the second run); treats a negative run
 // field as inherit (the "hatch" row denies the second run); the same two on
-// the dollar axis; applyForkAuthorBound refuses a negative like
+// the dollar axis; applyTenantLimit refuses a negative like
 // applyNonNegative (both hatch rows answer 400 at the PATCH).
 func TestGateLaunch_TheOrgLadderOfTheForkAuthorBound(t *testing.T) {
 	author := orgusage.ForkAuthorSubject("t1", "github", "4242")
@@ -133,7 +133,7 @@ func TestGateLaunch_TheOrgLadderOfTheForkAuthorBound(t *testing.T) {
 
 	// A positive dollar cap CostToMillis cannot carry reaches AllowRun as "no
 	// cap": refused at the PATCH, nothing written, so the default still binds.
-	// Mutation: drop applyForkAuthorCostCap's CostCapMillis refusal → the
+	// Mutation: drop applyTenantCostLimit's CostCapMillis refusal → the
 	// PATCH persists the value and the gate admits $100 of spend.
 	for _, body := range []string{`{"fork_author_cost_cap_usd":0.0004}`, `{"fork_author_cost_cap_usd":1e300}`} {
 		t.Run("a dollar cap the counter cannot enforce is refused: "+body, func(t *testing.T) {

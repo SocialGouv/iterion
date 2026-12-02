@@ -8,10 +8,10 @@ package server
 // test pins to these.
 //
 // ADR-162 decision 5 closes, for an untrusted subject (a fork run), the arms
-// that would admit it UNMETERED: team_read and org_read at admission, and
-// allow_run refuse it instead, and a refusal is not counted. The other arms
-// leave the launch metered, so they pass an untrusted subject too, and count
-// it.
+// that would admit it UNMETERED: team_read and org_read at admission,
+// allow_run and team_ceiling refuse it instead, and a refusal is not
+// counted. The other arms leave the launch metered, so they pass an
+// untrusted subject too, and count it.
 const (
 	// gateFailOpenTeamRead: the team could not be read. At admission the
 	// launch runs ungated — no suspend, quota, concurrency, rate or metering
@@ -39,6 +39,10 @@ const (
 	// gateFailOpenAllowRun: the monthly counter errored, so the launch is
 	// neither checked against the monthly caps nor metered.
 	gateFailOpenAllowRun = "allow_run"
+	// gateFailOpenTeamCeiling: the team's monthly counter errored, so the
+	// launch is neither checked against the team's ceilings nor counted on
+	// the team; the org's caps still apply.
+	gateFailOpenTeamCeiling = "team_ceiling"
 )
 
 // countGateFailOpen records one check a launch passed on an error. The log

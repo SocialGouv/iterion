@@ -19,10 +19,11 @@ import (
 // attempt, detached from the run ctx.
 const spendWriteTimeout = 5 * time.Second
 
-// orgSpendBudget bounds recordOrgSpend: its three writes — the keys'
-// last use, the per-credential ledger, the org's bucket — one after the
-// other, each on its own bound.
-const orgSpendBudget = 3 * spendWriteTimeout
+// orgSpendBudget bounds recordOrgSpend: its five writes — the keys' last
+// use, the per-credential ledger, the org's bucket, the fork author's and
+// the team's ceiling counter — one after the other, each on its own bound.
+// A test counts them in the source.
+const orgSpendBudget = 5 * spendWriteTimeout
 
 // recordOrgSpend charges the run's accumulated LLM consumption to the
 // org's monthly usage bucket AND bumps `last_used_at` on every API key
@@ -76,7 +77,7 @@ func (r *Runner) recordOrgSpend(ctx context.Context, msg *queue.RunMessage, usag
 			r.cfg.Logger.Warn("runner: org spend record for %s (run %s): %v", key, msg.RunID, err)
 		}
 		cancel()
-		// The fork review lane's SECOND charge (ADR-162 decision 5): the
+		// The fork review lane's charge (ADR-162 decision 5): the
 		// same spend on the pull request author's own subject, beside the
 		// org's — the dollars are charged where spend is measured, so the
 		// per-contributor bound's ceiling reads what the run actually
@@ -87,6 +88,20 @@ func (r *Runner) recordOrgSpend(ctx context.Context, msg *queue.RunMessage, usag
 			bg, cancel := context.WithTimeout(context.Background(), spendWriteTimeout)
 			if err := r.cfg.OrgUsage.AddSpend(bg, orgusage.Subject(msg.ForkAuthorSubject), now, costUSD, in, out, aggregate); err != nil {
 				r.cfg.Logger.Warn("runner: fork-author spend record for %s (run %s): %v", msg.ForkAuthorSubject, msg.RunID, err)
+			}
+			cancel()
+		}
+		// The team's share of the org's month (ADR-175 D2): the same spend
+		// on the team's ceiling counter, so a team ceiling reads what the
+		// team's runs actually spent. Derived here from the two ids the org
+		// charge already reads — the team's own org link and the team —
+		// through the helper the gate charges runs with, so both name one
+		// document. A message with no org id is an org-less team's, which
+		// has no ceiling.
+		if team, ok := orgusage.TeamSubject(msg.OrgID, msg.TenantID); ok {
+			bg, cancel := context.WithTimeout(context.Background(), spendWriteTimeout)
+			if err := r.cfg.OrgUsage.AddSpend(bg, team, now, costUSD, in, out, aggregate); err != nil {
+				r.cfg.Logger.Warn("runner: team spend record for %s (run %s): %v", team, msg.RunID, err)
 			}
 			cancel()
 		}

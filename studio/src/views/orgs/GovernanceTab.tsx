@@ -12,7 +12,9 @@ import { Table, THead, Th, TBody, Tr, Td } from "@/components/ui/Table";
 import { useConfirm } from "@/hooks/useConfirm";
 
 import {
+  type OrgTeamSummary,
   type ProvisionApproval,
+  type TeamCapsPatch,
   approveProvision,
   getOrgRoutingPolicy,
   getOrgSettings,
@@ -200,15 +202,19 @@ export default function GovernanceTab({
       <section>
         <h3 className="font-medium mb-2">Per-team usage caps</h3>
         <p className="text-xs text-fg-muted mb-2">
-          Executor caps enforced at launch, per team. 0 inherits the platform
-          default. The org-wide monthly budget lives under Plan + quotas and is
-          managed by platform admins.
+          Limits enforced at launch, per team. For the executor caps, 0
+          inherits the platform default. The monthly ceilings cap this team's
+          share of the org's month, under the org's own budget (0 or -1: no
+          ceiling of its own); the org-wide monthly budget lives under Plan +
+          quotas and is managed by platform admins.
         </p>
         <Table caption="Per-team usage caps">
           <THead>
             <Th>Team</Th>
             <Th>Max concurrent runs</Th>
             <Th>Launches / min</Th>
+            <Th>Runs / month</Th>
+            <Th>LLM $ / month</Th>
             {canManage && <Th align="right" srLabel="Actions" />}
           </THead>
           <TBody>
@@ -391,32 +397,53 @@ function TeamCapsRow({
   onError,
 }: {
   orgID: string;
-  team: { id: string; name: string; max_concurrent_runs?: number; launch_rate_per_min?: number };
+  team: OrgTeamSummary;
   canManage: boolean;
   onSaved: () => void;
   onError: (m: string) => void;
 }) {
   const [runs, setRuns] = useState(String(team.max_concurrent_runs ?? 0));
   const [rate, setRate] = useState(String(team.launch_rate_per_min ?? 0));
+  const [monthRuns, setMonthRuns] = useState(String(team.monthly_run_quota ?? 0));
+  const [monthUSD, setMonthUSD] = useState(String(team.monthly_cost_cap_usd ?? 0));
   const [busy, setBusy] = useState(false);
   const dirty =
     runs !== String(team.max_concurrent_runs ?? 0) ||
-    rate !== String(team.launch_rate_per_min ?? 0);
+    rate !== String(team.launch_rate_per_min ?? 0) ||
+    monthRuns !== String(team.monthly_run_quota ?? 0) ||
+    monthUSD !== String(team.monthly_cost_cap_usd ?? 0);
 
   const save = async () => {
     const runsN = Number(runs);
     const rateN = Number(rate);
-    if (!Number.isInteger(runsN) || runsN < 0 || !Number.isInteger(rateN) || rateN < 0) {
-      onError("Caps must be non-negative integers (0 = platform default).");
+    const monthRunsN = Number(monthRuns);
+    const monthUSDN = Number(monthUSD);
+    // An executor cap the operator changes is 0 (inherit) or a limit: an
+    // explicit unbounded is a platform admin's to set. A stored value left
+    // untouched is never re-sent, so it never blocks the row.
+    const capOK = (n: number, stored: number | undefined) =>
+      Number.isInteger(n) && (n >= 0 || n === (stored ?? 0));
+    if (!capOK(runsN, team.max_concurrent_runs) || !capOK(rateN, team.launch_rate_per_min)) {
+      onError("Executor caps must be non-negative integers (0 = platform default).");
+      return;
+    }
+    if (!Number.isInteger(monthRunsN) || monthRunsN < -1) {
+      onError("The monthly run ceiling must be an integer: -1 or 0 (none) or a limit.");
+      return;
+    }
+    if (!Number.isFinite(monthUSDN) || (monthUSDN < 0 && monthUSDN !== -1)) {
+      onError("The monthly dollar ceiling must be -1 (none), 0 (none) or an amount.");
       return;
     }
     // Submit ONLY the fields that changed: the server validates the
-    // platform ceiling per submitted field, so re-sending an unchanged
+    // layer above the team per submitted field, so re-sending an unchanged
     // stored value (e.g. a super-admin cap above the ceiling) would get
     // this row rejected for a field the operator never touched.
-    const patch: { max_concurrent_runs?: number; launch_rate_per_min?: number } = {};
+    const patch: TeamCapsPatch = {};
     if (runsN !== (team.max_concurrent_runs ?? 0)) patch.max_concurrent_runs = runsN;
     if (rateN !== (team.launch_rate_per_min ?? 0)) patch.launch_rate_per_min = rateN;
+    if (monthRunsN !== (team.monthly_run_quota ?? 0)) patch.monthly_run_quota = monthRunsN;
+    if (monthUSDN !== (team.monthly_cost_cap_usd ?? 0)) patch.monthly_cost_cap_usd = monthUSDN;
     if (Object.keys(patch).length === 0) return;
     setBusy(true);
     try {
@@ -444,7 +471,7 @@ function TeamCapsRow({
             className="w-24"
           />
         ) : (
-          (team.max_concurrent_runs ?? 0) || "default"
+          capLabel(team.max_concurrent_runs)
         )}
       </Td>
       <Td>
@@ -459,7 +486,38 @@ function TeamCapsRow({
             className="w-24"
           />
         ) : (
-          (team.launch_rate_per_min ?? 0) || "default"
+          capLabel(team.launch_rate_per_min)
+        )}
+      </Td>
+      <Td>
+        {canManage ? (
+          <Input
+            size="sm"
+            type="number"
+            min={-1}
+            value={monthRuns}
+            onChange={(e) => setMonthRuns(e.target.value)}
+            aria-label={`Monthly run ceiling for ${team.name}`}
+            className="w-24"
+          />
+        ) : (
+          ceilingLabel(team.monthly_run_quota)
+        )}
+      </Td>
+      <Td>
+        {canManage ? (
+          <Input
+            size="sm"
+            type="number"
+            min={-1}
+            step="0.01"
+            value={monthUSD}
+            onChange={(e) => setMonthUSD(e.target.value)}
+            aria-label={`Monthly LLM cost ceiling for ${team.name}`}
+            className="w-24"
+          />
+        ) : (
+          ceilingLabel(team.monthly_cost_cap_usd)
         )}
       </Td>
       {canManage && (
@@ -471,4 +529,17 @@ function TeamCapsRow({
       )}
     </Tr>
   );
+}
+
+// capLabel reads an executor cap in the resolver's convention (ADR-175 D0):
+// a positive value is the cap, -1 is explicitly unbounded, 0 inherits.
+function capLabel(v: number | undefined): string | number {
+  if (v === undefined || v === 0) return "default";
+  return v < 0 ? "unbounded" : v;
+}
+
+// ceilingLabel reads a team's monthly ceiling: a positive value is the
+// ceiling; 0 and -1 leave the team under its org's limit alone.
+function ceilingLabel(v: number | undefined): string | number {
+  return v !== undefined && v > 0 ? v : "org limit";
 }

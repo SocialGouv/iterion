@@ -50,18 +50,18 @@ export function OrgQuotasSection({
             onChange={(e) => setMemGiB(Number(e.target.value))}
           />
         </Field>
-        <Field label="Monthly run quota (0 = unlimited)">
+        <Field label="Monthly run quota (0 = platform default, -1 = unlimited)">
           <Input
             type="number"
-            min={0}
+            min={-1}
             value={String(monthlyRuns)}
             onChange={(e) => setMonthlyRuns(Number(e.target.value))}
           />
         </Field>
-        <Field label="Monthly cost cap USD (0 = unlimited)">
+        <Field label="Monthly cost cap USD (0 = platform default, -1 = unlimited)">
           <Input
             type="number"
-            min={0}
+            min={-1}
             step={1}
             value={String(costCap)}
             onChange={(e) => setCostCap(Number(e.target.value))}

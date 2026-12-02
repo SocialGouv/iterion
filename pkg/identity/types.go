@@ -276,15 +276,28 @@ type Team struct {
 	SuspendedBy   string     `bson:"suspended_by,omitempty" json:"suspended_by,omitempty"`
 	SuspendReason string     `bson:"suspend_reason,omitempty" json:"suspend_reason,omitempty"`
 
-	// Per-team executor caps. Zero means "inherit the platform default".
-	// These stay team-level (they protect each workspace's executor);
-	// the monthly run/cost budget is org-level (see Org).
+	// Per-team limits, read by the one limit resolver (ADR-175 D0): 0
+	// inherits the next layer, a negative value is explicitly unbounded at
+	// this layer, a positive value is the limit.
 	// MaxConcurrentRuns caps simultaneously active (queued + running)
 	// runs for the team.
 	MaxConcurrentRuns int `bson:"max_concurrent_runs,omitempty" json:"max_concurrent_runs,omitempty"`
 	// LaunchRatePerMin caps run-launch requests per minute (token
 	// bucket, burst = the same value).
 	LaunchRatePerMin int `bson:"launch_rate_per_min,omitempty" json:"launch_rate_per_min,omitempty"`
+	// MonthlyRunQuota and MonthlyCostCapUSD are the team's CEILINGS under
+	// its org's monthly budget (ADR-175 D2): the most this team may consume
+	// of the org's month, counted on orgusage.TeamSubject. A ceiling
+	// contains a team and promises it nothing; the ceilings of one org may
+	// sum past the org's limit.
+	//
+	// Their storage keys are NOT monthly_run_quota / monthly_cost_cap_usd:
+	// team documents written while the team was the org (June 2026) still
+	// carry the org's budget under those keys — the org backfill left them
+	// in place — and reading them as ceilings would bind teams to limits
+	// nobody set as ceilings.
+	MonthlyRunQuota   int     `bson:"ceiling_monthly_run_quota,omitempty" json:"monthly_run_quota,omitempty"`
+	MonthlyCostCapUSD float64 `bson:"ceiling_monthly_cost_cap_usd,omitempty" json:"monthly_cost_cap_usd,omitempty"`
 
 	// RunnerPool names the sovereign runner pool (#2029) every run of this
 	// team MUST execute on. Empty = the shared default pool. Written ONLY
@@ -861,17 +874,21 @@ type TeamPatch struct {
 	// team-private) the run visibility axis (ADR-148). Same pointer rule
 	// as RunnerPool: "" is a meaningful write.
 	RunVisibility *string
-	// MaxConcurrentRuns / LaunchRatePerMin, when non-nil, set the team's
-	// executor caps (nil = untouched; the caps route is the writer).
+	// MaxConcurrentRuns / LaunchRatePerMin / MonthlyRunQuota /
+	// MonthlyCostCapUSD, when non-nil, set the team's limits (nil =
+	// untouched; the caps route is the writer).
 	MaxConcurrentRuns *int
 	LaunchRatePerMin  *int
+	MonthlyRunQuota   *int
+	MonthlyCostCapUSD *float64
 }
 
 // Empty reports whether the patch would write nothing.
 func (p TeamPatch) Empty() bool {
 	return p.Name == nil && p.Slug == nil && p.OrgID == nil && p.Status == nil &&
 		p.RunnerPool == nil && p.LLMFallback == nil && p.RunVisibility == nil &&
-		p.MaxConcurrentRuns == nil && p.LaunchRatePerMin == nil
+		p.MaxConcurrentRuns == nil && p.LaunchRatePerMin == nil &&
+		p.MonthlyRunQuota == nil && p.MonthlyCostCapUSD == nil
 }
 
 // OrgPatch is TeamPatch's org-level twin, for the same reason: the org

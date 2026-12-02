@@ -96,15 +96,118 @@ func TestSubmitLaunchStampsOrgID(t *testing.T) {
 	if len(published) != 1 || published[0].OrgID != "org-1" {
 		t.Fatalf("published OrgID = %+v, want org-1", published)
 	}
-	// Second launch for the same team hits the cache, not the resolver.
+	// The second launch reads the org FRESH, like the runner-pool mapping:
+	// the stamped org is what the runner charges the run's dollars on.
 	if _, err := p.SubmitLaunch(ctx, "run-2", spec, wf, &runview.CompiledSource{Hash: "hash"}); err != nil {
 		t.Fatalf("SubmitLaunch #2: %v", err)
 	}
-	if resolver.calls != 3 {
-		t.Fatalf("resolver calls = %d, want 3 (two launches: the org path is served from cache on the second, but the runner-pool mapping is deliberately read FRESH on every launch — fail closed, never cached)", resolver.calls)
+	if resolver.calls != 4 {
+		t.Fatalf("resolver calls = %d, want 4 (two launches, each reading the runner pool and the spend org fresh — fail closed, never cached)", resolver.calls)
 	}
 	if published[1].OrgID != "org-1" {
-		t.Fatalf("cached OrgID = %q, want org-1", published[1].OrgID)
+		t.Fatalf("second OrgID = %q, want org-1", published[1].OrgID)
+	}
+}
+
+// flakyTeamResolver is fakeTeamResolver whose GetTeam fails on the calls
+// whose 1-based index is in failOn.
+type flakyTeamResolver struct {
+	*fakeTeamResolver
+	failOn map[int]bool
+	n      int
+}
+
+func (f *flakyTeamResolver) GetTeam(ctx context.Context, id string) (identity.Team, error) {
+	f.n++
+	if f.failOn[f.n] {
+		return identity.Team{}, errors.New("mongo blip")
+	}
+	return f.fakeTeamResolver.GetTeam(ctx, id)
+}
+
+// The org stamped on a run's message is the one its dollars are charged on
+// — the org's budget and, derived from it, the team's ceiling counter
+// (ADR-175 D2), which the gate composes from the team's org read fresh. So
+// whichever team read of a launch or a resume fails, the publisher either
+// refuses or stamps the team's real org: never "", which would charge the
+// run's dollars on neither the org nor the team the gate charged it on. And
+// a team relinked to another org is seen at the next launch, not after a
+// cache expires.
+func TestSubmit_TheSpendOrgIsReadFreshAndNeverGuessed(t *testing.T) {
+	wf := &ir.Workflow{Name: "wf"}
+	spec := runview.LaunchSpec{FilePath: "wf.bot", Source: "workflow wf:\n  start -> done\n"}
+	for fail := 1; fail <= 4; fail++ {
+		st, err := store.New(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := &flakyTeamResolver{fakeTeamResolver: &fakeTeamResolver{orgs: map[string]string{"team-a": "org-1"}}, failOn: map[int]bool{fail: true}}
+		var published []*queue.RunMessage
+		p := &Publisher{store: st, identity: res, publishRun: func(_ context.Context, msg *queue.RunMessage) error {
+			published = append(published, msg)
+			return nil
+		}}
+		ctx := store.WithIdentity(context.Background(), "team-a", "u1")
+		_, lerr := p.SubmitLaunch(ctx, "run-1", spec, wf, &runview.CompiledSource{Hash: "hash"})
+		for _, msg := range published {
+			if msg.OrgID != "org-1" {
+				t.Fatalf("launch, read #%d failing: published OrgID %q (launch err %v) — want the launch refused or org-1", fail, msg.OrgID, lerr)
+			}
+		}
+		if lerr == nil && len(published) != 1 {
+			t.Fatalf("launch, read #%d failing: no error and %d message(s)", fail, len(published))
+		}
+	}
+
+	// A resume: same guarantee on the prior run's team.
+	for fail := 1; fail <= 4; fail++ {
+		st, err := store.New(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		priorCtx := store.WithIdentity(context.Background(), "team-a", "u1")
+		if err := st.SaveRun(priorCtx, &store.Run{
+			FormatVersion: store.RunFormatVersion,
+			ID:            "run-r", WorkflowName: "wf", Status: store.RunStatusFailedResumable,
+			TenantID: "team-a", OwnerID: "u1",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		res := &flakyTeamResolver{fakeTeamResolver: &fakeTeamResolver{orgs: map[string]string{"team-a": "org-1"}}, failOn: map[int]bool{fail: true}}
+		var published []*queue.RunMessage
+		p := &Publisher{store: st, identity: res, publishRun: func(_ context.Context, msg *queue.RunMessage) error {
+			published = append(published, msg)
+			return nil
+		}}
+		rerr := p.SubmitResume(priorCtx, runview.ResumeSpec{RunID: "run-r", FilePath: "wf.bot", Source: spec.Source}, wf, &runview.CompiledSource{Hash: "hash"})
+		for _, msg := range published {
+			if msg.OrgID != "org-1" {
+				t.Fatalf("resume, read #%d failing: published OrgID %q (resume err %v) — want the resume refused or org-1", fail, msg.OrgID, rerr)
+			}
+		}
+	}
+
+	// A relink is seen at once.
+	st, err := store.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := &fakeTeamResolver{orgs: map[string]string{"team-a": "org-1"}}
+	var published []*queue.RunMessage
+	p := &Publisher{store: st, identity: res, publishRun: func(_ context.Context, msg *queue.RunMessage) error {
+		published = append(published, msg)
+		return nil
+	}}
+	ctx := store.WithIdentity(context.Background(), "team-a", "u1")
+	if _, err := p.SubmitLaunch(ctx, "run-1", spec, wf, &runview.CompiledSource{Hash: "hash"}); err != nil {
+		t.Fatal(err)
+	}
+	res.orgs["team-a"] = "org-2"
+	if _, err := p.SubmitLaunch(ctx, "run-2", spec, wf, &runview.CompiledSource{Hash: "hash"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := published[1].OrgID; got != "org-2" {
+		t.Fatalf("after a relink, OrgID = %q, want org-2 — the stamp served a stale org", got)
 	}
 }
 

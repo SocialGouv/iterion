@@ -230,7 +230,29 @@ func TestGateFailOpen_EachArmIsCountedOnItsOwn(t *testing.T) {
 		{
 			arm: gateFailOpenAllowRun,
 			breakIt: func(t *testing.T, s *Server, _, _ *atomic.Bool) {
-				s.orgUsage = erroringCounter{}
+				s.orgUsage = &failingSubjects{MemoryCounter: orgusage.NewMemoryCounter(), prefix: "org|"}
+			},
+			check: func(t *testing.T, s *Server, adm *launchAdmission, _ string) {
+				// The team's charge, taken before the org's errored, stands
+				// on the handle, so an abandoned launch hands it back.
+				team, _ := orgusage.TeamSubject("o1", "t1")
+				if adm == nil || len(adm.charged) != 1 || adm.charged[0] != team {
+					t.Fatalf("handle = %+v, want it to hold the team's charge alone", adm)
+				}
+			},
+		},
+		{
+			arm: gateFailOpenTeamCeiling,
+			breakIt: func(t *testing.T, s *Server, _, _ *atomic.Bool) {
+				s.orgUsage = &failingSubjects{MemoryCounter: orgusage.NewMemoryCounter(), prefix: "team|"}
+			},
+			check: func(t *testing.T, s *Server, adm *launchAdmission, logs string) {
+				if adm == nil || len(adm.charged) != 1 || adm.charged[0] != orgusage.OrgSubject("o1") {
+					t.Fatalf("handle = %+v, want the org charged and the team not", adm)
+				}
+				if !strings.Contains(logs, "team ceiling metering for team|o1|t1") {
+					t.Errorf("no log names the unchecked team ceiling: %s", logs)
+				}
 			},
 		},
 	}
@@ -263,6 +285,20 @@ func TestGateFailOpen_EachArmIsCountedOnItsOwn(t *testing.T) {
 			t.Errorf("the arm %s has no case here", arm)
 		}
 	}
+}
+
+// failingSubjects is a MemoryCounter whose AllowRun errors for every
+// subject starting with prefix, so one charge of a launch can fail alone.
+type failingSubjects struct {
+	*orgusage.MemoryCounter
+	prefix string
+}
+
+func (c *failingSubjects) AllowRun(ctx context.Context, s orgusage.Subject, when time.Time, maxRuns int, maxCost int64) (orgusage.DenyReason, error) {
+	if strings.HasPrefix(string(s), c.prefix) {
+		return orgusage.DenyNone, errGateStoreDown
+	}
+	return c.MemoryCounter.AllowRun(ctx, s, when, maxRuns, maxCost)
 }
 
 // unreadFloor is a budget-floor resolver whose every read fails.

@@ -2,6 +2,9 @@ package runner
 
 import (
 	"context"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"testing"
 	"time"
 
@@ -428,5 +431,93 @@ func TestRecordOrgSpend_ChargesTheForkAuthorBesideTheOrg(t *testing.T) {
 	}
 	if authorU.CostUSD != 1.5 || authorU.InputTokens != 100 || authorU.OutputTokens != 50 {
 		t.Fatalf("fork-author usage = %+v, want the SAME figures the org was charged — the bound's ceiling reads what the run actually spent", authorU)
+	}
+}
+
+// spendRecorder is a MemoryCounter that also records the subjects AddSpend
+// was called with, in order.
+type spendRecorder struct {
+	*orgusage.MemoryCounter
+	subjects []orgusage.Subject
+}
+
+func (r *spendRecorder) AddSpend(ctx context.Context, s orgusage.Subject, when time.Time, cost float64, in, out, agg int64) error {
+	r.subjects = append(r.subjects, s)
+	return r.MemoryCounter.AddSpend(ctx, s, when, cost, in, out, agg)
+}
+
+// TestRecordOrgSpend_ChargesTheTeamBesideTheOrg: ADR-175 D2 — the run's
+// spend lands on its team's ceiling counter, a subject derived from the
+// message's org and team ids through the helper the gate charges runs on,
+// and on the org's as before. A message with no org id (an org-less team)
+// charges the team key as the org, and no team subject. Red when the team
+// charge is dropped, keyed on another id, or made for an org-less team.
+func TestRecordOrgSpend_ChargesTheTeamBesideTheOrg(t *testing.T) {
+	charge := func(msg *queue.RunMessage) *spendRecorder {
+		counter := &spendRecorder{MemoryCounter: orgusage.NewMemoryCounter()}
+		r := &Runner{cfg: Config{OrgUsage: counter, Logger: iterlog.New(iterlog.LevelError, nil)}}
+		usage := newMetricsEmitter(nil, nil, nil, nil)
+		usage.mu.Lock()
+		usage.runCostUSD = 2.25
+		usage.runInputTokens = 30
+		usage.runOutputTokens = 12
+		usage.mu.Unlock()
+		r.recordOrgSpend(context.Background(), msg, usage)
+		return counter
+	}
+	ctx, now := context.Background(), time.Now().UTC()
+
+	counter := charge(&queue.RunMessage{RunID: "run-1", TenantID: "team-a", OrgID: "org-1"})
+	team, _ := orgusage.TeamSubject("org-1", "team-a")
+	if u, _ := counter.Usage(ctx, team, now); u.CostUSD != 2.25 || u.InputTokens != 30 || u.OutputTokens != 12 {
+		t.Fatalf("team usage = %+v, want the run's spend on the team's ceiling counter", u)
+	}
+	if u, _ := counter.Usage(ctx, orgusage.OrgSubject("org-1"), now); u.CostUSD != 2.25 {
+		t.Fatalf("org usage = %+v, want the org charged as before", u)
+	}
+	if got := counter.subjects; len(got) != 2 {
+		t.Fatalf("charged subjects = %v, want the org's and the team's only", got)
+	}
+
+	orgless := charge(&queue.RunMessage{RunID: "run-2", TenantID: "team-z"})
+	if got := orgless.subjects; len(got) != 1 || got[0] != orgusage.OrgSubject("team-z") {
+		t.Fatalf("org-less team: charged subjects = %v, want the team key as the org and no team subject", got)
+	}
+}
+
+// orgSpendBudget covers every write recordOrgSpend makes in sequence: the
+// bounded writes are counted in the source of the functions it runs, so a
+// charge added without its share of the budget reddens here.
+func TestOrgSpendBudget_CoversEverySpendWrite(t *testing.T) {
+	fset := token.NewFileSet()
+	inScope := map[string]bool{"recordOrgSpend": true, "markCredFingerprintsUsed": true, "recordCredentialSpend": true}
+	writes, seen := 0, map[string]bool{}
+	for _, name := range []string{"loop_spend.go", "loop_cred_spend.go"} {
+		f, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.Decls {
+			fn, ok := d.(*ast.FuncDecl)
+			if !ok || !inScope[fn.Name.Name] {
+				continue
+			}
+			seen[fn.Name.Name] = true
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				if id, ok := n.(*ast.Ident); ok && id.Name == "spendWriteTimeout" {
+					writes++
+				}
+				return true
+			})
+		}
+	}
+	if len(seen) != len(inScope) {
+		t.Fatalf("found %v of %v — the count read the wrong functions", seen, inScope)
+	}
+	if writes < 5 {
+		t.Fatalf("counted %d bounded writes, want at least the five recordOrgSpend makes", writes)
+	}
+	if orgSpendBudget < time.Duration(writes)*spendWriteTimeout {
+		t.Fatalf("orgSpendBudget = %s, under the %d writes × %s recordOrgSpend may take", orgSpendBudget, writes, spendWriteTimeout)
 	}
 }

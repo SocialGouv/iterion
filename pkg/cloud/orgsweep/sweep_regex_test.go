@@ -7,18 +7,22 @@ import (
 	"github.com/SocialGouv/iterion/pkg/orgusage"
 )
 
-// PurgeOrg deletes org_usage rows by an _id regex, and that collection now
-// holds TWO id kinds. The filter and the key builders are kept in step by a
-// comment; this is the witness. It needs no Mongo: the ids come from the real
-// constructors, so a change to either side reddens here.
-func TestOrgUsagePurgeFilter_MatchesBothKindsAndNothingElse(t *testing.T) {
+// PurgeOrg deletes org_usage rows by an _id regex, and that collection
+// holds THREE id kinds. The filter and the key builders are kept in step by
+// a comment; this is the witness. It needs no Mongo: the pattern is the one
+// PurgeOrg sends and the ids come from the real constructors, so a change to
+// either side reddens here.
+func TestOrgUsagePurgeFilter_MatchesEveryKindAndNothingElse(t *testing.T) {
 	const orgID = "org-abc"
-	re := regexp.MustCompile("^(org|forkauthor)\\|" + regexp.QuoteMeta(orgID) + "\\|")
+	re := regexp.MustCompile(orgUsagePurgePattern(orgID))
+	teamOfOrg, _ := orgusage.TeamSubject(orgID, "team-1")
+	teamOfOther, _ := orgusage.TeamSubject("other-org", orgID)
 
 	month := "2026-09"
 	must := []string{
 		string(orgusage.OrgSubject(orgID)) + "|" + month,
 		string(orgusage.ForkAuthorSubject(orgID, "github", "1234")) + "|" + month,
+		string(teamOfOrg) + "|" + month,
 	}
 	for _, id := range must {
 		if !re.MatchString(id) {
@@ -32,6 +36,7 @@ func TestOrgUsagePurgeFilter_MatchesBothKindsAndNothingElse(t *testing.T) {
 		string(orgusage.OrgSubject(orgID+"-suffix")) + "|" + month,
 		string(orgusage.OrgSubject("team-of-"+orgID)) + "|" + month,
 		string(orgusage.ForkAuthorSubject("other-org", "github", orgID)) + "|" + month,
+		string(teamOfOther) + "|" + month,
 		"wh|" + orgID + "|w1|" + month,
 	}
 	for _, id := range mustNot {

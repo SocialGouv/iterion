@@ -2,6 +2,7 @@ package orgusage
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 )
@@ -54,6 +55,19 @@ func (c *MemoryCounter) ReleaseRun(_ context.Context, subject Subject, when time
 	defer c.mu.Unlock()
 	if u, ok := c.usage[usageKey(subject, when)]; ok && u.runs > 0 {
 		u.runs--
+	}
+	return nil
+}
+
+// PurgeSubject deletes every month of subject.
+func (c *MemoryCounter) PurgeSubject(_ context.Context, subject Subject) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	prefix := string(subject) + "|"
+	for key := range c.usage {
+		if strings.HasPrefix(key, prefix) {
+			delete(c.usage, key)
+		}
 	}
 	return nil
 }

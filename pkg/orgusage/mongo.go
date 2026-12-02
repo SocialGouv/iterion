@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -96,6 +97,18 @@ func (c *MongoCounter) ReleaseRun(ctx context.Context, subject Subject, when tim
 		bson.M{"$inc": bson.M{"runs": -1}})
 	if err != nil {
 		return fmt.Errorf("orgusage: release run: %w", err)
+	}
+	return nil
+}
+
+// PurgeSubject deletes every month of subject: the documents whose id is
+// the subject then the separator — so purging "team|o|t1" never reaches
+// "team|o|t10".
+func (c *MongoCounter) PurgeSubject(ctx context.Context, subject Subject) error {
+	_, err := c.col.DeleteMany(ctx,
+		bson.M{"_id": bson.M{"$regex": "^" + regexp.QuoteMeta(string(subject)) + `\|`}})
+	if err != nil {
+		return fmt.Errorf("orgusage: purge %s: %w", subject, err)
 	}
 	return nil
 }

@@ -372,6 +372,45 @@ func runPatchSuite(t *testing.T, s Store) {
 		}
 	})
 
+	t.Run("team: the limits round-trip, -1 included, and survive an unrelated patch", func(t *testing.T) {
+		runs, usd, conc, rate := 40, 12.5, -1, 7
+		got, err := s.PatchTeam(ctx, "pt1", TeamPatch{
+			MonthlyRunQuota: &runs, MonthlyCostCapUSD: &usd, MaxConcurrentRuns: &conc, LaunchRatePerMin: &rate,
+		})
+		if err != nil {
+			t.Fatalf("set limits: %v", err)
+		}
+		if got.MonthlyRunQuota != 40 || got.MonthlyCostCapUSD != 12.5 || got.MaxConcurrentRuns != -1 || got.LaunchRatePerMin != 7 {
+			t.Fatalf("limits not applied: %+v", got)
+		}
+		name := "Limits Kept"
+		if got, err = s.PatchTeam(ctx, "pt1", TeamPatch{Name: &name}); err != nil {
+			t.Fatalf("rename: %v", err)
+		}
+		if got.MonthlyRunQuota != 40 || got.MonthlyCostCapUSD != 12.5 {
+			t.Fatalf("an unrelated patch erased the ceilings: %+v", got)
+		}
+		if got, err = s.GetTeam(ctx, "pt1"); err != nil || got.MonthlyRunQuota != 40 || got.MonthlyCostCapUSD != 12.5 || got.MaxConcurrentRuns != -1 {
+			t.Fatalf("read back = %+v, %v; want the ceilings and the explicit unbounded", got, err)
+		}
+		// The ceilings alone are a write too, not an empty patch.
+		runsOnly := 25
+		if got, err = s.PatchTeam(ctx, "pt1", TeamPatch{MonthlyRunQuota: &runsOnly}); err != nil || got.MonthlyRunQuota != 25 {
+			t.Fatalf("a ceilings-only patch = %+v, %v; want the run ceiling at 25", got, err)
+		}
+		usdOnly := 3.0
+		if got, err = s.PatchTeam(ctx, "pt1", TeamPatch{MonthlyCostCapUSD: &usdOnly}); err != nil || got.MonthlyCostCapUSD != 3 {
+			t.Fatalf("a ceilings-only patch = %+v, %v; want the dollar ceiling at 3", got, err)
+		}
+		zero, zeroUSD := 0, 0.0
+		if got, err = s.PatchTeam(ctx, "pt1", TeamPatch{MonthlyRunQuota: &zero, MonthlyCostCapUSD: &zeroUSD, MaxConcurrentRuns: &zero}); err != nil {
+			t.Fatalf("clear: %v", err)
+		}
+		if got.MonthlyRunQuota != 0 || got.MonthlyCostCapUSD != 0 || got.MaxConcurrentRuns != 0 || got.LaunchRatePerMin != 7 {
+			t.Fatalf("0 did not clear only the fields it named: %+v", got)
+		}
+	})
+
 	t.Run("team: an empty patch reads back rather than erroring", func(t *testing.T) {
 		got, err := s.PatchTeam(ctx, "pt2", TeamPatch{})
 		if err != nil {
