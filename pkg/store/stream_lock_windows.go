@@ -5,15 +5,26 @@ package store
 import (
 	"errors"
 	"fmt"
-	"golang.org/x/sys/windows"
-	"io"
 	"os"
 	"path/filepath"
-	"strconv"
+
+	"golang.org/x/sys/windows"
 )
 
-// A reader never creates/removes a PID entry. Handles permit normal writer
-// reads, writes and deletion; a read must not make writer Unlock fail.
+// streamWriterLockRange is the byte range writers lock: gofrs/flock (behind
+// lockFile) takes LockFileEx on one byte at offset 0. A reader locks the same
+// range, or it would never conflict with a writer.
+const (
+	streamWriterLockOffset = 0
+	streamWriterLockLength = 1
+)
+
+// tryStreamReadLock takes the writers' own LockFileEx lock on the existing
+// lock file, as the Unix reader takes their flock: owned when free, busy
+// while a writer holds it. A reader never creates or removes the file. Its
+// handle shares read, write and delete, so a reader never makes a writer's
+// open or Unlock fail. The file's content is not read: a pid left there by
+// an older binary is not a lock.
 func tryStreamReadLock(path, label string) (RunLock, streamReadLockOutcome, error) {
 	before, e := os.Lstat(path)
 	if errors.Is(e, os.ErrNotExist) {
@@ -42,58 +53,43 @@ func tryStreamReadLock(path, label string) (RunLock, streamReadLockOutcome, erro
 	}
 	f := os.NewFile(uintptr(handle), path)
 	if f == nil {
-		windows.CloseHandle(handle)
-		return nil, streamReadLockFailure, ErrRunDataCapability
+		return nil, streamReadLockFailure, errors.Join(ErrRunDataCapability, windows.CloseHandle(handle))
 	}
-	defer f.Close()
 	info, e := f.Stat()
 	if e != nil {
+		f.Close()
 		return nil, streamReadLockFailure, e
 	}
 	if !info.Mode().IsRegular() {
+		f.Close()
 		return nil, streamReadLockFailure, ErrRunDataIdentityChanged
 	}
 	if !os.SameFile(before, info) {
-		return nil, streamReadLockBusy, fmt.Errorf("store: %s PID entry changed", label)
+		f.Close()
+		return nil, streamReadLockBusy, fmt.Errorf("store: %s lock file changed", label)
 	}
-	// Current writers emit one decimal uint32 PID without newline. Eleven
-	// bytes distinguish a complete maximum-width record from an oversized one.
-	raw, e := io.ReadAll(io.LimitReader(f, 11))
-	if e != nil {
-		return nil, streamReadLockFailure, e
-	}
-	if len(raw) == 0 {
-		return nil, streamReadLockBusy, fmt.Errorf("store: %s PID publication pending", label)
-	}
-	if len(raw) > 10 {
-		return nil, streamReadLockFailure, ErrInvalidRunDataIdentity
-	}
-	for _, b := range raw {
-		if b < '0' || b > '9' {
-			return nil, streamReadLockFailure, ErrInvalidRunDataIdentity
-		}
-	}
-	pid, e := strconv.ParseUint(string(raw), 10, 32)
-	if e != nil || pid == 0 {
-		return nil, streamReadLockFailure, errors.Join(ErrInvalidRunDataIdentity, e)
-	}
-	current, e := os.Lstat(path)
-	if errors.Is(e, os.ErrNotExist) {
-		return nil, streamReadLockQuiescent, nil
+	e = windows.LockFileEx(handle, windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, streamWriterLockLength, 0, &windows.Overlapped{Offset: streamWriterLockOffset})
+	if errors.Is(e, windows.ERROR_LOCK_VIOLATION) || errors.Is(e, windows.ERROR_IO_PENDING) {
+		f.Close()
+		return nil, streamReadLockBusy, fmt.Errorf("store: %s writer active: %w", label, e)
 	}
 	if e != nil {
-		return nil, streamReadLockFailure, e
+		f.Close()
+		return nil, streamReadLockFailure, fmt.Errorf("store: %s read lock: %w", label, e)
 	}
-	if !current.Mode().IsRegular() {
-		return nil, streamReadLockFailure, ErrRunDataIdentityChanged
+	return &streamWindowsReadLock{f: f}, streamReadLockOwned, nil
+}
+
+type streamWindowsReadLock struct {
+	f *os.File
+}
+
+func (l *streamWindowsReadLock) Unlock() error {
+	e := windows.UnlockFileEx(windows.Handle(l.f.Fd()), 0, streamWriterLockLength, 0, &windows.Overlapped{Offset: streamWriterLockOffset})
+	if e != nil {
+		e = fmt.Errorf("store: stream read unlock: %w", e)
 	}
-	if !os.SameFile(info, current) {
-		return nil, streamReadLockBusy, fmt.Errorf("store: %s PID entry changed", label)
-	}
-	if pidAliveWindows(uint32(pid)) {
-		return nil, streamReadLockBusy, fmt.Errorf("store: %s writer active", label)
-	}
-	return nil, streamReadLockQuiescent, nil
+	return errors.Join(e, l.f.Close())
 }
 
 // Match Go's long-path support when calling the native sharing-aware opener.

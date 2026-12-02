@@ -9,7 +9,7 @@ import (
 )
 
 // Read synchronization is either owned, quiescent but non-owned, busy, or
-// failed. In particular a missing/dead PID entry is never an acquired lock.
+// failed. In particular a missing lock file is never an acquired lock.
 type streamReadLockOutcome uint8
 
 const (
