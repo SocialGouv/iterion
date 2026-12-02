@@ -106,6 +106,27 @@ func TestVerify_KeepsAGroupNodeNamedAfterAReservedTarget(t *testing.T) {
 	}
 }
 
+// A refusal states the character rule only for a name that breaks it: a
+// reserved target or a clause word is letters already, and the rule would
+// send the author looking for a character that is not there.
+func TestNameError_StatesTheCharacterRuleOnlyWhenBroken(t *testing.T) {
+	const rule = "a name is letters, digits and _"
+	f := parseNamesSeed(t)
+	f.Agents[0].Name = "done"
+	err := Verify(f, Unparse(f))
+	if err == nil || !strings.Contains(err.Error(), "reserved target") {
+		t.Fatalf("Verify = %v, want the reserved target said by name", err)
+	}
+	if strings.Contains(err.Error(), rule) {
+		t.Errorf("a reserved target's refusal states the character rule: %v", err)
+	}
+	f = parseNamesSeed(t)
+	f.Agents[0].Name = "code-review"
+	if err := Verify(f, Unparse(f)); err == nil || !strings.Contains(err.Error(), rule) {
+		t.Errorf("Verify = %v, want the character rule stated for a name that breaks it", err)
+	}
+}
+
 // A name in any letters the lexer reads — not only ASCII — is a name.
 func TestVerify_KeepsUnicodeNames(t *testing.T) {
 	f := parseNamesSeed(t)

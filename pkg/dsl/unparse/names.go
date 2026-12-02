@@ -24,10 +24,16 @@ type NameError struct {
 }
 
 // Error names the name by excerpt: a name has no length bound until the
-// lexer's, and the refusal of a long one must not carry it whole.
+// lexer's, and the refusal of a long one must not carry it whole. The
+// character rule is stated only for a name that breaks it: a reserved
+// target or a clause word is made of letters already.
 func (e *NameError) Error() string {
-	return fmt.Sprintf("%s %q is not a name the .bot syntax reads: %s; a name is letters, digits and _, starting with a letter or _, at most %d runes (rename it, e.g. %q)",
-		e.Where, expr.Excerpt(e.Name), e.Reason, parser.MaxIdentifierRunes, expr.Excerpt(e.Suggestion))
+	rule := ""
+	if nameProblem(e.Name) != "" {
+		rule = fmt.Sprintf("; a name is letters, digits and _, starting with a letter or _, at most %d runes", parser.MaxIdentifierRunes)
+	}
+	return fmt.Sprintf("%s %q is not a name the .bot syntax reads: %s%s (rename it, e.g. %q)",
+		e.Where, expr.Excerpt(e.Name), e.Reason, rule, expr.Excerpt(e.Suggestion))
 }
 
 // nameProblem says why the lexer does not read name as one identifier

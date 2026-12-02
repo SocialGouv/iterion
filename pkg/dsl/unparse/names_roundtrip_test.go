@@ -231,6 +231,8 @@ var updateNameFixture = flag.Bool("update-name-fixture", false, "rewrite testdat
 
 const nameFixturePath = "testdata/dsl_names.json"
 
+const regenerateNameFixture = "go test ./pkg/dsl/unparse -run TestTheNameFixtureIsTheParsersVerdict -update-name-fixture"
+
 // nameFixture is the parser's verdict the studio's rule is asserted
 // against: whether each name of the corpus reads back as a schema field's
 // name; the names a declaration may not take (an agent's, a prompt's, …:
@@ -333,10 +335,10 @@ func TestTheNameFixtureIsTheParsersVerdict(t *testing.T) {
 	}
 	got, err := os.ReadFile(nameFixturePath)
 	if err != nil {
-		t.Fatalf("%v (regenerate with -update-name-fixture)", err)
+		t.Fatalf("%v (regenerate with: %s)", err, regenerateNameFixture)
 	}
 	if !bytes.Equal(got, body) {
-		t.Errorf("%s is not the parser's verdict on the corpus: regenerate with -update-name-fixture", nameFixturePath)
+		t.Errorf("%s is not the parser's verdict on the corpus (a parser word or name rule changed): regenerate with: %s", nameFixturePath, regenerateNameFixture)
 	}
 }
 
