@@ -24,6 +24,11 @@ const deadcodeGateCommand = "go run -mod=vendor ./scripts/ci/deadcode"
 // reconfigure the analysis it certifies.
 var deadcodeTaskKeys = map[string]bool{"desc": true, "cmds": true}
 
+// checkTaskKeys is everything the `check` task definition may carry, for the
+// same reason one level up: `if`, `sources` and `ignore_error` on `check`
+// let it exit 0 with the dead-code gate red or never run.
+var checkTaskKeys = map[string]bool{"desc": true, "cmds": true}
+
 // taskfileTaskNodes reads each task definition as its raw mapping, so a key
 // no typed shape declares is still seen.
 func taskfileTaskNodes(t *testing.T) map[string]yaml.Node {
@@ -87,6 +92,15 @@ func TestTheDeadcodeGateIsAMemberOfCheckAndOfTheLocalGate(t *testing.T) {
 	if err := yaml.Unmarshal(mustRead(t, taskfilePath), &doc); err != nil {
 		t.Fatalf("parse %s: %v", taskfilePath, err)
 	}
+	def := taskfileTaskNodes(t)["check"]
+	if def.Kind != yaml.MappingNode {
+		t.Fatalf("the `check` task is a YAML %v, want a mapping of desc and cmds", def.Kind)
+	}
+	for _, k := range mappingKeys(def) {
+		if !checkTaskKeys[k] {
+			t.Errorf("the `check` task carries `%s:`: only desc and cmds are allowed, because any other key can skip `check` or let it exit 0 with `deadcode` red", k)
+		}
+	}
 	var calls []string
 	for _, c := range doc.Tasks["check"].Cmds {
 		name, ok := taskCallName(t, "check", c, false)
@@ -129,5 +143,23 @@ func TestTheDeadcodeGateIsAMemberOfCheckAndOfTheLocalGate(t *testing.T) {
 		if !strings.Contains(m.Jobs[name].Residual, "deadcode") {
 			t.Errorf("gate map row %q runs `deadcode`, which its CI job does not run yet, and its residual does not say so", name)
 		}
+	}
+}
+
+// TestTheTaskfileRunsEveryTaskCallAgain refuses a Taskfile-level `run:` other
+// than `always`. Under `once` or `when_changed`, go-task answers a repeated
+// call to `deadcode` with the outcome of none: a first call made with
+// `ignore_error` from another task swallows the failure, and the direct call
+// from `check` then returns success without running the analysis.
+func TestTheTaskfileRunsEveryTaskCallAgain(t *testing.T) {
+	t.Parallel()
+	var doc struct {
+		Run *string `yaml:"run"`
+	}
+	if err := yaml.Unmarshal(mustRead(t, taskfilePath), &doc); err != nil {
+		t.Fatalf("parse %s: %v", taskfilePath, err)
+	}
+	if doc.Run != nil && *doc.Run != "always" {
+		t.Fatalf("%s sets `run: %s` for every task: a repeated call to `deadcode` would then succeed without running, so `task check` could pass over a red gate", taskfilePath, *doc.Run)
 	}
 }

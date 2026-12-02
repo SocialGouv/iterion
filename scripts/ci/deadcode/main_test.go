@@ -276,19 +276,17 @@ func TestTheCommittedBaselineLengthIsPinned(t *testing.T) {
 }
 
 // An allowlist pattern names a reasoned subtree, never the module or one of
-// its top-level directories: a pattern that wide accepts every new dead
-// function under it, and its staleness check fires only once the whole tree
-// is clean.
+// its top-level directories, exact or with /...: a pattern that wide accepts
+// every new dead function under it, and its staleness check fires only once
+// the whole tree is clean. A top-level package with no sub-package (bots,
+// connectors) is the same tree under either spelling.
 func TestNoAllowlistPatternCoversATopLevelTree(t *testing.T) {
 	allow, err := readAllowlist("allowlist.tsv")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, e := range allow {
-		tree, ok := strings.CutSuffix(e.pattern, "/...")
-		if !ok {
-			continue // an exact package covers that package alone
-		}
+		tree := strings.TrimSuffix(e.pattern, "/...")
 		rel, inside := strings.CutPrefix(tree, mod+"/")
 		if tree != mod && !inside {
 			continue // outside the module: TestTheCommittedListsAreReadable refuses it
