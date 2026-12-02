@@ -236,6 +236,9 @@ func checkContract(c *ast.ContractDecl) error {
 	if !isBareIdent(c.Name) {
 		return fmt.Errorf("its name is not an identifier")
 	}
+	if ast.ReservedTargets[c.Name] {
+		return fmt.Errorf("its name is a reserved target, which no contract may be named")
+	}
 	if c.Version != nil {
 		if err := writableInt("version", int64(*c.Version)); err != nil {
 			return err

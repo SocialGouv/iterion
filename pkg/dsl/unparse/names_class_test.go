@@ -53,7 +53,6 @@ var namesReferencedNotDeclared = map[string]bool{
 	"WorkflowDecl.WorkspaceCheckpoint": true,
 	"WorkflowDecl.AmbientContext":      true,
 	// Expressions, refused with an expression error that names the field.
-	"WhenClause.Condition":         true,
 	"LoopClause.MaxIterationsExpr": true,
 }
 
