@@ -105,18 +105,9 @@ export function RepoSettingsCard(p: RepoCardProps) {
 }
 
 /** Review step: the dry run of one repo, and what Enable will send for it. */
-export function RepoReviewCard(
-  p: RepoCardProps & {
-    secretNames: string[] | null;
-    /** Where a missing secret is bound: the bot's setup, secrets step. */
-    secretsHref: (botID: string) => string;
-  },
-) {
+export function RepoReviewCard(p: RepoCardProps) {
   const plan = usePlanFor(p);
-  const model = useMemo(
-    () => buildEnablePreviewModel(plan.preview, p.secretNames),
-    [plan.preview, p.secretNames],
-  );
+  const model = useMemo(() => buildEnablePreviewModel(plan.preview), [plan.preview]);
   const crons = Object.entries(plan.request.crons);
   const labels = plan.request.labelAllowlist;
   return (
@@ -138,7 +129,7 @@ export function RepoReviewCard(
         </InlineBanner>
       ) : (
         model && (
-          <PreviewPanel model={model} provider={p.repo.provider} secretsHref={p.secretsHref} />
+          <PreviewPanel model={model} provider={p.repo.provider} />
         )
       )}
       <ul className="space-y-0.5 text-xs text-fg-muted">
@@ -168,17 +159,9 @@ export function RepoReviewCard(
 }
 
 // PreviewPanel renders the dry-run: events, token scopes, slash-commands,
-// secret bindings (missing ones flagged), identity, the address the hook is
-// registered under, conflicts. Sections with no data are simply omitted.
-function PreviewPanel({
-  model,
-  provider,
-  secretsHref,
-}: {
-  model: EnablePreviewModel;
-  provider: string;
-  secretsHref: (botID: string) => string;
-}) {
+// the forge token each bot gets, identity, the address the hook is registered
+// under, conflicts. Sections with no data are simply omitted.
+function PreviewPanel({ model, provider }: { model: EnablePreviewModel; provider: string }) {
   const wording = forgeLabel(provider);
   // Adding a bot provisions the repo, which registers (or moves) the hook:
   // the address it will be delivered to is a consequence of this write, read
@@ -230,15 +213,9 @@ function PreviewPanel({
             {model.secrets.map((s) => (
               <li key={`${s.botId}:${s.secret}`} className="flex flex-wrap items-center gap-1.5">
                 <span className="font-mono text-fg-default">{s.secret}</span>
-                <span className="text-fg-muted">for {s.botId}</span>
-                {s.missing && (
-                  <span className="text-warning-fg">
-                    ⚠ not found in team secrets —{" "}
-                    <Link href={secretsHref(s.botId)} className="text-accent-text underline">
-                      bind it
-                    </Link>
-                  </span>
-                )}
+                <span className="text-fg-muted">
+                  for {s.botId} — this connection's token, pinned by Enable
+                </span>
               </li>
             ))}
           </ul>

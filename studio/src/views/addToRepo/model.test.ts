@@ -184,20 +184,17 @@ function fixture(overrides: Partial<ForgeEnablePreview> = {}): ForgeEnablePrevie
 
 describe("buildEnablePreviewModel", () => {
   it("returns null without a preview", () => {
-    expect(buildEnablePreviewModel(null, [])).toBeNull();
-    expect(buildEnablePreviewModel(undefined, [])).toBeNull();
+    expect(buildEnablePreviewModel(null)).toBeNull();
+    expect(buildEnablePreviewModel(undefined)).toBeNull();
   });
 
   it("happy path: native events, sorted scopes, identity, no conflicts", () => {
-    const m = buildEnablePreviewModel(fixture(), ["REVI_TOKEN"]);
+    const m = buildEnablePreviewModel(fixture());
     expect(m).not.toBeNull();
     expect(m!.events).toEqual(["pull_request", "issue_comment"]);
     expect(m!.scopes).toEqual([{ scope: "repo", reason: "read/write code and PRs" }]);
     expect(m!.commands).toEqual([{ command: "revi", botId: "revi" }]);
-    expect(m!.secrets).toEqual([
-      { botId: "revi", secret: "REVI_TOKEN", missing: false },
-    ]);
-    expect(m!.hasMissingSecrets).toBe(false);
+    expect(m!.secrets).toEqual([{ botId: "revi", secret: "REVI_TOKEN" }]);
     expect(m!.identity).toEqual({
       handle: "iterion-bot",
       provider: "github",
@@ -213,31 +210,18 @@ describe("buildEnablePreviewModel", () => {
   it("carries an empty base as the answer it is", () => {
     // The server reports "" when the deployment has no public URL: an empty
     // base is a fact to warn about, not a missing field.
-    const m = buildEnablePreviewModel(fixture({ hook_base_url: "" }), []);
+    const m = buildEnablePreviewModel(fixture({ hook_base_url: "" }));
     expect(m!.hookBaseUrl).toBe("");
   });
 
   it("falls back to normalized events when native ones are absent", () => {
-    const m = buildEnablePreviewModel(fixture({ forge_native_events: [] }), []);
+    const m = buildEnablePreviewModel(fixture({ forge_native_events: [] }));
     expect(m!.events).toEqual(["merge_request", "note"]);
-  });
-
-  it("flags a secret the team doesn't have", () => {
-    const m = buildEnablePreviewModel(fixture(), ["OTHER"]);
-    expect(m!.secrets[0]?.missing).toBe(true);
-    expect(m!.hasMissingSecrets).toBe(true);
-  });
-
-  it("never flags missing secrets when the secret list is unknown", () => {
-    const m = buildEnablePreviewModel(fixture(), null);
-    expect(m!.secrets[0]?.missing).toBe(false);
-    expect(m!.hasMissingSecrets).toBe(false);
   });
 
   it("surfaces conflicts", () => {
     const m = buildEnablePreviewModel(
       fixture({ conflicts: ["billy has no forge: block and no invocation"] }),
-      [],
     );
     expect(m!.hasConflicts).toBe(true);
     expect(m!.conflicts).toEqual(["billy has no forge: block and no invocation"]);
@@ -254,7 +238,7 @@ describe("buildEnablePreviewModel", () => {
       hook_base_url: undefined,
       conflicts: undefined,
     } as unknown as ForgeEnablePreview;
-    const m = buildEnablePreviewModel(sparse, []);
+    const m = buildEnablePreviewModel(sparse);
     expect(m).not.toBeNull();
     expect(m!.events).toEqual([]);
     expect(m!.scopes).toEqual([]);
@@ -274,7 +258,6 @@ describe("buildEnablePreviewModel", () => {
         gates_merges: false,
         conflicts: [],
       } as unknown as ForgeEnablePreview,
-      null,
     );
     expect(m!.identity).toEqual({
       handle: "",

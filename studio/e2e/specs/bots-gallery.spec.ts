@@ -47,6 +47,26 @@ test("the gallery scrolls to its last bot in a short window", async ({ page }) =
   await expect(last).toBeInViewport();
 });
 
+// A card at the grid's narrowest column (260px) still shows its bot's whole
+// name: the status badges take their own row instead of squeezing the name
+// into an ellipsis. jsdom has no layout, so this is judged in a browser.
+test("a card at its narrowest still shows the bot's whole name", async ({ page }) => {
+  await page.goto(studio("/bots"));
+  const demo = page.getByRole("button", { name: /^Demo Fixture/ });
+  await expect(demo).toBeVisible();
+  await demo.locator("xpath=ancestor::ul[1]").evaluate((grid) => {
+    (grid as HTMLElement).style.width = "260px";
+  });
+
+  const clipped = (el: Element) =>
+    el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1;
+  for (const text of ["Demo Fixture", "demo-bot"]) {
+    const name = demo.getByText(text, { exact: true }).first();
+    await expect(name).toBeVisible();
+    expect(await name.evaluate(clipped), `"${text}" is clipped`).toBe(false);
+  }
+});
+
 test("bot home renders the manifest the registry read off disk", async ({
   page,
 }) => {

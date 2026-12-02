@@ -12,6 +12,12 @@ import type {
   RunSummary,
 } from "./types";
 
+/** The query key of a bot's recent runs (its page's Recent runs card),
+ *  invalidated when a test run of the bot starts or settles. */
+export function botRunsKey(botName: string) {
+  return ["bot-runs", botName] as const;
+}
+
 export async function listRuns(params: ListRunsParams = {}): Promise<RunSummary[]> {
   const qs = new URLSearchParams();
   if (params.status) qs.set("status", params.status);

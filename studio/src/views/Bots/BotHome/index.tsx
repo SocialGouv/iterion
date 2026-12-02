@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "wouter";
 
 import type { BotEntryWithSchema } from "@/api/bots";
+import { invalidateBotSetup } from "@/api/botSetup";
+import { botRunsKey } from "@/api/runs";
 import TestRunPane from "@/components/Runs/TestRunPane";
 import { useHeaderSlot } from "@/components/shared/useHeaderSlot";
 import { Button, EmptyState, InlineBanner, Spinner } from "@/components/ui";
@@ -112,6 +115,13 @@ function BotHome({ entry }: { entry: BotEntryWithSchema }) {
   // the page as it is.
   const hub = serverInfo?.mode === "cloud" && !!teamID;
   const setupQuery = useBotSetup(hub ? teamID : "", entry.name);
+  const queryClient = useQueryClient();
+  // A test run starting or settling changes what the page reads from the
+  // bot's runs: the recent runs and the checklist's first-run step.
+  const onTestRunChange = () => {
+    void queryClient.invalidateQueries({ queryKey: botRunsKey(entry.name) });
+    if (hub) invalidateBotSetup(queryClient, teamID, entry.name);
+  };
   const assistantContext = useMemo(
     () => ({
       title: entry.display_name?.trim() || entry.name,
@@ -214,6 +224,7 @@ function BotHome({ entry }: { entry: BotEntryWithSchema }) {
             launch={launch}
             vars={entry.vars?.fields ?? []}
             onClose={() => setTestOpen(false)}
+            onRunChange={onTestRunChange}
           />
         </div>
       </div>

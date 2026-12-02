@@ -760,7 +760,7 @@ function BotCard({
         className="flex h-full flex-col items-start gap-2 rounded-[var(--radius-lg)] p-4 text-left focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
         title={`Open ${label}'s bot page`}
       >
-        <span className="flex w-full items-center gap-2">
+        <span className="flex w-full items-start gap-2">
           {/* The grip glyph's layout slot — the control itself sits above
               the card, outside this button. The reference uses the
               workspace-relative path because that is what an assistant can
@@ -774,25 +774,30 @@ function BotCard({
           {/* The card button is the one tab stop: the clamped blocks below
               are visual only, and its accessible name carries their text
               (#2803). The description is a span, not a p — a button takes
-              phrasing content only (RGAA 8.2). */}
-          <ClampText
-            className={`min-w-0 text-sm font-medium ${identity.color}`}
-            text={label}
-            focusable={false}
-          />
-          {bot.display_name?.trim() && (
+              phrasing content only (RGAA 8.2). The name has the row to
+              itself: at the grid's narrowest column, badges beside it left
+              it a few letters. */}
+          <span className="flex min-w-0 flex-1 flex-col">
             <ClampText
-              className="min-w-0 font-mono text-caption text-fg-subtle"
-              text={bot.name}
+              className={`text-sm font-semibold ${identity.color}`}
+              lines={2}
+              text={label}
               focusable={false}
             />
-          )}
-          <span className="ml-auto flex shrink-0 items-center gap-1">
-            {chip && <SetupChipBadge chip={chip} />}
-            <Badge variant={enabled ? "success" : "neutral"}>
-              {enabled ? "Enabled" : "Disabled"}
-            </Badge>
+            {bot.display_name?.trim() && (
+              <ClampText
+                className="font-mono text-caption text-fg-subtle"
+                text={bot.name}
+                focusable={false}
+              />
+            )}
           </span>
+        </span>
+        <span className="flex flex-wrap items-center gap-1">
+          {chip && <SetupChipBadge chip={chip} />}
+          <Badge variant={enabled ? "success" : "neutral"}>
+            {enabled ? "Enabled" : "Disabled"}
+          </Badge>
         </span>
         {bot.description ? (
           <ClampText

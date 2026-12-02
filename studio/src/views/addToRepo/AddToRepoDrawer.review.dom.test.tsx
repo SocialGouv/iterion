@@ -174,12 +174,15 @@ describe("AddToRepoDrawer — the Review step names where the hook will be deliv
     expect(screen.queryByText(/no address/)).toBeNull();
   });
 
-  it("sends a missing secret to the bot's own Secrets step", async () => {
-    previewMock.mockResolvedValue(preview({ secrets: [{ bot_id: "review-pr", secret: "REVI_TOKEN" }] }));
+  it("names the forge token Enable pins as the connection's, never a team secret to bind", async () => {
+    // The team holds no secret by that name (listTeamSecrets answers []):
+    // Enable pins the connection's own token under it, so nothing is missing.
+    previewMock.mockResolvedValue(preview({ secrets: [{ bot_id: "review-pr", secret: "forge_token" }] }));
     renderDrawer("review");
 
-    const link = await screen.findByRole("link", { name: "bind it" });
-    expect(link.getAttribute("href")).toBe("/bots/review-pr?step=secrets");
+    await screen.findByText(/this connection's token, pinned by Enable/);
+    expect(screen.queryByText(/not found in team secrets/)).toBeNull();
+    expect(screen.queryByRole("link", { name: "bind it" })).toBeNull();
   });
 });
 

@@ -6,7 +6,7 @@
 // inline: RunConversationView + AgentChatboxInline over the per-run
 // store, so no full RunView tab is needed.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { Cross1Icon } from "@radix-ui/react-icons";
 import { Link, useLocation } from "wouter";
 
@@ -50,6 +50,10 @@ export interface TestRunPaneProps {
    *  their defaults so a required-var bot can still be test-launched. */
   vars?: VarField[];
   onClose?: () => void;
+  /** The run this pane launched started, or reached a terminal status:
+   *  whatever the parent derives from the bot's runs (its setup checklist)
+   *  is stale at both moments. */
+  onRunChange?: (runId: string) => void;
 }
 
 const TERMINAL_STATUSES: ReadonlySet<RunStatus> = new Set<RunStatus>([
@@ -88,9 +92,14 @@ function TargetPane({
   launch,
   vars = [],
   onClose,
+  onRunChange,
   target,
 }: TestRunPaneProps & { target: LaunchTarget }) {
   const [runId, setRunId] = useState<string | null>(null);
+  const started = (id: string) => {
+    setRunId(id);
+    onRunChange?.(id);
+  };
 
   return (
     <section
@@ -108,10 +117,15 @@ function TargetPane({
         )}
       </header>
       {runId === null ? (
-        <TestLaunchForm launch={launch} vars={vars} target={target} onStarted={setRunId} />
+        <TestLaunchForm launch={launch} vars={vars} target={target} onStarted={started} />
       ) : (
         // key remounts the live subtree (snapshot fetch + WS) per run.
-        <LiveTestRun key={runId} runId={runId} onReset={() => setRunId(null)} />
+        <LiveTestRun
+          key={runId}
+          runId={runId}
+          onReset={() => setRunId(null)}
+          onSettled={onRunChange}
+        />
       )}
     </section>
   );
@@ -263,23 +277,36 @@ function TestLaunchForm({
 // Live state — status header + transcript + operator chat
 // ---------------------------------------------------------------------------
 
-function LiveTestRun({ runId, onReset }: { runId: string; onReset: () => void }) {
+interface LiveTestRunProps {
+  runId: string;
+  onReset: () => void;
+  /** Called each time the run enters a terminal status. */
+  onSettled?: (runId: string) => void;
+}
+
+function LiveTestRun(props: LiveTestRunProps) {
   // Per-run registry store (same instance a RunView tab on this run
   // would use), scoped to this subtree via the Provider so the
   // transcript/chat hooks don't clash with any other mounted run.
-  const store = useMemo(() => getOrCreateRunStore(runId), [runId]);
+  const store = useMemo(() => getOrCreateRunStore(props.runId), [props.runId]);
   return (
     <RunStoreProvider store={store}>
-      <LiveTestRunInner runId={runId} onReset={onReset} />
+      <LiveTestRunInner {...props} />
     </RunStoreProvider>
   );
 }
 
-function LiveTestRunInner({ runId, onReset }: { runId: string; onReset: () => void }) {
+function LiveTestRunInner({ runId, onReset, onSettled }: LiveTestRunProps) {
   const { loadFailed, handleRetryLoad } = useRunSnapshot(runId);
   useRunWebSocket(runId);
   const status = useRunStore((s) => s.snapshot?.run.status);
   const terminal = status !== undefined && TERMINAL_STATUSES.has(status);
+  // An effect event: a parent re-rendering with a new closure does not
+  // re-announce a settlement already announced.
+  const settle = useEffectEvent(() => onSettled?.(runId));
+  useEffect(() => {
+    if (terminal) settle();
+  }, [terminal]);
 
   if (loadFailed) {
     return (

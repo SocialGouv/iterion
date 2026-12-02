@@ -5,7 +5,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 
-import { listRuns, type RunSummary } from "@/api/runs";
+import { botRunsKey, listRuns, type RunSummary } from "@/api/runs";
 import { STATUS_VARIANT, labelForStatus } from "@/components/Runs/runStatusMeta";
 import { Badge, Card, InlineBanner, Spinner } from "@/components/ui";
 import { errorMessage } from "@/lib/errorHints";
@@ -15,7 +15,7 @@ import SectionTitle from "./SectionTitle";
 
 export default function RecentRunsCard({ botName }: { botName: string }) {
   const runsQuery = useQuery<RunSummary[]>({
-    queryKey: ["bot-runs", botName],
+    queryKey: botRunsKey(botName),
     queryFn: () => listRuns({ bot: botName, limit: 10 }),
   });
   const runs = runsQuery.data ?? null;
