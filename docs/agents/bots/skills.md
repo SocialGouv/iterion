@@ -40,10 +40,10 @@ Current bundles and their skills:
   Six of the original eight were produced by a dogfood run of claw +
   `openai/gpt-5.5` against this repo; `iterion-board` was added by
   the board-capabilities work and `session-continuity` by the
-  workspace-memory work (rooted on `evolve` since iterion#2832) — see
-  [scripts/adhoc/whats-next-skills-gen.bot](../../../scripts/adhoc/whats-next-skills-gen.bot)
-  for the generator (the seed for a future formalised
-  `generate-skills.bot`).
+  workspace-memory work (rooted on `evolve` since iterion#2832). Their
+  ad-hoc generator left the tree in #3560 (the seed for a future formalised
+  `generate-skills.bot`:
+  `git show 25f74bf34:scripts/adhoc/whats-next-skills-gen.bot`).
 - [bots/copilot/skills/](../../../bots/copilot/skills) — 5 skills, **one per
   posture** plus the playbook and a second design skill:
   `iterion-concepts` (info), `iterion-dsl-authoring` +

@@ -90,7 +90,8 @@ isolation and duplicate schemas. The same real tools are exercised through a
 Claw fallback, a rung-4 recovery agent satisfying a filesystem postcondition,
 and a fresh engine resuming a failed run.
 
-On 2026-09-14 the [compatibility probe](../scripts/compat/tool-aliases/README.md)
+On 2026-09-14 the compatibility probe (`git show 25f74bf34:scripts/compat/tool-aliases/README.md`;
+its harness left the tree in #3560)
 passed with a real new `SubmitLaunch` producer and the unchanged 3.143.0 runner at
 `882c76afbb`: the old reader accepted queue schema 17, the serialized AST and
 the immutable bundle snapshot emitted by the producer (no fallback bundle store),

@@ -300,7 +300,7 @@ func TestCatalogSpellsNoRetiredDial(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(adhoc) == 0 || len(files) <= len(adhoc)+1 {
+	if len(files) <= len(adhoc)+1 {
 		t.Fatalf("found %d .bot files (%d under scripts/adhoc) — the walk's roots likely moved", len(files), len(adhoc))
 	}
 	for _, path := range files {

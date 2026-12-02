@@ -693,6 +693,7 @@ tasks:
   check:
     desc: Run all checks (bot format + lint + test + golden replay + studio + pi extension + chart render gate)
     cmds:
+      # gen:check carries map:check, so the map freshness gate runs once.
       - task: gen:check
       - task: chart:check
       - task: fmt:check
@@ -706,7 +707,6 @@ tasks:
       - task: brand:og:check
       - task: prompt:parity
       - task: dsl:check
-      - task: map:check
 
   prompt:parity:
     desc: Fail if the cloud setup prompt drifted apart between the studio landing and the docs walkthrough
