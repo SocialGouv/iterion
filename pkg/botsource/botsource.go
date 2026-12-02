@@ -60,8 +60,9 @@ const (
 )
 
 // MaxArchiveSkippedBytes caps what a store-bound tar.gz extraction inflates
-// only to read past the entries it leaves out (ExtractLimits.MaxSkippedBytes):
-// a skipped tree such as node_modules is read through, never written.
+// beyond the files it writes (ExtractLimits.MaxSkippedBytes): a skipped tree
+// such as node_modules is read through, never written, and every header with
+// its long-name records is charged what it inflates.
 const MaxArchiveSkippedBytes = 256 << 20 // 256 MiB
 
 // ArchiveLimits bound the extraction of an archive bound for the store
@@ -71,8 +72,8 @@ const MaxArchiveSkippedBytes = 256 << 20 // 256 MiB
 // past what the store accepts stops before it fills a disk. The entries
 // ReadBundleDir would not read back (SkipArchivePath: node_modules, .git,
 // .devbox, .iterion, __pycache__, Go tests, drafts, OS litter) are neither
-// written nor counted; a tar.gz reads past them within
-// MaxArchiveSkippedBytes.
+// written nor counted; a tar.gz stops once it inflates more than
+// MaxArchiveSkippedBytes beyond the files it writes.
 var ArchiveLimits = bundle.ExtractLimits{
 	MaxBytes:        MaxBundleBytes,
 	MaxFiles:        MaxBundleFiles,
@@ -192,6 +193,9 @@ func (s *BotSource) Validate() error {
 	}
 	total := 0
 	for key, content := range s.Files {
+		if err := storePathBounds(key); err != nil {
+			return err
+		}
 		if err := safeBundlePath(key); err != nil {
 			return err
 		}
@@ -245,6 +249,17 @@ func ValidSlug(slug string) error {
 	return nil
 }
 
+// storePathBounds refuses a key past the store's path bounds
+// (bundle.CheckPathBounds). They bind stored rows only: Validate on every
+// write, MaterializeStored when a stored row is materialized. A local bundle
+// or a run's source snapshot keeps safeBundlePath's rules alone.
+func storePathBounds(key string) error {
+	if err := bundle.CheckPathBounds(key); err != nil {
+		return fmt.Errorf("botsource: file %w", err)
+	}
+	return nil
+}
+
 // safeBundlePath rejects any file key that could escape the bundle directory
 // when materialized to disk — the anti-traversal boundary — or that names a
 // file no bundle may hold. Content is untrusted operator input that becomes
@@ -254,9 +269,6 @@ func ValidSlug(slug string) error {
 func safeBundlePath(key string) error {
 	if key == "" {
 		return fmt.Errorf("botsource: empty file path")
-	}
-	if err := bundle.CheckPathBounds(key); err != nil {
-		return fmt.Errorf("botsource: file %w", err)
 	}
 	if strings.HasPrefix(key, "/") {
 		return fmt.Errorf("botsource: file path %q must be relative", key)

@@ -198,4 +198,20 @@ describe("SecretsStep — a dangling binding", () => {
     screen.getByText("for deliveries of webhook gitlab acme/api only");
     expect(screen.queryByRole("button", { name: "Unbind forge_token" })).toBeNull();
   });
+
+  it("says a name only a subscription override resolves is bound for that subscription's launches", () => {
+    mount({
+      required: ["deploy_key"],
+      bound: [{ name: "deploy_key", secret_name: "deploy-key-prod", subscription_id: "sub-deploy" }],
+    });
+    screen.getByText("for launches of subscription sub-deploy only");
+  });
+
+  it("says the forge token a repository launch pins is bound for the launches on that repository", () => {
+    mount({
+      required: ["forge_token"],
+      bound: [{ name: "forge_token", secret_name: "forge-gitlab", repo_integration_id: "ri-1", repo_full_name: "acme/api" }],
+    });
+    screen.getByText("pinned by every launch on acme/api");
+  });
 });

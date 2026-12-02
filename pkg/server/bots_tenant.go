@@ -125,7 +125,7 @@ func (s *Server) storedBotEntriesWithDiagnostics(ctx context.Context, tenantID s
 // materializeBotEntriesWithDiagnostics writes stored bundles to a temp tree
 // and runs the same botregistry discovery over them, so a stored bot's metadata
 // and vars schema are extracted without parallel schema code. Malformed rows
-// — a row Materialize refuses included — are skipped and returned through the
+// — a row MaterializeStored refuses included — are skipped and returned through the
 // diagnostics channel, each with its reason.
 func (s *Server) materializeBotEntriesWithDiagnostics(list []botsource.BotSource) ([]botregistry.EntryWithSchema, []botregistry.DiscoveryError) {
 	if len(list) == 0 {
@@ -145,8 +145,8 @@ func (s *Server) materializeBotEntriesWithDiagnostics(list []botsource.BotSource
 	var unmaterialized []botregistry.DiscoveryError
 	for _, bs := range list {
 		dir := filepath.Join(root, bs.Slug)
-		if err := botsource.Materialize(dir, bs.Files); err != nil {
-			// One broken bundle is skipped LOUDLY (Materialize removed its
+		if err := botsource.MaterializeStored(dir, bs.Files); err != nil {
+			// One broken bundle is skipped LOUDLY (MaterializeStored wrote nothing or removed its
 			// partial tree), never rendered half-materialized: it is listed
 			// as a diagnostic carrying the reason, as a bundle discovery
 			// could not load is.

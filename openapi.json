@@ -4752,7 +4752,16 @@
           "name": {
             "type": "string"
           },
+          "repo_full_name": {
+            "type": "string"
+          },
+          "repo_integration_id": {
+            "type": "string"
+          },
           "secret_name": {
+            "type": "string"
+          },
+          "subscription_id": {
             "type": "string"
           },
           "webhook_id": {
@@ -4888,6 +4897,9 @@
           "secret_name": {
             "type": "string"
           },
+          "subscription_id": {
+            "type": "string"
+          },
           "webhook_id": {
             "type": "string"
           },
@@ -4897,9 +4909,7 @@
         },
         "required": [
           "name",
-          "secret_name",
-          "webhook_id",
-          "webhook_name"
+          "secret_name"
         ],
         "type": "object"
       },

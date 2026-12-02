@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/SocialGouv/iterion/pkg/botsource"
 )
 
 // A bundle manifest declaring a shared-fragment dependency (ADR-145): the
@@ -304,6 +306,26 @@ func TestTheClaimedFileListNamesTheDeclaredDependency(t *testing.T) {
 	for _, want := range []string{"the files the document claims", "dependencies.fragments", "forge-auth", "app-dev"} {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Fatalf("the claim's refusal does not name the dependency (%q missing):\n%s", want, rec.Body.String())
+		}
+	}
+}
+
+// The local assistant authoring gate keeps the local bundle rules: a file
+// past the store's path bounds (17 segments, 610 bytes) compiles, while the
+// store refuses the same bundle on write.
+func TestAuthoringGateKeepsTheLocalPathRules(t *testing.T) {
+	long := "docs/" + strings.Repeat("a", 200) + "/" + strings.Repeat("b", 200) + "/" + strings.Repeat("c", 200) + ".md"
+	for name, extra := range map[string]string{
+		"17 segments": strings.Repeat("d/", 16) + "notes.md",
+		"610 bytes":   long,
+	} {
+		files := map[string]string{botsource.MainBotFile: testBotMain, extra: "notes\n"}
+		if diags := validateBundleCompileSelected(files, nil); len(diags) != 0 {
+			t.Errorf("%s: authoring gate diags = %v, want none", name, diags)
+		}
+		row := botsource.BotSource{TenantID: "t1", Slug: "deep", Files: files}
+		if err := row.Validate(); err == nil {
+			t.Errorf("%s: the store accepted the bundle on write", name)
 		}
 	}
 }

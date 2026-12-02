@@ -158,7 +158,7 @@ export default function SecretsStep({
             }}
           />
         ))}
-        {s.bound.map(({ name, secret_name: secretName, binding_id: bindingID, webhook_name: webhookName }) => (
+        {s.bound.map(({ name, secret_name: secretName, binding_id: bindingID, webhook_name: webhookName, subscription_id: subscriptionID, repo_full_name: repoFullName }) => (
           <li key={bindingID ?? `resolved:${name}`} className="flex flex-wrap items-center gap-2 text-xs">
             <Badge variant="success" size="sm">
               {bindingID ? "bound" : "resolved"}
@@ -167,6 +167,12 @@ export default function SecretsStep({
             <span className="text-fg-muted">← {secretName}</span>
             {webhookName && (
               <span className="text-fg-muted">for deliveries of webhook {webhookName} only</span>
+            )}
+            {subscriptionID && (
+              <span className="text-fg-muted">for launches of subscription {subscriptionID} only</span>
+            )}
+            {repoFullName && (
+              <span className="text-fg-muted">pinned by every launch on {repoFullName}</span>
             )}
             {canManage && bindingID && (
               <Button

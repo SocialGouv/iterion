@@ -94,8 +94,9 @@ func RemoteAdminBotsPull(ctx context.Context, c *RemoteClient, p *Printer, slug,
 	if _, err := os.Stat(outDir); err == nil {
 		return fmt.Errorf("output dir %q already exists — pass --out to choose another", outDir)
 	}
-	// Same validated, all-or-nothing write path the engine uses.
-	if err := botsource.Materialize(outDir, resp.Files); err != nil {
+	// Same validated, all-or-nothing write path the engine uses for a
+	// stored row.
+	if err := botsource.MaterializeStored(outDir, resp.Files); err != nil {
 		return err
 	}
 	p.Line("pulled %q: %d files → %s", slug, len(resp.Files), outDir)

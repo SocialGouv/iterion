@@ -959,14 +959,14 @@ func TestBotSetup_ADisabledWebhooksOverrideBindsNothing(t *testing.T) {
 	hook := webhooks.Config{ID: "wh-1", Name: "gitlab-acme", BotIDs: []string{"deployer"}, SecretOverrides: map[string]string{"deploy_key": "sec-1"}}
 
 	out := botsetup.SecretsStep{Required: []string{"deploy_key"}}
-	st := secretsStatus(out, matchSecrets(&out, visible, nil, []webhooks.Config{hook}, "t1", "u1"))
+	st := secretsStatus(out, matchSecrets(&out, visible, nil, launchOverridesOf([]webhooks.Config{hook}, nil), nil, "t1", "u1"))
 	if st.State != botsetup.StateMissing || !slices.Equal(out.Unbound, []string{"deploy_key"}) || len(out.Overrides) != 0 {
 		t.Errorf("a disabled webhook's override: status %+v, unbound %v, overrides %+v; want missing, deploy_key unbound, no override", st, out.Unbound, out.Overrides)
 	}
 
 	hook.Enabled = true
 	out = botsetup.SecretsStep{Required: []string{"deploy_key"}}
-	st = secretsStatus(out, matchSecrets(&out, visible, nil, []webhooks.Config{hook}, "t1", "u1"))
+	st = secretsStatus(out, matchSecrets(&out, visible, nil, launchOverridesOf([]webhooks.Config{hook}, nil), nil, "t1", "u1"))
 	if st.State != botsetup.StateAttention || st.Summary != "1 secret is bound only for deliveries of webhook gitlab-acme" || len(out.Unbound) != 0 {
 		t.Errorf("an enabled webhook's override: status %+v, unbound %v; want attention naming gitlab-acme", st, out.Unbound)
 	}
@@ -980,7 +980,7 @@ func TestBotSetup_TheDanglingSummarySaysWhatIsTrue(t *testing.T) {
 	visible := []secrets.GenericSecret{{ID: "p1", Name: "tok", ScopeTeamID: "t1", ScopeUserID: "u1"}, {ID: "t1s", Name: "tok", ScopeTeamID: "t1"}}
 	bindings := []secrets.BotSecretBinding{{ID: "b1", SecretID: "p1", SecretNameForWorkflow: "tok"}}
 	out := botsetup.SecretsStep{Required: []string{"tok"}}
-	st := secretsStatus(out, matchSecrets(&out, visible, bindings, nil, "t1", "u1"))
+	st := secretsStatus(out, matchSecrets(&out, visible, bindings, nil, nil, "t1", "u1"))
 	if st.State != botsetup.StateAttention || st.Summary != "1 binding names no team secret of this team — the launch drops it" {
 		t.Errorf("status = %+v, want attention saying the binding names no team secret of this team", st)
 	}
@@ -1004,8 +1004,140 @@ func TestBotSetup_AnUnmaterializableRowSurfacesItsReason(t *testing.T) {
 	if len(diags) != 1 || diags[0].Path != "deep" || diags[0].Kind != botregistry.DiscoveryErrorBundle || !strings.Contains(diags[0].Error, "(MaxPathSegments)") {
 		t.Fatalf("diagnostics = %+v, want deep listed with its path-bound reason", diags)
 	}
+	if _, err := s.storedLaunchBot(deep, "tenant"); err == nil || !strings.Contains(err.Error(), "(MaxPathSegments)") {
+		t.Fatalf("storedLaunchBot = %v, want the launch refused with the path-bound reason", err)
+	}
 	src := sourceStep(s.setupBotOfRow(deep), true)
 	if src.State != botsetup.StateAttention || !strings.Contains(src.SchemaError, "(MaxPathSegments)") {
 		t.Fatalf("source step = %+v, want attention carrying the path-bound reason", src)
+	}
+}
+
+// A per-repository-bot integration serving the bot: its provisioned webhook
+// overrides forge_token with the repository's minted credential, and a launch
+// on that repository — repo-targeted, or a repo-bound schedule's tick — pins
+// the same credential (forge.Orchestrator.ManagedSecretFor). The name is bound
+// for the bot's repository launches and does not lower the step. Any other
+// name only that webhook overrides stays bound for its deliveries alone, and
+// an integration whose enable minted no bot pins nothing.
+func TestBotSetup_ARepositoryLaunchPinsTheForgeTokenItsWebhookOverrides(t *testing.T) {
+	f := newBotSetupFixture(t)
+	ctx := store.WithTenant(context.Background(), "t1")
+	if _, err := f.s.botSources.Create(ctx, botsource.BotSource{TenantID: "t1", Slug: "forgebot", Files: map[string]string{
+		botsource.MainBotFile: "secrets:\n  forge_token:\n    as: file\n  deploy_key:\n    as: file\n\n" + testBotMain,
+		bundle.ManifestFile:   "name: forgebot\ndescription: d\ninvocations:\n  - kind: command\n    command: { name: fixit, scope: any }\n",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, sec := range []secrets.GenericSecret{
+		{ID: "managed-proj-tok", ScopeTeamID: "t1", Name: "forge-gitlab-acme-api-project-bot"},
+		{ID: "deploy-sec", ScopeTeamID: "t1", Name: "deploy-key-prod"},
+	} {
+		if err := f.gens.Create(ctx, sec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	conn := connection.ForgeConnection{ID: "c1", TenantID: "t1", Provider: connection.ProviderGitLab, BotIdentity: connection.BotIdentityProjectToken, Status: connection.StatusActive}
+	if err := f.conns.Create(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
+	ri := forge.RepoIntegration{ID: "ri-api", TenantID: "t1", ConnectionID: "c1", Provider: forge.ProviderGitLab, RepoFullName: "acme/api", BotIDs: []string{"forgebot"}, WebhookID: "w-prov"}
+	if err := f.ints.Create(ctx, ri); err != nil {
+		t.Fatal(err)
+	}
+	cfg := webhooks.Config{ID: "w-prov", TenantID: "t1", Name: "gitlab acme/api", Enabled: true, BotIDs: []string{"forgebot"}, DefaultBotID: "forgebot",
+		ProjectAllowlist: []string{"acme/api"}, SecretOverrides: map[string]string{"forge_token": "managed-proj-tok", "deploy_key": "deploy-sec"}, ProvisionedBy: "forge:c1"}
+	if err := f.hooks.Create(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	orch := &forge.Orchestrator{Integrations: f.ints}
+
+	// No minted bot: the repository launch is refused, so only the webhook
+	// binds forge_token.
+	if _, err := orch.ManagedSecretFor(ctx, &conn, "acme/api", "u1"); !errors.Is(err, forge.ErrRepoNotEnabled) {
+		t.Fatalf("ManagedSecretFor without a minted bot = %v, want ErrRepoNotEnabled — the premise", err)
+	}
+	got, _ := f.setup(t, f.viewer, "forgebot")
+	if got.Secrets.State != botsetup.StateAttention || got.Secrets.Summary != "2 secrets are bound only for deliveries of webhook gitlab acme/api" {
+		t.Fatalf("secrets without a minted bot = %+v, want both names bound for the webhook's deliveries alone", got.Secrets.Status)
+	}
+
+	ri.ProjectBot = &forge.ProjectBot{}
+	ri.ManagedSecretID = "managed-proj-tok"
+	if err := f.ints.Update(ctx, ri); err != nil {
+		t.Fatal(err)
+	}
+	secID, err := orch.ManagedSecretFor(ctx, &conn, "acme/api", "u1")
+	if err != nil || secID != "managed-proj-tok" {
+		t.Fatalf("ManagedSecretFor = %q, %v; want the repository's minted credential — the premise", secID, err)
+	}
+	got, _ = f.setup(t, f.viewer, "forgebot")
+	if got.Secrets.State != botsetup.StateAttention || got.Secrets.Summary != "1 secret is bound only for deliveries of webhook gitlab acme/api" {
+		t.Errorf("secrets status = %+v, want deploy_key alone bound for the webhook's deliveries", got.Secrets.Status)
+	}
+	want := []botsetup.SetupBoundSecret{
+		{Name: "deploy_key", SecretName: "deploy-key-prod", WebhookID: "w-prov", WebhookName: "gitlab acme/api"},
+		{Name: "forge_token", SecretName: "forge-gitlab-acme-api-project-bot", RepoIntegrationID: "ri-api", RepoFullName: "acme/api"},
+	}
+	if len(got.Secrets.Unbound) != 0 || !slices.Equal(got.Secrets.Bound, want) {
+		t.Errorf("bound = %+v, want forge_token pinned by the repository launch and deploy_key by the webhook", got.Secrets.Bound)
+	}
+
+	// The webhook's override of deploy_key gone, forge_token alone is
+	// declared bound by the repository launch: ok.
+	cfg.SecretOverrides = map[string]string{"forge_token": "managed-proj-tok"}
+	if err := f.hooks.Update(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.gens.Create(ctx, secrets.GenericSecret{ID: "team-deploy", ScopeTeamID: "t1", Name: "deploy_key"}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = f.setup(t, f.viewer, "forgebot")
+	if got.Secrets.State != botsetup.StateOK {
+		t.Errorf("secrets status = %+v, want ok: every launch on the repository pins forge_token", got.Secrets.Status)
+	}
+}
+
+// An enabled trigger subscription's secret override reaches the launch
+// resolver's tier 0 as a webhook's does: the name is bound for that
+// subscription's launches alone. A disabled subscription launches nothing.
+func TestBotSetup_ASubscriptionOverrideBindsTheNameForItsLaunches(t *testing.T) {
+	f := newBotSetupFixture(t)
+	ctx := store.WithTenant(context.Background(), "t1")
+	if _, err := f.s.botSources.Create(ctx, botsource.BotSource{TenantID: "t1", Slug: "deployer", Files: map[string]string{
+		botsource.MainBotFile: "secrets:\n  deploy_key:\n    as: file\n\n" + testBotMain,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.gens.Create(ctx, secrets.GenericSecret{ID: "sec-1", ScopeTeamID: "t1", Name: "deploy_key_prod"}); err != nil {
+		t.Fatal(err)
+	}
+	sub := trigger.Subscription{ID: "sub-deploy", TenantID: "t1", BotID: "deployer", Invocation: bundle.InvocationKindSchedule, Enabled: false,
+		SecretOverrides: map[string]string{"deploy_key": "sec-1"}}
+	if err := f.subs.Create(ctx, sub); err != nil {
+		t.Fatal(err)
+	}
+	res, _, err := secrets.ResolveGenericWithBindingsReport(ctx, f.gens, f.binds, "t1", "", "deployer", []string{"deploy_key"}, sub.SecretOverrides, nil, nil)
+	if err != nil || res["deploy_key"].SourceScope != "webhook-override" {
+		t.Fatalf("the launch resolver = %+v, %v; want deploy_key from the subscription's override — the premise", res, err)
+	}
+	got, _ := f.setup(t, f.viewer, "deployer")
+	if got.Secrets.State != botsetup.StateMissing || !slices.Equal(got.Secrets.Unbound, []string{"deploy_key"}) {
+		t.Errorf("a disabled subscription's override: secrets = %+v, want deploy_key unbound", got.Secrets)
+	}
+
+	sub.Enabled = true
+	if err := f.subs.Update(ctx, sub); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = f.setup(t, f.viewer, "deployer")
+	if got.Secrets.State != botsetup.StateAttention || got.Secrets.Summary != "1 secret is bound only for launches of subscription sub-deploy" {
+		t.Errorf("secrets status = %+v, want attention naming the subscription", got.Secrets.Status)
+	}
+	if want := []botsetup.SetupBoundSecret{{Name: "deploy_key", SecretName: "deploy_key_prod", SubscriptionID: "sub-deploy"}}; !slices.Equal(got.Secrets.Bound, want) {
+		t.Errorf("bound = %+v, want deploy_key bound for the subscription's launches", got.Secrets.Bound)
+	}
+	if want := []botsetup.SetupSecretOverride{{Name: "deploy_key", SecretName: "deploy_key_prod", SubscriptionID: "sub-deploy"}}; !slices.Equal(got.Secrets.Overrides, want) {
+		t.Errorf("overrides = %+v, want the subscription's override listed", got.Secrets.Overrides)
 	}
 }

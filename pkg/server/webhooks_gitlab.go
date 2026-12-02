@@ -1472,7 +1472,7 @@ func (s *Server) scheduledForgeOverrides(ctx context.Context, sb cloudsched.Sche
 	if err != nil {
 		return nil, fmt.Errorf("schedule %s: forge token for the clone: %w", sb.ID, err)
 	}
-	return map[string]string{"forge_token": secID}, nil
+	return map[string]string{repoLaunchSecretName: secID}, nil
 }
 
 // scheduledBinding is a repo-bound schedule's integration and the forge

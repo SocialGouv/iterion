@@ -458,15 +458,35 @@ func TestManagedSecretFor(t *testing.T) {
 	if err != nil || got != res.ManagedSecretID {
 		t.Errorf("enabled: %q err=%v, want the integration's secret %q", got, err, res.ManagedSecretID)
 	}
+	ri, _ := o.Integrations.Get(ctx, res.IntegrationID)
+	if read, ok := RepoLaunchSecretID(conn, ri); !ok || read != got {
+		t.Errorf("RepoLaunchSecretID = %q, %v; want what ManagedSecretFor pins, %q", read, ok, got)
+	}
+	unminted := ri
+	unminted.ProjectBot = nil
+	if read, ok := RepoLaunchSecretID(conn, unminted); ok {
+		t.Errorf("RepoLaunchSecretID without a minted bot = %q, want refused as ManagedSecretFor refuses it", read)
+	}
 	if _, err := o.ManagedSecretFor(ctx, &conn, "group/other", "u1"); !errors.Is(err, ErrRepoNotEnabled) {
 		t.Errorf("another repo: err = %v", err)
 	}
 	// A connection that posts as itself keeps the connection-level secret.
 	legacyOrch, _, sealer := newTestOrch(t)
 	legacy := seedConn(t, legacyOrch, sealer)
+	if read, ok := RepoLaunchSecretID(legacy, RepoIntegration{}); ok {
+		t.Errorf("RepoLaunchSecretID before the connection's secret is minted = %q, want not ok", read)
+	}
 	secID, err := legacyOrch.ManagedSecretFor(ctx, &legacy, "group/api", "u1")
 	if err != nil || secID == "" || legacy.ManagedSecretID != secID {
 		t.Errorf("legacy: %q err=%v conn=%q", secID, err, legacy.ManagedSecretID)
+	}
+	if read, ok := RepoLaunchSecretID(legacy, RepoIntegration{}); !ok || read != secID {
+		t.Errorf("legacy RepoLaunchSecretID = %q, %v; want what ManagedSecretFor pins, %q", read, ok, secID)
+	}
+	watch := legacy
+	watch.Purpose = connection.PurposeSecurityRead
+	if read, ok := RepoLaunchSecretID(watch, RepoIntegration{}); ok {
+		t.Errorf("a watch-only connection's RepoLaunchSecretID = %q, want refused as ensureManagedSecret refuses it", read)
 	}
 }
 

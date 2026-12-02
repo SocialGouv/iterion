@@ -80,7 +80,7 @@ func (r *Runner) materializeBotBundle(ctx context.Context, ref *queue.BotBundleR
 		return nil, nil, err
 	}
 	cleanup := func() { _ = os.RemoveAll(dir) }
-	if err := botsource.Materialize(dir, bs.Files); err != nil {
+	if err := botsource.MaterializeStored(dir, bs.Files); err != nil {
 		cleanup()
 		return nil, nil, err
 	}

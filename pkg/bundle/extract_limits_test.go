@@ -5,6 +5,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -264,5 +266,99 @@ func TestExtractArchiveAt_ATarGzReadsPastSkippedBodiesWithinMaxSkippedBytes(t *t
 		if err == nil || !strings.Contains(err.Error(), "(MaxSkippedBytes)") {
 			t.Errorf("%s past a %d-byte MaxSkippedBytes = %v, want the refusal naming MaxSkippedBytes", name, budget, err)
 		}
+	}
+}
+
+// longNameTarGz builds a tar.gz holding main.bot and n entries under
+// node_modules/ whose names run nameLen bytes: archive/tar carries each in a
+// PAX record the reader inflates before Skip sees the name.
+func longNameTarGz(t *testing.T, n, nameLen int) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz, err := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{Name: "main.bot", Mode: 0o644, Size: 5, Typeflag: tar.TypeReg}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(tw, "main\n"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < n; i++ {
+		name := fmt.Sprintf("node_modules/%03d", i) + strings.Repeat("x", nameLen-len("node_modules/000"))
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Typeflag: tar.TypeReg, Format: tar.FormatPAX}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// Long names inflate before Skip reads them: the bytes the stream yields,
+// not a header block per entry, are charged to MaxSkippedBytes.
+func TestExtractArchiveAt_LongSkippedNamesAreChargedWhatTheyInflate(t *testing.T) {
+	archive := longNameTarGz(t, 24, 512<<10) // 24 names of 512 KiB: 12 MiB inflated
+	limits := storeBoundLimits
+	limits.Skip = func(name string) bool { return strings.HasPrefix(name, "node_modules/") }
+	limits.MaxSkippedBytes = 8 << 20
+	_, err := ExtractArchiveAt(bytes.NewReader(archive), int64(len(archive)), t.TempDir(), limits)
+	if err == nil || !strings.Contains(err.Error(), "(MaxSkippedBytes)") {
+		t.Fatalf("24 skipped 512 KiB names past an 8 MiB MaxSkippedBytes = %v, want the refusal naming MaxSkippedBytes", err)
+	}
+	limits.MaxSkippedBytes = 16 << 20
+	if n, err := ExtractArchiveAt(bytes.NewReader(archive), int64(len(archive)), t.TempDir(), limits); err != nil || n != 1 {
+		t.Fatalf("the same archive under a 16 MiB MaxSkippedBytes = %d files, %v; want main.bot extracted", n, err)
+	}
+}
+
+// The headers of the entries written are inflated too: a PAX record a
+// written file carries is charged to MaxSkippedBytes as it inflates.
+func TestExtractArchiveAt_PAXRecordsOfWrittenFilesAreCharged(t *testing.T) {
+	var buf bytes.Buffer
+	gz, err := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tw := tar.NewWriter(gz)
+	for i := 0; i < 12; i++ {
+		hdr := &tar.Header{Name: fmt.Sprintf("f%02d.md", i), Mode: 0o644, Size: 1, Typeflag: tar.TypeReg, Format: tar.FormatPAX,
+			PAXRecords: map[string]string{"comment": strings.Repeat("c", 900<<10)}}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(tw, "x"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	archive := buf.Bytes()
+	limits := storeBoundLimits
+	limits.MaxSkippedBytes = 8 << 20
+	_, err = ExtractArchiveAt(bytes.NewReader(archive), int64(len(archive)), t.TempDir(), limits)
+	if err == nil || !strings.Contains(err.Error(), "(MaxSkippedBytes)") {
+		t.Fatalf("12 written files carrying 900 KiB PAX records past an 8 MiB MaxSkippedBytes = %v, want the refusal naming MaxSkippedBytes", err)
+	}
+}
+
+// A metered stream yields up to its limit and refuses the rest: a tar.gz
+// extraction under MaxSkippedBytes never inflates past MaxBytes +
+// MaxSkippedBytes.
+func TestMeteredReaderYieldsNothingPastItsLimit(t *testing.T) {
+	m := &meteredReader{r: strings.NewReader(strings.Repeat("z", 10)), limit: 4}
+	got, err := io.ReadAll(m)
+	if len(got) != 4 || !errors.Is(err, errStreamPastLimit) {
+		t.Fatalf("ReadAll = %d bytes, %v; want 4 bytes then errStreamPastLimit", len(got), err)
 	}
 }

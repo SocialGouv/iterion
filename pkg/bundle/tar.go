@@ -72,10 +72,12 @@ type ExtractLimits struct {
 	// neither written nor counted against MaxFiles, MaxEntries or the path
 	// bounds. Nil skips nothing.
 	Skip func(name string) bool
-	// MaxSkippedBytes caps what a tar.gz stream inflates only to read past
-	// the entries Skip and the draft rule leave out: each one costs its body
-	// size and one 512-byte header block. Zero leaves it unbounded. A zip
-	// archive reads no body it leaves out.
+	// MaxSkippedBytes caps what a tar.gz stream inflates beyond the file
+	// bodies it writes: the entries Skip and the draft rule leave out, and
+	// every header with its long-name and PAX records, as the decompressed
+	// stream yields them. The extraction stops once they pass it, and the
+	// stream never yields more than MaxBytes + MaxSkippedBytes. Zero leaves
+	// it unbounded. A zip archive reads no body it leaves out.
 	MaxSkippedBytes int64
 }
 
@@ -97,10 +99,12 @@ type extractLimits struct {
 	ExtractLimits
 	absDest string
 
-	totalBytes   int64
-	entries      int
-	written      int
-	skippedBytes int64
+	totalBytes int64
+	entries    int
+	written    int
+	// stream meters a tar stream's decompressed bytes when MaxSkippedBytes
+	// is set; nil otherwise.
+	stream *meteredReader
 }
 
 func newExtractLimits(dest string, limits ExtractLimits) (*extractLimits, error) {
@@ -137,22 +141,35 @@ func extractTarGz(r io.Reader, dest string, limits ExtractLimits) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	if lim.MaxSkippedBytes > 0 {
+		// Bytes not written are bounded by MaxSkippedBytes, written ones by
+		// MaxBytes: the stream never yields more than both, whatever a
+		// header or a long-name record claims.
+		lim.stream = &meteredReader{r: r, limit: lim.MaxBytes + lim.MaxSkippedBytes}
+		r = lim.stream
+	}
 	tr := tar.NewReader(r)
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
 			break
 		}
+		if errors.Is(err, errStreamPastLimit) {
+			return lim.written, lim.skippedOverflow("the next entry")
+		}
 		if err != nil {
 			return lim.written, fmt.Errorf("bundle: read tar entry: %w", err)
+		}
+		// Next inflated this entry's headers, long-name and PAX records
+		// included, and the padding of the one before.
+		if err := lim.checkSkipped(hdr.Name); err != nil {
+			return lim.written, err
 		}
 		if err := safeName(hdr.Name); err != nil {
 			return lim.written, err
 		}
 		if lim.skips(hdr.Name) {
-			// tar.Reader.Next reads past the body: what it inflates is
-			// counted, so a skipped entry cannot inflate unbounded.
-			if err := lim.readPast(hdr.Name, hdr.Size); err != nil {
+			if err := lim.readPast(hdr.Name, tr); err != nil {
 				return lim.written, err
 			}
 			continue
@@ -171,8 +188,8 @@ func extractTarGz(r io.Reader, dest string, limits ExtractLimits) (int, error) {
 		case tar.TypeReg, tar.TypeRegA: //nolint:staticcheck // TypeRegA marks regular files in legacy tar archives we must still read
 			if IsDraftEntry(hdr.Name, false) {
 				// An author document never leaves an archive (see
-				// extractZip); tar.Reader.Next reads past its body.
-				if err := lim.readPast(hdr.Name, hdr.Size); err != nil {
+				// extractZip).
+				if err := lim.readPast(hdr.Name, tr); err != nil {
 					return lim.written, err
 				}
 				continue
@@ -265,20 +282,55 @@ func (lim *extractLimits) skips(name string) bool {
 	return lim.Skip != nil && lim.Skip(name)
 }
 
-// tarBlockSize is the size of one tar header block.
-const tarBlockSize = 512
+// errStreamPastLimit is a meteredReader's refusal to yield past its limit.
+var errStreamPastLimit = errors.New("bundle: decompressed stream past its limit")
 
-// readPast counts an entry a tar stream reads through without writing it
-// against MaxSkippedBytes, when it is set.
-func (lim *extractLimits) readPast(name string, size int64) error {
-	if lim.MaxSkippedBytes == 0 {
+// meteredReader counts the bytes r yields and yields none past limit.
+type meteredReader struct {
+	r     io.Reader
+	n     int64
+	limit int64
+}
+
+func (m *meteredReader) Read(p []byte) (int, error) {
+	if m.n >= m.limit {
+		return 0, errStreamPastLimit
+	}
+	if rest := m.limit - m.n; int64(len(p)) > rest {
+		p = p[:rest]
+	}
+	n, err := m.r.Read(p)
+	m.n += int64(n)
+	return n, err
+}
+
+// readPast reads through the body of an entry the extraction leaves out, so
+// what it inflates is charged to that entry under MaxSkippedBytes, when it
+// is set.
+func (lim *extractLimits) readPast(name string, body io.Reader) error {
+	if lim.stream == nil {
 		return nil
 	}
-	lim.skippedBytes += tarBlockSize + max(size, 0)
-	if lim.skippedBytes > lim.MaxSkippedBytes {
-		return fmt.Errorf("bundle: the entries left out add up to more than %d bytes read (MaxSkippedBytes), at %q", lim.MaxSkippedBytes, name)
+	if _, err := io.Copy(io.Discard, body); err != nil {
+		if errors.Is(err, errStreamPastLimit) {
+			return lim.skippedOverflow(fmt.Sprintf("%q", name))
+		}
+		return fmt.Errorf("bundle: read past %s: %w", name, err)
 	}
-	return nil
+	return lim.checkSkipped(name)
+}
+
+// checkSkipped refuses the extraction once the bytes the stream yielded
+// beyond the file bodies written pass MaxSkippedBytes.
+func (lim *extractLimits) checkSkipped(name string) error {
+	if lim.stream == nil || lim.stream.n-lim.totalBytes <= lim.MaxSkippedBytes {
+		return nil
+	}
+	return lim.skippedOverflow(fmt.Sprintf("%q", name))
+}
+
+func (lim *extractLimits) skippedOverflow(at string) error {
+	return fmt.Errorf("bundle: the archive inflates more than %d bytes beyond the files written — entries left out, headers and long names (MaxSkippedBytes), at %s", lim.MaxSkippedBytes, at)
 }
 
 // checkPathBounds applies the extraction's path bounds, when they are set.
@@ -333,6 +385,9 @@ func (lim *extractLimits) writeFile(name string, mode os.FileMode, declaredSize 
 	// about its size) is detected rather than silently truncated.
 	n, copyErr := io.CopyN(f, src, remaining+1)
 	closeErr := f.Close()
+	if errors.Is(copyErr, errStreamPastLimit) {
+		return lim.skippedOverflow(fmt.Sprintf("%q", name))
+	}
 	if copyErr != nil && !errors.Is(copyErr, io.EOF) {
 		return fmt.Errorf("bundle: write %s: %w", target, copyErr)
 	}

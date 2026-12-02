@@ -201,16 +201,27 @@ type SetupBoundSecret struct {
 	// alone.
 	WebhookID   string `json:"webhook_id,omitempty"`
 	WebhookName string `json:"webhook_name,omitempty"`
+	// SubscriptionID is set when only a trigger subscription's secret
+	// override resolves the name: it is bound for that subscription's
+	// launches alone.
+	SubscriptionID string `json:"subscription_id,omitempty"`
+	// RepoIntegrationID and RepoFullName are set when the forge token a
+	// launch on that repository pins resolves the name: it is bound for the
+	// bot's launches on its repositories.
+	RepoIntegrationID string `json:"repo_integration_id,omitempty"`
+	RepoFullName      string `json:"repo_full_name,omitempty"`
 }
 
-// SetupSecretOverride is a webhook's secret override of a declared name: the
-// deliveries of that webhook resolve the name to SecretName before any
-// binding or team secret.
+// SetupSecretOverride is an enabled webhook's or trigger subscription's
+// secret override of a declared name: that source's launches resolve the name
+// to SecretName before any binding or team secret. WebhookID is set for a
+// webhook, SubscriptionID for a subscription.
 type SetupSecretOverride struct {
-	Name        string `json:"name"`
-	SecretName  string `json:"secret_name"`
-	WebhookID   string `json:"webhook_id"`
-	WebhookName string `json:"webhook_name"`
+	Name           string `json:"name"`
+	SecretName     string `json:"secret_name"`
+	WebhookID      string `json:"webhook_id,omitempty"`
+	WebhookName    string `json:"webhook_name,omitempty"`
+	SubscriptionID string `json:"subscription_id,omitempty"`
 }
 
 // SetupDanglingBinding is a binding of the bot the launch drops: its secret

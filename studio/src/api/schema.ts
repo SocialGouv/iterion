@@ -8934,7 +8934,10 @@ export interface components {
         SetupBoundSecret: {
             binding_id?: string;
             name: string;
+            repo_full_name?: string;
+            repo_integration_id?: string;
             secret_name: string;
+            subscription_id?: string;
             webhook_id?: string;
             webhook_name?: string;
         };
@@ -8974,8 +8977,9 @@ export interface components {
         SetupSecretOverride: {
             name: string;
             secret_name: string;
-            webhook_id: string;
-            webhook_name: string;
+            subscription_id?: string;
+            webhook_id?: string;
+            webhook_name?: string;
         };
         SetupSubscription: {
             enabled: boolean;

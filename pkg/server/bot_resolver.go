@@ -475,7 +475,7 @@ func (s *Server) storedLaunchBot(bs botsource.BotSource, origin string) (*launch
 	if err != nil {
 		return nil, fmt.Errorf("bot source %s: %w", bs.Slug, err)
 	}
-	if err := botsource.Materialize(dir, bs.Files); err != nil {
+	if err := botsource.MaterializeStored(dir, bs.Files); err != nil {
 		_ = os.RemoveAll(dir)
 		return nil, err
 	}

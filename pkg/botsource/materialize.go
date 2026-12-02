@@ -50,6 +50,19 @@ func Materialize(dir string, files map[string]string) error {
 	return nil
 }
 
+// MaterializeStored materializes a stored row's files: Materialize, once the
+// store's path bounds (storePathBounds) accept every key — a row stored
+// before the bounds is refused at materialization as Validate refuses it on
+// write. Nothing is written when a key is past them.
+func MaterializeStored(dir string, files map[string]string) error {
+	for rel := range files {
+		if err := storePathBounds(rel); err != nil {
+			return err
+		}
+	}
+	return Materialize(dir, files)
+}
+
 // ReadLimits bounds one ReadBundleDir walk: MaxBytes of paths and contents
 // together, MaxFiles files. Both must be positive.
 type ReadLimits struct {

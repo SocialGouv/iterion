@@ -10,14 +10,12 @@ import (
 	"github.com/SocialGouv/iterion/pkg/bundle"
 )
 
-// A stored key is refused when it is past the path bounds, names a .git
-// segment at any depth in any case, or carries a character that makes the
-// listed name read as another one — by Validate on every write, and by
-// Materialize for a row stored before the rule.
+// A stored key is refused when it names a .git segment at any depth in any
+// case, or carries a character that makes the listed name read as another
+// one — by Validate on every write, and by Materialize for a row stored
+// before the rule.
 func TestSafeBundlePath_RefusesHostileKeys(t *testing.T) {
 	refused := map[string]string{
-		"17 segments":        strings.Repeat("d/", bundle.MaxPathSegments) + "x.md",
-		"513 bytes":          strings.Repeat("l", bundle.MaxPathBytes+1),
 		".git at the root":   ".git/config",
 		".GIT any case":      ".GIT/config",
 		".git nested":        "skills/lib/.git/hooks/post-checkout",
@@ -51,6 +49,8 @@ func TestSafeBundlePath_RefusesHostileKeys(t *testing.T) {
 	accepted := []string{
 		strings.TrimSuffix(strings.Repeat("d/", bundle.MaxPathSegments), "/"),
 		strings.Repeat("l", bundle.MaxPathBytes),
+		strings.Repeat("d/", bundle.MaxPathSegments) + "x.md",
+		strings.Repeat("l", bundle.MaxPathBytes+1),
 		".gitignore",
 		"skills/.github/x.md",
 		"prompts/été.md",
@@ -59,6 +59,40 @@ func TestSafeBundlePath_RefusesHostileKeys(t *testing.T) {
 		if err := safeBundlePath(key); err != nil {
 			t.Errorf("safeBundlePath(%.40q) = %v, want accepted", key, err)
 		}
+	}
+}
+
+// longStorePath is 610 bytes in 4 segments: past bundle.MaxPathBytes, each
+// segment within a filesystem's name limit.
+var longStorePath = "docs/" + strings.Repeat("a", 200) + "/" + strings.Repeat("b", 200) + "/" + strings.Repeat("c", 200) + ".md"
+
+// The store's path bounds bind stored rows only: Validate refuses a key past
+// them on write and MaterializeStored when a stored row carries one, while
+// Materialize — a local bundle, a run's source snapshot — writes it.
+func TestStorePathBounds_BindStoredRowsOnly(t *testing.T) {
+	for name, key := range map[string]string{
+		"17 segments": strings.Repeat("d/", bundle.MaxPathSegments) + "notes.md",
+		"610 bytes":   longStorePath,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := validSource("team-1", "reviewer")
+			s.Files[key] = "x"
+			if err := s.Validate(); err == nil {
+				t.Errorf("Validate accepted the key %.40q", key)
+			}
+			files := map[string]string{MainBotFile: miniBot, key: "x"}
+			stored := filepath.Join(t.TempDir(), "stored")
+			if err := MaterializeStored(stored, files); err == nil {
+				t.Errorf("MaterializeStored wrote the key %.40q", key)
+			}
+			if _, err := os.Stat(stored); !os.IsNotExist(err) {
+				t.Errorf("MaterializeStored left %s behind: %v", stored, err)
+			}
+			local := filepath.Join(t.TempDir(), "local")
+			if err := Materialize(local, files); err != nil {
+				t.Errorf("Materialize = %v, want the key %.40q written", err, key)
+			}
+		})
 	}
 }
 

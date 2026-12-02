@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -157,20 +158,50 @@ func awaitSetupStep[T any](ctx context.Context, step string, fill func(context.C
 	}
 }
 
-// onceSetupCompile runs compile once for every caller. A panic in it is
+// onceSetupCompile runs compile once for every caller (onceSetupRead).
+func onceSetupCompile(compile func() (*ir.Workflow, error)) func() (*ir.Workflow, error) {
+	return onceSetupRead("compile", compile)
+}
+
+// onceSetupRead runs read once for every step that reads it. A panic in it is
 // recovered and reported once, and every caller reads errSetupStepPanicked:
 // sync.OnceValues alone re-panics the same value in each caller.
-func onceSetupCompile(compile func() (*ir.Workflow, error)) func() (*ir.Workflow, error) {
-	return sync.OnceValues(func() (wf *ir.Workflow, err error) {
+func onceSetupRead[T any](what string, read func() (T, error)) func() (T, error) {
+	return sync.OnceValues(func() (v T, err error) {
 		defer func() {
 			if p := recover(); p != nil {
-				errtrack.CapturePanicFields(p, map[string]any{"surface": "server.botSetup.compile"})
-				wf, err = nil, errSetupStepPanicked
+				errtrack.CapturePanicFields(p, map[string]any{"surface": "server.botSetup." + what})
+				var zero T
+				v, err = zero, errSetupStepPanicked
 			}
 		}()
-		return compile()
+		return read()
 	})
 }
+
+// setupForgeRead is the team's forge connections and repository
+// integrations, read once per setup and shared by the repositories and
+// secrets steps.
+type setupForgeRead struct {
+	conns        []connection.ForgeConnection
+	integrations []forge.RepoIntegration
+}
+
+// readSetupForge reads the forge stores of teamID. The caller checks they are
+// wired.
+func (s *Server) readSetupForge(ctx context.Context, teamID string) (setupForgeRead, error) {
+	conns, err := s.forgeConnections.ListByTenant(ctx, teamID)
+	if err != nil {
+		return setupForgeRead{}, fmt.Errorf("list forge connections: %w", err)
+	}
+	integrations, err := s.forgeIntegrations.ListByTenant(ctx, teamID)
+	if err != nil {
+		return setupForgeRead{}, fmt.Errorf("list repo integrations: %w", err)
+	}
+	return setupForgeRead{conns: conns, integrations: integrations}, nil
+}
+
+func (s *Server) forgeWired() bool { return s.forgeIntegrations != nil && s.forgeConnections != nil }
 
 // setupStepFailed is the status of a step whose source failed: unknown, with
 // the error on the step, its absolute paths reduced to their last element.
@@ -246,21 +277,33 @@ func (s *Server) botSetup(ctx context.Context, id auth.Identity, teamID string, 
 	compiled := onceSetupCompile(func() (*ir.Workflow, error) {
 		return s.compileSetupWorkflow(ctx, teamID, botID)
 	})
+	// The repositories and secrets steps read the same forge stores, the
+	// triggers and secrets steps the same subscriptions: one read each.
+	forgeRead := onceSetupRead("forge", func() (setupForgeRead, error) {
+		return s.readSetupForge(ctx, teamID)
+	})
+	subsRead := onceSetupRead("subscriptions", func() ([]trigger.Subscription, error) {
+		subs, err := s.cfg.TriggerStore.ListByBot(ctx, teamID, botID)
+		if err != nil {
+			return nil, fmt.Errorf("list subscriptions: %w", err)
+		}
+		return subs, nil
+	})
 	failed := func(step string) func(error) botsetup.Status {
 		return func(err error) botsetup.Status { return s.setupStepFailed(ctx, step, teamID, botID, err) }
 	}
 	repos := awaitSetupStep(ctx, botsetup.StepRepositories, func(ctx context.Context) botsetup.RepositoriesStep {
-		return s.repositoriesStep(ctx, teamID, bot.entry)
+		return s.repositoriesStep(ctx, teamID, bot.entry, forgeRead)
 	}, func(err error) botsetup.RepositoriesStep {
 		return botsetup.RepositoriesStep{Status: failed(botsetup.StepRepositories)(err), NeedsRepo: needsRepo(bot.entry)}
 	})
 	triggers := awaitSetupStep(ctx, botsetup.StepTriggers, func(ctx context.Context) botsetup.TriggersStep {
-		return s.triggersStep(ctx, teamID, bot.entry)
+		return s.triggersStep(ctx, teamID, bot.entry, subsRead)
 	}, func(err error) botsetup.TriggersStep {
 		return botsetup.TriggersStep{Status: failed(botsetup.StepTriggers)(err), Declared: declaredKinds(bot.entry)}
 	})
 	secretsStep := awaitSetupStep(ctx, botsetup.StepSecrets, func(ctx context.Context) botsetup.SecretsStep {
-		return s.secretsStep(ctx, id, teamID, botID, compiled)
+		return s.secretsStep(ctx, id, teamID, botID, compiled, forgeRead, subsRead)
 	}, func(err error) botsetup.SecretsStep {
 		return botsetup.SecretsStep{Status: failed(botsetup.StepSecrets)(err)}
 	})
@@ -391,24 +434,19 @@ func integrationServesBot(ri forge.RepoIntegration, botID string) bool {
 	return false
 }
 
-func (s *Server) repositoriesStep(ctx context.Context, teamID string, e botregistry.EntryWithSchema) botsetup.RepositoriesStep {
+func (s *Server) repositoriesStep(ctx context.Context, teamID string, e botregistry.EntryWithSchema, forgeRead func() (setupForgeRead, error)) botsetup.RepositoriesStep {
 	out := botsetup.RepositoriesStep{NeedsRepo: needsRepo(e)}
-	if s.forgeIntegrations == nil || s.forgeConnections == nil {
+	if !s.forgeWired() {
 		out.Status = notWired("Forge integrations are not enabled on this server")
 		return out
 	}
-	conns, err := s.forgeConnections.ListByTenant(ctx, teamID)
+	read, err := forgeRead()
 	if err != nil {
-		out.Status = s.setupStepFailed(ctx, botsetup.StepRepositories, teamID, e.Name, fmt.Errorf("list forge connections: %w", err))
+		out.Status = s.setupStepFailed(ctx, botsetup.StepRepositories, teamID, e.Name, err)
 		return out
 	}
-	integrations, err := s.forgeIntegrations.ListByTenant(ctx, teamID)
-	if err != nil {
-		out.Status = s.setupStepFailed(ctx, botsetup.StepRepositories, teamID, e.Name, fmt.Errorf("list repo integrations: %w", err))
-		return out
-	}
-	out.ForgeConnections = len(conns)
-	out.Repos = reposServing(integrations, conns, e.Name)
+	out.ForgeConnections = len(read.conns)
+	out.Repos = reposServing(read.integrations, read.conns, e.Name)
 	out.Status = repositoriesStatus(out)
 	return out
 }
@@ -526,16 +564,16 @@ func webhookRepo(cfg webhooks.Config) string {
 
 // triggersStep reads what the team wired for the bot. Its state is decided by
 // finishTriggers, once the repositories step has answered.
-func (s *Server) triggersStep(ctx context.Context, teamID string, e botregistry.EntryWithSchema) botsetup.TriggersStep {
+func (s *Server) triggersStep(ctx context.Context, teamID string, e botregistry.EntryWithSchema, subsRead func() ([]trigger.Subscription, error)) botsetup.TriggersStep {
 	out := botsetup.TriggersStep{Declared: declaredKinds(e)}
 	if s.cfg.TriggerStore == nil && s.scheduledBots == nil && s.webhookConfigs == nil {
 		out.Status = notWired("Trigger stores are not enabled on this server")
 		return out
 	}
 	if s.cfg.TriggerStore != nil {
-		subs, err := s.cfg.TriggerStore.ListByBot(ctx, teamID, e.Name)
+		subs, err := subsRead()
 		if err != nil {
-			out.Status = s.setupStepFailed(ctx, botsetup.StepTriggers, teamID, e.Name, fmt.Errorf("list subscriptions: %w", err))
+			out.Status = s.setupStepFailed(ctx, botsetup.StepTriggers, teamID, e.Name, err)
 			return out
 		}
 		out.Subscriptions = subscriptionsOf(subs)
@@ -742,7 +780,7 @@ func (s *Server) compileSetupWorkflow(ctx context.Context, teamID, botID string)
 	return wf, nil
 }
 
-func (s *Server) secretsStep(ctx context.Context, id auth.Identity, teamID, botID string, compiled func() (*ir.Workflow, error)) botsetup.SecretsStep {
+func (s *Server) secretsStep(ctx context.Context, id auth.Identity, teamID, botID string, compiled func() (*ir.Workflow, error), forgeRead func() (setupForgeRead, error), subsRead func() ([]trigger.Subscription, error)) botsetup.SecretsStep {
 	var out botsetup.SecretsStep
 	wf, err := compiled()
 	if err != nil {
@@ -781,7 +819,26 @@ func (s *Server) secretsStep(ctx context.Context, id auth.Identity, teamID, botI
 			}
 		}
 	}
-	narrow := matchSecrets(&out, visible, bindings, hooks, teamID, id.UserID)
+	var subs []trigger.Subscription
+	if s.cfg.TriggerStore != nil {
+		subs, err = subsRead()
+		if err != nil {
+			out.Status = s.setupStepFailed(ctx, botsetup.StepSecrets, teamID, botID, err)
+			return out
+		}
+	}
+	// Only the forge token is pinned by a launch on a repository: the forge
+	// stores are read for it alone.
+	var pins []repoLaunchPin
+	if s.forgeWired() && (slices.Contains(out.Required, repoLaunchSecretName) || slices.Contains(out.Optional, repoLaunchSecretName)) {
+		read, err := forgeRead()
+		if err != nil {
+			out.Status = s.setupStepFailed(ctx, botsetup.StepSecrets, teamID, botID, err)
+			return out
+		}
+		pins = repoLaunchPins(read, botID)
+	}
+	narrow := matchSecrets(&out, visible, bindings, launchOverridesOf(hooks, subs), pins, teamID, id.UserID)
 	out.Status = secretsStatus(out, narrow)
 	return out
 }
@@ -794,6 +851,74 @@ func bindableTeamSecret(sec secrets.GenericSecret, teamID string) bool {
 	return sec.ScopeTeamID == teamID && sec.ScopeUserID == ""
 }
 
+// launchOverrides is the secret overrides one enabled launch source hands its
+// launches, resolved before any binding or team secret
+// (secrets.ResolveGenericWithBindingsReport, tier 0): a webhook's deliveries
+// (webhooks_common.go) or a trigger subscription's launches
+// (trigger.Evaluator, the connector submitter).
+type launchOverrides struct {
+	webhookID, webhookName string
+	subscriptionID         string
+	overrides              map[string]string
+}
+
+// launchOverridesOf is the overrides of the ENABLED webhooks and
+// subscriptions, webhooks first, each sorted by id: a disabled source
+// launches nothing, so its overrides bind no name for any run.
+func launchOverridesOf(hooks []webhooks.Config, subs []trigger.Subscription) []launchOverrides {
+	var out []launchOverrides
+	for _, cfg := range hooks {
+		if cfg.Enabled && len(cfg.SecretOverrides) > 0 {
+			out = append(out, launchOverrides{webhookID: cfg.ID, webhookName: cfg.Name, overrides: cfg.SecretOverrides})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].webhookID < out[j].webhookID })
+	hooksEnd := len(out)
+	for _, sub := range subs {
+		if sub.Enabled && len(sub.SecretOverrides) > 0 {
+			out = append(out, launchOverrides{subscriptionID: sub.ID, overrides: sub.SecretOverrides})
+		}
+	}
+	tail := out[hooksEnd:]
+	sort.Slice(tail, func(i, j int) bool { return tail[i].subscriptionID < tail[j].subscriptionID })
+	return out
+}
+
+// repoLaunchPin is the secret a launch on one repository the bot is enabled
+// on pins as repoLaunchSecretName (runs_launch.go, scheduledForgeOverrides).
+type repoLaunchPin struct {
+	integrationID, repoFullName string
+	secretID                    string
+}
+
+// repoLaunchPins is, for each repository integration serving botID, the
+// forge token forge.Orchestrator.ManagedSecretFor pins for a launch on it
+// (forge.RepoLaunchSecretID), sorted by repository then integration id. An
+// integration whose launch is refused pins nothing.
+func repoLaunchPins(read setupForgeRead, botID string) []repoLaunchPin {
+	conns := make(map[string]connection.ForgeConnection, len(read.conns))
+	for _, c := range read.conns {
+		conns[c.ID] = c
+	}
+	var pins []repoLaunchPin
+	for _, ri := range read.integrations {
+		conn, ok := conns[ri.ConnectionID]
+		if !ok || !integrationServesBot(ri, botID) {
+			continue
+		}
+		if secID, ok := forge.RepoLaunchSecretID(conn, ri); ok {
+			pins = append(pins, repoLaunchPin{integrationID: ri.ID, repoFullName: ri.RepoFullName, secretID: secID})
+		}
+	}
+	sort.Slice(pins, func(i, j int) bool {
+		if pins[i].repoFullName != pins[j].repoFullName {
+			return pins[i].repoFullName < pins[j].repoFullName
+		}
+		return pins[i].integrationID < pins[j].integrationID
+	})
+	return pins
+}
+
 // narrowlyBound counts the declared names bound for some launches only.
 type narrowlyBound struct {
 	// personal names resolve only from the caller's personal secrets: bound
@@ -804,21 +929,28 @@ type narrowlyBound struct {
 	// webhooks, sorted and distinct.
 	webhook      int
 	webhookNames []string
+	// subscription names resolve only from an enabled subscription's secret
+	// override: bound for that subscription's launches alone.
+	// subscriptionIDs lists those subscriptions, sorted and distinct.
+	subscription    int
+	subscriptionIDs []string
 }
 
 // matchSecrets resolves each declared name the way the launch resolves it,
-// by name and without reading a value. A webhook's secret override comes
-// first for that webhook's deliveries (secrets.ResolveGenericWithBindingsReport,
-// tier 0); every launch then reads the caller's personal secret, a binding of
-// the bot to a team secret of this team, and a team secret of that name. Of
-// hooks, the webhooks naming the bot, only the enabled ones count. A name is
-// bound for every launch when a binding or a team secret resolves it; a name
-// only the caller's personal secret resolves is bound for the caller's
-// launches alone, and a name only a webhook override resolves for that
-// webhook's deliveries alone: both are counted in the returned
-// narrowlyBound. A binding whose secret is gone, or is not a team secret of
-// this team, is dangling: the launch drops it.
-func matchSecrets(out *botsetup.SecretsStep, visible []secrets.GenericSecret, bindings []secrets.BotSecretBinding, hooks []webhooks.Config, teamID, userID string) (narrow narrowlyBound) {
+// by name and without reading a value. A launch source's secret override
+// comes first for that source's launches (secrets.ResolveGenericWithBindingsReport,
+// tier 0): an enabled webhook's or subscription's overrides, and the forge
+// token a launch on a repository the bot is enabled on pins (pins). Every
+// launch then reads the caller's personal secret, a binding of the bot to a
+// team secret of this team, and a team secret of that name. A name is bound
+// for every launch when a binding or a team secret resolves it, and for the
+// bot's repository launches when a pin does; a name only the caller's
+// personal secret resolves is bound for the caller's launches alone, and a
+// name only a webhook's or a subscription's override resolves for that
+// source's launches alone: both are counted in the returned narrowlyBound. A
+// binding whose secret is gone, or is not a team secret of this team, is
+// dangling: the launch drops it.
+func matchSecrets(out *botsetup.SecretsStep, visible []secrets.GenericSecret, bindings []secrets.BotSecretBinding, sources []launchOverrides, pins []repoLaunchPin, teamID, userID string) (narrow narrowlyBound) {
 	byID := make(map[string]secrets.GenericSecret, len(visible))
 	teamByName := map[string]secrets.GenericSecret{}
 	personalByName := map[string]bool{}
@@ -859,37 +991,41 @@ func matchSecrets(out *botsetup.SecretsStep, visible []secrets.GenericSecret, bi
 	for _, name := range append(append([]string(nil), out.Required...), out.Optional...) {
 		declared[name] = true
 	}
-	// overrideByName keeps, per name, the first enabled webhook (by id)
+	// overrideByName keeps, per name, the first source (sources' order)
 	// whose override resolves it to a bindable secret.
-	sort.Slice(hooks, func(i, j int) bool { return hooks[i].ID < hooks[j].ID })
 	overrideByName := map[string]botsetup.SetupSecretOverride{}
-	for _, cfg := range hooks {
-		if !cfg.Enabled {
-			// A disabled webhook delivers nothing, so its overrides bind no
-			// name for any run.
-			continue
-		}
-		names := make([]string, 0, len(cfg.SecretOverrides))
-		for name := range cfg.SecretOverrides {
+	for _, src := range sources {
+		names := make([]string, 0, len(src.overrides))
+		for name := range src.overrides {
 			names = append(names, name)
 		}
 		sort.Strings(names)
 		for _, name := range names {
-			sec, ok := byID[strings.TrimSpace(cfg.SecretOverrides[name])]
+			sec, ok := byID[strings.TrimSpace(src.overrides[name])]
 			if !declared[name] || !ok || !bindableTeamSecret(sec, teamID) {
 				continue
 			}
-			o := botsetup.SetupSecretOverride{Name: name, SecretName: sec.Name, WebhookID: cfg.ID, WebhookName: cfg.Name}
+			o := botsetup.SetupSecretOverride{Name: name, SecretName: sec.Name, WebhookID: src.webhookID, WebhookName: src.webhookName, SubscriptionID: src.subscriptionID}
 			out.Overrides = append(out.Overrides, o)
 			if _, seen := overrideByName[name]; !seen {
 				overrideByName[name] = o
 			}
 		}
 	}
+	// pinned is the first repository pin that resolves repoLaunchSecretName
+	// to a bindable secret, as an override does.
+	var pinned *botsetup.SetupBoundSecret
+	for _, p := range pins {
+		if sec, ok := byID[p.secretID]; ok && bindableTeamSecret(sec, teamID) {
+			pinned = &botsetup.SetupBoundSecret{Name: repoLaunchSecretName, SecretName: sec.Name, RepoIntegrationID: p.integrationID, RepoFullName: p.repoFullName}
+			break
+		}
+	}
 	// resolve binds name when something resolves it, and counts it in
-	// narrow when only the caller's personal secret or only a webhook's
+	// narrow when only the caller's personal secret or only one source's
 	// override does.
 	webhookNames := map[string]bool{}
+	subscriptionIDs := map[string]bool{}
 	resolve := func(name string) (bound bool) {
 		if b, ok := bindingByName[name]; ok {
 			out.Bound = append(out.Bound, botsetup.SetupBoundSecret{Name: name, SecretName: byID[b.SecretID].Name, BindingID: b.ID})
@@ -899,15 +1035,24 @@ func matchSecrets(out *botsetup.SecretsStep, visible []secrets.GenericSecret, bi
 			out.Bound = append(out.Bound, botsetup.SetupBoundSecret{Name: name, SecretName: sec.Name})
 			return true
 		}
+		if pinned != nil && name == pinned.Name {
+			out.Bound = append(out.Bound, *pinned)
+			return true
+		}
 		if personalByName[name] {
 			out.Bound = append(out.Bound, botsetup.SetupBoundSecret{Name: name, SecretName: name})
 			narrow.personal++
 			return true
 		}
 		if o, ok := overrideByName[name]; ok {
-			out.Bound = append(out.Bound, botsetup.SetupBoundSecret{Name: name, SecretName: o.SecretName, WebhookID: o.WebhookID, WebhookName: o.WebhookName})
-			narrow.webhook++
-			webhookNames[cmp.Or(o.WebhookName, o.WebhookID)] = true
+			out.Bound = append(out.Bound, botsetup.SetupBoundSecret{Name: name, SecretName: o.SecretName, WebhookID: o.WebhookID, WebhookName: o.WebhookName, SubscriptionID: o.SubscriptionID})
+			if o.SubscriptionID != "" {
+				narrow.subscription++
+				subscriptionIDs[o.SubscriptionID] = true
+			} else {
+				narrow.webhook++
+				webhookNames[cmp.Or(o.WebhookName, o.WebhookID)] = true
+			}
 			return true
 		}
 		return false
@@ -926,6 +1071,10 @@ func matchSecrets(out *botsetup.SecretsStep, visible []secrets.GenericSecret, bi
 		narrow.webhookNames = append(narrow.webhookNames, name)
 	}
 	sort.Strings(narrow.webhookNames)
+	for id := range subscriptionIDs {
+		narrow.subscriptionIDs = append(narrow.subscriptionIDs, id)
+	}
+	sort.Strings(narrow.subscriptionIDs)
 	return narrow
 }
 
@@ -942,6 +1091,8 @@ func secretsStatus(out botsetup.SecretsStep, narrow narrowlyBound) botsetup.Stat
 		return botsetup.Status{State: botsetup.StateAttention, Summary: plural(narrow.personal, "secret resolves only from your personal secrets", "secrets resolve only from your personal secrets")}
 	case narrow.webhook > 0:
 		return botsetup.Status{State: botsetup.StateAttention, Summary: plural(narrow.webhook, "secret is bound only for deliveries of webhook ", "secrets are bound only for deliveries of webhook ") + strings.Join(narrow.webhookNames, ", ")}
+	case narrow.subscription > 0:
+		return botsetup.Status{State: botsetup.StateAttention, Summary: plural(narrow.subscription, "secret is bound only for launches of subscription ", "secrets are bound only for launches of subscription ") + strings.Join(narrow.subscriptionIDs, ", ")}
 	case len(out.UnboundOptional) > 0:
 		return botsetup.Status{State: botsetup.StateAttention, Summary: plural(len(out.UnboundOptional), "optional secret unbound — the steps reading it skip", "optional secrets unbound — the steps reading them skip")}
 	}
