@@ -417,7 +417,7 @@ func angleSpan(line string, i int) int {
 	if i+1 >= len(line) {
 		return 0
 	}
-	if c := line[i+1]; !(c == '/' || c == '!' || c == '?' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z') {
+	if c := line[i+1]; c != '/' && c != '!' && c != '?' && (c < 'A' || c > 'Z') && (c < 'a' || c > 'z') {
 		return 0
 	}
 	var quote byte
