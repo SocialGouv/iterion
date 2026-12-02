@@ -18,8 +18,8 @@ func processAlive(pid int) bool {
 }
 
 // stopDaemonProcess asks a daemon to shut down. SIGTERM reaches the
-// signal handler runHeadless waits on, which drains the server and clears
-// the discovery file.
+// handler runHeadless waits on: the daemon clears its discovery file, then
+// drains its server before it exits.
 func stopDaemonProcess(pid int) error {
 	proc, err := os.FindProcess(pid)
 	if err != nil {

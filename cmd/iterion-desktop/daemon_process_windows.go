@@ -40,7 +40,7 @@ func daemonStopEventName(pid int) string {
 // stopDaemonProcess asks a daemon to shut down by setting its stop event.
 // Windows has no SIGTERM, and a daemon started with DETACHED_PROCESS has
 // no console to receive a Ctrl+Break, so the event is the one graceful
-// path: the daemon drains its server and clears its discovery file as it
+// path: the daemon clears its discovery file and drains its server as it
 // does on SIGTERM elsewhere. A daemon that never created the event (one
 // started by an older Studio) is reported, not killed.
 func stopDaemonProcess(pid int) error {

@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"os"
@@ -47,6 +48,85 @@ func TestHelperDaemonLosingTheProjectLock(t *testing.T) {
 	}
 	runHeadless()
 	os.Exit(0)
+}
+
+const serveHelperEnv = "ITERION_DESKTOP_TEST_SERVE_HELPER"
+
+// TestHelperDaemonServing is not a test: run as a child process, it runs
+// the daemon for $ITERION_PROJECT until a stop request.
+func TestHelperDaemonServing(t *testing.T) {
+	if os.Getenv(serveHelperEnv) != "1" {
+		t.Skip("helper process only")
+	}
+	runHeadless()
+	os.Exit(0)
+}
+
+// A stopped daemon leaves the registry at once, then exits only once its
+// server has shut down: the lame-duck delay (ITERION_SHUTDOWN_DELAY) and
+// the drain that turns in-flight runs failed_resumable.
+func TestRunHeadless_DrainsItsServerAfterLeavingTheRegistry(t *testing.T) {
+	const shutdownDelay = 2 * time.Second
+	home := scratchUserDirs(t)
+	project := filepath.Join(home, "project")
+	if err := os.MkdirAll(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHelperDaemonServing$")
+	child.Env = append(os.Environ(), serveHelperEnv+"=1", "ITERION_PROJECT="+project,
+		"ITERION_SHUTDOWN_DELAY="+shutdownDelay.String())
+	var daemonLog strings.Builder
+	child.Stdout = &daemonLog
+	child.Stderr = &daemonLog
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- child.Wait(); close(done) }()
+	t.Cleanup(func() {
+		_ = child.Process.Kill()
+		<-done
+	})
+
+	var info daemonInfo
+	for found := false; !found; {
+		select {
+		case err := <-done:
+			t.Fatalf("daemon exited before serving: %v\n%s", err, daemonLog.String())
+		case <-time.After(50 * time.Millisecond):
+		}
+		if raw, err := os.ReadFile(daemonInfoPath(project)); err == nil && json.Unmarshal(raw, &info) == nil {
+			found = true
+		}
+	}
+
+	stoppedAt := time.Now()
+	if err := stopDaemonProcess(info.PID); err != nil {
+		t.Fatalf("stopDaemonProcess(%d) = %v", info.PID, err)
+	}
+	var leftRegistry time.Duration = -1
+	for exited := false; !exited; {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("daemon exited with %v, want a clean exit on the stop request", err)
+			}
+			exited = true
+		case <-time.After(20 * time.Millisecond):
+		}
+		if _, err := os.Stat(daemonInfoPath(project)); os.IsNotExist(err) && leftRegistry < 0 {
+			leftRegistry = time.Since(stoppedAt)
+		}
+	}
+	ranFor := time.Since(stoppedAt)
+	if ranFor < shutdownDelay-200*time.Millisecond {
+		t.Fatalf("daemon exited %s after the stop request, within its %s shutdown delay: its server never shut down", ranFor, shutdownDelay)
+	}
+	if leftRegistry < 0 || leftRegistry > ranFor-time.Second {
+		t.Fatalf("registry entry gone %s after the stop request, daemon exited after %s: a GUI could attach to it while it drained", leftRegistry, ranFor)
+	}
 }
 
 // scratchUserDirs points every per-user directory the daemon resolves

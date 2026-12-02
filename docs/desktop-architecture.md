@@ -225,10 +225,18 @@ project — and only while its registry entry still names a live daemon
 system has since given to another process. Unix sends `SIGTERM`; Windows
 has none, so the daemon creates the named event
 `Local\iterion-desktop-daemon-stop-<pid>` before it registers, and the GUI
-sets it. Either way the daemon drains its server and clears its entry. On
-Windows a daemon without that event (started by an older Studio) is
-reported, never killed. Spawns of one project are serialized, and a child
-that exits before serving fails the open at once with its log's path.
+sets it. Either way the daemon clears its entry first, so no GUI attaches
+to it, then waits for its server to shut down — in-flight runs turn
+`failed_resumable`, within `ITERION_SHUTDOWN_DELAY` +
+`ITERION_SHUTDOWN_TEARDOWN` — and only then exits and releases the
+project lock. On Windows a daemon without that event (started by an older
+Studio) is reported, never killed. Removing a project stops only a daemon
+whose entry records that project (two directories can share a registry
+key) and keeps the entry of a live daemon the stop did not reach. Spawns of
+one project are serialized. A child that exits before serving fails the
+open at once with its log's path, unless it found the project lock held
+(exit code 3): a daemon is then starting or draining elsewhere, and the
+GUI waits for it until its 20 s deadline.
 
 The in-process `ServerHost` path in `cmd/iterion-desktop/server_host.go`
 is now an escape hatch: set `ITERION_DESKTOP_ATTACH_DAEMON=0` (also

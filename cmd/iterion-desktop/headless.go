@@ -35,7 +35,8 @@ func attachDaemonEnabled() bool {
 // (~/.iterion/daemons/<key>.json) and the legacy global desktop.json
 // (~/.iterion/desktop.json — kept for the iterion-control MCP), then
 // blocks until SIGTERM / SIGINT, or on Windows until the GUI sets its
-// stop event (stopDaemonProcess).
+// stop event (stopDaemonProcess). It then leaves the registry and drains
+// its server before it exits.
 //
 // Multi-project: each daemon hosts ONE project. The GUI auto-spawns a
 // daemon per project the operator opens, and attaches by reading the
@@ -70,7 +71,9 @@ func runHeadless() {
 
 	addrCh := make(chan string, 1)
 	errCh := make(chan error, 1)
+	studioDone := make(chan struct{})
 	go func() {
+		defer close(studioDone)
 		printer := cli.NewPrinter(cli.OutputJSON)
 		opts := cli.StudioOptions{
 			Port:      -1,
@@ -113,11 +116,18 @@ func runHeadless() {
 		log.Fatalf("daemon: %v — the GUI could not find this daemon, so it exits instead of holding the project", err)
 	}
 	writeDesktopURLFile(url) // legacy global discovery file for MCP
-	defer removeDaemonInfo(projectDir)
-	defer removeDesktopURLFile()
 	log.Printf("daemon: serving on %s (pid=%d, project=%s)", url, os.Getpid(), projectDir)
 
 	log.Printf("daemon: %s, shutting down", <-stop)
+	// Undiscoverable first, so no GUI attaches to a daemon that is
+	// draining; the project lock stays held until the drain ends.
+	removeDaemonInfo(projectDir)
+	removeDesktopURLFile()
+	cancel()
+	// RunStudio drains in-flight runs (they turn failed_resumable) within
+	// its own budget, ITERION_SHUTDOWN_DELAY + ITERION_SHUTDOWN_TEARDOWN:
+	// returning earlier would end the process mid-drain.
+	<-studioDone
 }
 
 // daemonStopSignals merges a daemon's stop requests — SIGTERM or SIGINT,

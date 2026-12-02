@@ -222,8 +222,8 @@ func (a *App) onBeforeClose(ctx context.Context) bool {
 		return false
 	}
 
-	// Silent auto-stop path: if no daemon holds an in-flight run, SIGTERM
-	// them all and let the GUI exit without prompting. Probe failure (-1)
+	// Silent auto-stop path: if no daemon holds an in-flight run, ask
+	// them all to stop and let the GUI exit without prompting. Probe failure (-1)
 	// falls through to the dialog — we don't want to kill a daemon whose
 	// HTTP surface is wedged but might still be processing work.
 	if totalActiveRunsAcrossDaemons(daemons) == 0 {
@@ -276,9 +276,9 @@ func (a *App) onBeforeClose(ctx context.Context) bool {
 
 // stopAllDaemons asks every daemon in the list to stop, best-effort
 // (stopRegisteredDaemon: SIGTERM, or the stop event on Windows). Each
-// daemon tears down its server and clears its discovery file. We don't
+// daemon clears its discovery file, then drains its server. We don't
 // wait for shutdown to complete; the dialog flow needs to be responsive
-// and the daemon's drain timeout already bounds shutdown time.
+// and the daemon's drain budget already bounds shutdown time.
 func stopAllDaemons(daemons []daemonInfo) {
 	for _, d := range daemons {
 		if err := stopRegisteredDaemon(d); err != nil {
