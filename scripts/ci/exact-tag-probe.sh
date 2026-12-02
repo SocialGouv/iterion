@@ -10,26 +10,32 @@
 #
 # --payload probes what one shipping step ships (a signature, an upload, a
 # release): each PATH is a file or a directory walked whole, as the step names
-# it. A PATH that does not exist ships nothing and is noted. Every file is
-# read by its leading bytes, not by its name:
+# it. A PATH that does not exist ships nothing and is noted; an empty PATH is
+# a usage error. Every file is read by its leading bytes, not by its name:
 #   - an executable (ELF, Mach-O, PE) is held to the BINARY rules below;
-#   - a package the release workflows build is opened and every Go binary in
-#     it is held to the BINARY rules: zip (unzip), tar under any compression
-#     tar reads (tar), Debian package (ar, tar), AppImage (its squashfs, with
-#     unsquashfs) and NSIS installer (7z). Inside a package, an executable
-#     that holds no Go runtime is foreign native code (a bundled library, a
-#     WebKit helper) and passes;
-#   - a text file (no NUL byte in its first 8000 bytes) passes: signatures,
+#   - a package is opened and every file in it is read by these same rules,
+#     a package inside a package included: zip (unzip), tar (tar), Debian
+#     package (ar, tar), AppImage (its squashfs, with unsquashfs), NSIS
+#     installer (7z), and a gzip, xz, zstd or bzip2 stream (decompressed with
+#     its tool, then read as the file it holds);
+#   - a text file (no NUL byte anywhere in it) passes: signatures,
 #     checksums, SBOMs, manifests;
-#   - any other file is refused: the probe cannot see what it holds.
+#   - a file the probe cannot read, and any other file, is refused: the
+#     probe cannot see what it holds.
+# Inside a package the rules for what is no package differ in two ways. An
+# executable that holds no Go runtime is foreign native code (a bundled
+# library, a WebKit helper, the NSIS uninstaller) and passes, unless UPX
+# packed it, which hides any program from the probe; a file of no known
+# format passes too (an icon, a font), unless it holds a Go runtime (a Go
+# WebAssembly module), which holds it to the BINARY rules.
 #
 # BINARY: a file passes only when `go version -m` reads its buildinfo, its
 # build settings name its GOOS, and its -tags setting does not contain
 # iterion_exact. Everything else is refused, fail-closed: a path that is not a
 # regular file, a file with no readable buildinfo (not Go, damaged, from a
-# toolchain too old to read it), a build without recorded settings. A
-# universal (fat) Mach-O is split and each of its slices is held to these
-# rules, since `go version -m` reads only the first one.
+# toolchain too old to read it, a WebAssembly module), a build without
+# recorded settings. A universal (fat) Mach-O is split and each of its slices
+# is held to these rules, since `go version -m` reads only the first one.
 #
 # A Go runtime is recognised by the strings every Go binary carries: the
 # runtime.goexit function name of its symbol table and the buildinfo magic.
@@ -46,6 +52,7 @@ set -eu
 forbidden_tag=iterion_exact
 status=0
 probed=0
+foreign=0
 work=
 serial=0
 
@@ -178,40 +185,55 @@ probe_fat() {
 	done
 }
 
-# probe_member FILE LABEL: a file inside an opened package. An executable
-# that holds a Go runtime is held to the BINARY rules; anything else is not
-# Go and passes.
-probe_member() {
-	case $(magic "$1") in
-	7f454c46 | feedface | cefaedfe | feedfacf | cffaedfe | cafebabe | cafebabf | bebafeca | bfbafeca | 4d5a*)
-		if go_runtime "$1"; then
-			probe_binary "$1" "$2"
-		else
-			foreign=$((foreign + 1))
-		fi
-		;;
-	esac
+# probe_executable FILE LABEL WHERE: an executable WHERE (shipped or member)
+# is. A shipped executable, and one that holds a Go runtime, is held to the
+# BINARY rules; inside a package, one UPX packed is refused and any other is
+# foreign native code and passes.
+probe_executable() {
+	if [ "$3" = shipped ] || go_runtime "$1"; then
+		probe_binary "$1" "$2"
+	elif LC_ALL=C grep -q -F 'UPX!' "$1"; then
+		refuse "$2" "an executable packed by UPX, which hides the program it unpacks from the probe"
+	else
+		foreign=$((foreign + 1))
+	fi
+}
+
+# nsis_installer FILE: whether FILE, a PE, is an NSIS installer. Its first
+# header (flags, 0xDEADBEEF, "NullsoftInst") is found by the signature; the
+# uninstaller an installer writes carries one too, with the uninstall flag
+# (bit 0 of flags) set, and holds no file it installs.
+nsis_installer() {
+	ni_at=$(LC_ALL=C grep -a -b -o -F 'NullsoftInst' "$1" | sed -n '1s/:.*//p')
+	[ -n "$ni_at" ] || return 1
+	if [ "$ni_at" -ge 8 ] && [ "$(hexbytes "$1" $((ni_at - 4)) 4)" = efbeadde ] &&
+		[ $(($(uint "$1" $((ni_at - 8)) 4 le) % 2)) -eq 1 ]; then
+		return 1
+	fi
+	return 0
 }
 
 # walk_package DIR LABEL KIND: probe every regular file below DIR, the
-# opened contents of the package LABEL names.
+# opened contents of the package LABEL names, as a member. A member that is
+# itself a package is opened in turn, so this runs nested: its state lives in
+# its positional parameters, which every call keeps apart.
 walk_package() {
-	wp_dir=$1
-	wp_label=$2
-	if [ -n "$(find "$wp_dir" -name '*
-*' -print)" ]; then
-		refuse "$wp_label" "a file name inside holds a newline, which the probe cannot walk"
+	if ! chmod -R u+rX "$1" >"$work/out.$serial" 2>&1; then
+		refuse "$2" "its opened contents cannot be made readable: $(cat "$work/out.$serial")"
 		return 0
 	fi
-	wp_list="$work/list.$serial"
-	find "$wp_dir" -type f -print >"$wp_list"
-	wp_before=$probed
-	foreign=0
+	if [ -n "$(find "$1" -name '*
+*' -print)" ]; then
+		refuse "$2" "a file name inside holds a newline, which the probe cannot walk"
+		return 0
+	fi
+	set -- "$1" "$2" "$3" "$work/list.$serial" "$probed" "$foreign"
+	find "$1" -type f -print >"$4"
 	while IFS= read -r wp_entry; do
-		probe_member "$wp_entry" "$wp_label!${wp_entry#"$wp_dir"/}"
-	done <"$wp_list"
+		probe_file "$wp_entry" "$2!${wp_entry#"$1"/}" member
+	done <"$4"
 	printf 'exact-tag-probe: %s: %s opened, %s Go binaries probed, %s executables with no Go runtime\n' \
-		"$wp_label" "$3" $((probed - wp_before)) "$foreign"
+		"$2" "$3" $((probed - $5)) $((foreign - $6))
 }
 
 # need TOOL LABEL KIND: whether TOOL is on PATH; refuses LABEL when not.
@@ -228,7 +250,7 @@ open_zip() {
 	scratch
 	oz_dir="$work/zip.$serial"
 	mkdir "$oz_dir"
-	if ! unzip -qq -o "$1" -d "$oz_dir" >"$work/out" 2>&1; then
+	if ! unzip -qq -o "$1" -d "$oz_dir" </dev/null >"$work/out" 2>&1; then
 		refuse "$2" "unzip cannot open it: $(cat "$work/out")"
 		return 0
 	fi
@@ -240,7 +262,7 @@ open_tar() {
 	scratch
 	ot_dir="$work/tar.$serial"
 	mkdir "$ot_dir"
-	if ! tar -xf "$1" -C "$ot_dir" >"$work/out" 2>&1; then
+	if ! tar -xf "$1" -C "$ot_dir" </dev/null >"$work/out" 2>&1; then
 		refuse "$2" "tar cannot open it as an archive: $(cat "$work/out")"
 		return 0
 	fi
@@ -253,7 +275,7 @@ open_deb() {
 	scratch
 	od_dir="$work/deb.$serial"
 	mkdir "$od_dir"
-	if ! ar t "$1" >"$work/members" 2>"$work/out"; then
+	if ! ar t "$1" </dev/null >"$work/members" 2>"$work/out"; then
 		refuse "$2" "ar cannot list it: $(cat "$work/out")"
 		return 0
 	fi
@@ -265,8 +287,8 @@ open_deb() {
 		control.tar | control.tar.* | data.tar | data.tar.*)
 			case $od_member in data.*) od_data=$((od_data + 1)) ;; esac
 			mkdir "$od_dir/$od_member"
-			if ! ar p "$1" "$od_member" >"$work/member" 2>"$work/out" ||
-				! tar -xf "$work/member" -C "$od_dir/$od_member" >"$work/out" 2>&1; then
+			if ! ar p "$1" "$od_member" </dev/null >"$work/member" 2>"$work/out" ||
+				! tar -xf "$work/member" -C "$od_dir/$od_member" </dev/null >"$work/out" 2>&1; then
 				refuse "$2" "cannot extract its $od_member: $(cat "$work/out")"
 				return 0
 			fi
@@ -319,7 +341,7 @@ open_appimage() {
 	need unsquashfs "$2" AppImage || return 0
 	scratch
 	oa_dir="$work/appimage.$serial"
-	if ! unsquashfs -no-progress -no-xattrs -d "$oa_dir" -o "$oa_offset" "$1" >"$work/out" 2>&1; then
+	if ! unsquashfs -no-progress -no-xattrs -d "$oa_dir" -o "$oa_offset" "$1" </dev/null >"$work/out" 2>&1; then
 		refuse "$2" "unsquashfs cannot open its squashfs at offset $oa_offset: $(cat "$work/out")"
 		return 0
 	fi
@@ -331,64 +353,94 @@ open_nsis() {
 	scratch
 	on_dir="$work/nsis.$serial"
 	mkdir "$on_dir"
-	if ! 7z x -y -bd -o"$on_dir" "$1" >"$work/out" 2>&1; then
+	if ! 7z x -y -bd -o"$on_dir" "$1" </dev/null >"$work/out" 2>&1; then
 		refuse "$2" "7z cannot open it: $(cat "$work/out")"
 		return 0
 	fi
 	walk_package "$on_dir" "$2" "NSIS installer"
 }
 
-is_text() {
-	! head -c 8000 "$1" | od -An -tx1 -v | grep -q ' 00'
-}
-
-# probe_shipped FILE LABEL: hold one shipped file to the --payload rules.
-probe_shipped() {
-	ps_file=$1
-	ps_label=$2
-	if [ ! -f "$ps_file" ]; then
-		refuse "$ps_label" "not a regular file"
+# open_stream FILE LABEL WHERE TOOL: a compressed stream, decompressed with
+# TOOL and read, WHERE it is, as the file it holds: a tarball is a tar archive
+# once decompressed.
+open_stream() {
+	need "$4" "$2" "$4 stream" || return 0
+	scratch
+	set -- "$1" "$2" "$3" "$4" "$work/stream.$serial"
+	if ! "$4" -dc <"$1" >"$5" 2>"$work/out.$serial"; then
+		refuse "$2" "$4 cannot decompress it: $(cat "$work/out.$serial")"
 		return 0
 	fi
-	ps_magic=$(magic "$ps_file")
-	case $ps_magic in
+	probe_file "$5" "$2" "$3"
+	rm -f "$5"
+}
+
+# is_ustar FILE: a tar archive, by the ustar magic its first header carries
+# at offset 257.
+is_ustar() {
+	[ "$(wc -c <"$1" | tr -d ' ')" -ge 262 ] && [ "$(hexbytes "$1" 257 5)" = 7573746172 ]
+}
+
+# is_text FILE: no NUL byte anywhere in FILE.
+is_text() {
+	! od -An -tx1 -v "$1" | grep -q ' 00'
+}
+
+# probe_file FILE LABEL WHERE: hold one file to the --payload rules, WHERE
+# it is: shipped (a path a shipping step names, or a file below one) or
+# member (a file inside an opened package).
+probe_file() {
+	if [ ! -f "$1" ]; then
+		refuse "$2" "not a regular file"
+		return 0
+	fi
+	if [ ! -r "$1" ]; then
+		refuse "$2" "not readable, so the probe cannot see what it holds"
+		return 0
+	fi
+	case $(magic "$1") in
 	7f454c46)
-		if [ "$(hexbytes "$ps_file" 8 3)" = 414902 ]; then
-			open_appimage "$ps_file" "$ps_label"
+		if [ "$(hexbytes "$1" 8 3)" = 414902 ]; then
+			open_appimage "$1" "$2"
 		else
-			probe_binary "$ps_file" "$ps_label"
+			probe_executable "$1" "$2" "$3"
 		fi
 		;;
 	4d5a*)
-		if ! go_runtime "$ps_file" && LC_ALL=C grep -q -F 'NullsoftInst' "$ps_file"; then
-			open_nsis "$ps_file" "$ps_label"
+		if ! go_runtime "$1" && nsis_installer "$1"; then
+			open_nsis "$1" "$2"
 		else
-			probe_binary "$ps_file" "$ps_label"
+			probe_executable "$1" "$2" "$3"
 		fi
 		;;
 	feedface | cefaedfe | feedfacf | cffaedfe | cafebabe | cafebabf | bebafeca | bfbafeca)
-		probe_binary "$ps_file" "$ps_label"
+		probe_executable "$1" "$2" "$3"
 		;;
 	504b0304 | 504b0506)
-		open_zip "$ps_file" "$ps_label"
+		open_zip "$1" "$2"
 		;;
 	213c6172)
-		if [ "$(hexbytes "$ps_file" 0 8)" = 213c617263683e0a ]; then
-			open_deb "$ps_file" "$ps_label"
+		if [ "$(hexbytes "$1" 0 8)" = 213c617263683e0a ]; then
+			open_deb "$1" "$2"
 		else
-			refuse "$ps_label" "a binary file of no format the probe opens: it cannot see what the file holds"
+			refuse "$2" "a binary file of no format the probe opens: it cannot see what the file holds"
 		fi
 		;;
-	1f8b* | fd377a58 | 28b52ffd | 425a68*)
-		open_tar "$ps_file" "$ps_label"
-		;;
+	1f8b*) open_stream "$1" "$2" "$3" gzip ;;
+	fd377a58) open_stream "$1" "$2" "$3" xz ;;
+	28b52ffd) open_stream "$1" "$2" "$3" zstd ;;
+	425a68*) open_stream "$1" "$2" "$3" bzip2 ;;
 	*)
-		if [ "$(hexbytes "$ps_file" 257 5)" = 7573746172 ]; then
-			open_tar "$ps_file" "$ps_label"
-		elif is_text "$ps_file"; then
-			printf 'exact-tag-probe: %s: text, no executable\n' "$ps_label"
+		if is_ustar "$1"; then
+			open_tar "$1" "$2"
+		elif [ "$3" = member ]; then
+			if go_runtime "$1" && ! is_text "$1"; then
+				probe_binary "$1" "$2"
+			fi
+		elif is_text "$1"; then
+			printf 'exact-tag-probe: %s: text, no executable\n' "$2"
 		else
-			refuse "$ps_label" "a binary file of no format the probe opens: it cannot see what the file holds"
+			refuse "$2" "a binary file of no format the probe opens: it cannot see what the file holds"
 		fi
 		;;
 	esac
@@ -402,7 +454,7 @@ probe_payload() {
 		return 0
 	fi
 	if [ -L "$pp_path" ] || [ ! -d "$pp_path" ]; then
-		probe_shipped "$pp_path" "$pp_path"
+		probe_file "$pp_path" "$pp_path" shipped
 		return 0
 	fi
 	if [ -n "$(find "$pp_path" -name '*
@@ -418,7 +470,7 @@ probe_payload() {
 		return 0
 	fi
 	while IFS= read -r pp_entry; do
-		probe_shipped "$pp_entry" "$pp_entry"
+		probe_file "$pp_entry" "$pp_entry" shipped
 	done <"$pp_list"
 }
 
@@ -428,6 +480,12 @@ if [ "${1-}" = "--payload" ]; then
 		echo "usage: exact-tag-probe.sh --payload PATH..." >&2
 		exit 2
 	fi
+	for path in "$@"; do
+		if [ -z "$path" ]; then
+			echo "exact-tag-probe: an empty PATH names nothing (an unset variable in the step?)" >&2
+			exit 2
+		fi
+	done
 	for path in "$@"; do
 		probe_payload "$path"
 	done
