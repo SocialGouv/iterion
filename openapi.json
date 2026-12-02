@@ -7638,6 +7638,24 @@
         ],
         "type": "object"
       },
+      "maintenanceNotice": {
+        "properties": {
+          "fence_launches": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fence_launches"
+        ],
+        "type": "object"
+      },
       "maintenanceRequest": {
         "properties": {
           "fence_launches": {
@@ -12501,6 +12519,37 @@
           }
         },
         "summary": "GET /api/me/github-orgs",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/api/me/maintenance": {
+      "get": {
+        "description": "Any signed-in user, with or without an active team. The maintenance fence as the studio banner shows it: fence_launches, and while it is armed the instant it was armed (since) and the operator's reason. Never who armed it. 503 when the maintenance record cannot be read — admission refuses new launches then too.",
+        "operationId": "getMeMaintenance",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/maintenanceNotice"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "X-Iterion-Team names a team the caller has no standing in"
+          },
+          "503": {
+            "description": "The maintenance record could not be read"
+          }
+        },
+        "summary": "GET /api/me/maintenance",
         "tags": [
           "me"
         ]

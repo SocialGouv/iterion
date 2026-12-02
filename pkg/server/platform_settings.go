@@ -75,6 +75,13 @@ func (s *Server) registerAdminSettingsFamilyRoutes() {
 	if s.authSvc == nil {
 		return
 	}
+	// Every signed-in user reads the fence's notice; only a super-admin
+	// reads its author or writes it. It lives under the tenant-free /api/me/
+	// prefix so a caller with no active team (the restricted shell, a
+	// team-less super-admin) reads it too: the handler reads the platform
+	// record, never a tenant store. Registered without a store too: no
+	// store is the disarmed default admission applies.
+	s.mux.Handle("GET /api/me/maintenance", s.requireAuth(http.HandlerFunc(s.handleGetMaintenanceNotice)))
 	if s.maintenanceStore != nil {
 		s.mux.Handle("GET /api/admin/settings/maintenance", s.requireSuperAdmin(http.HandlerFunc(s.handleGetMaintenance)))
 		s.mux.Handle("PUT /api/admin/settings/maintenance", s.requireSuperAdmin(http.HandlerFunc(s.handlePutMaintenance)))

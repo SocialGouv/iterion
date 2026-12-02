@@ -57,6 +57,34 @@ func (s *Server) handleGetMaintenance(w http.ResponseWriter, r *http.Request) {
 	s.writeJSONFor(w, r, rec)
 }
 
+// maintenanceNotice is the fence as every signed-in user reads it, for the
+// studio banner: whether new launches are refused, since when and the
+// operator's reason. It never carries who armed it; disarmed, it carries the
+// flag alone.
+type maintenanceNotice struct {
+	FenceLaunches bool       `json:"fence_launches"`
+	Since         *time.Time `json:"since,omitempty"`
+	Reason        string     `json:"reason,omitempty"`
+}
+
+// handleGetMaintenanceNotice answers GET /api/me/maintenance from the
+// same read admission uses, so the banner states what admission enforces. A
+// failed read is a 503, as at admission, never a disarmed answer.
+func (s *Server) handleGetMaintenanceNotice(w http.ResponseWriter, r *http.Request) {
+	rec, err := s.maintenance(r.Context())
+	if err != nil {
+		s.httpErrorFor(w, r, http.StatusServiceUnavailable, "read maintenance.fence_launches: %v", err)
+		return
+	}
+	notice := maintenanceNotice{FenceLaunches: rec.FenceLaunches}
+	if rec.FenceLaunches {
+		since := rec.UpdatedAt.UTC()
+		notice.Since = &since
+		notice.Reason = rec.Reason
+	}
+	s.writeJSONFor(w, r, notice)
+}
+
 type maintenanceRequest struct {
 	FenceLaunches *bool  `json:"fence_launches"`
 	Reason        string `json:"reason"`
