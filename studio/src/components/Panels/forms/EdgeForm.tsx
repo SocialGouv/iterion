@@ -3,7 +3,7 @@ import { useDocumentStore } from "@/store/document";
 import type { Edge, WhenClause, LoopClause, WithEntry } from "@/api/types";
 import { TextField, NumberField, CheckboxField, SelectField, CommittedTextField } from "./FormField";
 import type { RefContext } from "@/lib/refCompletion";
-import { dslNameError } from "@/lib/dslName";
+import { dslLoopNameError, dslNameError, dslWhenConditionError } from "@/lib/dslName";
 import { useConfirm } from "@/hooks/useConfirm";
 import { Button, HelpHint, IconButton, Tooltip } from "@/components/ui";
 import { Cross2Icon } from "@radix-ui/react-icons";
@@ -161,6 +161,7 @@ export default function EdgeForm({ edge, edgeIndex, workflowName }: Props) {
                   options={boolFieldOptions}
                   allowEmpty
                   emptyLabel="-- select field --"
+                  error={dslWhenConditionError(when.condition ?? "", when.negated ?? false) ?? undefined}
                 />
                 <CheckboxField
                   label="Negated (when not)"
@@ -176,6 +177,7 @@ export default function EdgeForm({ edge, edgeIndex, workflowName }: Props) {
                   value={when.condition ?? ""}
                   onChange={(v) => setWhen({ ...when, condition: v })}
                   placeholder="e.g. approved"
+                  error={dslWhenConditionError(when.condition ?? "", when.negated ?? false) ?? undefined}
                 />
                 <CheckboxField
                   label="Negated (when not)"
@@ -222,7 +224,7 @@ export default function EdgeForm({ edge, edgeIndex, workflowName }: Props) {
               value={loop.name}
               onChange={(v) => setLoop({ ...loop, name: v })}
               placeholder="e.g. refine_loop"
-              error={dslNameError(loop.name) ?? undefined}
+              error={dslLoopNameError(loop.name) ?? undefined}
             />
             {loop.max_iterations_expr ? (
               <TextField

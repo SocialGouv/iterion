@@ -17,7 +17,7 @@ import { NODE_COLORS } from "@/lib/constants";
 import { CommittedTextField, SelectField, TextField, CheckboxField, PromptPickerField, NodeFormHeader } from "./FormField";
 import { ProviderIcon, ProviderLabel } from "@/components/icons/ProviderIcon";
 import { detectProvider } from "@/components/icons/providerDetect";
-import { dslNameError } from "@/lib/dslName";
+import { dslDeclNameError, dslNameError } from "@/lib/dslName";
 
 interface Props {
   decl: RouterDecl;
@@ -105,7 +105,7 @@ export default function RouterForm({ decl }: Props) {
         onCommit={(v) => setSelectedNode(v)}
         validate={(v) => {
           if (!v.trim()) return "Name cannot be empty";
-          if (dslNameError(v)) return dslNameError(v);
+          if (dslDeclNameError(v)) return dslDeclNameError(v);
           const names = getAllNodeNames(document!);
           names.delete(decl.name);
           if (names.has(v)) return "Name already exists";

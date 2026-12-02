@@ -13,7 +13,7 @@ import {
   SelectFieldWithCreate,
   TextField,
 } from "./FormField";
-import { dslNameError } from "@/lib/dslName";
+import { dslDeclNameError, dslNameError } from "@/lib/dslName";
 
 interface Props {
   decl: ComputeDecl;
@@ -56,7 +56,7 @@ export default function ComputeForm({ decl }: Props) {
         onCommit={(v) => setSelectedNode(v)}
         validate={(v) => {
           if (!v.trim()) return "Name cannot be empty";
-          if (dslNameError(v)) return dslNameError(v);
+          if (dslDeclNameError(v)) return dslDeclNameError(v);
           const names = getAllNodeNames(document!);
           names.delete(decl.name);
           if (names.has(v)) return "Name already exists";
