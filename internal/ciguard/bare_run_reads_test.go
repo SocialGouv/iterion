@@ -8,6 +8,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -28,7 +29,22 @@ import (
 //     line of the census still names a site of the tree, both ways;
 //   - TestBareRunReadDetectorSeesEveryReach: the detector counts calls,
 //     method values and bare identifiers, and no declaration, comment or
-//     string.
+//     string;
+//   - TestBareRunReadRelaysAreFollowed: a function that hands its caller the
+//     run it read bare is a bare read too, to a fixed point.
+//
+// A read is counted where its name is referenced. A function that makes a
+// bare read and returns the run record (a result naming store.Run: *store.Run,
+// []*store.Run, a map or a channel of them) passes the read on to its caller:
+// the sweep derives it as a RELAY, and every reference to it is a bare read
+// of its own, so a new caller of runview.Service.LoadRunCtx is held like a new
+// caller of LoadRun. An exported relay is counted in every package, an
+// unexported one in its own package directory. A function that returns only
+// something derived from the record (a snapshot, a verdict) is the reader
+// itself: its own line is the debt. A function value is counted where it is
+// taken (a method value, a field set to it), not where whoever holds it calls
+// it. The door hands back a bound read, and a store method's run is no relay:
+// the store's read surface is bareRunReads, listed by hand.
 //
 // The census is debt with an owner, not a licence. Its tags say who clears
 // each entry (bareRunReadTags): the follow-ups of the series migrate their
@@ -46,41 +62,67 @@ var bareRunReads = map[string]string{
 	"LoadRunWithValueFormat": "store.LoadRunWithValueFormat: loads first, then binds the loaded format",
 }
 
-// bareRunReadTags are the reasons a census line may give, each with the paths
+const (
+	bareRunReadStoreImport = "github.com/SocialGouv/iterion/pkg/store"
+	bareRunReadDoorFile    = "pkg/store/observe_run.go"
+)
+
+// bareRunReadStoreTypes are the store types by package directory: their
+// methods are the store's own reads, below the door.
+var bareRunReadStoreTypes = map[string]string{
+	"pkg/store":       "FilesystemRunStore",
+	"pkg/store/mongo": "Store",
+}
+
+// storeMethod reports whether function, as the census writes it, is a method
+// of the store type of dir.
+func storeMethod(dir, function string) bool {
+	typ, ok := bareRunReadStoreTypes[dir]
+	return ok && (strings.HasPrefix(function, "(*"+typ+").") || strings.HasPrefix(function, typ+"."))
+}
+
+// bareRunReadTags are the reasons a census line may give, each with the sites
 // it may be given for. The tag opens the reason ("P5e: ..."), so a follow-up
 // finds its lines by grep.
 var bareRunReadTags = map[string]struct {
 	meaning string
-	allowed func(file string) bool
+	allowed func(file, function string) bool
 }{
 	"door": {
 		meaning: "the door itself: ObserveRun's load under the observed binding, and the load that answers an observation's refusal",
-		allowed: func(file string) bool { return file == "pkg/store/observe_run.go" },
+		allowed: func(file, _ string) bool { return file == bareRunReadDoorFile },
 	},
 	"store": {
-		meaning: "a store's own read below the door, made under its caller's context: the caller's door binds it",
-		allowed: func(file string) bool {
-			return strings.HasPrefix(file, "pkg/store/") && !strings.HasPrefix(file, "pkg/store/storetest/")
+		meaning: "a store's own read below the door, made under its caller's context: a method of the store type of pkg/store or pkg/store/mongo, an unexported helper of those packages, or the body of store.LoadRunWithValueFormat; never an exported package function nor a method of another type",
+		allowed: func(file, function string) bool {
+			dir := path.Dir(file)
+			if _, ok := bareRunReadStoreTypes[dir]; !ok {
+				return false
+			}
+			if storeMethod(dir, function) || (file == "pkg/store/value_format.go" && function == "LoadRunWithValueFormat") {
+				return true
+			}
+			return function != "-" && !strings.Contains(function, ".") && !token.IsExported(function)
 		},
 	},
 	"test": {
 		meaning: "test support compiled into test binaries only: a suite reads back the fixture it wrote",
-		allowed: func(file string) bool {
+		allowed: func(file, _ string) bool {
 			dir := filepath.Base(filepath.Dir(file))
 			return strings.HasSuffix(dir, "test") && dir != "test"
 		},
 	},
 	"P5c": {
 		meaning: "queue pickup, migrated by Exact P5c (#3950): pickup binds before its first load",
-		allowed: func(string) bool { return true },
+		allowed: func(string, string) bool { return true },
 	},
 	"P5d": {
 		meaning: "a listing, migrated by Exact P5d (#3951): it captures a per-record observation instead of skipping the record",
-		allowed: func(string) bool { return true },
+		allowed: func(string, string) bool { return true },
 	},
 	"P5e": {
 		meaning: "an API or background reader, migrated by Exact P5e (#3952) through store.ObserveRun, or kept as a delayed operation that carries its binding",
-		allowed: func(string) bool { return true },
+		allowed: func(string, string) bool { return true },
 	},
 }
 
@@ -102,49 +144,141 @@ type bareRunReadEntry struct {
 	line   int
 }
 
+// bareRunReadName is a name the sweep counts as a bare read: a base read
+// (bareRunReads) or an exported relay in every package (dir ""), an
+// unexported relay in its own package directory.
+type bareRunReadName struct {
+	ident, dir string
+}
+
+// bareRunReadSource is one non-test Go file of the module.
+type bareRunReadSource struct {
+	rel string
+	src []byte
+}
+
+// bareRunReadSweep is what the sweep found: the sites, and each relay with
+// the function ("file function") that makes it one.
+type bareRunReadSweep struct {
+	sites  map[bareRunReadSite]int
+	relays map[bareRunReadName]string
+}
+
+// relayOf returns the function that makes read, referenced from file, a
+// relay; "" for a base read.
+func (sw bareRunReadSweep) relayOf(file, read string) string {
+	if origin, ok := sw.relays[bareRunReadName{ident: read, dir: path.Dir(file)}]; ok {
+		return origin
+	}
+	return sw.relays[bareRunReadName{ident: read}]
+}
+
+// isRead reports whether a census line may name read: a base read or a relay
+// the sweep derived.
+func (sw bareRunReadSweep) isRead(read string) bool {
+	if _, ok := bareRunReads[read]; ok {
+		return true
+	}
+	for name := range sw.relays {
+		if name.ident == read {
+			return true
+		}
+	}
+	return false
+}
+
+// sweepBareRunReads counts the bare reads of files to a fixed point: it
+// counts the base reads, derives the relays among the functions that make
+// one, counts the references to those relays, and so on until a round
+// derives no new relay. Each round parses only the files that mention a name
+// the round counts, so no reference is counted twice.
+func sweepBareRunReads(t *testing.T, files []bareRunReadSource) bareRunReadSweep {
+	t.Helper()
+	sw := bareRunReadSweep{sites: map[bareRunReadSite]int{}, relays: map[bareRunReadName]string{}}
+	var pending []bareRunReadName
+	for read := range bareRunReads {
+		pending = append(pending, bareRunReadName{ident: read})
+	}
+	for len(pending) > 0 {
+		var next []bareRunReadName
+		for _, f := range files {
+			dir := path.Dir(f.rel)
+			names := map[string]bool{}
+			for _, n := range pending {
+				if (n.dir == "" || n.dir == dir) && bytes.Contains(f.src, []byte(n.ident)) {
+					names[n.ident] = true
+				}
+			}
+			if len(names) == 0 {
+				continue
+			}
+			sites, relays := bareRunReadSites(t, f.rel, f.src, names)
+			for site, n := range sites {
+				sw.sites[site] += n
+			}
+			for _, r := range relays {
+				name := bareRunReadName{ident: r.ident}
+				if !token.IsExported(r.ident) {
+					name.dir = dir
+				}
+				if _, base := bareRunReads[name.ident]; base && name.dir == "" {
+					continue
+				}
+				if _, known := sw.relays[name]; known {
+					continue
+				}
+				sw.relays[name] = f.rel + " " + r.function
+				next = append(next, name)
+			}
+		}
+		pending = next
+	}
+	return sw
+}
+
 func TestBareRunReadsAreOnTheCensus(t *testing.T) {
 	raw, err := os.ReadFile(bareRunReadCensusFile)
 	if err != nil {
 		t.Fatalf("read the census: %v", err)
 	}
-	census, err := parseBareRunReadCensus(bareRunReadCensusFile, raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tree := map[bareRunReadSite]int{}
-	sweepwalk.GoFiles(t, repoRoot, func(rel, path string) {
+	var files []bareRunReadSource
+	sweepwalk.GoFiles(t, repoRoot, func(rel, p string) {
 		if strings.HasSuffix(rel, "_test.go") {
 			return
 		}
-		src, err := os.ReadFile(path)
+		src, err := os.ReadFile(p)
 		if err != nil {
 			t.Fatalf("read %s: %v", rel, err)
 		}
-		if !mentionsBareRunRead(src) {
-			return
-		}
-		for site, n := range bareRunReadSites(t, rel, src) {
-			tree[site] += n
-		}
+		files = append(files, bareRunReadSource{rel: rel, src: src})
 	})
-	if tree[bareRunReadSite{"pkg/store/observe_run.go", "ObserveRun", "LoadRun"}] == 0 {
-		t.Fatal("the sweep does not see the door's own load in pkg/store/observe_run.go: a sweep that sees nothing passes over anything")
+	sw := sweepBareRunReads(t, files)
+	if sw.sites[bareRunReadSite{bareRunReadDoorFile, "ObserveRun", "LoadRun"}] == 0 {
+		t.Fatalf("the sweep does not see the door's own load in %s: a sweep that sees nothing passes over anything", bareRunReadDoorFile)
+	}
+	census, err := parseBareRunReadCensus(bareRunReadCensusFile, raw, sw.isRead)
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	var problems []string
-	for site, n := range tree {
+	for site, n := range sw.sites {
 		entry, listed := census[site]
+		read := site.read
+		if origin := sw.relayOf(site.file, site.read); origin != "" {
+			read += " (a relay: " + origin + " hands its caller the run it read bare)"
+		}
 		switch {
 		case !listed:
-			problems = append(problems, fmt.Sprintf("%s makes %d bare %s read(s) and is not on the census: read the run through store.ObserveRun (ADR-181 D8). A read that must stay bare is listed with a reason in %s:\n\t%s\t%d\t<tag>: <reason>", site.file, n, site.read, bareRunReadCensusFile, site, n))
+			problems = append(problems, fmt.Sprintf("%s makes %d bare %s read(s) and is not on the census: read the run through store.ObserveRun (ADR-181 D8). A read that must stay bare is listed with a reason in %s:\n\t%s\t%d\t<tag>: <reason>", site.file, n, read, bareRunReadCensusFile, site, n))
 		case entry.count < n:
-			problems = append(problems, fmt.Sprintf("%s:%d: %s makes %d bare %s read(s), the census allows %d: read the new one through store.ObserveRun (ADR-181 D8)", bareRunReadCensusFile, entry.line, site.file+" "+site.function, n, site.read, entry.count))
+			problems = append(problems, fmt.Sprintf("%s:%d: %s makes %d bare %s read(s), the census allows %d: read the new one through store.ObserveRun (ADR-181 D8)", bareRunReadCensusFile, entry.line, site.file+" "+site.function, n, read, entry.count))
 		case entry.count > n:
-			problems = append(problems, fmt.Sprintf("%s:%d: %s makes %d bare %s read(s) now, the census still allows %d: lower the count, so the census says only what is true", bareRunReadCensusFile, entry.line, site.file+" "+site.function, n, site.read, entry.count))
+			problems = append(problems, fmt.Sprintf("%s:%d: %s makes %d bare %s read(s) now, the census still allows %d: lower the count, so the census says only what is true", bareRunReadCensusFile, entry.line, site.file+" "+site.function, n, read, entry.count))
 		}
 	}
 	for site, entry := range census {
-		if _, ok := tree[site]; !ok {
+		if _, ok := sw.sites[site]; !ok {
 			problems = append(problems, fmt.Sprintf("%s:%d: %s no longer makes a bare %s read: drop the line, so the census says only what is true", bareRunReadCensusFile, entry.line, site.file+" "+site.function, site.read))
 		}
 	}
@@ -156,9 +290,9 @@ func TestBareRunReadsAreOnTheCensus(t *testing.T) {
 
 // parseBareRunReadCensus parses the census: comment lines open with #, every
 // other line is file, function, read, count and reason, tab-separated. A
-// malformed line, an unknown read, a duplicate site, or a reason without a
-// tag its file may carry is refused.
-func parseBareRunReadCensus(path string, raw []byte) (map[bareRunReadSite]bareRunReadEntry, error) {
+// malformed line, a read isRead does not know, a duplicate site, or a reason
+// without a tag its site may carry is refused.
+func parseBareRunReadCensus(p string, raw []byte, isRead func(string) bool) (map[bareRunReadSite]bareRunReadEntry, error) {
 	census := map[bareRunReadSite]bareRunReadEntry{}
 	scanner := bufio.NewScanner(bytes.NewReader(raw))
 	for n := 1; scanner.Scan(); n++ {
@@ -168,51 +302,49 @@ func parseBareRunReadCensus(path string, raw []byte) (map[bareRunReadSite]bareRu
 		}
 		fields := strings.Split(line, "\t")
 		if len(fields) != 5 {
-			return nil, fmt.Errorf("%s:%d: %d tab-separated fields, want file, function, read, count and reason", path, n, len(fields))
+			return nil, fmt.Errorf("%s:%d: %d tab-separated fields, want file, function, read, count and reason", p, n, len(fields))
 		}
 		site := bareRunReadSite{fields[0], fields[1], fields[2]}
-		if _, ok := bareRunReads[site.read]; !ok {
-			return nil, fmt.Errorf("%s:%d: %q is not a bare run read (bareRunReads)", path, n, site.read)
+		if !isRead(site.read) {
+			return nil, fmt.Errorf("%s:%d: %q is neither a bare run read (bareRunReads) nor a relay the sweep derived", p, n, site.read)
 		}
 		count, err := strconv.Atoi(fields[3])
 		if err != nil || count < 1 {
-			return nil, fmt.Errorf("%s:%d: count %q is not a positive integer", path, n, fields[3])
+			return nil, fmt.Errorf("%s:%d: count %q is not a positive integer", p, n, fields[3])
 		}
 		tag, reason, ok := strings.Cut(fields[4], ": ")
 		spec, known := bareRunReadTags[tag]
 		if !ok || !known || strings.TrimSpace(reason) == "" {
-			return nil, fmt.Errorf("%s:%d: reason %q does not open with a census tag and a colon (door, store, test, P5c, P5d, P5e)", path, n, fields[4])
+			return nil, fmt.Errorf("%s:%d: reason %q does not open with a census tag and a colon (door, store, test, P5c, P5d, P5e)", p, n, fields[4])
 		}
-		if !spec.allowed(site.file) {
-			return nil, fmt.Errorf("%s:%d: the %s tag (%s) does not apply to %s", path, n, tag, spec.meaning, site.file)
+		if !spec.allowed(site.file, site.function) {
+			return nil, fmt.Errorf("%s:%d: the %s tag (%s) does not apply to %s %s", p, n, tag, spec.meaning, site.file, site.function)
 		}
 		if _, dup := census[site]; dup {
-			return nil, fmt.Errorf("%s:%d: %s is listed twice", path, n, site)
+			return nil, fmt.Errorf("%s:%d: %s is listed twice", p, n, site)
 		}
 		census[site] = bareRunReadEntry{count: count, reason: fields[4], line: n}
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
+		return nil, fmt.Errorf("read %s: %w", p, err)
 	}
 	return census, nil
 }
 
-func mentionsBareRunRead(src []byte) bool {
-	for read := range bareRunReads {
-		if bytes.Contains(src, []byte(read)) {
-			return true
-		}
-	}
-	return false
+// bareRunReadRelay is a function of a file that makes a bare read and hands
+// its caller the run record.
+type bareRunReadRelay struct {
+	function, ident string
 }
 
 // bareRunReadSites counts, per enclosing function, the references a file
-// makes to a bare run read: a call, a method value, a method expression or
+// makes to the names of reads: a call, a method value, a method expression or
 // a package function named bare. A declaration of that name (a method, an
 // interface method, a struct field, a parameter, a local), a composite
 // literal key, a comment and a string are not reads. A reference outside any
-// function is counted under "-".
-func bareRunReadSites(t *testing.T, rel string, src []byte) map[bareRunReadSite]int {
+// function is counted under "-". It also returns the file's functions that
+// make such a reference and hand the run record to their caller (handsOnTheRun).
+func bareRunReadSites(t *testing.T, rel string, src []byte, reads map[string]bool) (map[bareRunReadSite]int, []bareRunReadRelay) {
 	t.Helper()
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, rel, src, parser.SkipObjectResolution)
@@ -249,27 +381,119 @@ func bareRunReadSites(t *testing.T, rel string, src []byte) map[bareRunReadSite]
 		}
 		return true
 	})
+	scope := runRecordScopeOf(f, rel)
 	sites := map[bareRunReadSite]int{}
-	count := func(function string, root ast.Node) {
+	var relays []bareRunReadRelay
+	count := func(function string, root ast.Node) int {
+		found := 0
 		ast.Inspect(root, func(n ast.Node) bool {
 			id, ok := n.(*ast.Ident)
-			if !ok || declared[id] {
+			if !ok || declared[id] || !reads[id.Name] {
 				return true
 			}
-			if _, read := bareRunReads[id.Name]; read {
-				sites[bareRunReadSite{rel, function, id.Name}]++
-			}
+			sites[bareRunReadSite{rel, function, id.Name}]++
+			found++
 			return true
 		})
+		return found
 	}
 	for _, decl := range f.Decls {
-		if fn, ok := decl.(*ast.FuncDecl); ok {
-			count(funcDeclName(fn), fn)
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok {
+			count("-", decl)
 			continue
 		}
-		count("-", decl)
+		name := funcDeclName(fn)
+		if count(name, fn) > 0 && handsOnTheRun(rel, name, fn, scope) {
+			relays = append(relays, bareRunReadRelay{function: name, ident: fn.Name.Name})
+		}
 	}
-	return sites
+	return sites, relays
+}
+
+// handsOnTheRun reports whether fn's results name the run record, fn being
+// neither the door, whose run is a bound read, nor a method of a store type,
+// whose reads are bareRunReads and whose births return the run they created.
+func handsOnTheRun(rel, name string, fn *ast.FuncDecl, scope runRecordScope) bool {
+	if (rel == bareRunReadDoorFile && name == "ObserveRun") || storeMethod(path.Dir(rel), name) || fn.Type.Results == nil {
+		return false
+	}
+	for _, r := range fn.Type.Results.List {
+		if scope.names(r.Type) {
+			return true
+		}
+	}
+	return false
+}
+
+// runRecordScope is how a file names the run record: through its import of
+// pkg/store (pkg), or bare, inside pkg/store or under a dot import.
+type runRecordScope struct {
+	pkg  string
+	bare bool
+}
+
+func runRecordScopeOf(f *ast.File, rel string) runRecordScope {
+	scope := runRecordScope{bare: path.Dir(rel) == "pkg/store"}
+	for _, imp := range f.Imports {
+		if p, err := strconv.Unquote(imp.Path.Value); err != nil || p != bareRunReadStoreImport {
+			continue
+		}
+		switch {
+		case imp.Name == nil:
+			scope.pkg = "store"
+		case imp.Name.Name == ".":
+			scope.bare = true
+		case imp.Name.Name != "_":
+			scope.pkg = imp.Name.Name
+		}
+	}
+	return scope
+}
+
+// names reports whether the type expression e names the run record, alone or
+// as the element of a pointer, slice, array, map, channel, generic
+// instantiation or returned function.
+func (s runRecordScope) names(e ast.Expr) bool {
+	switch e := e.(type) {
+	case *ast.Ident:
+		return s.bare && e.Name == "Run"
+	case *ast.SelectorExpr:
+		x, ok := e.X.(*ast.Ident)
+		return ok && s.pkg != "" && x.Name == s.pkg && e.Sel.Name == "Run"
+	case *ast.StarExpr:
+		return s.names(e.X)
+	case *ast.ParenExpr:
+		return s.names(e.X)
+	case *ast.ArrayType:
+		return s.names(e.Elt)
+	case *ast.Ellipsis:
+		return s.names(e.Elt)
+	case *ast.MapType:
+		return s.names(e.Key) || s.names(e.Value)
+	case *ast.ChanType:
+		return s.names(e.Value)
+	case *ast.IndexExpr:
+		return s.names(e.X) || s.names(e.Index)
+	case *ast.IndexListExpr:
+		if s.names(e.X) {
+			return true
+		}
+		for _, i := range e.Indices {
+			if s.names(i) {
+				return true
+			}
+		}
+	case *ast.FuncType:
+		if e.Results != nil {
+			for _, r := range e.Results.List {
+				if s.names(r.Type) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // funcDeclName is a function's name as the census writes it: F, T.M or (*T).M.
@@ -298,6 +522,15 @@ func funcDeclName(fn *ast.FuncDecl) string {
 	return name + "." + fn.Name.Name
 }
 
+// baseBareRunReads is the set of base read names, as bareRunReadSites takes it.
+func baseBareRunReads() map[string]bool {
+	reads := map[string]bool{}
+	for read := range bareRunReads {
+		reads[read] = true
+	}
+	return reads
+}
+
 // TestBareRunReadDetectorSeesEveryReach pins the detector on the shapes a
 // read can take, so the census cannot be slipped past by a method value or a
 // package function named bare, and does not accuse a declaration, a comment
@@ -323,7 +556,8 @@ func TestBareRunReadDetectorSeesEveryReach(t *testing.T) {
 	}
 	for _, c := range cases {
 		got := map[string]int{}
-		for site, n := range bareRunReadSites(t, "p.go", []byte(c.src)) {
+		sites, _ := bareRunReadSites(t, "p.go", []byte(c.src), baseBareRunReads())
+		for site, n := range sites {
 			got[site.function+" "+site.read] = n
 		}
 		if fmt.Sprint(got) != fmt.Sprint(c.want) {
@@ -332,29 +566,136 @@ func TestBareRunReadDetectorSeesEveryReach(t *testing.T) {
 	}
 }
 
+// TestBareRunReadRelaysAreFollowed pins the relay derivation on a module in
+// miniature: a wrapper that returns the run it read bare is counted at each
+// reference, through any chain of wrappers and import name, an unexported
+// one only in its own package; a derived result, the door and a store
+// method's run are no relay.
+func TestBareRunReadRelaysAreFollowed(t *testing.T) {
+	t.Parallel()
+	files := []bareRunReadSource{
+		{"pkg/store/store.go", []byte(`package store
+type Run struct{}
+type FilesystemRunStore struct{}
+func (s *FilesystemRunStore) LoadRun() (*Run, error) { return nil, nil }
+func (s *FilesystemRunStore) CreateRun() (*Run, error) { s.LoadRun(); return &Run{}, nil }
+func loadParent(s *FilesystemRunStore) (*Run, error) { return s.LoadRun() }
+func birth(s *FilesystemRunStore) { loadParent(s) }
+`)},
+		{"pkg/store/observe_run.go", []byte(`package store
+func ObserveRun(s *FilesystemRunStore) (*Run, error) { return s.LoadRun() }
+`)},
+		{"pkg/runview/runs.go", []byte(`package runview
+import "github.com/SocialGouv/iterion/pkg/store"
+type Service struct{ rs *store.FilesystemRunStore }
+func (s *Service) LoadRunCtx() (*store.Run, error) { return s.rs.LoadRun() }
+func (s *Service) Snapshot() (bool, error) { _, err := s.rs.LoadRun(); return true, err }
+func (s *Service) list() ([]*store.Run, error) { r, err := s.LoadRunCtx(); return []*store.Run{r}, err }
+func (s *Service) Listed() map[string][]*store.Run { s.list(); return nil }
+`)},
+		{"pkg/server/h.go", []byte(`package server
+import st "github.com/SocialGouv/iterion/pkg/store"
+type Server struct{ runs interface{ LoadRunCtx() (*st.Run, error); Listed() map[string][]*st.Run }; runFor func() (*st.Run, error); store *st.FilesystemRunStore }
+func (s *Server) get() (*st.Run, error) { return s.runs.LoadRunCtx() }
+func (s *Server) wire() { s.runFor = s.get }
+func (s *Server) h() { s.runs.Listed() }
+func (s *Server) other() { list(); loadParent(); s.store.CreateRun(); s.store.ObserveRun() }
+func (s *Server) snap() { s.runs.Snapshot() }
+`)},
+		{"pkg/cli/shapes.go", []byte(`package cli
+import . "github.com/SocialGouv/iterion/pkg/store"
+type Result[T any] struct{ v T }
+type rs interface{ LoadRun() (*Run, error) }
+func Async(s rs) <-chan *Run { s.LoadRun(); return nil }
+func Loader(s rs) func() (*Run, error) { s.LoadRun(); return nil }
+func Pick(s rs) Result[*Run] { s.LoadRun(); return Result[*Run]{} }
+func Consumer(s rs) func(*Run) { s.LoadRun(); return nil }
+func use(s rs) { Async(s); Loader(s); Pick(s); Consumer(s) }
+`)},
+	}
+	sw := sweepBareRunReads(t, files)
+	got := map[string]int{}
+	for site, n := range sw.sites {
+		got[site.file+" "+site.function+" "+site.read] = n
+	}
+	want := map[string]int{
+		"pkg/store/store.go (*FilesystemRunStore).CreateRun LoadRun": 1,
+		"pkg/store/store.go loadParent LoadRun":                      1,
+		"pkg/store/store.go birth loadParent":                        1,
+		"pkg/store/observe_run.go ObserveRun LoadRun":                1,
+		"pkg/runview/runs.go (*Service).LoadRunCtx LoadRun":          1,
+		"pkg/runview/runs.go (*Service).Snapshot LoadRun":            1,
+		"pkg/runview/runs.go (*Service).list LoadRunCtx":             1,
+		"pkg/runview/runs.go (*Service).Listed list":                 1,
+		"pkg/server/h.go (*Server).get LoadRunCtx":                   1,
+		"pkg/server/h.go (*Server).wire get":                         1,
+		"pkg/server/h.go (*Server).h Listed":                         1,
+		"pkg/cli/shapes.go Async LoadRun":                            1,
+		"pkg/cli/shapes.go Loader LoadRun":                           1,
+		"pkg/cli/shapes.go Pick LoadRun":                             1,
+		"pkg/cli/shapes.go Consumer LoadRun":                         1,
+		"pkg/cli/shapes.go use Async":                                1,
+		"pkg/cli/shapes.go use Loader":                               1,
+		"pkg/cli/shapes.go use Pick":                                 1,
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("sites %v, want %v", got, want)
+	}
+	relays := map[string]string{}
+	for name, origin := range sw.relays {
+		relays[name.ident+"@"+name.dir] = origin
+	}
+	wantRelays := map[string]string{
+		"loadParent@pkg/store": "pkg/store/store.go loadParent",
+		"LoadRunCtx@":          "pkg/runview/runs.go (*Service).LoadRunCtx",
+		"list@pkg/runview":     "pkg/runview/runs.go (*Service).list",
+		"Listed@":              "pkg/runview/runs.go (*Service).Listed",
+		"get@pkg/server":       "pkg/server/h.go (*Server).get",
+		"Async@":               "pkg/cli/shapes.go Async",
+		"Loader@":              "pkg/cli/shapes.go Loader",
+		"Pick@":                "pkg/cli/shapes.go Pick",
+	}
+	if fmt.Sprint(relays) != fmt.Sprint(wantRelays) {
+		t.Errorf("relays %v, want %v", relays, wantRelays)
+	}
+}
+
 // TestBareRunReadCensusRefusesAMisleadingLine pins the census parser: a
-// reason must open with a tag its file may carry, so a new read cannot be
+// reason must open with a tag its site may carry, so a new read cannot be
 // filed as the door, a store internal or test support from anywhere.
 func TestBareRunReadCensusRefusesAMisleadingLine(t *testing.T) {
 	t.Parallel()
-	ok := "pkg/runview/x.go\tf\tLoadRun\t1\tP5e: a reader\n"
-	if _, err := parseBareRunReadCensus("census", []byte("# comment\n\n"+ok)); err != nil {
-		t.Fatalf("a well-formed line is refused: %v", err)
-	}
-	for name, line := range map[string]string{
-		"door outside the door":   "pkg/runview/x.go\tf\tLoadRun\t1\tdoor: a read\n",
-		"store outside the store": "pkg/runview/x.go\tf\tLoadRun\t1\tstore: a read\n",
-		"store in test support":   "pkg/store/storetest/x.go\tf\tLoadRun\t1\tstore: a read\n",
-		"test outside test code":  "pkg/runview/x.go\tf\tLoadRun\t1\ttest: a read\n",
-		"unknown tag":             "pkg/runview/x.go\tf\tLoadRun\t1\tP9: a read\n",
-		"untagged reason":         "pkg/runview/x.go\tf\tLoadRun\t1\ta reader\n",
-		"empty reason":            "pkg/runview/x.go\tf\tLoadRun\t1\tP5e: \n",
-		"unknown read":            "pkg/runview/x.go\tf\tLoadRunGitMeta\t1\tP5e: a reader\n",
-		"zero count":              "pkg/runview/x.go\tf\tLoadRun\t0\tP5e: a reader\n",
-		"missing field":           "pkg/runview/x.go\tf\tLoadRun\tP5e: a reader\n",
-		"duplicate site":          ok + ok,
+	isRead := func(read string) bool { _, ok := bareRunReads[read]; return ok }
+	for _, line := range []string{
+		"pkg/runview/x.go\tf\tLoadRun\t1\tP5e: a reader\n",
+		"pkg/store/x.go\t(*FilesystemRunStore).LoadAttempt\tLoadRun\t1\tstore: a read\n",
+		"pkg/store/mongo/x.go\t(*Store).GetIRBlob\tLoadRun\t1\tstore: a read\n",
+		"pkg/store/x.go\tnewRunFromSpec\tLoadRun\t1\tstore: a read\n",
+		"pkg/store/value_format.go\tLoadRunWithValueFormat\tLoadRun\t1\tstore: a read\n",
 	} {
-		if _, err := parseBareRunReadCensus("census", []byte(line)); err == nil {
+		if _, err := parseBareRunReadCensus("census", []byte("# comment\n\n"+line), isRead); err != nil {
+			t.Errorf("a well-formed line is refused: %v", err)
+		}
+	}
+	ok := "pkg/runview/x.go\tf\tLoadRun\t1\tP5e: a reader\n"
+	for name, line := range map[string]string{
+		"door outside the door":             "pkg/runview/x.go\tf\tLoadRun\t1\tdoor: a read\n",
+		"store outside the store":           "pkg/runview/x.go\tf\tLoadRun\t1\tstore: a read\n",
+		"store in test support":             "pkg/store/storetest/x.go\tf\tLoadRun\t1\tstore: a read\n",
+		"store on an exported function":     "pkg/store/human_wait.go\tHasBlockingHumanWait\tLoadRun\t1\tstore: a read\n",
+		"store on another type's method":    "pkg/store/x.go\t(*Coordinator).f\tLoadRun\t1\tstore: a read\n",
+		"store on the other package's type": "pkg/store/mongo/x.go\t(*FilesystemRunStore).f\tLoadRun\t1\tstore: a read\n",
+		"store outside any function":        "pkg/store/x.go\t-\tLoadRun\t1\tstore: a read\n",
+		"test outside test code":            "pkg/runview/x.go\tf\tLoadRun\t1\ttest: a read\n",
+		"unknown tag":                       "pkg/runview/x.go\tf\tLoadRun\t1\tP9: a read\n",
+		"untagged reason":                   "pkg/runview/x.go\tf\tLoadRun\t1\ta reader\n",
+		"empty reason":                      "pkg/runview/x.go\tf\tLoadRun\t1\tP5e: \n",
+		"unknown read":                      "pkg/runview/x.go\tf\tLoadRunGitMeta\t1\tP5e: a reader\n",
+		"zero count":                        "pkg/runview/x.go\tf\tLoadRun\t0\tP5e: a reader\n",
+		"missing field":                     "pkg/runview/x.go\tf\tLoadRun\tP5e: a reader\n",
+		"duplicate site":                    ok + ok,
+	} {
+		if _, err := parseBareRunReadCensus("census", []byte(line), isRead); err == nil {
 			t.Errorf("%s: the census parser accepts %q", name, line)
 		}
 	}

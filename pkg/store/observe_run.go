@@ -26,10 +26,14 @@ import (
 // ctx bound to another run is refused: a fresh read of another run starts
 // from a context without that binding (WithoutRunDataBinding).
 //
-// On a protocol-0 run ObserveRun returns the run LoadRun returns. A
-// protocol-1 run is read only through a bound load: a bare LoadRun refuses
-// it with ErrRunDataBindingRequired, and a build without the iterion_exact
-// tag refuses its payload with ErrRunDataCapability either way.
+// On a protocol-0 run, under a context that carries neither the binding nor
+// the format intent of another run, ObserveRun returns the run LoadRun
+// returns, with one stricter answer on the filesystem store: a run whose
+// deletion marker sits beside its record (a deletion begun, not finished) is
+// refused with ErrRunDeleted, where LoadRun still reads it. A protocol-1 run
+// is read only through a bound load: a bare LoadRun refuses it with
+// ErrRunDataBindingRequired, and a build without the iterion_exact tag
+// refuses its payload with ErrRunDataCapability either way.
 //
 // The store must observe headers (RunDataHeaderStore, found through
 // Unwrap): a store that cannot is refused with ErrRunDataCapability, and no
@@ -100,14 +104,17 @@ func checkObservedRun(observed RunDataHeader, run *Run) error {
 }
 
 // unobservedRunRefusal answers a header observation that failed. Absence,
-// deletion, a changed identity, a missing capability and a context error are
-// the observation's own verdict, in the classes LoadRun gives them. Any other
-// failure (a record whose header does not parse, a transient read error) is
-// answered with LoadRun's refusal of the same record, so the door reports
-// what a bare load reports: ErrRunMetadataUndecodable on a document the load
-// cannot decode, a parser's own sentinel, the same wrapping. That load serves
-// no reader: when it reads a run, the record changed after the observation,
-// and the observation's error stands.
+// deletion, a changed identity, the format intent of another run, a missing
+// capability and a context error are the observation's own verdict, in the
+// classes LoadRun gives them. Any other failure (a record whose header does
+// not parse, a transient read error) is answered with LoadRun's refusal of
+// the same record, so the door reports what a bare load reports:
+// ErrRunMetadataUndecodable on a document the load cannot decode, a parser's
+// own sentinel, the same wrapping. That load is unbound, and an unbound load
+// refuses a protocol-1 run with ErrRunDataBindingRequired whatever its record
+// holds: that refusal says nothing of the record, and the observation's error
+// is returned instead. The load serves no reader: when it reads a run, the
+// record changed after the observation, and the observation's error stands.
 func unobservedRunRefusal(ctx context.Context, s RunStore, id string, observeErr error) error {
 	if ctx.Err() != nil ||
 		errors.Is(observeErr, context.Canceled) ||
@@ -115,11 +122,16 @@ func unobservedRunRefusal(ctx context.Context, s RunStore, id string, observeErr
 		errors.Is(observeErr, ErrRunNotFound) ||
 		errors.Is(observeErr, ErrRunDeleted) ||
 		errors.Is(observeErr, ErrRunDataIdentityChanged) ||
+		errors.Is(observeErr, ErrValueFormatChanged) ||
 		errors.Is(observeErr, ErrRunDataCapability) {
 		return observeErr
 	}
-	if _, loadErr := s.LoadRun(ctx, id); loadErr != nil {
-		return loadErr
+	_, loadErr := s.LoadRun(ctx, id)
+	switch {
+	case loadErr == nil:
+		return fmt.Errorf("store: run %s: its header could not be observed, and the record a load read afterwards is not served: %w", id, observeErr)
+	case errors.Is(loadErr, ErrRunDataBindingRequired):
+		return fmt.Errorf("store: run %s: its header could not be observed: %w", id, observeErr)
 	}
-	return fmt.Errorf("store: run %s: its header could not be observed, and the record a load read afterwards is not served: %w", id, observeErr)
+	return loadErr
 }

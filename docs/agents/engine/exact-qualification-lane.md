@@ -131,14 +131,20 @@ binds it and its format to `ctx`, loads the run under that binding and returns
 both. A successor born under the same ID in between is refused by the store's
 own load (`ErrRunDataIdentityChanged`), and the returned run is compared with
 the observed header again. On protocol 0 it returns what `LoadRun` returns,
-refusals included; protocol 1 is read only through it (a bare `LoadRun`
-answers `ErrRunDataBindingRequired`). A store that cannot observe a header is
-refused, never read unbound; on FS the observation takes the run's write lock.
+refusals included, except under a `ctx` carrying another run's binding or
+format (refused: start from `WithoutRunDataBinding`) and, on FS, for a run
+whose `.deleted` marker sits beside its record (`ErrRunDeleted`). Protocol 1
+is read only through it (a bare `LoadRun` answers `ErrRunDataBindingRequired`).
+A store that cannot observe a header is refused, never read unbound. On FS the
+observation takes the run's write lock: it leaves a lock file even for an
+absent ID, and waits up to 10 s on a held or unwritable lock whatever `ctx`.
 
 `TestBareRunReadsAreOnTheCensus` (`internal/ciguard`) counts, per function of
 every non-test `.go` file, the bare reads `LoadRun`, `LoadRunForListing`,
 `ListRunWindow` and `store.LoadRunWithValueFormat`, and holds them to
-`internal/ciguard/testdata/bare-run-reads.tsv` both ways. A reason opens with
-its tag: `door`, `store`, `test`, or the follow-up that clears the line, `P5c`
-(#3950), `P5d` (#3951) or `P5e` (#3952). A new fresh read goes through the
-door; a migration drops its line.
+`internal/ciguard/testdata/bare-run-reads.tsv` both ways. A function that
+returns the run record it read bare is a relay: each reference to it counts as
+a bare read too (an unexported one in its package), to a fixed point. A reason
+opens with its tag: `door`, `store`, `test`, or the follow-up that clears the
+line, `P5c` (#3950), `P5d` (#3951) or `P5e` (#3952). A new fresh read goes
+through the door; a migration drops its line.

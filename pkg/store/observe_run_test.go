@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -462,4 +464,92 @@ func TestStoreReadersReadProtocolOneThroughTheDoor(t *testing.T) {
 			t.Fatalf("ReadReceiptsForOrigin over a protocol-1 run = (%+v, %v), want no receipt", receipts, err)
 		}
 	})
+}
+
+// TestObserveRunRefusesTheFormatIntentOfAnotherRun: a context carrying run
+// a's format intent reads run b through a bare LoadRun, and the door refuses
+// it with the observation's own ErrValueFormatChanged, loading nothing; a
+// fresh read of b starts from WithoutRunDataBinding.
+func TestObserveRunRefusesTheFormatIntentOfAnotherRun(t *testing.T) {
+	t.Parallel()
+	fs, a := observeRunFixture(t, "a", LegacyValueFormat)
+	if _, err := fs.CreateRunWithValueFormat(t.Context(), RunCreateSpec{ID: "b", WorkflowName: "wf", Format: LegacyValueFormat}); err != nil {
+		t.Fatal(err)
+	}
+	format, err := CaptureRunValueFormat(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, err := WithRunValueFormat(t.Context(), format)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.LoadRun(ctx, "b"); err != nil {
+		t.Fatalf("fixture: a bare LoadRun of b under a's format intent = %v, want the run", err)
+	}
+	s := &interleavedStore{FilesystemRunStore: fs}
+	bound, run, err := ObserveRun(ctx, s, "b")
+	if !errors.Is(err, ErrValueFormatChanged) || bound != nil || run != nil {
+		t.Fatalf("ObserveRun of b under a's format intent = (%v, %+v, %v), want ErrValueFormatChanged", bound, run, err)
+	}
+	if len(s.loads) != 0 {
+		t.Fatalf("ObserveRun loaded b %d time(s) to answer the observation's refusal of the context: %+v", len(s.loads), s.loads)
+	}
+	if _, run, err := ObserveRun(WithoutRunDataBinding(ctx), s, "b"); err != nil || run == nil || run.ID != "b" {
+		t.Fatalf("ObserveRun of b from WithoutRunDataBinding = (%+v, %v), want run b", run, err)
+	}
+}
+
+// failedObservationStore is a filesystem store whose header observation
+// fails with err; its loads are the filesystem store's own.
+type failedObservationStore struct {
+	*FilesystemRunStore
+	err error
+}
+
+func (s *failedObservationStore) ObserveRunDataHeader(context.Context, string) (RunDataHeader, error) {
+	return RunDataHeader{}, s.err
+}
+
+// TestObserveRunKeepsTheCauseOfAFailedProtocolOneObservation: the header of
+// a protocol-1 run cannot be observed (permission denied). The load that
+// answers the failure is unbound, so it refuses the run with
+// ErrRunDataBindingRequired whatever the record holds; the door returns the
+// observation's cause, with the run ID, not that refusal.
+func TestObserveRunKeepsTheCauseOfAFailedProtocolOneObservation(t *testing.T) {
+	t.Parallel()
+	requireIncarnation(t)
+	fs, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.CreateRunWithValueFormat(t.Context(), RunCreateSpec{ID: "inc", WorkflowName: "wf", Format: ExactValueFormat, DataProtocol: IncarnationRunData}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.LoadRun(t.Context(), "inc"); !errors.Is(err, ErrRunDataBindingRequired) {
+		t.Fatalf("fixture: a bare LoadRun of the protocol-1 run = %v, want ErrRunDataBindingRequired", err)
+	}
+	s := &failedObservationStore{FilesystemRunStore: fs, err: &os.PathError{Op: "open", Path: fs.runJSONPath("inc"), Err: os.ErrPermission}}
+	_, run, err := ObserveRun(t.Context(), s, "inc")
+	if run != nil || !errors.Is(err, os.ErrPermission) || errors.Is(err, ErrRunDataBindingRequired) || !strings.Contains(err.Error(), "run inc") {
+		t.Fatalf("ObserveRun of a protocol-1 run whose observation is denied = (%+v, %v), want the permission error naming run inc, not ErrRunDataBindingRequired", run, err)
+	}
+}
+
+// TestObserveRunRefusesARunWhoseDeletionBegan pins the door's stricter answer
+// on protocol 0: the deletion marker beside a run's record, the state a
+// deletion that has begun leaves, is refused with ErrRunDeleted where a bare
+// LoadRun still reads the run.
+func TestObserveRunRefusesARunWhoseDeletionBegan(t *testing.T) {
+	t.Parallel()
+	s, _ := observeRunFixture(t, "r", LegacyValueFormat)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(s.runJSONPath("r")), deletionMarkerName), nil, filePerm); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LoadRun(t.Context(), "r"); err != nil {
+		t.Fatalf("fixture: a bare LoadRun of a run whose deletion began = %v, want the run", err)
+	}
+	if _, run, err := ObserveRun(t.Context(), s, "r"); !errors.Is(err, ErrRunDeleted) || run != nil {
+		t.Fatalf("ObserveRun of a run whose deletion began = (%+v, %v), want ErrRunDeleted", run, err)
+	}
 }
