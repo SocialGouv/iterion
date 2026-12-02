@@ -54,6 +54,8 @@ export type SetupSubscription = Schemas["SetupSubscription"];
 export type SetupSchedule = Schemas["SetupSchedule"];
 export type SetupWebhook = Schemas["SetupWebhook"];
 export type SetupBoundSecret = Schemas["SetupBoundSecret"];
+export type SetupDanglingBinding = Schemas["SetupDanglingBinding"];
+export type SetupSecretOverride = Schemas["SetupSecretOverride"];
 export type SetupLastRun = Schemas["SetupRun"];
 
 export type SetupInvocationKind =
@@ -129,12 +131,15 @@ export function normalizeBotSetup(raw: Schemas["BotSetup"]): BotSetup {
       bound: list(raw.secrets.bound),
       unbound: list(raw.secrets.unbound),
       dangling: list(raw.secrets.dangling),
+      dangling_bindings: list(raw.secrets.dangling_bindings),
+      overrides: list(raw.secrets.overrides),
     },
     funding: {
       ...raw.funding,
       state: asSetupState(raw.funding.state),
       warnings: list(raw.funding.warnings),
       wants: list(raw.funding.wants),
+      unfunded: list(raw.funding.unfunded),
     },
     first_run: { ...raw.first_run, state: asSetupState(raw.first_run.state) },
   };

@@ -563,6 +563,16 @@ func (p *Publisher) previewCredentials(ctx context.Context, spec runview.Credent
 	}
 	posture := p.unfundedPostureFor(wf, sovereignPreview, previewTeamGateway, envFunded, spec.Launch.Trust, runnerPool)
 	refusal := unfundedRefusalFor(spec.Context.TeamID, previewRoutes, metadataFunding(x, posture), !metadataHoldsDefault(x), posture, gateway, x.busy)
+	for _, prov := range previewRoutes.providers {
+		x.out.Providers = append(x.out.Providers, strings.ToLower(prov))
+	}
+	sort.Strings(x.out.Providers)
+	if !envFunded {
+		// The set the unfunded decision judges, on the same attribution and
+		// the same funding reading (unfundedRefusalArm): whether or not an
+		// armed posture refuses for it.
+		x.out.Unfunded = unfundedAmong(previewRoutes.providers, metadataFunding(x, posture))
+	}
 	if refusal == nil && posture.TeamGateway {
 		if tolerated, why := teamGatewayTolerated(previewRoutes.providers, previewRoutes.pins, previewRoutes.primary, metadataFunding(x, posture)); tolerated != "" {
 			x.warn("The run is held to its team's gateway (team_gateway) and no credential it carries funds " + tolerated + " — " + why + ".")

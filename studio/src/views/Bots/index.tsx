@@ -606,7 +606,17 @@ function CategoryGroups({
 function SetupChipBadge({ chip }: { chip: SetupChip }) {
   switch (chip.kind) {
     case "ready":
-      return <Badge variant="success">✓ Ready</Badge>;
+      // The summary checks source, repositories, triggers and first run; it
+      // does not evaluate secrets or funding (partial), so it never says
+      // the bot is ready.
+      return (
+        <Badge
+          variant="success"
+          title="Source, repositories, triggers and the last run check out. Secrets and funding are checked on the bot page."
+        >
+          ✓ Wired
+        </Badge>
+      );
     case "attention":
       return <Badge variant="warning">● Needs attention ({chip.count})</Badge>;
     case "not-set-up":

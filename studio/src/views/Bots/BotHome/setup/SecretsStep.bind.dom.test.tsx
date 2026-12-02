@@ -8,7 +8,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 vi.mock("@/api/botBindings", async () => {
   const actual = await vi.importActual<typeof import("@/api/botBindings")>("@/api/botBindings");
-  return { ...actual, createBinding: vi.fn(), deleteBinding: vi.fn() };
+  return { ...actual, createBinding: vi.fn(), deleteBinding: vi.fn(), updateBinding: vi.fn() };
 });
 vi.mock("@/api/secrets", async () => {
   const actual = await vi.importActual<typeof import("@/api/secrets")>("@/api/secrets");
@@ -22,7 +22,7 @@ vi.mock("@/api/secrets", async () => {
   };
 });
 
-import { createBinding, deleteBinding } from "@/api/botBindings";
+import { createBinding, deleteBinding, updateBinding } from "@/api/botBindings";
 import { createTeamSecret } from "@/api/secrets";
 
 import { setupWith } from "../../__fixtures__/botSetup";
@@ -30,6 +30,7 @@ import SecretsStep from "./SecretsStep";
 
 const bindMock = vi.mocked(createBinding);
 const unbindMock = vi.mocked(deleteBinding);
+const updateMock = vi.mocked(updateBinding);
 const createSecretMock = vi.mocked(createTeamSecret);
 
 function mount(secrets: Partial<ReturnType<typeof setupWith>["secrets"]>) {
@@ -54,6 +55,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   bindMock.mockResolvedValue({} as never);
   unbindMock.mockResolvedValue(undefined);
+  updateMock.mockResolvedValue({} as never);
 });
 afterEach(cleanup);
 
@@ -139,5 +141,61 @@ describe("SecretsStep — unbind", () => {
     expect(unbindMock).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole("button", { name: "Unbind" }));
     await waitFor(() => expect(unbindMock).toHaveBeenCalledWith("t1", "triage-bot", "b1"));
+  });
+});
+
+describe("SecretsStep — a dangling binding", () => {
+  const dangling = {
+    required: ["GH_TOKEN"],
+    unbound: ["GH_TOKEN"],
+    dangling: ["GH_TOKEN"],
+    dangling_bindings: [{ name: "GH_TOKEN", binding_id: "b7" }],
+  };
+
+  it("offers Unbind on the dangling row, by its binding id", async () => {
+    mount(dangling);
+    fireEvent.click(await screen.findByRole("button", { name: "Unbind GH_TOKEN" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Unbind" }));
+    await waitFor(() => expect(unbindMock).toHaveBeenCalledWith("t1", "triage-bot", "b7"));
+  });
+
+  it("rebinds the dangling binding in place", async () => {
+    mount(dangling);
+    const picker = await screen.findByLabelText("Team secret to rebind GH_TOKEN to");
+    fireEvent.click(picker);
+    fireEvent.mouseDown(await screen.findByText("slack-hook"));
+    fireEvent.click(screen.getByRole("button", { name: "Rebind" }));
+    await waitFor(() =>
+      expect(updateMock).toHaveBeenCalledWith("t1", "triage-bot", "b7", { secret_id: "s1" }),
+    );
+    expect(bindMock).not.toHaveBeenCalled();
+  });
+
+  it("binds a name with a dangling binding by updating it, never by a second binding", async () => {
+    mount(dangling);
+    const picker = await screen.findByLabelText("Team secret for GH_TOKEN");
+    fireEvent.click(picker);
+    fireEvent.mouseDown(await screen.findByText("slack"));
+    fireEvent.click(screen.getByRole("button", { name: "Bind" }));
+    await waitFor(() =>
+      expect(updateMock).toHaveBeenCalledWith("t1", "triage-bot", "b7", { secret_id: "s2" }),
+    );
+    expect(bindMock).not.toHaveBeenCalled();
+  });
+
+  it("links to the Bot secrets tab", () => {
+    mount(dangling);
+    expect(screen.getByRole("link", { name: "Bot secrets" }).getAttribute("href")).toBe(
+      "/integrations?tab=bindings",
+    );
+  });
+
+  it("says a name only a webhook override resolves is bound for that webhook's deliveries", () => {
+    mount({
+      required: ["forge_token"],
+      bound: [{ name: "forge_token", secret_name: "forge-gitlab", webhook_id: "w1", webhook_name: "gitlab acme/api" }],
+    });
+    screen.getByText("for deliveries of webhook gitlab acme/api only");
+    expect(screen.queryByRole("button", { name: "Unbind forge_token" })).toBeNull();
   });
 });

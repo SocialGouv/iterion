@@ -3,8 +3,10 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -16,8 +18,10 @@ import (
 	"github.com/SocialGouv/iterion/pkg/bundle"
 	"github.com/SocialGouv/iterion/pkg/cloudsched"
 	"github.com/SocialGouv/iterion/pkg/connection"
+	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 	"github.com/SocialGouv/iterion/pkg/forge"
 	"github.com/SocialGouv/iterion/pkg/identity"
+	iterlog "github.com/SocialGouv/iterion/pkg/log"
 	"github.com/SocialGouv/iterion/pkg/runview"
 	"github.com/SocialGouv/iterion/pkg/secrets"
 	"github.com/SocialGouv/iterion/pkg/store"
@@ -527,5 +531,379 @@ func TestBotSetup_SourceAndNotApplicableStates(t *testing.T) {
 	got, _ = f.setup(t, f.viewer, "warned")
 	if got.Source.State != botsetup.StateAttention || len(got.Source.InvocationWarnings) == 0 {
 		t.Fatalf("source = %+v, want attention on the invocation warning", got.Source)
+	}
+}
+
+// saveSetupRun persists a run of the cloud shape: the bot id the launch
+// resolved and the stored tier that served it.
+func saveSetupRun(t *testing.T, rs store.RunStore, id string, mutate func(*store.Run)) {
+	t.Helper()
+	run, err := rs.CreateRun(t.Context(), id, "main", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.Status = store.RunStatusFinished
+	mutate(run)
+	if err := rs.SaveRun(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A run counts for the bot that ran, by the identity the launch stamped —
+// never by the manifest name a fork shares with its original, and a
+// manifest-less team bot's run counts too.
+func TestBotSetup_FirstRunMatchesTheBotIdentityNotTheManifestName(t *testing.T) {
+	f := newBotSetupFixture(t)
+	ctx := store.WithTenant(context.Background(), "t1")
+	// A fork: slug my-reviewer, manifest name reviewer — the fixture's
+	// "reviewer" team bot never runs.
+	if _, err := f.s.botSources.Create(ctx, botsource.BotSource{TenantID: "t1", Slug: "my-reviewer", Files: map[string]string{
+		botsource.MainBotFile: testBotMain, bundle.ManifestFile: "name: reviewer\ndescription: d\n",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.botSources.Create(ctx, botsource.BotSource{TenantID: "t1", Slug: "solo", Files: map[string]string{botsource.MainBotFile: testBotMain}}); err != nil {
+		t.Fatal(err)
+	}
+	rs, err := store.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.s.runs = newTestRunviewService(t, "", runview.WithStore(rs))
+	saveSetupRun(t, rs, "run-fork", func(r *store.Run) {
+		r.TenantID, r.BotID, r.BotSourceTenant, r.BotSourceTier, r.BundleName = "t1", "my-reviewer", "t1", store.BotSourceTierTeam, "reviewer"
+	})
+	saveSetupRun(t, rs, "run-solo", func(r *store.Run) {
+		r.TenantID, r.BotID, r.BotSourceTenant, r.BotSourceTier = "t1", "solo", "t1", store.BotSourceTierTeam
+	})
+	// The baked catalog twin of "reviewer" ran: not the team bot's run.
+	saveSetupRun(t, rs, "run-baked", func(r *store.Run) {
+		r.TenantID, r.BotID, r.BotSourceTier, r.BundleName = "t1", "reviewer", store.BotSourceTierBaked, "reviewer"
+	})
+
+	fork, _ := f.setup(t, f.viewer, "my-reviewer")
+	if fork.FirstRun.State != botsetup.StateOK || fork.FirstRun.LastRun == nil || fork.FirstRun.LastRun.ID != "run-fork" {
+		t.Errorf("my-reviewer first_run = %+v, want ok on run-fork", fork.FirstRun)
+	}
+	original, _ := f.setup(t, f.viewer, "reviewer")
+	if original.FirstRun.State != botsetup.StateMissing || original.FirstRun.LastRun != nil {
+		t.Errorf("reviewer first_run = %+v, want missing: the fork and the baked twin ran, not this team bot", original.FirstRun)
+	}
+	solo, _ := f.setup(t, f.viewer, "solo")
+	if solo.FirstRun.State != botsetup.StateOK || solo.FirstRun.LastRun == nil || solo.FirstRun.LastRun.ID != "run-solo" {
+		t.Errorf("solo first_run = %+v, want ok on run-solo", solo.FirstRun)
+	}
+
+	sum, _ := f.summary(t, f.viewer)
+	for bot, want := range map[string]botsetup.State{"my-reviewer": botsetup.StateOK, "solo": botsetup.StateOK, "reviewer": botsetup.StateMissing} {
+		if got := sum.Bots[bot].Overall; got != want {
+			t.Errorf("summary chip %s = %+v, want overall %s", bot, sum.Bots[bot], want)
+		}
+	}
+}
+
+type panickingIntegrations struct {
+	forge.RepoIntegrationStore
+}
+
+func (panickingIntegrations) ListByTenant(context.Context, string) ([]forge.RepoIntegration, error) {
+	panic("setup probe: a store driver panicked")
+}
+
+// A step whose reads panic answers unknown with "internal error"; the
+// request and the process carry on, and so does the summary.
+func TestBotSetup_APanickingStepIsUnknownAndTheProcessLives(t *testing.T) {
+	f := newBotSetupFixture(t)
+	f.s.forgeIntegrations = panickingIntegrations{f.ints}
+	got, w := f.setup(t, f.viewer, "reviewer")
+	if w.Code != http.StatusOK {
+		t.Fatalf("setup = %d: %s, want 200", w.Code, w.Body.String())
+	}
+	if got.Repositories.State != botsetup.StateUnknown || got.Repositories.Error != "internal error" {
+		t.Fatalf("repositories = %+v, want unknown with \"internal error\"", got.Repositories)
+	}
+	if strings.Contains(w.Body.String(), "setup probe") {
+		t.Errorf("the panic value reached the answer: %s", w.Body.String())
+	}
+	if got.Source.State != botsetup.StateOK {
+		t.Errorf("source = %+v, want ok: the panic is the repositories step's", got.Source)
+	}
+	if _, w := f.summary(t, f.viewer); w.Code != http.StatusOK {
+		t.Fatalf("summary = %d: %s, want 200", w.Code, w.Body.String())
+	}
+}
+
+// The shared compile recovers its own panic: every caller reads the error,
+// none re-panics.
+func TestBotSetup_APanickingCompileAnswersEveryCallerAnError(t *testing.T) {
+	t.Parallel()
+	calls := 0
+	compiled := onceSetupCompile(func() (*ir.Workflow, error) {
+		calls++
+		panic("setup probe: the compiler panicked")
+	})
+	for i := 0; i < 2; i++ {
+		if wf, err := compiled(); wf != nil || !errors.Is(err, errSetupStepPanicked) {
+			t.Fatalf("call %d = %v, %v; want nil and errSetupStepPanicked", i, wf, err)
+		}
+	}
+	if calls != 1 {
+		t.Errorf("compile ran %d times, want once", calls)
+	}
+}
+
+// A step failure answers its error with absolute paths reduced to their last
+// element, and is logged as a warning — except when the request was
+// cancelled: nothing failed, and nothing is reported.
+func TestBotSetup_AStepFailureIsRedactedAndACancelledRequestIsNotReported(t *testing.T) {
+	f := newBotSetupFixture(t)
+	out := &lockedBuffer{}
+	f.s.logger = iterlog.New(iterlog.LevelWarn, out)
+
+	err := errors.New("compile: /tmp/iterion-bot-123/main.bot:3:1: unexpected token")
+	st := f.s.setupStepFailed(context.Background(), botsetup.StepSecrets, "t1", "reviewer", err)
+	if st.State != botsetup.StateUnknown || strings.Contains(st.Error, "/tmp") || !strings.Contains(st.Error, "main.bot:3:1: unexpected token") {
+		t.Errorf("status = %+v, want unknown naming main.bot without its directory", st)
+	}
+	if !strings.Contains(out.String(), "could not be read") {
+		t.Errorf("a failed step was not logged as a warning: %q", out.String())
+	}
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	before := out.String()
+	st = f.s.setupStepFailed(cancelled, botsetup.StepSecrets, "t1", "reviewer", context.Canceled)
+	if st.State != botsetup.StateUnknown {
+		t.Errorf("status = %+v, want unknown", st)
+	}
+	if out.String() != before {
+		t.Errorf("a cancelled request was logged as a failure: %q", strings.TrimPrefix(out.String(), before))
+	}
+}
+
+// A stored bot that no longer parses: the compile error names the bot's file,
+// never the temp directory the server materialized it in.
+func TestBotSetup_ACompileErrorDoesNotCarryServerPaths(t *testing.T) {
+	f := newBotSetupFixture(t)
+	if _, err := f.s.botSources.Create(store.WithTenant(context.Background(), "t1"), botsource.BotSource{TenantID: "t1", Slug: "stale", Files: map[string]string{
+		botsource.MainBotFile: "workflow main:\n  entry: [\n",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	got, w := f.setup(t, f.viewer, "stale")
+	if got.Secrets.State != botsetup.StateUnknown || !strings.Contains(got.Secrets.Error, "main.bot:2:10") {
+		t.Fatalf("secrets = %+v, want unknown naming main.bot", got.Secrets)
+	}
+	for _, leak := range []string{"iterion-launch-bot-", os.TempDir()} {
+		if strings.Contains(w.Body.String(), leak) {
+			t.Errorf("the setup answer carries %q: %s", leak, w.Body.String())
+		}
+	}
+}
+
+// cronBot seeds a team bot that declares one schedule invocation.
+func (f *botSetupFixture) cronBot(t *testing.T) {
+	t.Helper()
+	if _, err := f.s.botSources.Create(store.WithTenant(context.Background(), "t1"), botsource.BotSource{TenantID: "t1", Slug: "cronbot", Files: map[string]string{
+		botsource.MainBotFile: testBotMain,
+		bundle.ManifestFile:   "name: cronbot\ndescription: d\ninvocations:\n  - kind: schedule\n    schedule: { suggested_cron: \"0 5 * * 1\" }\n",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Only enabled wiring wires: a disabled schedule, subscription or webhook is
+// named and never reads ok, on the setup and on the summary chip.
+func TestBotSetup_DisabledWiringIsNotWired(t *testing.T) {
+	f := newBotSetupFixture(t)
+	f.cronBot(t)
+	ctx := store.WithTenant(context.Background(), "t1")
+	check := func(label string, want botsetup.State, wantIn string) {
+		t.Helper()
+		got, _ := f.setup(t, f.viewer, "cronbot")
+		if got.Triggers.State != want || !strings.Contains(got.Triggers.Summary, wantIn) {
+			t.Errorf("%s: triggers = %+v, want %s naming %q", label, got.Triggers.Status, want, wantIn)
+		}
+		sum, _ := f.summary(t, f.viewer)
+		if want != botsetup.StateOK && sum.Bots["cronbot"].Overall == botsetup.StateOK {
+			t.Errorf("%s: summary chip = %+v, want not ok", label, sum.Bots["cronbot"])
+		}
+	}
+	if err := f.scheds.Create(ctx, cloudsched.ScheduledBot{ID: "s-off", TenantID: "t1", BotID: "cronbot", Cron: "0 5 * * 1", Disabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	check("a disabled schedule alone", botsetup.StateMissing, "1 schedule disabled")
+	if err := f.scheds.Delete(ctx, "s-off"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.subs.Create(ctx, trigger.Subscription{ID: "sub-off", TenantID: "t1", BotID: "cronbot", Invocation: bundle.InvocationKindSchedule, Enabled: false}); err != nil {
+		t.Fatal(err)
+	}
+	check("a disabled subscription alone", botsetup.StateMissing, "1 subscription disabled")
+	if err := f.scheds.Create(ctx, cloudsched.ScheduledBot{ID: "s-on", TenantID: "t1", BotID: "cronbot", Cron: "0 5 * * 1"}); err != nil {
+		t.Fatal(err)
+	}
+	check("an enabled schedule beside a disabled subscription", botsetup.StateAttention, "1 subscription disabled")
+	if err := f.subs.Delete(ctx, "sub-off"); err != nil {
+		t.Fatal(err)
+	}
+	check("an enabled schedule", botsetup.StateOK, "1 wired")
+}
+
+// blockingIntegrations is a hung driver: it ignores its context and answers
+// only once release is closed.
+type blockingIntegrations struct {
+	forge.RepoIntegrationStore
+	release chan struct{}
+}
+
+func (b blockingIntegrations) ListByTenant(context.Context, string) ([]forge.RepoIntegration, error) {
+	<-b.release
+	return nil, errors.New("released")
+}
+
+// The triggers step reads no integration: a hung integrations store leaves
+// the repositories step unknown and the triggers step decided. A keepalive
+// schedule carries its interval and no cron.
+func TestBotSetup_TriggersDoNotWaitOnTheIntegrationsRead(t *testing.T) {
+	f := newBotSetupFixture(t)
+	f.cronBot(t)
+	if err := f.scheds.Create(store.WithTenant(context.Background(), "t1"), cloudsched.ScheduledBot{ID: "s-keep", TenantID: "t1", BotID: "cronbot", IntervalSeconds: 30}); err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	f.s.forgeIntegrations = blockingIntegrations{f.ints, release}
+	got, _ := f.setup(t, f.viewer, "cronbot")
+	if got.Repositories.State != botsetup.StateUnknown {
+		t.Fatalf("repositories = %+v, want unknown on the hung store", got.Repositories.Status)
+	}
+	if got.Triggers.State != botsetup.StateOK || len(got.Triggers.Schedules) != 1 {
+		t.Fatalf("triggers = %+v, want ok on the enabled schedule", got.Triggers)
+	}
+	if sc := got.Triggers.Schedules[0]; sc.IntervalSeconds != 30 || sc.Cron != "" {
+		t.Errorf("schedule = %+v, want interval_seconds 30 and no cron", sc)
+	}
+}
+
+// Funding is ok only when every provider the launch attributes is funded,
+// and only the selected candidates serving those providers speak for it.
+func TestBotSetup_FundingReadsEveryAttributedProvider(t *testing.T) {
+	t.Parallel()
+	reopens := time.Date(2026, 12, 2, 6, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name      string
+		preview   runview.CredentialPreview
+		state     botsetup.State
+		label     string
+		summaryIn string
+	}{{
+		name: "a selected key for a provider the run does not call, the one it calls unfunded",
+		preview: runview.CredentialPreview{
+			Providers:  []string{"anthropic"},
+			Unfunded:   []string{"anthropic"},
+			Candidates: []runview.CredentialPreviewCandidate{{ID: "o", Wire: "openai", Provider: "openai", Label: "oai", Tier: "team", Selected: true}},
+		},
+		state: botsetup.StateAttention, summaryIn: "No credential found",
+	}, {
+		name: "one of two attributed providers unfunded",
+		preview: runview.CredentialPreview{
+			Providers:  []string{"anthropic", "openai"},
+			Unfunded:   []string{"openai"},
+			Candidates: []runview.CredentialPreviewCandidate{{ID: "a", Wire: "anthropic", Provider: "anthropic", Label: "ant", Tier: "team", Selected: true}},
+		},
+		state: botsetup.StateAttention, label: "ant", summaryIn: "No credential for openai",
+	}, {
+		name: "the label comes from a provider the run calls",
+		preview: runview.CredentialPreview{
+			Providers: []string{"anthropic"},
+			Candidates: []runview.CredentialPreviewCandidate{
+				{ID: "o", Wire: "openai", Provider: "openai", Label: "oai", Tier: "team", Selected: true},
+				{ID: "a", Wire: "anthropic", Provider: "anthropic", Label: "ant", Tier: "team", Selected: true},
+			},
+		},
+		state: botsetup.StateOK, label: "ant", summaryIn: `anthropic "ant"`,
+	}, {
+		name: "the second selected candidate the run calls is exhausted",
+		preview: runview.CredentialPreview{
+			Providers: []string{"anthropic", "openai"},
+			Candidates: []runview.CredentialPreviewCandidate{
+				{ID: "a", Wire: "anthropic", Provider: "anthropic", Label: "ant", Tier: "team", Selected: true},
+				{ID: "o", Wire: "openai", Provider: "openai", Label: "oai", Tier: "team", Selected: true, ReopensAt: &reopens},
+			},
+		},
+		state: botsetup.StateAttention, label: "ant", summaryIn: `openai "oai" exhausted until 2026-12-02T06:00:00Z`,
+	}}
+	for _, tc := range cases {
+		var out botsetup.FundingStep
+		projectFunding(&out, tc.preview)
+		if out.State != tc.state || out.CredentialLabel != tc.label || !strings.Contains(out.Summary, tc.summaryIn) {
+			t.Errorf("%s: funding = %+v, want %s labelled %q naming %q", tc.name, out, tc.state, tc.label, tc.summaryIn)
+		}
+	}
+}
+
+// A name a webhook's secret override pins — a GitLab project-token
+// connection's forge_token is pinned there and nowhere else — is bound for
+// that webhook's deliveries, as the launch resolver binds it; never unbound.
+func TestBotSetup_AWebhookSecretOverrideBindsTheNameForItsDeliveries(t *testing.T) {
+	f := newBotSetupFixture(t)
+	ctx := store.WithTenant(context.Background(), "t1")
+	if _, err := f.s.botSources.Create(ctx, botsource.BotSource{TenantID: "t1", Slug: "forgebot", Files: map[string]string{
+		botsource.MainBotFile: "secrets:\n  forge_token:\n    as: file\n\n" + testBotMain,
+		bundle.ManifestFile:   "name: forgebot\ndescription: d\ninvocations:\n  - kind: command\n    command: { name: fixit, scope: any }\n",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.gens.Create(ctx, secrets.GenericSecret{ID: "managed-proj-tok", ScopeTeamID: "t1", Name: "forge-gitlab-acme-api-project-bot"}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := webhooks.Config{ID: "w-prov", TenantID: "t1", Name: "gitlab acme/api", Enabled: true, BotIDs: []string{"forgebot"}, DefaultBotID: "forgebot",
+		ProjectAllowlist: []string{"acme/api"}, SecretOverrides: map[string]string{"forge_token": "managed-proj-tok"}, ProvisionedBy: "forge:c1"}
+	if err := f.hooks.Create(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	res, _, err := secrets.ResolveGenericWithBindingsReport(ctx, f.gens, f.binds, "t1", webhookActor(cfg.ID), "forgebot", []string{"forge_token"}, cfg.SecretOverrides, nil, nil)
+	if err != nil || res["forge_token"].SourceScope != "webhook-override" {
+		t.Fatalf("the launch resolver = %+v, %v; want forge_token from the webhook override — the premise", res, err)
+	}
+	got, _ := f.setup(t, f.viewer, "forgebot")
+	want := []botsetup.SetupBoundSecret{{Name: "forge_token", SecretName: "forge-gitlab-acme-api-project-bot", WebhookID: "w-prov", WebhookName: "gitlab acme/api"}}
+	if len(got.Secrets.Unbound) != 0 || !slices.Equal(got.Secrets.Bound, want) || got.Secrets.State == botsetup.StateMissing {
+		t.Errorf("secrets = %+v, want forge_token bound for the deliveries of w-prov", got.Secrets)
+	}
+	wantOverride := []botsetup.SetupSecretOverride{{Name: "forge_token", SecretName: "forge-gitlab-acme-api-project-bot", WebhookID: "w-prov", WebhookName: "gitlab acme/api"}}
+	if !slices.Equal(got.Secrets.Overrides, wantOverride) {
+		t.Errorf("overrides = %+v, want the webhook's override listed", got.Secrets.Overrides)
+	}
+}
+
+// A binding counts only when it points at a team secret of this team, the
+// launch resolver's rule: a binding to the caller's personal secret is
+// dropped by the launch, so it dangles, with its id.
+func TestBotSetup_ABindingToAPersonalSecretDangles(t *testing.T) {
+	f := newBotSetupFixture(t)
+	ctx := store.WithTenant(context.Background(), "t1")
+	if _, err := f.s.botSources.Create(ctx, botsource.BotSource{TenantID: "t1", Slug: "pbot", Files: map[string]string{
+		botsource.MainBotFile: "secrets:\n  api_key:\n    as: file\n\n" + testBotMain,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.gens.Create(ctx, secrets.GenericSecret{ID: "mine", ScopeTeamID: "t1", ScopeUserID: f.viewer.UserID, Name: "my-personal-key"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.binds.Create(ctx, secrets.BotSecretBinding{ID: "legacy", TenantID: "t1", BotID: "pbot", SecretID: "mine", SecretNameForWorkflow: "api_key"}); err != nil {
+		t.Fatal(err)
+	}
+	res, _, err := secrets.ResolveGenericWithBindingsReport(ctx, f.gens, f.binds, "t1", f.viewer.UserID, "pbot", []string{"api_key"}, nil, nil, nil)
+	if _, ok := res["api_key"]; ok || err != nil {
+		t.Fatalf("the launch resolver resolved api_key (%v) — the premise is that it drops the binding", err)
+	}
+	got, _ := f.setup(t, f.viewer, "pbot")
+	if got.Secrets.State != botsetup.StateMissing || !slices.Equal(got.Secrets.Unbound, []string{"api_key"}) {
+		t.Errorf("secrets = %+v, want api_key unbound and missing", got.Secrets)
+	}
+	if want := []botsetup.SetupDanglingBinding{{Name: "api_key", BindingID: "legacy"}}; !slices.Equal(got.Secrets.DanglingBindings, want) || !slices.Equal(got.Secrets.Dangling, []string{"api_key"}) {
+		t.Errorf("dangling = %v / %+v, want the binding named with its id", got.Secrets.Dangling, got.Secrets.DanglingBindings)
 	}
 }

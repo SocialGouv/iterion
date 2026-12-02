@@ -38,6 +38,8 @@ export function setupWith(states: Steps = {}, over: Partial<BotSetup> = {}): Bot
       unbound: [],
       unbound_optional: [],
       dangling: [],
+      dangling_bindings: [],
+      overrides: [],
     },
     funding: {
       state: st("funding"),
@@ -47,6 +49,7 @@ export function setupWith(states: Steps = {}, over: Partial<BotSetup> = {}): Bot
       credential_tier: "team",
       reason: "",
       wants: [],
+      unfunded: [],
       warnings: [],
       daily_cap_reached: false,
     },

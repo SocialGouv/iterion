@@ -142,6 +142,18 @@ type CredentialPreview struct {
 	// the same verdict the launch gate returns, carried as a fact rather
 	// than left to be read back from a warning's text.
 	Refusal *CredentialPreviewRefusal `json:"refusal,omitempty"`
+	// Unfunded lists the providers the launch attributes to the run's model
+	// routes that no predicted credential funds — the set the live launch's
+	// unfunded decision judges. A launch that does not refuse runs them on
+	// the runner's environment, if it holds a credential for them. Empty for
+	// a run funded by the runner's gateway (env_funded), which acquires
+	// nothing by design.
+	Unfunded []string `json:"unfunded,omitempty"`
+	// Providers lists the providers the launch attributes to the run's model
+	// routes, lowercased and sorted: the providers a selected candidate must
+	// serve to fund this run. Empty when no route names one the walk can
+	// attribute.
+	Providers []string `json:"providers,omitempty"`
 }
 
 // CredentialPreviewRefusal is the funding refusal a launch would meet.

@@ -168,7 +168,7 @@ func (s *Service) ListRunRecordsCtx(ctx context.Context, f ListFilter) ([]*store
 
 // listRunRecordsWindow is ListRunRecordsCtx over a store's indexed window.
 // The store evaluates the filters it can; the ones only Go can evaluate
-// (repo, bundle, node) thin its answer here, and while one is set the limit
+// (repo, bundle, match, node) thin its answer here, and while one is set the limit
 // stays here too — pushed down, the store would stop at Limit rows this loop
 // then drops, and the page would come back short.
 func (s *Service) listRunRecordsWindow(ctx context.Context, lister store.RunWindowListingStore, f ListFilter) ([]*store.Run, error) {
@@ -468,9 +468,9 @@ func matchesStoreFilter(r *store.Run, f ListFilter) bool {
 }
 
 // hasGoOnlyFilter reports whether f sets a filter no store evaluates: the
-// repo and bundle matches and the node scan.
+// repo, bundle and Match predicates and the node scan.
 func hasGoOnlyFilter(f ListFilter) bool {
-	return f.Repo != "" || f.Bundle != "" || f.Node != ""
+	return f.Repo != "" || f.Bundle != "" || f.Node != "" || f.Match != nil
 }
 
 // matchesGoOnlyFilter is the cheap part of the filters no store evaluates;
@@ -480,6 +480,9 @@ func matchesGoOnlyFilter(r *store.Run, f ListFilter) bool {
 		return false
 	}
 	if f.Bundle != "" && !strings.EqualFold(resolveBundleName(r.BundleName, r.BundlePath), f.Bundle) {
+		return false
+	}
+	if f.Match != nil && !f.Match(r) {
 		return false
 	}
 	return true

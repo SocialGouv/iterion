@@ -47,8 +47,10 @@ export default function TriggersStep({
   const t = setup.triggers;
   const [deliveriesFor, setDeliveriesFor] = useState<SetupWebhook | null>(null);
   const subsByKind = (k: string) => t.subscriptions.filter((s) => s.kind === k);
-  const wiredKinds = new Set<string>(t.subscriptions.map((s) => s.kind));
-  if (t.schedules.length > 0) wiredKinds.add("schedule");
+  // Only enabled wiring wires a kind: a disabled subscription or schedule is
+  // listed, not counted.
+  const wiredKinds = new Set<string>(t.subscriptions.filter((s) => s.enabled).map((s) => s.kind));
+  if (t.schedules.some((s) => s.enabled)) wiredKinds.add("schedule");
   if (setup.repositories.repos.length > 0) {
     wiredKinds.add("forge");
     wiredKinds.add("command");
@@ -207,7 +209,10 @@ function ScheduleRow({
   const [cron, setCron] = useState(schedule.cron);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const dirty = cron.trim() !== schedule.cron;
+  // A keepalive schedule relaunches on an interval and has no cron to edit.
+  const interval = schedule.interval_seconds ?? 0;
+  const keepalive = interval > 0;
+  const dirty = !keepalive && cron.trim() !== schedule.cron;
   const human = cron.trim() ? humanizeCron(cron.trim()) : null;
 
   const save = async (patch: { cron?: string; disabled?: boolean }, done: string) => {
@@ -231,14 +236,18 @@ function ScheduleRow({
         <Badge variant="info" size="sm">
           schedule
         </Badge>
-        <Input
-          type="text"
-          value={cron}
-          onChange={(e) => setCron(e.target.value)}
-          aria-label={`Cron for the schedule ${schedule.repo_full_name || schedule.id}`}
-          size="sm"
-          className="w-32 font-mono"
-        />
+        {keepalive ? (
+          <span className="font-mono text-fg-default">every {interval} s (keepalive)</span>
+        ) : (
+          <Input
+            type="text"
+            value={cron}
+            onChange={(e) => setCron(e.target.value)}
+            aria-label={`Cron for the schedule ${schedule.repo_full_name || schedule.id}`}
+            size="sm"
+            className="w-32 font-mono"
+          />
+        )}
         <span className="text-fg-muted">{schedule.timezone || "UTC"}</span>
         {schedule.repo_full_name && (
           <span className="font-mono text-fg-muted">{schedule.repo_full_name}</span>
@@ -269,7 +278,11 @@ function ScheduleRow({
         )}
       </div>
       <p className="text-caption text-fg-muted">
-        {human ? `Runs ${human}` : "Runs on a cron cadence"}
+        {keepalive
+          ? `Relaunches every ${interval} s`
+          : human
+            ? `Runs ${human}`
+            : "Runs on a cron cadence"}
         {schedule.next_run_at ? ` · next ${formatDateTime(schedule.next_run_at)}` : ""}
       </p>
       {schedule.last_error && (

@@ -116,31 +116,84 @@ func sameBot(a, b string) bool {
 	return a == b || botregistry.NormalizeName(a) == botregistry.NormalizeName(b)
 }
 
+// errSetupStepPanicked is the error of a step whose reads panicked. The panic
+// itself is reported where it is recovered; the answer names no internals.
+var errSetupStepPanicked = errors.New("internal error")
+
 // awaitSetupStep runs fill in its own goroutine under botSetupStepTimeout and
 // returns the function that waits for its result. When the deadline passes
-// first, the wait answers timedOut; the goroutine's late result is dropped
-// into a buffered channel nobody reads.
-func awaitSetupStep[T any](ctx context.Context, step string, fill func(context.Context) T, timedOut func(error) T) func() T {
+// first, the wait answers failed; the goroutine's late result is dropped into
+// a buffered channel nobody reads. A panic in fill is recovered and reported,
+// and the step answers failed(errSetupStepPanicked): one broken step never
+// takes the process down.
+func awaitSetupStep[T any](ctx context.Context, step string, fill func(context.Context) T, failed func(error) T) func() T {
 	sctx, cancel := context.WithTimeout(ctx, botSetupStepTimeout)
 	ch := make(chan T, 1)
-	errtrack.Go("server.botSetup."+step, func() { ch <- fill(sctx) })
+	go func() {
+		defer func() {
+			if p := recover(); p != nil {
+				errtrack.CapturePanicFields(p, map[string]any{"surface": "server.botSetup." + step})
+				ch <- failed(errSetupStepPanicked)
+			}
+		}()
+		ch <- fill(sctx)
+	}()
 	return func() T {
 		defer cancel()
 		select {
 		case v := <-ch:
 			return v
 		case <-sctx.Done():
-			return timedOut(fmt.Errorf("%s: %w", step, sctx.Err()))
+			// The waits run one after another, so a step that answered in
+			// time may be read after its deadline passed: its answer wins.
+			select {
+			case v := <-ch:
+				return v
+			default:
+			}
+			return failed(fmt.Errorf("%s: %w", step, sctx.Err()))
 		}
 	}
 }
 
-// setupStepFailed is the status of a step whose source failed: unknown, the
-// error on the step, logged and reported.
-func (s *Server) setupStepFailed(step, teamID, bot string, err error) botsetup.Status {
-	s.logWarn("bot setup %s/%s: step %s could not be read: %v", teamID, bot, step, err)
-	errtrack.CaptureError(err, map[string]any{"surface": "server.botSetup", "step": step, "team_id": teamID, "bot": bot})
-	return botsetup.Status{State: botsetup.StateUnknown, Summary: "Could not be read", Error: err.Error()}
+// onceSetupCompile runs compile once for every caller. A panic in it is
+// recovered and reported once, and every caller reads errSetupStepPanicked:
+// sync.OnceValues alone re-panics the same value in each caller.
+func onceSetupCompile(compile func() (*ir.Workflow, error)) func() (*ir.Workflow, error) {
+	return sync.OnceValues(func() (wf *ir.Workflow, err error) {
+		defer func() {
+			if p := recover(); p != nil {
+				errtrack.CapturePanicFields(p, map[string]any{"surface": "server.botSetup.compile"})
+				wf, err = nil, errSetupStepPanicked
+			}
+		}()
+		return compile()
+	})
+}
+
+// setupStepFailed is the status of a step whose source failed: unknown, with
+// the error on the step, its absolute paths reduced to their last element.
+// The failure is logged and reported, except when ctx was cancelled — the
+// caller went away, and nothing failed — or when it is a recovered panic,
+// already reported where it was recovered.
+func (s *Server) setupStepFailed(ctx context.Context, step, teamID, bot string, err error) botsetup.Status {
+	status := setupUnknown(err)
+	switch {
+	case errors.Is(ctx.Err(), context.Canceled):
+		s.logDebug("bot setup %s/%s: step %s not read: the request was cancelled: %v", teamID, bot, step, err)
+	case errors.Is(err, errSetupStepPanicked):
+		s.logWarn("bot setup %s/%s: step %s panicked", teamID, bot, step)
+	default:
+		s.logWarn("bot setup %s/%s: step %s could not be read: %v", teamID, bot, step, err)
+		errtrack.CaptureError(err, map[string]any{"surface": "server.botSetup", "step": step, "team_id": teamID, "bot": bot})
+	}
+	return status
+}
+
+// setupUnknown is the unknown status err leaves a step in, as the answer
+// carries it: absolute paths reduced to their last element.
+func setupUnknown(err error) botsetup.Status {
+	return botsetup.Status{State: botsetup.StateUnknown, Summary: "Could not be read", Error: redactAbsolutePathsInText(err.Error())}
 }
 
 // notWired is the status of a step whose store this server does not wire.
@@ -189,11 +242,11 @@ func (s *Server) botSetup(ctx context.Context, id auth.Identity, teamID string, 
 	}
 	// The secrets and funding steps both read the compiled workflow: one
 	// compile, shared, whichever step asks first.
-	compiled := sync.OnceValues(func() (*ir.Workflow, error) {
+	compiled := onceSetupCompile(func() (*ir.Workflow, error) {
 		return s.compileSetupWorkflow(ctx, teamID, botID)
 	})
 	failed := func(step string) func(error) botsetup.Status {
-		return func(err error) botsetup.Status { return s.setupStepFailed(step, teamID, botID, err) }
+		return func(err error) botsetup.Status { return s.setupStepFailed(ctx, step, teamID, botID, err) }
 	}
 	repos := awaitSetupStep(ctx, botsetup.StepRepositories, func(ctx context.Context) botsetup.RepositoriesStep {
 		return s.repositoriesStep(ctx, teamID, bot.entry)
@@ -216,7 +269,7 @@ func (s *Server) botSetup(ctx context.Context, id auth.Identity, teamID string, 
 		return botsetup.FundingStep{Status: failed(botsetup.StepFunding)(err)}
 	})
 	firstRun := awaitSetupStep(ctx, botsetup.StepFirstRun, func(ctx context.Context) botsetup.FirstRunStep {
-		return s.firstRunStep(ctx, teamID, botID)
+		return s.firstRunStep(ctx, teamID, bot)
 	}, func(err error) botsetup.FirstRunStep {
 		return botsetup.FirstRunStep{Status: failed(botsetup.StepFirstRun)(err), WindowDays: botSetupRunWindowDays}
 	})
@@ -270,8 +323,17 @@ func normalizeSetupSlices(out *botsetup.BotSetup) {
 	if out.Secrets.Dangling == nil {
 		out.Secrets.Dangling = []string{}
 	}
+	if out.Secrets.DanglingBindings == nil {
+		out.Secrets.DanglingBindings = []botsetup.SetupDanglingBinding{}
+	}
+	if out.Secrets.Overrides == nil {
+		out.Secrets.Overrides = []botsetup.SetupSecretOverride{}
+	}
 	if out.Funding.Warnings == nil {
 		out.Funding.Warnings = []string{}
+	}
+	if out.Funding.Unfunded == nil {
+		out.Funding.Unfunded = []string{}
 	}
 }
 
@@ -336,12 +398,12 @@ func (s *Server) repositoriesStep(ctx context.Context, teamID string, e botregis
 	}
 	conns, err := s.forgeConnections.ListByTenant(ctx, teamID)
 	if err != nil {
-		out.Status = s.setupStepFailed(botsetup.StepRepositories, teamID, e.Name, fmt.Errorf("list forge connections: %w", err))
+		out.Status = s.setupStepFailed(ctx, botsetup.StepRepositories, teamID, e.Name, fmt.Errorf("list forge connections: %w", err))
 		return out
 	}
 	integrations, err := s.forgeIntegrations.ListByTenant(ctx, teamID)
 	if err != nil {
-		out.Status = s.setupStepFailed(botsetup.StepRepositories, teamID, e.Name, fmt.Errorf("list repo integrations: %w", err))
+		out.Status = s.setupStepFailed(ctx, botsetup.StepRepositories, teamID, e.Name, fmt.Errorf("list repo integrations: %w", err))
 		return out
 	}
 	out.ForgeConnections = len(conns)
@@ -472,7 +534,7 @@ func (s *Server) triggersStep(ctx context.Context, teamID string, e botregistry.
 	if s.cfg.TriggerStore != nil {
 		subs, err := s.cfg.TriggerStore.ListByBot(ctx, teamID, e.Name)
 		if err != nil {
-			out.Status = s.setupStepFailed(botsetup.StepTriggers, teamID, e.Name, fmt.Errorf("list subscriptions: %w", err))
+			out.Status = s.setupStepFailed(ctx, botsetup.StepTriggers, teamID, e.Name, fmt.Errorf("list subscriptions: %w", err))
 			return out
 		}
 		out.Subscriptions = subscriptionsOf(subs)
@@ -480,37 +542,18 @@ func (s *Server) triggersStep(ctx context.Context, teamID string, e botregistry.
 	if s.scheduledBots != nil {
 		schedules, err := s.scheduledBots.ListByTenant(ctx, teamID)
 		if err != nil {
-			out.Status = s.setupStepFailed(botsetup.StepTriggers, teamID, e.Name, fmt.Errorf("list schedules: %w", err))
+			out.Status = s.setupStepFailed(ctx, botsetup.StepTriggers, teamID, e.Name, fmt.Errorf("list schedules: %w", err))
 			return out
 		}
-		out.Schedules = schedulesOf(schedules, e.Name, s.integrationRepos(ctx, teamID))
+		out.Schedules = schedulesOf(schedules, e.Name)
 	}
 	if s.webhookConfigs != nil {
 		configs, err := s.webhookConfigs.ListByTenant(ctx, teamID)
 		if err != nil {
-			out.Status = s.setupStepFailed(botsetup.StepTriggers, teamID, e.Name, fmt.Errorf("list webhooks: %w", err))
+			out.Status = s.setupStepFailed(ctx, botsetup.StepTriggers, teamID, e.Name, fmt.Errorf("list webhooks: %w", err))
 			return out
 		}
 		out.Webhooks = webhooksOf(configs, e.Name)
-	}
-	return out
-}
-
-// integrationRepos maps the team's integration ids to their repository, for
-// the schedules a forge integration provisioned. A failed read leaves the
-// repository column empty: it labels a schedule, it decides nothing.
-func (s *Server) integrationRepos(ctx context.Context, teamID string) map[string]string {
-	out := map[string]string{}
-	if s.forgeIntegrations == nil {
-		return out
-	}
-	list, err := s.forgeIntegrations.ListByTenant(ctx, teamID)
-	if err != nil {
-		s.logWarn("bot setup %s: schedule repositories are not labelled: list repo integrations: %v", teamID, err)
-		return out
-	}
-	for _, ri := range list {
-		out[ri.ID] = ri.RepoFullName
 	}
 	return out
 }
@@ -524,19 +567,20 @@ func subscriptionsOf(subs []trigger.Subscription) []botsetup.SetupSubscription {
 	return out
 }
 
-func schedulesOf(list []cloudsched.ScheduledBot, botID string, repos map[string]string) []botsetup.SetupSchedule {
+func schedulesOf(list []cloudsched.ScheduledBot, botID string) []botsetup.SetupSchedule {
 	var out []botsetup.SetupSchedule
 	for _, sb := range list {
 		if !sameBot(sb.BotID, botID) {
 			continue
 		}
 		sched := botsetup.SetupSchedule{
-			ID:           sb.ID,
-			Cron:         sb.Cron,
-			Timezone:     "UTC",
-			Enabled:      !sb.Disabled,
-			RepoFullName: repos[sb.RepoIntegrationID],
-			LastError:    sb.LastError,
+			ID:              sb.ID,
+			Cron:            sb.Cron,
+			IntervalSeconds: sb.IntervalSeconds,
+			Timezone:        "UTC",
+			Enabled:         !sb.Disabled,
+			IntegrationID:   sb.RepoIntegrationID,
+			LastError:       sb.LastError,
 		}
 		if !sb.Disabled && !sb.NextFireAt.IsZero() {
 			next := sb.NextFireAt
@@ -565,44 +609,80 @@ func webhooksOf(configs []webhooks.Config, botID string) []botsetup.SetupWebhook
 	return out
 }
 
-// finishTriggers decides the triggers step: a repository integration also
-// wires the forge and command kinds, so the verdict waits for that step.
+// finishTriggers decides the triggers step once the repositories step has
+// answered: a repository integration also wires the forge and command kinds,
+// and it labels the schedules it provisioned with its repository.
 func finishTriggers(t *botsetup.TriggersStep, repos botsetup.RepositoriesStep) {
+	byIntegration := make(map[string]string, len(repos.Repos))
+	for _, r := range repos.Repos {
+		byIntegration[r.IntegrationID] = r.RepoFullName
+	}
+	for i := range t.Schedules {
+		if t.Schedules[i].IntegrationID != "" {
+			t.Schedules[i].RepoFullName = byIntegration[t.Schedules[i].IntegrationID]
+		}
+	}
 	if t.State != "" {
 		return
 	}
 	t.Status = triggersStatus(*t, len(repos.Repos), repos.State == botsetup.StateUnknown)
 }
 
+// triggersStatus decides the triggers step. Only an enabled subscription,
+// schedule or webhook, or a repository integration (which has no disabled
+// state), wires a trigger; a disabled one is named, and keeps the step from
+// ok.
 func triggersStatus(t botsetup.TriggersStep, repoCount int, reposUnknown bool) botsetup.Status {
-	wired := len(t.Subscriptions) + len(t.Schedules) + len(t.Webhooks) + repoCount
-	switch {
-	case len(t.Declared) == 0 && wired == 0 && !reposUnknown:
-		return botsetup.Status{State: botsetup.StateNA, Summary: "Declares no trigger"}
-	case wired == 0 && reposUnknown:
-		return botsetup.Status{State: botsetup.StateUnknown, Summary: "Could not be read", Error: "the repository integrations could not be read, and they wire the forge and command triggers"}
-	case wired == 0:
-		return botsetup.Status{State: botsetup.StateMissing, Summary: fmt.Sprintf("%s declared, none wired", plural(len(t.Declared), "trigger kind", "trigger kinds"))}
+	wired, failing := repoCount, 0
+	disabledSubs, disabledSchedules, disabledHooks := 0, 0, 0
+	for _, sub := range t.Subscriptions {
+		if sub.Enabled {
+			wired++
+		} else {
+			disabledSubs++
+		}
 	}
-	failing, disabled := 0, 0
 	for _, sc := range t.Schedules {
+		if !sc.Enabled {
+			disabledSchedules++
+			continue
+		}
+		wired++
 		if sc.LastError != "" {
 			failing++
 		}
 	}
 	for _, wh := range t.Webhooks {
-		if !wh.Enabled {
-			disabled++
+		if wh.Enabled {
+			wired++
+		} else {
+			disabledHooks++
 		}
 	}
 	var issues []string
 	if failing > 0 {
 		issues = append(issues, plural(failing, "schedule failing", "schedules failing"))
 	}
-	if disabled > 0 {
-		issues = append(issues, plural(disabled, "webhook disabled", "webhooks disabled"))
+	if disabledSubs > 0 {
+		issues = append(issues, plural(disabledSubs, "subscription disabled", "subscriptions disabled"))
 	}
-	if len(issues) > 0 {
+	if disabledSchedules > 0 {
+		issues = append(issues, plural(disabledSchedules, "schedule disabled", "schedules disabled"))
+	}
+	if disabledHooks > 0 {
+		issues = append(issues, plural(disabledHooks, "webhook disabled", "webhooks disabled"))
+	}
+	declared := plural(len(t.Declared), "trigger kind", "trigger kinds")
+	switch {
+	case len(t.Declared) == 0 && wired == 0 && len(issues) == 0 && !reposUnknown:
+		return botsetup.Status{State: botsetup.StateNA, Summary: "Declares no trigger"}
+	case wired == 0 && reposUnknown:
+		return botsetup.Status{State: botsetup.StateUnknown, Summary: "Could not be read", Error: "the repository integrations could not be read, and they wire the forge and command triggers"}
+	case wired == 0 && len(t.Declared) > 0 && len(issues) > 0:
+		return botsetup.Status{State: botsetup.StateMissing, Summary: fmt.Sprintf("%s declared, none enabled: %s", declared, strings.Join(issues, ", "))}
+	case wired == 0 && len(t.Declared) > 0:
+		return botsetup.Status{State: botsetup.StateMissing, Summary: fmt.Sprintf("%s declared, none wired", declared)}
+	case len(issues) > 0:
 		return botsetup.Status{State: botsetup.StateAttention, Summary: strings.Join(issues, ", ")}
 	}
 	return botsetup.Status{State: botsetup.StateOK, Summary: fmt.Sprintf("%d declared · %s", len(t.Declared), plural(wired, "wired", "wired"))}
@@ -665,7 +745,7 @@ func (s *Server) secretsStep(ctx context.Context, id auth.Identity, teamID, botI
 	var out botsetup.SecretsStep
 	wf, err := compiled()
 	if err != nil {
-		out.Status = s.setupStepFailed(botsetup.StepSecrets, teamID, botID, err)
+		out.Status = s.setupStepFailed(ctx, botsetup.StepSecrets, teamID, botID, err)
 		return out
 	}
 	out.Required = wf.RequiredSecretNames()
@@ -676,28 +756,54 @@ func (s *Server) secretsStep(ctx context.Context, id auth.Identity, teamID, botI
 	}
 	visible, err := s.genericSecrets.ListByTeam(ctx, teamID, id.UserID)
 	if err != nil {
-		out.Status = s.setupStepFailed(botsetup.StepSecrets, teamID, botID, fmt.Errorf("list team secrets: %w", err))
+		out.Status = s.setupStepFailed(ctx, botsetup.StepSecrets, teamID, botID, fmt.Errorf("list team secrets: %w", err))
 		return out
 	}
 	var bindings []secrets.BotSecretBinding
 	if s.botBindings != nil {
 		bindings, err = s.botBindings.ListByTenantBot(ctx, teamID, botID)
 		if err != nil {
-			out.Status = s.setupStepFailed(botsetup.StepSecrets, teamID, botID, fmt.Errorf("list bot bindings: %w", err))
+			out.Status = s.setupStepFailed(ctx, botsetup.StepSecrets, teamID, botID, fmt.Errorf("list bot bindings: %w", err))
 			return out
 		}
 	}
-	personalOnly := matchSecrets(&out, visible, bindings, id.UserID)
+	var hooks []webhooks.Config
+	if s.webhookConfigs != nil {
+		configs, err := s.webhookConfigs.ListByTenant(ctx, teamID)
+		if err != nil {
+			out.Status = s.setupStepFailed(ctx, botsetup.StepSecrets, teamID, botID, fmt.Errorf("list webhooks: %w", err))
+			return out
+		}
+		for _, cfg := range configs {
+			if webhookNamesBot(cfg, botID) {
+				hooks = append(hooks, cfg)
+			}
+		}
+	}
+	personalOnly := matchSecrets(&out, visible, bindings, hooks, teamID, id.UserID)
 	out.Status = secretsStatus(out, personalOnly)
 	return out
 }
 
-// matchSecrets resolves each required name the way the launch resolves it,
-// by name and without reading a value: a secret binding of the bot whose team
-// secret exists, else a team secret of that name. A name only the caller's
-// personal secret resolves is bound for the caller's launches alone, and its
-// count is returned. Bindings whose team secret is gone are dangling.
-func matchSecrets(out *botsetup.SecretsStep, visible []secrets.GenericSecret, bindings []secrets.BotSecretBinding, userID string) (personalOnly int) {
+// bindableTeamSecret is the launch resolver's rule for what a binding or a
+// webhook override may point at (secrets.bindableGenericSecretForBotBinding):
+// a team secret of this team, never a personal one. Anything else is dropped
+// by the launch like a deleted secret.
+func bindableTeamSecret(sec secrets.GenericSecret, teamID string) bool {
+	return sec.ScopeTeamID == teamID && sec.ScopeUserID == ""
+}
+
+// matchSecrets resolves each declared name the way the launch resolves it,
+// by name and without reading a value. A webhook's secret override comes
+// first for that webhook's deliveries (secrets.ResolveGenericWithBindingsReport,
+// tier 0); every launch then reads the caller's personal secret, a binding of
+// the bot to a team secret of this team, and a team secret of that name. A
+// name is bound when a binding or a team secret resolves it; a name only the
+// caller's personal secret resolves is bound for the caller's launches alone,
+// and its count is returned; a name only a webhook override resolves is bound
+// for that webhook's deliveries alone. A binding whose secret is gone, or is
+// not a team secret of this team, is dangling: the launch drops it.
+func matchSecrets(out *botsetup.SecretsStep, visible []secrets.GenericSecret, bindings []secrets.BotSecretBinding, hooks []webhooks.Config, teamID, userID string) (personalOnly int) {
 	byID := make(map[string]secrets.GenericSecret, len(visible))
 	teamByName := map[string]secrets.GenericSecret{}
 	personalByName := map[string]bool{}
@@ -717,13 +823,49 @@ func matchSecrets(out *botsetup.SecretsStep, visible []secrets.GenericSecret, bi
 		if b.EffectiveKind() != secrets.BindingKindSecret {
 			continue
 		}
-		if _, ok := byID[b.SecretID]; !ok {
+		if sec, ok := byID[b.SecretID]; !ok || !bindableTeamSecret(sec, teamID) {
 			out.Dangling = append(out.Dangling, b.SecretNameForWorkflow)
+			out.DanglingBindings = append(out.DanglingBindings, botsetup.SetupDanglingBinding{Name: b.SecretNameForWorkflow, BindingID: b.ID})
 			continue
 		}
-		bindingByName[b.SecretNameForWorkflow] = b
+		if _, ok := bindingByName[b.SecretNameForWorkflow]; !ok {
+			bindingByName[b.SecretNameForWorkflow] = b
+		}
 	}
 	sort.Strings(out.Dangling)
+	sort.Slice(out.DanglingBindings, func(i, j int) bool {
+		a, b := out.DanglingBindings[i], out.DanglingBindings[j]
+		if a.Name != b.Name {
+			return a.Name < b.Name
+		}
+		return a.BindingID < b.BindingID
+	})
+	declared := map[string]bool{}
+	for _, name := range append(append([]string(nil), out.Required...), out.Optional...) {
+		declared[name] = true
+	}
+	// overrideByName keeps, per name, the first webhook (by id) whose
+	// override resolves it to a bindable secret.
+	sort.Slice(hooks, func(i, j int) bool { return hooks[i].ID < hooks[j].ID })
+	overrideByName := map[string]botsetup.SetupSecretOverride{}
+	for _, cfg := range hooks {
+		names := make([]string, 0, len(cfg.SecretOverrides))
+		for name := range cfg.SecretOverrides {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			sec, ok := byID[strings.TrimSpace(cfg.SecretOverrides[name])]
+			if !declared[name] || !ok || !bindableTeamSecret(sec, teamID) {
+				continue
+			}
+			o := botsetup.SetupSecretOverride{Name: name, SecretName: sec.Name, WebhookID: cfg.ID, WebhookName: cfg.Name}
+			out.Overrides = append(out.Overrides, o)
+			if _, seen := overrideByName[name]; !seen {
+				overrideByName[name] = o
+			}
+		}
+	}
 	// resolve binds name when something resolves it, and reports whether
 	// only the caller's personal secret does.
 	resolve := func(name string) (bound, personal bool) {
@@ -738,6 +880,10 @@ func matchSecrets(out *botsetup.SecretsStep, visible []secrets.GenericSecret, bi
 		if personalByName[name] {
 			out.Bound = append(out.Bound, botsetup.SetupBoundSecret{Name: name, SecretName: name})
 			return true, true
+		}
+		if o, ok := overrideByName[name]; ok {
+			out.Bound = append(out.Bound, botsetup.SetupBoundSecret{Name: name, SecretName: o.SecretName, WebhookID: o.WebhookID, WebhookName: o.WebhookName})
+			return true, false
 		}
 		return false, false
 	}
@@ -789,7 +935,7 @@ func (s *Server) fundingStep(ctx context.Context, id auth.Identity, teamID, botI
 	}
 	wf, err := compiled()
 	if err != nil {
-		out.Status = s.setupStepFailed(botsetup.StepFunding, teamID, botID, err)
+		out.Status = s.setupStepFailed(ctx, botsetup.StepFunding, teamID, botID, err)
 		return out
 	}
 	if !wf.UsesLLM() {
@@ -805,12 +951,12 @@ func (s *Server) fundingStep(ctx context.Context, id auth.Identity, teamID, botI
 			out.Status = notWired("Credential preview is not available on this server")
 			return out
 		}
-		out.Status = s.setupStepFailed(botsetup.StepFunding, teamID, botID, fmt.Errorf("credential preview: %w", err))
+		out.Status = s.setupStepFailed(ctx, botsetup.StepFunding, teamID, botID, fmt.Errorf("credential preview: %w", err))
 		return out
 	}
 	capStatus, err := s.runs.DailyCap().Status(ctx)
 	if err != nil {
-		out.Status = s.setupStepFailed(botsetup.StepFunding, teamID, botID, fmt.Errorf("daily spend cap: %w", err))
+		out.Status = s.setupStepFailed(ctx, botsetup.StepFunding, teamID, botID, fmt.Errorf("daily spend cap: %w", err))
 		return out
 	}
 	out.DailyCapReached = capStatus.Enabled && capStatus.Exceeded && !capStatus.OverrideActive
@@ -822,7 +968,10 @@ func (s *Server) fundingStep(ctx context.Context, id auth.Identity, teamID, botI
 // model into the funding step. A preview's wires are built from its selected
 // candidates only, so no wire means no credential was found — never "no
 // model": whether the bot calls one is the workflow's answer (UsesLLM), asked
-// before the preview.
+// before the preview. The step is ok only when every provider the launch
+// attributes to the run has a selected candidate (the preview's Unfunded is
+// empty), and only the selected candidates serving those providers speak for
+// it.
 func projectFunding(out *botsetup.FundingStep, preview runview.CredentialPreview) {
 	for _, w := range preview.Warnings {
 		if w != personalPreviewWarning {
@@ -830,17 +979,12 @@ func projectFunding(out *botsetup.FundingStep, preview runview.CredentialPreview
 		}
 	}
 	out.Wants = append([]string{}, preview.Pool.Wants...)
-	var first *runview.CredentialPreviewCandidate
-	for i := range preview.Candidates {
-		if preview.Candidates[i].Selected {
-			first = &preview.Candidates[i]
-			break
-		}
-	}
-	if first != nil {
-		out.Provider = first.Provider
-		out.CredentialLabel = first.Label
-		out.CredentialTier = first.Tier
+	out.Unfunded = append([]string{}, preview.Unfunded...)
+	used := fundingCandidates(preview)
+	if len(used) > 0 {
+		out.Provider = used[0].Provider
+		out.CredentialLabel = used[0].Label
+		out.CredentialTier = used[0].Tier
 	}
 	const lane = " — what your launch would spend"
 	switch {
@@ -852,9 +996,14 @@ func projectFunding(out *botsetup.FundingStep, preview runview.CredentialPreview
 		}
 		out.Status = botsetup.Status{State: botsetup.StateMissing, Summary: summary}
 		return
-	case first == nil:
+	case len(used) == 0:
 		out.Reason = "no team, org or personal credential is found; a run relies on the runner's environment, if it holds one"
 		out.Status = botsetup.Status{State: botsetup.StateAttention, Summary: "No credential found" + lane}
+		return
+	case len(preview.Unfunded) > 0:
+		names := strings.Join(preview.Unfunded, ", ")
+		out.Reason = "no team, org or personal credential funds " + names + "; the routes naming it rely on the runner's environment, if it holds one"
+		out.Status = botsetup.Status{State: botsetup.StateAttention, Summary: "No credential for " + names + lane}
 		return
 	}
 	// The state answers whether a launch is funded. The preview's warnings
@@ -862,33 +1011,80 @@ func projectFunding(out *botsetup.FundingStep, preview runview.CredentialPreview
 	// disclaimers of what a preview cannot see, present on every answer.
 	// Attention is kept for what blocks a launch now — the daily cap, or a
 	// selected credential exhausted until its window reopens.
-	summary := fmt.Sprintf("%s %q%s", first.Provider, first.Label, lane)
-	switch {
-	case out.DailyCapReached:
+	summary := fmt.Sprintf("%s %q%s", used[0].Provider, used[0].Label, lane)
+	if out.DailyCapReached {
 		out.Status = botsetup.Status{State: botsetup.StateAttention, Summary: summary + " · daily spend cap reached"}
 		return
-	case first.ReopensAt != nil:
-		out.Status = botsetup.Status{State: botsetup.StateAttention, Summary: summary + " · exhausted until " + first.ReopensAt.UTC().Format(time.RFC3339)}
-		return
+	}
+	for _, c := range used {
+		if c.ReopensAt != nil {
+			out.Status = botsetup.Status{State: botsetup.StateAttention, Summary: fmt.Sprintf("%s %q exhausted until %s", c.Provider, c.Label, c.ReopensAt.UTC().Format(time.RFC3339)) + lane}
+			return
+		}
 	}
 	out.Status = botsetup.Status{State: botsetup.StateOK, Summary: summary}
 }
 
+// fundingCandidates lists the preview's selected candidates that serve a
+// provider the launch attributes to the run, in the preview's order. When the
+// launch attributes no provider, every selected candidate is listed: no route
+// says which one it spends.
+func fundingCandidates(preview runview.CredentialPreview) []runview.CredentialPreviewCandidate {
+	attributed := make(map[string]bool, len(preview.Providers))
+	for _, p := range preview.Providers {
+		attributed[strings.ToLower(p)] = true
+	}
+	var out []runview.CredentialPreviewCandidate
+	for _, c := range preview.Candidates {
+		if c.Selected && (len(attributed) == 0 || attributed[strings.ToLower(c.Provider)]) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 // ---- first run ----
 
-func (s *Server) firstRunStep(ctx context.Context, teamID, botID string) botsetup.FirstRunStep {
+// setupRunOf is the predicate a run of bot in teamID answers, and nothing
+// else: a cloud run stamps the bot id the launch resolved and the stored tier
+// that served it, so a team bot's run is one its team's row served and a
+// platform or catalog bot's is one no team row served. A run without the
+// stamp carries the identity the executor derives (runview.ResolveBotID).
+func setupRunOf(teamID string, bot setupBot) func(*store.Run) bool {
+	botID := bot.entry.Name
+	teamRow := bot.origin == "tenant"
+	return func(r *store.Run) bool {
+		if r.BotID != "" {
+			return sameBot(r.BotID, botID) && servedByTeamRow(r, teamID) == teamRow
+		}
+		return sameBot(runview.ResolveBotID("", r.BundleName, r.FilePath), botID)
+	}
+}
+
+// servedByTeamRow reports whether teamID's own bot store row served run r:
+// its BotSourceTenant, or for a run that recorded only the tier, the team
+// tier in the run's own team.
+func servedByTeamRow(r *store.Run, teamID string) bool {
+	if r.BotSourceTenant != "" {
+		return r.BotSourceTenant == teamID
+	}
+	return r.BotSourceTier == store.BotSourceTierTeam && r.TenantID == teamID
+}
+
+func (s *Server) firstRunStep(ctx context.Context, teamID string, bot setupBot) botsetup.FirstRunStep {
+	botID := bot.entry.Name
 	out := botsetup.FirstRunStep{WindowDays: botSetupRunWindowDays}
 	if s.runs == nil {
 		out.Status = notWired("Runs are not enabled on this server")
 		return out
 	}
-	runs, err := s.runs.ListCtx(store.WithTenant(ctx, teamID), runview.ListFilter{
-		Bundle: botID,
-		Since:  time.Now().UTC().AddDate(0, 0, -botSetupRunWindowDays),
-		Limit:  1,
+	runs, err := s.runs.ListRunRecordsCtx(store.WithTenant(ctx, teamID), runview.ListFilter{
+		Match: setupRunOf(teamID, bot),
+		Since: time.Now().UTC().AddDate(0, 0, -botSetupRunWindowDays),
+		Limit: 1,
 	})
 	if err != nil {
-		out.Status = s.setupStepFailed(botsetup.StepFirstRun, teamID, botID, fmt.Errorf("list runs: %w", err))
+		out.Status = s.setupStepFailed(ctx, botsetup.StepFirstRun, teamID, botID, fmt.Errorf("list runs: %w", err))
 		return out
 	}
 	if len(runs) == 0 {
@@ -900,7 +1096,7 @@ func (s *Server) firstRunStep(ctx context.Context, teamID, botID string) botsetu
 	return out
 }
 
-func lastRunOf(r runview.RunSummary) *botsetup.SetupRun {
+func lastRunOf(r *store.Run) *botsetup.SetupRun {
 	return &botsetup.SetupRun{ID: r.ID, Status: string(r.Status), StartedAt: r.CreatedAt, FinishedAt: r.FinishedAt}
 }
 
@@ -970,7 +1166,7 @@ type summaryReads struct {
 	schedules    []cloudsched.ScheduledBot
 	webhooks     []webhooks.Config
 	bindings     []secrets.BotSecretBinding
-	runs         []runview.RunSummary
+	runs         []*store.Run
 	// failed names, per step, the read that failed.
 	failed map[string]error
 }
@@ -1041,7 +1237,7 @@ func (s *Server) readSummaryStores(ctx context.Context, teamID string) summaryRe
 	}
 	if s.runs != nil {
 		read(botsetup.StepFirstRun, func(ctx context.Context) summaryRead {
-			list, err := s.runs.ListCtx(store.WithTenant(ctx, teamID), runview.ListFilter{
+			list, err := s.runs.ListRunRecordsCtx(store.WithTenant(ctx, teamID), runview.ListFilter{
 				Since: time.Now().UTC().AddDate(0, 0, -botSetupRunWindowDays),
 				Limit: botSetupSummaryRunLimit,
 			})
@@ -1070,11 +1266,11 @@ func (s *Server) readSummaryStores(ctx context.Context, teamID string) summaryRe
 func (s *Server) botSetupSummary(ctx context.Context, teamID string, entries map[string]summaryBot) botsetup.BotSetupSummary {
 	reads := s.readSummaryStores(ctx, teamID)
 	for step, err := range reads.failed {
-		s.setupStepFailed(step, teamID, "*", err)
+		s.setupStepFailed(ctx, step, teamID, "*", err)
 	}
 	out := botsetup.BotSetupSummary{TeamID: teamID, ObservedAt: time.Now().UTC(), Bots: map[string]botsetup.BotSetupSummaryEntry{}}
 	for name, bot := range entries {
-		entry, include := s.summaryEntryFor(bot, reads)
+		entry, include := s.summaryEntryFor(teamID, bot, reads)
 		if include {
 			out.Bots[name] = entry
 		}
@@ -1084,13 +1280,13 @@ func (s *Server) botSetupSummary(ctx context.Context, teamID string, entries map
 
 // summaryEntryFor folds one bot's chip. A catalog bot the team wired nothing
 // for is left out: it has no chip. A team bot always has one.
-func (s *Server) summaryEntryFor(bot summaryBot, reads summaryReads) (botsetup.BotSetupSummaryEntry, bool) {
+func (s *Server) summaryEntryFor(teamID string, bot summaryBot, reads summaryReads) (botsetup.BotSetupSummaryEntry, bool) {
 	name := bot.entry.Name
 	partial := append([]string(nil), botSetupSummaryPartial...)
 
 	repos := botsetup.RepositoriesStep{NeedsRepo: needsRepo(bot.entry)}
 	if err, failed := reads.failed[botsetup.StepRepositories]; failed {
-		repos.Status = botsetup.Status{State: botsetup.StateUnknown, Summary: "Could not be read", Error: err.Error()}
+		repos.Status = setupUnknown(err)
 	} else {
 		repos.Repos = reposServing(reads.integrations, reads.conns, name)
 		repos.Status = repositoriesStatus(repos)
@@ -1098,23 +1294,23 @@ func (s *Server) summaryEntryFor(bot summaryBot, reads summaryReads) (botsetup.B
 
 	triggers := botsetup.TriggersStep{Declared: declaredKinds(bot.entry)}
 	if err, failed := reads.failed[botsetup.StepTriggers]; failed {
-		triggers.Status = botsetup.Status{State: botsetup.StateUnknown, Summary: "Could not be read", Error: err.Error()}
+		triggers.Status = setupUnknown(err)
 	} else {
 		for _, sub := range reads.subs {
 			if sameBot(sub.BotID, name) {
 				triggers.Subscriptions = append(triggers.Subscriptions, botsetup.SetupSubscription{ID: sub.ID, Kind: string(sub.Invocation), Enabled: sub.Enabled})
 			}
 		}
-		triggers.Schedules = schedulesOf(reads.schedules, name, nil)
+		triggers.Schedules = schedulesOf(reads.schedules, name)
 		triggers.Webhooks = webhooksOf(reads.webhooks, name)
 		finishTriggers(&triggers, repos)
 	}
 
 	var firstRun botsetup.Status
 	if err, failed := reads.failed[botsetup.StepFirstRun]; failed {
-		firstRun = botsetup.Status{State: botsetup.StateUnknown, Summary: "Could not be read", Error: err.Error()}
+		firstRun = setupUnknown(err)
 	} else {
-		firstRun = summaryFirstRun(reads.runs, name)
+		firstRun = summaryFirstRun(reads.runs, setupRunOf(teamID, bot.setupBot))
 		if firstRun.State == botsetup.StateMissing && len(reads.runs) >= botSetupSummaryRunLimit {
 			// The window holds more runs than the summary read: the bot's
 			// may be past the cap, so its absence proves nothing.
@@ -1138,15 +1334,16 @@ func (s *Server) summaryEntryFor(bot summaryBot, reads summaryReads) (botsetup.B
 	return botsetup.BotSetupSummaryEntry{Overall: overall, AttentionCount: count, Configured: configured, Partial: partial}, true
 }
 
-// summaryFirstRun is the first-run verdict over the team's newest runs.
-func summaryFirstRun(runs []runview.RunSummary, botID string) botsetup.Status {
-	var newest *runview.RunSummary
-	for i := range runs {
-		if !strings.EqualFold(runs[i].BundleName, botID) {
+// summaryFirstRun is the first-run verdict over the team's newest runs, for
+// the bot whose runs ofBot accepts.
+func summaryFirstRun(runs []*store.Run, ofBot func(*store.Run) bool) botsetup.Status {
+	var newest *store.Run
+	for _, r := range runs {
+		if !ofBot(r) {
 			continue
 		}
-		if newest == nil || runs[i].CreatedAt.After(newest.CreatedAt) {
-			newest = &runs[i]
+		if newest == nil || r.CreatedAt.After(newest.CreatedAt) {
+			newest = r
 		}
 	}
 	if newest == nil {

@@ -1,7 +1,8 @@
 import { useState } from "react";
+import { Link } from "wouter";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { createBinding, deleteBinding } from "@/api/botBindings";
+import { createBinding, deleteBinding, updateBinding } from "@/api/botBindings";
 import { type BotSetup, invalidateBotSetup } from "@/api/botSetup";
 import { createTeamSecret, isValidSecretName, listTeamSecrets } from "@/api/secrets";
 import { Badge, Button, Dialog, InlineBanner, Input } from "@/components/ui";
@@ -11,7 +12,9 @@ import { errorMessage } from "@/lib/errorHints";
 import { useUIStore } from "@/store/ui";
 
 /** Secrets: each name the workflow needs, bound to a team secret here —
- *  pick an existing one, or create it and bind it in one go. */
+ *  pick an existing one, or create it and bind it in one go. A binding whose
+ *  secret the launch drops is rebound or unbound here; context bindings and
+ *  allowed hosts live in the Bot secrets tab. */
 export default function SecretsStep({
   setup,
   teamID,
@@ -43,15 +46,23 @@ export default function SecretsStep({
     void queryClient.invalidateQueries({ queryKey: ["bot-secret-bindings", teamID, botName] });
   };
 
+  // A name that already has a dangling binding is rebound in place: a second
+  // binding on the same name is refused by the server.
+  const danglingByName = new Map(s.dangling_bindings.map((d) => [d.name, d.binding_id]));
   const bind = async (name: string, secretID: string) => {
     setBusy(true);
     setErr(null);
     try {
-      await createBinding(teamID, botName, {
-        kind: "secret",
-        secret_id: secretID,
-        secret_name_for_workflow: name,
-      });
+      const danglingID = danglingByName.get(name);
+      if (danglingID) {
+        await updateBinding(teamID, botName, danglingID, { secret_id: secretID });
+      } else {
+        await createBinding(teamID, botName, {
+          kind: "secret",
+          secret_id: secretID,
+          secret_name_for_workflow: name,
+        });
+      }
       addToast(`${name} bound`, "success");
       refresh();
     } catch (e) {
@@ -82,8 +93,27 @@ export default function SecretsStep({
     }
   };
 
-  if (s.required.length === 0 && s.optional.length === 0 && s.bound.length === 0) {
-    return <p className="text-xs text-fg-muted">This bot declares no secret.</p>;
+  const tabLink = (
+    <p className="text-caption text-fg-muted">
+      Context bindings and allowed hosts are set in{" "}
+      <Link href="/integrations?tab=bindings" className="text-accent underline">
+        Bot secrets
+      </Link>
+      .
+    </p>
+  );
+  if (
+    s.required.length === 0 &&
+    s.optional.length === 0 &&
+    s.bound.length === 0 &&
+    s.dangling_bindings.length === 0
+  ) {
+    return (
+      <>
+        <p className="text-xs text-fg-muted">This bot declares no secret.</p>
+        {tabLink}
+      </>
+    );
   }
 
   return (
@@ -128,13 +158,16 @@ export default function SecretsStep({
             }}
           />
         ))}
-        {s.bound.map(({ name, secret_name: secretName, binding_id: bindingID }) => (
+        {s.bound.map(({ name, secret_name: secretName, binding_id: bindingID, webhook_name: webhookName }) => (
           <li key={bindingID ?? `resolved:${name}`} className="flex flex-wrap items-center gap-2 text-xs">
             <Badge variant="success" size="sm">
               {bindingID ? "bound" : "resolved"}
             </Badge>
             <span className="font-mono text-fg-default">{name}</span>
             <span className="text-fg-muted">← {secretName}</span>
+            {webhookName && (
+              <span className="text-fg-muted">for deliveries of webhook {webhookName} only</span>
+            )}
             {canManage && bindingID && (
               <Button
                 variant="ghost"
@@ -148,21 +181,95 @@ export default function SecretsStep({
             )}
           </li>
         ))}
-        {s.dangling.map((name) => (
-          <li key={`dangling:${name}`} className="flex flex-wrap items-center gap-2 text-xs">
-            <Badge variant="warning" size="sm">
-              dangling
-            </Badge>
-            <span className="font-mono text-fg-default">{name}</span>
-            <span className="text-fg-muted">
-              bound to a team secret that no longer exists — bind it again.
-            </span>
+        {s.dangling_bindings.map(({ name, binding_id: bindingID }) => (
+          <li key={`dangling:${bindingID}`} className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <Badge variant="warning" size="sm">
+                dangling
+              </Badge>
+              <span className="font-mono text-fg-default">{name}</span>
+              <span className="text-fg-muted">
+                bound to a secret a run cannot use (deleted, or not a team secret) — rebind or unbind it.
+              </span>
+            </div>
+            {canManage && (
+              <div className="flex flex-wrap items-center gap-2">
+                <SecretPicker
+                  id={`rebind-secret-${bindingID}`}
+                  label={`Team secret to rebind ${name} to`}
+                  name={name}
+                  busy={busy}
+                  secrets={secretsQuery.data ?? []}
+                  action="Rebind"
+                  onPick={(id) => void bind(name, id)}
+                />
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  aria-label={`Unbind ${name}`}
+                  onClick={() => void unbind(name, bindingID)}
+                >
+                  Unbind
+                </Button>
+              </div>
+            )}
           </li>
         ))}
       </ul>
+      {tabLink}
       {!canManage && s.unbound.length > 0 && (
         <p className="text-caption text-fg-muted">Ask a team admin to bind the missing secrets.</p>
       )}
+    </>
+  );
+}
+
+/** A team-secret combobox and its action button; the same-named secret is
+ *  offered first. */
+function SecretPicker({
+  id,
+  label,
+  name,
+  busy,
+  secrets,
+  action,
+  onPick,
+}: {
+  id: string;
+  label: string;
+  name: string;
+  busy: boolean;
+  secrets: { id: string; name: string; last4?: string }[];
+  action: string;
+  onPick: (secretID: string) => void;
+}) {
+  const sameName = secrets.find((x) => x.name === name);
+  const [picked, setPicked] = useState<string>("");
+  const chosen = picked || sameName?.id || "";
+  return (
+    <>
+      <label htmlFor={id} className="sr-only">
+        {label}
+      </label>
+      <div className="w-56">
+        <Combobox
+          id={id}
+          size="sm"
+          value={chosen}
+          placeholder="Pick a team secret…"
+          options={secrets.map((x) => ({
+            value: x.id,
+            label: x.name,
+            description: x.last4 ? `…${x.last4}` : undefined,
+          }))}
+          onChange={(v) => setPicked(v)}
+          disabled={busy}
+        />
+      </div>
+      <Button variant="primary" size="sm" disabled={busy || !chosen} onClick={() => onPick(chosen)}>
+        {action}
+      </Button>
     </>
   );
 }
@@ -190,11 +297,7 @@ function UnboundRow({
 }) {
   // Same-named team secret first: the name the workflow declares is the
   // usual name of the secret that feeds it.
-  const sameName = secrets.find((x) => x.name === name);
-  const [picked, setPicked] = useState<string>("");
   const [creating, setCreating] = useState(false);
-  const pickID = `bind-secret-${name}`;
-  const chosen = picked || sameName?.id || "";
   return (
     <li className="space-y-1">
       <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -206,32 +309,15 @@ function UnboundRow({
       </div>
       {canManage && (
         <div className="flex flex-wrap items-center gap-2">
-          <label htmlFor={pickID} className="sr-only">
-            Team secret for {name}
-          </label>
-          <div className="w-56">
-            <Combobox
-              id={pickID}
-              size="sm"
-              value={chosen}
-              placeholder="Pick a team secret…"
-              options={secrets.map((x) => ({
-                value: x.id,
-                label: x.name,
-                description: x.last4 ? `…${x.last4}` : undefined,
-              }))}
-              onChange={(v) => setPicked(v)}
-              disabled={busy}
-            />
-          </div>
-          <Button
-            variant="primary"
-            size="sm"
-            disabled={busy || !chosen}
-            onClick={() => onBind(chosen)}
-          >
-            Bind
-          </Button>
+          <SecretPicker
+            id={`bind-secret-${name}`}
+            label={`Team secret for ${name}`}
+            name={name}
+            busy={busy}
+            secrets={secrets}
+            action="Bind"
+            onPick={onBind}
+          />
           <Button variant="secondary" size="sm" disabled={busy} onClick={() => setCreating(true)}>
             Create secret…
           </Button>

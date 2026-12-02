@@ -1186,8 +1186,20 @@
           "pool": {
             "$ref": "#/components/schemas/CredentialPreviewPool"
           },
+          "providers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "refusal": {
             "$ref": "#/components/schemas/CredentialPreviewRefusal"
+          },
+          "unfunded": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "warnings": {
             "items": {
@@ -2309,6 +2321,12 @@
           "summary": {
             "type": "string"
           },
+          "unfunded": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "wants": {
             "items": {
               "type": "string"
@@ -2326,6 +2344,7 @@
           "state",
           "summary",
           "wants",
+          "unfunded",
           "warnings",
           "daily_cap_reached"
         ],
@@ -4601,12 +4620,24 @@
             },
             "type": "array"
           },
+          "dangling_bindings": {
+            "items": {
+              "$ref": "#/components/schemas/SetupDanglingBinding"
+            },
+            "type": "array"
+          },
           "error": {
             "type": "string"
           },
           "optional": {
             "items": {
               "type": "string"
+            },
+            "type": "array"
+          },
+          "overrides": {
+            "items": {
+              "$ref": "#/components/schemas/SetupSecretOverride"
             },
             "type": "array"
           },
@@ -4643,7 +4674,9 @@
           "bound",
           "unbound",
           "unbound_optional",
-          "dangling"
+          "dangling",
+          "dangling_bindings",
+          "overrides"
         ],
         "type": "object"
       },
@@ -4718,11 +4751,32 @@
           },
           "secret_name": {
             "type": "string"
+          },
+          "webhook_id": {
+            "type": "string"
+          },
+          "webhook_name": {
+            "type": "string"
           }
         },
         "required": [
           "name",
           "secret_name"
+        ],
+        "type": "object"
+      },
+      "SetupDanglingBinding": {
+        "properties": {
+          "binding_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "binding_id"
         ],
         "type": "object"
       },
@@ -4795,6 +4849,12 @@
           "id": {
             "type": "string"
           },
+          "integration_id": {
+            "type": "string"
+          },
+          "interval_seconds": {
+            "type": "integer"
+          },
           "last_error": {
             "type": "string"
           },
@@ -4814,6 +4874,29 @@
           "cron",
           "timezone",
           "enabled"
+        ],
+        "type": "object"
+      },
+      "SetupSecretOverride": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "secret_name": {
+            "type": "string"
+          },
+          "webhook_id": {
+            "type": "string"
+          },
+          "webhook_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "secret_name",
+          "webhook_id",
+          "webhook_name"
         ],
         "type": "object"
       },
@@ -17517,7 +17600,7 @@
         }
       ],
       "post": {
-        "description": "Import a team bot from a .botz archive or a folder. The body is multipart/form-data with exactly one of `file` (one .botz archive, zip or tar.gz) or `files` (a folder: one part per file, each part's filename its slash-separated path relative to the folder's root), plus `replace` (\"true\" overwrites an existing bot). Both land in a private temporary directory and are read back by botsource.ReadBundleDir (its skip rules, a non-UTF-8 file refused by name), then written through the same path as PUT /bot-sources/{slug} (Validate, compile, fold check, version pin). A warning names a manifest whose name differs from the slug.",
+        "description": "Import a team bot from a .botz archive or a folder. The body is multipart/form-data with exactly one of `file` (one .botz archive, zip or tar.gz) or `files` (a folder: one part per file, each part's filename its slash-separated path relative to the folder's root), plus `replace` (\"true\" overwrites an existing bot) and, with it, optional `version` and `id`: the row the caller read, refused with 409 when the stored row is another or is gone. The body is capped at 16 MiB; an archive is extracted under the store's own limits (6 MiB, its file and entry caps) and a folder is counted before anything is written. Both land in a private temporary directory and are read back by botsource.ReadBundleDir (its skip rules; a symlink, a non-UTF-8 file, a path deeper than 16 segments or longer than 512 bytes, a .git segment and control or bidi characters refused by name), then written through the same path as PUT /bot-sources/{slug} (Validate, compile, fold check, version pin). A warning names a manifest whose name differs from the slug.",
         "operationId": "postTeamsByIdBotSourcesBySlugImport",
         "responses": {
           "200": {
@@ -17531,16 +17614,16 @@
             "description": "OK"
           },
           "400": {
-            "description": "both or neither of file and files, an invalid archive, an unsafe or repeated folder path, a non-UTF-8 file, or a bot that does not compile"
+            "description": "both or neither of file and files, an invalid archive, an unsafe, repeated, too deep or too long path, a symlink, a non-UTF-8 file, a bundle over the store's limits, an invalid version, or a bot that does not compile"
           },
           "403": {
             "description": "bot editor, team admin, or owner required"
           },
           "409": {
-            "description": "the slug exists and replace is not \"true\", or a concurrent write"
+            "description": "the slug exists and replace is not \"true\", the stored row is not the version and id the caller read, or a concurrent write"
           },
           "413": {
-            "description": "the archive is too large"
+            "description": "the body is over 16 MiB"
           },
           "501": {
             "description": "bot editing is not enabled on this server"

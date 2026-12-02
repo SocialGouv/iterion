@@ -4662,7 +4662,7 @@ export interface paths {
         put?: never;
         /**
          * POST /api/teams/{id}/bot-sources/{slug}/import
-         * @description Import a team bot from a .botz archive or a folder. The body is multipart/form-data with exactly one of `file` (one .botz archive, zip or tar.gz) or `files` (a folder: one part per file, each part's filename its slash-separated path relative to the folder's root), plus `replace` ("true" overwrites an existing bot). Both land in a private temporary directory and are read back by botsource.ReadBundleDir (its skip rules, a non-UTF-8 file refused by name), then written through the same path as PUT /bot-sources/{slug} (Validate, compile, fold check, version pin). A warning names a manifest whose name differs from the slug.
+         * @description Import a team bot from a .botz archive or a folder. The body is multipart/form-data with exactly one of `file` (one .botz archive, zip or tar.gz) or `files` (a folder: one part per file, each part's filename its slash-separated path relative to the folder's root), plus `replace` ("true" overwrites an existing bot) and, with it, optional `version` and `id`: the row the caller read, refused with 409 when the stored row is another or is gone. The body is capped at 16 MiB; an archive is extracted under the store's own limits (6 MiB, its file and entry caps) and a folder is counted before anything is written. Both land in a private temporary directory and are read back by botsource.ReadBundleDir (its skip rules; a symlink, a non-UTF-8 file, a path deeper than 16 segments or longer than 512 bytes, a .git segment and control or bidi characters refused by name), then written through the same path as PUT /bot-sources/{slug} (Validate, compile, fold check, version pin). A warning names a manifest whose name differs from the slug.
          */
         post: operations["postTeamsByIdBotSourcesBySlugImport"];
         delete?: never;
@@ -7878,7 +7878,9 @@ export interface components {
             /** Format: date-time */
             observed_at: string;
             pool: components["schemas"]["CredentialPreviewPool"];
+            providers?: string[];
             refusal?: components["schemas"]["CredentialPreviewRefusal"];
+            unfunded?: string[];
             warnings: string[];
             wires: components["schemas"]["CredentialPreviewWire"][];
         };
@@ -8205,6 +8207,7 @@ export interface components {
             reason?: string;
             state: string;
             summary: string;
+            unfunded: string[];
             wants: string[];
             warnings: string[];
         };
@@ -8900,8 +8903,10 @@ export interface components {
         SecretsStep: {
             bound: components["schemas"]["SetupBoundSecret"][];
             dangling: string[];
+            dangling_bindings: components["schemas"]["SetupDanglingBinding"][];
             error?: string;
             optional: string[];
+            overrides: components["schemas"]["SetupSecretOverride"][];
             required: string[];
             state: string;
             summary: string;
@@ -8929,6 +8934,12 @@ export interface components {
             binding_id?: string;
             name: string;
             secret_name: string;
+            webhook_id?: string;
+            webhook_name?: string;
+        };
+        SetupDanglingBinding: {
+            binding_id: string;
+            name: string;
         };
         SetupRepo: {
             connection_id: string;
@@ -8951,11 +8962,19 @@ export interface components {
             cron: string;
             enabled: boolean;
             id: string;
+            integration_id?: string;
+            interval_seconds?: number;
             last_error?: string;
             /** Format: date-time */
             next_run_at?: string;
             repo_full_name?: string;
             timezone: string;
+        };
+        SetupSecretOverride: {
+            name: string;
+            secret_name: string;
+            webhook_id: string;
+            webhook_name: string;
         };
         SetupSubscription: {
             enabled: boolean;
@@ -18129,7 +18148,7 @@ export interface operations {
                     "application/json": components["schemas"]["botSourceView"];
                 };
             };
-            /** @description both or neither of file and files, an invalid archive, an unsafe or repeated folder path, a non-UTF-8 file, or a bot that does not compile */
+            /** @description both or neither of file and files, an invalid archive, an unsafe, repeated, too deep or too long path, a symlink, a non-UTF-8 file, a bundle over the store's limits, an invalid version, or a bot that does not compile */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -18143,14 +18162,14 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description the slug exists and replace is not "true", or a concurrent write */
+            /** @description the slug exists and replace is not "true", the stored row is not the version and id the caller read, or a concurrent write */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description the archive is too large */
+            /** @description the body is over 16 MiB */
             413: {
                 headers: {
                     [name: string]: unknown;

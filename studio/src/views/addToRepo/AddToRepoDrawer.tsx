@@ -110,16 +110,49 @@ export default function AddToRepoDrawer({
   const targetRepos = targetRepoKeys
     .map((k) => repos.find((r) => forgeTeamRepoKey(r) === k))
     .filter((r): r is ForgeTeamRepo => !!r);
+  // The drawer never sends an enable for a (repo, bot) pair already wired:
+  // re-enabling resets the bot's cron to the manifest default. Bot-first
+  // drops the repos that already serve the bot, repo-first the bots the repo
+  // already serves; what is left is what Settings, Review and Enable see.
+  const addedOn = (r: ForgeTeamRepo | undefined, id: string) => !!r?.bot_ids.includes(id);
+  const pendingRepos =
+    mode === "bot-first" ? targetRepos.filter((r) => !addedOn(r, bot?.name ?? "")) : targetRepos;
+  const alreadyRepos =
+    mode === "bot-first" ? targetRepos.filter((r) => addedOn(r, bot?.name ?? "")) : [];
+  // A selection key already served: bot-first, a repo key; repo-first, a bot.
+  const alreadyKey = (k: string) =>
+    mode === "bot-first"
+      ? addedOn(
+          repos.find((r) => forgeTeamRepoKey(r) === k),
+          bot?.name ?? "",
+        )
+      : addedOn(targetRepos[0], k);
+  // Enable reads the repo list only once it is settled: a list refetching
+  // after the connect wizard enabled a bot may still miss it.
+  const reposSettled = reposQuery.isSuccess && !reposQuery.isFetching;
   const missingKeys = reposQuery.isSuccess
     ? targetRepoKeys.filter((k) => !repos.some((r) => forgeTeamRepoKey(r) === k))
     : [];
+  const servedRepo = mode === "repo-first" ? targetRepos[0] : undefined;
+  const pendingBotIDsKey =
+    mode === "repo-first" ? botIDs.filter((id) => !addedOn(servedRepo, id)).join(",") : botIDsKey;
+  const pendingBotIDs = useMemo(
+    () => (pendingBotIDsKey ? pendingBotIDsKey.split(",") : []),
+    [pendingBotIDsKey],
+  );
+  const alreadyBotIDs = mode === "repo-first" ? botIDs.filter((id) => addedOn(servedRepo, id)) : [];
   const botEntries = useMemo(
     () =>
-      botIDs
+      pendingBotIDs
         .map((id) => (bot?.name === id ? bot : (allBots ?? []).find((b) => b.name === id)))
         .filter((b): b is BotEntryWithSchema => !!b),
-    [botIDs, bot, allBots],
+    [pendingBotIDs, bot, allBots],
   );
+  // Nothing left to add: every selected pair is already wired.
+  const nothingLeft =
+    reposSettled &&
+    targetRepos.length > 0 &&
+    (pendingRepos.length === 0 || pendingBotIDs.length === 0);
 
   const [drafts, setDrafts] = useState<Record<string, RepoSettingsDraft>>({});
   const [plans, setPlans] = useState<Record<string, RepoEnablePlan>>({});
@@ -154,25 +187,28 @@ export default function AddToRepoDrawer({
   const keep = mode === "bot-first" ? { repos: q.repos } : { bots: q.bots };
 
   const allReady =
-    targetRepos.length > 0 &&
-    botIDs.length > 0 &&
-    targetRepos.every((r) => plans[forgeTeamRepoKey(r)]?.ready === true);
+    reposSettled &&
+    pendingRepos.length > 0 &&
+    pendingBotIDs.length > 0 &&
+    pendingRepos.every((r) => plans[forgeTeamRepoKey(r)]?.ready === true);
 
   const enableAll = async () => {
     setBusy(true);
     setError(null);
     const results: Outcome[] = [];
-    for (const r of targetRepos) {
+    for (const r of pendingRepos) {
       const key = forgeTeamRepoKey(r);
       const plan = plans[key];
       if (!plan?.ready) continue;
       const { crons, launchVars, labelAllowlist } = plan.request;
+      const ids = pendingBotIDs.filter((id) => !addedOn(r, id));
+      if (ids.length === 0) continue;
       try {
         const res = await enableForgeRepoBots(
           teamID,
           r.connection_id,
           r.repo_full_name,
-          botIDs,
+          ids,
           crons,
           launchVars,
           labelAllowlist,
@@ -207,23 +243,23 @@ export default function AddToRepoDrawer({
           <Button
             variant="primary"
             size="sm"
-            disabled={selection.length === 0}
+            disabled={selection.filter((k) => !alreadyKey(k)).length === 0}
             onClick={() => go({ ...keep, step: "settings" })}
           >
             Next
           </Button>
         )}
-        {step === "settings" && (
+        {step === "settings" && !nothingLeft && (
           <Button
             variant="primary"
             size="sm"
-            disabled={targetRepos.length === 0}
+            disabled={pendingRepos.length === 0 || pendingBotIDs.length === 0}
             onClick={() => go({ ...keep, step: "review" })}
           >
             Review
           </Button>
         )}
-        {step === "review" && (
+        {step === "review" && !nothingLeft && (
           <Button
             variant="primary"
             size="sm"
@@ -234,10 +270,10 @@ export default function AddToRepoDrawer({
             {busy
               ? "Enabling…"
               : mode === "bot-first"
-                ? targetRepos.length > 1
-                  ? `Enable ${botLabel} on ${targetRepos.length} repositories`
+                ? pendingRepos.length > 1
+                  ? `Enable ${botLabel} on ${pendingRepos.length} repositories`
                   : `Enable ${botLabel}`
-                : `Enable ${botIDs.length} bot${botIDs.length === 1 ? "" : "s"}`}
+                : `Enable ${pendingBotIDs.length} bot${pendingBotIDs.length === 1 ? "" : "s"}`}
           </Button>
         )}
       </>
@@ -250,7 +286,7 @@ export default function AddToRepoDrawer({
       repo: r,
       connection: connectionsQuery.data?.find((c) => c.id === r.connection_id),
       bots: botEntries,
-      botIDs,
+      botIDs: pendingBotIDs,
       draft: drafts[key] ?? FRESH_DRAFT,
       onDraftChange: draftUpdater(key),
       planKey: key,
@@ -313,11 +349,26 @@ export default function AddToRepoDrawer({
             />
           ))}
 
+        {(step === "settings" || step === "review") &&
+          (alreadyRepos.length > 0 || alreadyBotIDs.length > 0) && (
+            <AlreadyAdded
+              mode={mode}
+              botLabel={botLabel}
+              repos={alreadyRepos}
+              repoLabel={repoLabel}
+              botIDs={alreadyBotIDs}
+              nothingLeft={nothingLeft}
+              onBack={() => go({ ...keep, step: "target" })}
+            />
+          )}
+
         {step === "settings" &&
-          targetRepos.map((r) => <RepoSettingsCard key={forgeTeamRepoKey(r)} {...cardProps(r)} />)}
+          !nothingLeft &&
+          pendingRepos.map((r) => <RepoSettingsCard key={forgeTeamRepoKey(r)} {...cardProps(r)} />)}
 
         {step === "review" &&
-          targetRepos.map((r) => (
+          !nothingLeft &&
+          pendingRepos.map((r) => (
             <RepoReviewCard
               key={forgeTeamRepoKey(r)}
               {...cardProps(r)}
@@ -332,12 +383,22 @@ export default function AddToRepoDrawer({
             botEntry={mode === "bot-first" ? (bot ?? null) : null}
             botLabel={botLabel}
             botIDs={botIDs}
-            repos={targetRepos}
             outcomes={outcomes}
             navigate={navigate}
             onAnother={() => {
               setOutcomes(null);
               go({ step: "target" });
+            }}
+            onRetry={(failedKeys) => {
+              setOutcomes(null);
+              setError(null);
+              // Bot-first retries only the repositories that failed; the
+              // ones enabled are not sent again.
+              go(
+                mode === "bot-first"
+                  ? { repos: failedKeys, step: "review" }
+                  : { ...keep, step: "review" },
+              );
             }}
             onClose={() => {
               setOutcomes(null);
@@ -350,30 +411,106 @@ export default function AddToRepoDrawer({
   );
 }
 
+/** The selected pairs already wired: listed, never re-enabled. */
+function AlreadyAdded({
+  mode,
+  botLabel,
+  repos,
+  repoLabel,
+  botIDs,
+  nothingLeft,
+  onBack,
+}: {
+  mode: AddMode;
+  botLabel: string;
+  repos: ForgeTeamRepo[];
+  repoLabel: string;
+  botIDs: string[];
+  nothingLeft: boolean;
+  onBack: () => void;
+}) {
+  const what =
+    mode === "bot-first"
+      ? `${botLabel} is already on ${repos.map((r) => r.repo_full_name).join(", ")}`
+      : `${botIDs.join(", ")} ${botIDs.length === 1 ? "is" : "are"} already on ${repoLabel}`;
+  return (
+    <InlineBanner
+      tone="info"
+      layout="inline"
+      title={nothingLeft ? "Already added" : undefined}
+      action={
+        nothingLeft ? (
+          <Button variant="secondary" size="sm" onClick={onBack}>
+            Choose others
+          </Button>
+        ) : undefined
+      }
+    >
+      {what} — {nothingLeft ? "nothing to add" : "left out"}; its settings are changed on the
+      repository page.
+    </InlineBanner>
+  );
+}
+
 function DoneStep({
   mode,
   botEntry,
   botLabel,
   botIDs,
-  repos,
   outcomes,
   navigate,
   onAnother,
+  onRetry,
   onClose,
 }: {
   mode: AddMode;
   botEntry: BotEntryWithSchema | null;
   botLabel: string;
   botIDs: string[];
-  repos: ForgeTeamRepo[];
-  /** This session's results; null when the step was reached by URL. */
+  /** This session's results; null when the step was reached by URL or a
+   *  reload, and then nothing is claimed. */
   outcomes: Outcome[] | null;
   navigate: (to: string) => void;
   onAnother: () => void;
+  onRetry: (failedKeys: string[]) => void;
   onClose: () => void;
 }) {
-  const rows: Outcome[] =
-    outcomes ?? repos.map((r) => ({ key: forgeTeamRepoKey(r), repo: r, status: "enabled" }));
+  const actions = (only?: Outcome) => (
+    <div className="flex flex-wrap items-center gap-2">
+      {mode === "bot-first" ? (
+        <>
+          <Button variant="primary" onClick={onClose}>
+            Back to setup
+          </Button>
+          <Button variant="secondary" onClick={onAnother}>
+            Add to another repo
+          </Button>
+          <BotLaunchLink entry={botEntry} label="Launch now" />
+        </>
+      ) : (
+        <Button variant="primary" onClick={onClose}>
+          Done
+        </Button>
+      )}
+      {only && mode === "bot-first" && (
+        <Button variant="ghost" onClick={() => navigate(repoDetailPath(only.repo))}>
+          View repository
+        </Button>
+      )}
+    </div>
+  );
+  if (outcomes === null) {
+    return (
+      <div className="space-y-4">
+        <p className="text-xs text-fg-muted">
+          No enable ran in this window, so there is no outcome to show. Each repository's page
+          lists the bots it runs.
+        </p>
+        {actions()}
+      </div>
+    );
+  }
+  const rows: Outcome[] = outcomes;
   const pending = rows.filter((o) => o.status === "pending");
   const failed = rows.filter((o) => o.status === "failed");
   const what = mode === "bot-first" ? botLabel : botIDs.join(", ");
@@ -395,7 +532,9 @@ function DoneStep({
         <p className="text-xs text-fg-muted">
           {pending.length === rows.length
             ? `Your organization requires an org admin to approve repo provisioning. Nothing is created on the forge for ${what} until it is approved.`
-            : `${what} — the webhook and tokens each repository needs are provisioned.`}
+            : failed.length > 0
+              ? `${what} — the webhook and tokens are provisioned on each repository marked enabled.`
+              : `${what} — the webhook and tokens each repository needs are provisioned.`}
         </p>
       </header>
       <ul className="space-y-1">
@@ -422,33 +561,20 @@ function DoneStep({
         ))}
       </ul>
       {failed.length > 0 && (
-        <InlineBanner tone="danger" layout="inline">
+        <InlineBanner
+          tone="danger"
+          layout="inline"
+          action={
+            <Button variant="secondary" size="sm" onClick={() => onRetry(failed.map((o) => o.key))}>
+              Retry
+            </Button>
+          }
+        >
           {failed.length} repositor{failed.length === 1 ? "y was" : "ies were"} not provisioned —
-          go back to retry them.
+          retry {failed.length === 1 ? "it" : "them"}.
         </InlineBanner>
       )}
-      <div className="flex flex-wrap items-center gap-2">
-        {mode === "bot-first" ? (
-          <>
-            <Button variant="primary" onClick={onClose}>
-              Back to setup
-            </Button>
-            <Button variant="secondary" onClick={onAnother}>
-              Add to another repo
-            </Button>
-            <BotLaunchLink entry={botEntry} label="Launch now" />
-          </>
-        ) : (
-          <Button variant="primary" onClick={onClose}>
-            Done
-          </Button>
-        )}
-        {only && mode === "bot-first" && (
-          <Button variant="ghost" onClick={() => navigate(repoDetailPath(only.repo))}>
-            View repository
-          </Button>
-        )}
-      </div>
+      {actions(only)}
     </div>
   );
 }

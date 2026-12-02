@@ -99,9 +99,11 @@ describe("Bots list (cloud) — sections and setup chips", () => {
     mount();
     await waitFor(() => expect(within(card("triage-bot")).queryByText(/Needs attention \(2\)/)).not.toBeNull());
     expect(within(card("draft-bot")).queryByText(/Not set up/)).not.toBeNull();
-    expect(within(card("pr-reviewer")).queryByText(/Ready/)).not.toBeNull();
+    const wired = within(card("pr-reviewer")).getByText(/Wired/);
+    expect(wired.getAttribute("title")).toMatch(/Secrets and funding are checked on the bot page/);
+    expect(within(card("pr-reviewer")).queryByText(/Ready/)).toBeNull();
     // A catalog bot nobody wired says nothing.
-    expect(within(card("feed-watch")).queryByText(/Not set up|Ready|Needs attention/)).toBeNull();
+    expect(within(card("feed-watch")).queryByText(/Not set up|Wired|Needs attention/)).toBeNull();
   });
 
   it("shows no chip at all when the summary request fails", async () => {
@@ -111,7 +113,7 @@ describe("Bots list (cloud) — sections and setup chips", () => {
     await screen.findByRole("region", { name: "Team bots" });
     await new Promise((r) => setTimeout(r, 0));
     for (const name of ["triage-bot", "draft-bot", "pr-reviewer", "feed-watch"]) {
-      expect(within(card(name)).queryByText(/Not set up|Ready|Needs attention/)).toBeNull();
+      expect(within(card(name)).queryByText(/Not set up|Wired|Needs attention/)).toBeNull();
     }
   });
 });

@@ -148,15 +148,24 @@ type SetupSubscription struct {
 	Enabled bool   `json:"enabled"`
 }
 
-// SetupSchedule is one cron schedule that launches the bot.
+// SetupSchedule is one schedule that launches the bot: a cron, or a keepalive
+// interval.
 type SetupSchedule struct {
-	ID           string     `json:"id"`
-	Cron         string     `json:"cron"`
-	Timezone     string     `json:"timezone"`
-	Enabled      bool       `json:"enabled"`
-	RepoFullName string     `json:"repo_full_name,omitempty"`
-	LastError    string     `json:"last_error,omitempty"`
-	NextRunAt    *time.Time `json:"next_run_at,omitempty"`
+	ID string `json:"id"`
+	// Cron is the 5-field cadence; empty for a keepalive schedule.
+	Cron string `json:"cron"`
+	// IntervalSeconds is a keepalive schedule's period: the bot relaunches
+	// every IntervalSeconds. Zero for a cron schedule.
+	IntervalSeconds int    `json:"interval_seconds,omitempty"`
+	Timezone        string `json:"timezone"`
+	Enabled         bool   `json:"enabled"`
+	// IntegrationID is the repository integration that provisioned the
+	// schedule, if one did; RepoFullName is its repository when that
+	// integration serves the bot.
+	IntegrationID string     `json:"integration_id,omitempty"`
+	RepoFullName  string     `json:"repo_full_name,omitempty"`
+	LastError     string     `json:"last_error,omitempty"`
+	NextRunAt     *time.Time `json:"next_run_at,omitempty"`
 }
 
 // SetupWebhook is one webhook configuration that may launch the bot. It never
@@ -187,6 +196,28 @@ type SetupBoundSecret struct {
 	// BindingID is empty when a team secret of the same name resolves the
 	// name without a binding.
 	BindingID string `json:"binding_id,omitempty"`
+	// WebhookID and WebhookName are set when only a webhook's secret
+	// override resolves the name: it is bound for that webhook's deliveries
+	// alone.
+	WebhookID   string `json:"webhook_id,omitempty"`
+	WebhookName string `json:"webhook_name,omitempty"`
+}
+
+// SetupSecretOverride is a webhook's secret override of a declared name: the
+// deliveries of that webhook resolve the name to SecretName before any
+// binding or team secret.
+type SetupSecretOverride struct {
+	Name        string `json:"name"`
+	SecretName  string `json:"secret_name"`
+	WebhookID   string `json:"webhook_id"`
+	WebhookName string `json:"webhook_name"`
+}
+
+// SetupDanglingBinding is a binding of the bot the launch drops: its secret
+// no longer exists, or is not a team secret of this team.
+type SetupDanglingBinding struct {
+	Name      string `json:"name"`
+	BindingID string `json:"binding_id"`
 }
 
 // SecretsStep is the step that compares the secrets the compiled workflow
@@ -201,9 +232,15 @@ type SecretsStep struct {
 	Unbound  []string           `json:"unbound"`
 	// UnboundOptional lists the optional secrets nothing resolves.
 	UnboundOptional []string `json:"unbound_optional"`
-	// Dangling lists the workflow names of bindings whose team secret no
-	// longer exists.
+	// Dangling lists the workflow names of the bindings the launch drops:
+	// their secret no longer exists, or is not a team secret of this team.
 	Dangling []string `json:"dangling"`
+	// DanglingBindings are the same bindings with their ids, to unbind or
+	// rebind them.
+	DanglingBindings []SetupDanglingBinding `json:"dangling_bindings"`
+	// Overrides lists the secret overrides of the webhooks naming the bot
+	// that resolve a declared name to a team secret.
+	Overrides []SetupSecretOverride `json:"overrides"`
 }
 
 // FundingStep is a compact projection of the credential preview of the caller's
@@ -216,7 +253,11 @@ type FundingStep struct {
 	Reason          string `json:"reason,omitempty"`
 	// Wants lists the credential kinds the launch asks for (the preview's
 	// pool wants, e.g. "api_key:anthropic"): what to add when none funds it.
-	Wants           []string `json:"wants"`
+	Wants []string `json:"wants"`
+	// Unfunded lists the providers the launch attributes to the run that no
+	// predicted credential funds: their routes rely on the runner's
+	// environment.
+	Unfunded        []string `json:"unfunded"`
 	Warnings        []string `json:"warnings"`
 	DailyCapReached bool     `json:"daily_cap_reached"`
 }

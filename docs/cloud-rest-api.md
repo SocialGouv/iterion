@@ -521,22 +521,36 @@ with exactly one of two sources, both or neither being a `400` naming the
 fields:
 
 - `file`: one `.botz` archive (zip or tar.gz), extracted under the bundle
-  loader's guards (no traversal, no symlink, a size and entry cap);
+  loader's guards (no traversal, no symlink, at most 16 segments and 512
+  bytes per path) and under the store's own caps, counted as it streams:
+  past 6 MiB written, 512 files or 2048 entries the extraction stops with a
+  `400`, so a highly compressed archive never lands more than the store
+  accepts;
 - `files`: a folder, one part per file, each part's `filename` its path
   relative to the folder's root, slash-separated (the browser's
   `webkitRelativePath` without its first segment). A path that is absolute,
-  holds a backslash, a NUL, or an empty, `.` or `..` segment, or comes twice,
-  is a `400`; each part is written byte for byte, never decoded.
+  holds a backslash, a NUL, or an empty, `.` or `..` segment, is past the
+  path bounds, or comes twice, is a `400`; so is a folder of more than 512
+  parts or whose paths and contents sum past 6 MiB, every part counted —
+  the ones the reader then skips too — before the first is written. Each part
+  is written byte for byte, never decoded.
 
-`replace` is `"true"` to overwrite an existing team bot. The upload is capped
-at the server's upload size, at most 50 MiB. Both sources land in a private
+`replace` is `"true"` to overwrite an existing team bot. `version` and `id`
+are optional: the stored row the caller read before deciding to replace it
+(the studio's upload dialog sends the ones it listed before asking). A stored
+row at another version or with another id, or no row at all, is a `409`, so a
+teammate's write made while the confirmation was open is never overwritten. A
+`version` that is not a positive integer is a `400`. The upload is capped at
+the server's upload size, at most 16 MiB. Both sources land in a private
 temporary directory, removed before the answer, and are read back by the one
 definition of a bundle directory the CLI push also uses
 (`botsource.ReadBundleDir`): `.git/`, `.devbox/`, `.iterion/`,
 `node_modules/`, `__pycache__/`, Go test files, author documents, `.DS_Store`
-and `Thumbs.db` are skipped, and any other non-UTF-8 file is a `400` naming
-it. The files are then written through the whole-bundle `PUT`'s own path:
-`Validate`, the compile, the fold check and the version pin. An existing slug
+and `Thumbs.db` are skipped, a symlink or any other non-regular file is a
+`400` naming it (never followed), and so is any other non-UTF-8 file. The files are then written through the whole-bundle `PUT`'s own path:
+`Validate` (which also refuses a path with a `.git` segment at any depth in
+any case, a control character or a Unicode bidi override), the compile, the
+fold check and the version pin. An existing slug
 without `replace=true` is `409 bot source "x" exists (vN); re-import with
 replace=true`; with it, the write is pinned to the version this request read,
 so a write landing in between is a `409` too. The slug comes from the path; a
@@ -569,10 +583,10 @@ worst step (`n/a` = `ok` < `attention` < `unknown` < `missing`);
 |---|---|---|
 | `source` | the team bot store, then the platform and baked catalog | `attention` on a schema error or invocation warnings |
 | `repositories` | repo integrations naming the bot, joined with the forge connections | `n/a` when the manifest needs no repository and none is wired; `missing` when it needs one; `attention` on a pending provision or a connection that is not active |
-| `triggers` | subscriptions, schedules and webhooks naming the bot, against the invocation kinds the manifest declares | `missing` when kinds are declared and nothing is wired (repo integrations included); `attention` on a failing schedule or a disabled webhook |
-| `secrets` | the compiled workflow's required secrets, compared **by name** with the bot's bindings and the team's secrets | `missing` for a name nothing resolves; `attention` for a binding whose secret is gone, or a name only the caller's personal secret resolves. No value is read |
-| `funding` | the caller's personal credential preview (`POST /credentials/preview`, `source.kind=personal`) and the daily spend cap | `missing` when a wire has no selected credential; `attention` on a preview warning or a reached cap. It answers what *your* launch would spend |
-| `first_run` | the newest run of the bot in the last 30 days | `missing` with no run; `attention` when it failed or was cancelled |
+| `triggers` | subscriptions, schedules and webhooks naming the bot, against the invocation kinds the manifest declares; only ENABLED wiring counts | `missing` when kinds are declared and nothing enabled is wired (repo integrations included); `attention` on a failing schedule, or disabled wiring beside enabled wiring (named) |
+| `secrets` | the compiled workflow's required and optional secrets, compared **by name** with the launch's own order: the overrides of the webhooks naming the bot, the bot's bindings to a team secret of this team, the team's secrets, then the caller's personal secrets | `missing` for a required name nothing resolves; `attention` for a binding whose secret is gone or is not a team secret of this team (listed in `dangling_bindings` with its id), a name only the caller's personal secret resolves, or an unbound optional secret. A name a webhook override resolves is bound for that webhook's deliveries. No value is read |
+| `funding` | the caller's personal credential preview (`POST /credentials/preview`, `source.kind=personal`) and the daily spend cap; asked only when the workflow calls a model (`n/a` otherwise) | `missing` when the preview predicts the launch refuses (`refusal`); `attention` when a provider the bot calls has no selected credential (`unfunded`), when none is found at all, when a used credential is exhausted until it reopens, or on a reached cap. Preview warnings are carried, not raised. It answers what *your* launch would spend |
+| `first_run` | the newest run of the bot in the last 30 days, matched by the bot's identity (the run's stamped bot id and tier, else its resolved bot id) — never by manifest name | `missing` with no run; `attention` when it failed or was cancelled |
 
 Each step reads in its own goroutine under a 5 s timeout. A store that fails
 makes that step `unknown` with its error (reported to error tracking) and

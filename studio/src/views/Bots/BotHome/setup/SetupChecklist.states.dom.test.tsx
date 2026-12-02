@@ -160,6 +160,8 @@ describe("SetupChecklist — never silent", () => {
           unbound: [],
           unbound_optional: [],
           dangling: [],
+          dangling_bindings: [],
+          overrides: [],
         },
       }),
     );

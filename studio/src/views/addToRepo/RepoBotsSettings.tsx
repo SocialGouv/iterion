@@ -68,9 +68,11 @@ export function RepoBotsSettings({
   const [repos, setRepos] = useState<ForgeRepo[]>([]);
   const [loadingRepos, setLoadingRepos] = useState(false);
   const [repo, setRepo] = useState("");
-  const [selectedBots, setSelectedBots] = useState<string[]>(
-    preselectBot ? [preselectBot] : [],
-  );
+  const [chosenBots, setSelectedBots] = useState<string[]>(preselectBot ? [preselectBot] : []);
+  // The selection is what the list shows: a preselected bot the list does
+  // not offer (not repo-capable, or not this team's) could be neither seen
+  // nor unticked, so it is never previewed or enabled.
+  const selectedBots = chosenBots.filter((n) => repoBots.some((b) => b.name === n));
   // Per-bot cron overrides for scheduled bots (bot name → cron); empty entries
   // fall back to the manifest suggested_cron server-side. The merge-gate
   // posture for a FRESH provision: "Gate merges" (the server's default —
