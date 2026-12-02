@@ -62,8 +62,11 @@ It fails on an admission or infrastructure skip, on a test that never ended
 (its package crashed or timed out), and on a listed package that reported
 nothing, has no test files or ran no test to a pass or a fail. A task accepts
 only the census's PASS line, and refuses a `GOFLAGS` holding `-run`, `-skip`,
-`-short` or `-list`, and an `EXACT_RACE` other than empty or `-race`. Two `internal/ciguard` tests run each task's block under
-bash with a stub `go`: it exits 0 only when the tests and the census pass.
+`-short` or `-list`, quoted or not, and an `EXACT_RACE` other than empty or
+`-race`. Both refusals are preconditions, which `task --force` skips; the
+block still renders `EXACT_RACE` as the literal `-race` or nothing.
+`internal/ciguard` tests run each task's block under bash with a stub `go`: it
+exits 0 only when the tests and the census pass.
 `TestExactBuildCompiles` runs `go test -tags iterion_exact -run '^$'` on the
 packages holding a tag-only file, so a tagged file that stops compiling fails
 `task test` without services.
@@ -93,8 +96,8 @@ A CI job runs the lane afterwards. The lane is
 **advisory** until it is green on main. The suites it un-skips were qualified
 on v7.17, and its reds are the stabilization backlog of #3944. A red is fixed,
 never skipped. The lane runs the tests `scripts/ci/test-quarantine.tsv`
-quarantines (six in its packages), which CI's gating legs skip: a red on one of
-them is read against its ticket.
+quarantines (the rows naming its packages), which CI's gating legs skip: a red
+on one of them is read against its ticket.
 
 ## Compatibility matrix
 

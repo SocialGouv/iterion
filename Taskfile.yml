@@ -148,8 +148,10 @@ tasks:
       - sh: '[ -n "${ITERION_TEST_MONGO_URI:-}" ] && [ -n "${ITERION_TEST_NATS_URI:-}" ]'
         msg: "the iterion_exact lane runs its Mongo and NATS suites instead of skipping them: export ITERION_TEST_MONGO_URI (a replica set) and ITERION_TEST_NATS_URI (JetStream); recipe in docs/agents/engine/exact-qualification-lane.md"
       # An if, not `! go env … | grep …`: go-task fails a negated-pipeline
-      # precondition even when it evaluates to 0.
-      - sh: 'if go env GOFLAGS | grep -Eq -- "(^|[[:space:]])--?(test\.)?(run|skip|short|list)([=[:space:]]|$)"; then exit 1; fi'
+      # precondition even when it evaluates to 0. The go command splits
+      # GOFLAGS with quotes: a field may open with a quote, and a field
+      # starts right after a closing one.
+      - sh: 'if go env GOFLAGS | grep -Eq -- "(^|[[:space:]\"''])[\"'']?--?(test\.)?(run|skip|short|list)([=[:space:]\"'']|$)"; then exit 1; fi'
         msg: "GOFLAGS selects or shortens tests (-run, -skip, -short or -list): the iterion_exact lane runs every test of its packages; drop them from GOFLAGS (go env GOFLAGS)"
       # EXACT_RACE reaches this task from test:exact:race, and from the caller's
       # environment or command line, since the task declares no value of its
@@ -206,8 +208,10 @@ tasks:
       - sh: '[ -n "${ITERION_TEST_NATS_URI:-}" ]'
         msg: "the iterion_exact lane runs its NATS suites instead of skipping them: export ITERION_TEST_NATS_URI (JetStream); recipe in docs/agents/engine/exact-qualification-lane.md"
       # An if, not `! go env … | grep …`: go-task fails a negated-pipeline
-      # precondition even when it evaluates to 0.
-      - sh: 'if go env GOFLAGS | grep -Eq -- "(^|[[:space:]])--?(test\.)?(run|skip|short|list)([=[:space:]]|$)"; then exit 1; fi'
+      # precondition even when it evaluates to 0. The go command splits
+      # GOFLAGS with quotes: a field may open with a quote, and a field
+      # starts right after a closing one.
+      - sh: 'if go env GOFLAGS | grep -Eq -- "(^|[[:space:]\"''])[\"'']?--?(test\.)?(run|skip|short|list)([=[:space:]\"'']|$)"; then exit 1; fi'
         msg: "GOFLAGS selects or shortens tests (-run, -skip, -short or -list): the iterion_exact lane runs every test of its packages; drop them from GOFLAGS (go env GOFLAGS)"
     cmds:
       - |

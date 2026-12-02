@@ -1044,6 +1044,11 @@ func TestExactLaneRefusesTestFiltersInGOFLAGS(t *testing.T) {
 			"": false, "-mod=vendor": false, "-mod=vendor -tags=x -timeout=5m": false, "-count=1 -shuffle=on": false,
 			"-run=^TestA$": true, "-mod=vendor -skip=B": true, "-short": true, "-short=true": true,
 			"--run=X": true, "-test.run=X": true, "-list=.": true, "-mod=vendor -test.short": true,
+			// The go command splits GOFLAGS with quotes: a field may open
+			// with one, and a field starts right after a closing one.
+			"'-ldflags=-s -w'": false, `"-mod=vendor" '-tags=x'`: false,
+			"'-skip=B'": true, `"-test.run=X"`: true, "-mod=vendor '-short'": true,
+			"'-count=1''-skip=B'": true, "'-count=1'-skip=B": true, `"-count=1"'-test.list=.'`: true,
 		} {
 			cmd := exec.Command(bash, "--noprofile", "--norc", "-c", checks[0])
 			cmd.Env = []string{"PATH=" + stubs + string(os.PathListSeparator) + os.Getenv("PATH"), "GOFLAGS=" + flags, "STUB_CALLS=" + filepath.Join(t.TempDir(), "calls"), "LC_ALL=C"}
