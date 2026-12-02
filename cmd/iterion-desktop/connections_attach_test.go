@@ -17,6 +17,7 @@ import (
 func TestOpenLocalConn_AttachOffRefusesAnotherProject(t *testing.T) {
 	t.Setenv("ITERION_HOME", t.TempDir())
 	t.Setenv("ITERION_DESKTOP_ATTACH_DAEMON", "0")
+	forbidDaemonSpawn(t)
 	app := &App{embeddedProjectID: "current", embeddedURL: "http://127.0.0.1:6666/"}
 	err := app.openLocalConn(&Project{ID: "other", Name: "other", Dir: t.TempDir()})
 	if err == nil || !strings.Contains(err.Error(), "ITERION_DESKTOP_ATTACH_DAEMON") {
@@ -33,6 +34,7 @@ func TestOpenLocalConn_AttachOffRefusesAnotherProject(t *testing.T) {
 // own URL, not serverURL (which a cloud connection may have taken over).
 func TestOpenLocalConn_AttachOffOpensTheEmbeddedProject(t *testing.T) {
 	t.Setenv("ITERION_DESKTOP_ATTACH_DAEMON", "0")
+	forbidDaemonSpawn(t)
 	const embedded = "http://127.0.0.1:6666/"
 	for name, app := range map[string]*App{
 		"empty registry": {},
@@ -64,6 +66,7 @@ func (f *fakeEmbeddedServer) Start(context.Context, string, string) (string, err
 func TestOpenLocalConn_AttachOffRefusesAfterAFailedRestart(t *testing.T) {
 	t.Setenv("ITERION_HOME", t.TempDir())
 	t.Setenv("ITERION_DESKTOP_ATTACH_DAEMON", "0")
+	forbidDaemonSpawn(t)
 	orig := windowReloader
 	windowReloader = nil
 	t.Cleanup(func() { windowReloader = orig })
@@ -91,6 +94,7 @@ func (f *fakeEmbeddedServer) Stop() {}
 func TestOpenLocalConn_AttachOffOpensTheProjectASwitchRestartedOn(t *testing.T) {
 	t.Setenv("ITERION_HOME", t.TempDir())
 	t.Setenv("ITERION_DESKTOP_ATTACH_DAEMON", "0")
+	forbidDaemonSpawn(t)
 	orig := windowReloader
 	windowReloader = nil // no webview here
 	t.Cleanup(func() { windowReloader = orig })
@@ -121,6 +125,7 @@ func TestGetDaemonURLForStore_AttachOffStaysOnTheEmbeddedServer(t *testing.T) {
 	project := filepath.Join(home, "other")
 	writeDaemonInfo(project, "http://"+ln.Addr().String()+"/")
 	t.Setenv("ITERION_DESKTOP_ATTACH_DAEMON", "0")
+	forbidDaemonSpawn(t)
 
 	app := &App{serverURL: "http://127.0.0.1:2/"}
 	store := filepath.Join(home, "projects", encodeProjectDirKey(project))

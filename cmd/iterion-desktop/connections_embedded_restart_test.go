@@ -97,3 +97,25 @@ func TestOpenLocalConn_AttachOffRefusalNamesAWayOut(t *testing.T) {
 		t.Errorf("refusal %q points at a project switch the workspace does not offer", msg)
 	}
 }
+
+// With daemons off, neither a pane's open nor a run deep-link starts a
+// daemon, whether or not one is registered for the project.
+func TestAttachOff_NoPathSpawnsADaemon(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("ITERION_HOME", home)
+	t.Setenv("ITERION_DESKTOP_ATTACH_DAEMON", "0")
+	spawns := forbidDaemonSpawn(t)
+
+	app := &App{embeddedProjectID: "current", embeddedURL: "http://127.0.0.1:6666/", serverURL: "http://127.0.0.1:6666/"}
+	other := filepath.Join(home, "other")
+	if err := app.openLocalConn(&Project{ID: "other", Name: "other", Dir: other}); err == nil {
+		t.Errorf("openLocalConn(other) with daemons off = nil, want a refusal")
+	}
+	store := filepath.Join(home, "projects", encodeProjectDirKey(other))
+	if got, err := app.GetDaemonURLForStore(store); err != nil || got != app.serverURL {
+		t.Errorf("GetDaemonURLForStore(other) with daemons off = %q, %v; want the embedded %q", got, err, app.serverURL)
+	}
+	if n := spawns.Load(); n != 0 {
+		t.Fatalf("%d daemon spawn(s) with daemons off, want 0", n)
+	}
+}
