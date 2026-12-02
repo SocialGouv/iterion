@@ -54,6 +54,10 @@ type warmHoldRow struct {
 // warm_hold_pool_since index serves it.
 func (s *Store) ListWarmHolds(ctx context.Context, pool string, now time.Time) ([]store.WarmHoldRef, error) {
 	filter := notDeleted(bson.M{
+		// Named literally: the warm_hold_pool_since index is partial on it,
+		// and a query serves from a partial index only when it implies the
+		// index's filter.
+		"warm_hold":       bson.M{"$exists": true},
 		"status":          string(store.RunStatusPausedWaitingHuman),
 		"warm_hold.pool":  pool,
 		"warm_hold.until": bson.M{"$gt": now},

@@ -2316,6 +2316,9 @@ func (e *Engine) resumeRebuildState(ctx context.Context, r *store.Run, cp *store
 	}
 	restoreLoopSnapshots(rs, cp)
 	if err := e.restoreCheckpointBudget(rs, cp); err != nil {
+		// The sandbox this resume started, or adopted (ADR-183), goes down
+		// with it: nobody else will tear it down.
+		sandboxCleanup()
 		return nil, nil, err
 	}
 	restoreSelectedIncoming(rs, cp)

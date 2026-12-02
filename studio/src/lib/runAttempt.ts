@@ -8,7 +8,8 @@ export function scopeAttempt(events: RunEvent[], attempts: RunAttempt[], selecte
   const attempt = attempts.find((a) => a.id === selectedID) ?? attempts[attempts.length - 1];
   const index = attempt ? attempts.indexOf(attempt) : -1;
   const next = index >= 0 ? attempts[index + 1] : undefined;
-  const boundaries = events.filter((e) => e.type === "run_started" || e.type === "run_resumed");
+  // A resume in place (ADR-183) continued the attempt it paused in: no boundary.
+  const boundaries = events.filter((e) => e.type === "run_started" || (e.type === "run_resumed" && e.data?.in_place !== true));
   const boundary = attempt
     ? boundaries.find((e) => (e.data?.attempt as RunAttempt | undefined)?.id === attempt.id)
     : boundaries[boundaries.length - 1];

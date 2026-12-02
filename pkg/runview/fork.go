@@ -216,6 +216,13 @@ func (s *Service) Fork(ctx context.Context, spec ForkSpec) (*ForkResult, error) 
 	child.LLMRoutePolicy = parent.LLMRoutePolicy
 	child.PinnedProviders = slices.Clone(parent.PinnedProviders)
 	child.PoolAttachment = parent.PoolAttachment
+	// The run policy rides the frame like the routing and pool policies:
+	// a fork child pauses with its parent's warm window (ADR-183).
+	if parent.RunPolicy != nil {
+		policy := *parent.RunPolicy
+		policy.Sources = maps.Clone(parent.RunPolicy.Sources)
+		child.RunPolicy = &policy
+	}
 	// The override rows the parent executed with — its launch rows folded
 	// over its routing policy's cells — are what every resume replays and
 	// what the resume's walk reads, so the child dispatches and seals as the
