@@ -38,6 +38,10 @@ func exactSourceCopy(t *testing.T) (string, map[string]string) {
 	return root, covered
 }
 
+// exactImageYmlTail is the last line of image.yml's build job, where a
+// route appends a job.
+const exactImageYmlTail = "      multiarch: ${{ startsWith(github.ref, 'refs/tags/v') }}\n"
+
 // exactEdit replaces the one occurrence of old in root/rel.
 func exactEdit(t *testing.T, root, rel, old, replacement string) {
 	t.Helper()
@@ -104,9 +108,11 @@ func exactInjectGOFLAGS(t *testing.T, root, rel, kind string) (rule string) {
 // tag list or GOFLAGS read from a variable or computed, a tags build ARG, an
 // unprobed binary (in an instruction or a heredoc, installed, or copied from
 // another image), a dropped, narrowed or swallowed probe step, a drifted
-// probe copy, a Dockerfile named in a form the derivation must parse, a new
-// workflow that ships or builds by any marker, a build-only workflow that
-// gains a way out. The tag added where no shipped build reads it (the test
+// probe copy, a Dockerfile named in a form the derivation must parse, a
+// stage FROM an image outside the accepted bases, a heredoc whose end this
+// guard would misread, a new workflow that ships or builds by any marker, a
+// binary or image workflow that gains a ship or build route neither the probe
+// nor the Dockerfile rules read, a build-only workflow that gains a way out. The tag added where no shipped build reads it (the test
 // workflows, a test task) stays green: the iterion_exact qualification lane
 // lives there.
 //
@@ -191,6 +197,22 @@ func TestExactSourceGuardRefusesEveryRoute(t *testing.T) {
 			"echo '${{ secrets.GITHUB_TOKEN }}'", "echo '${{ secrets.REGISTRY_PAT }}'", "[token]"},
 		{"a build-only workflow uploads", ".github/workflows/execenv-qualification.yml",
 			"      - name: Require native architecture\n", "      - uses: actions/upload-artifact@v7\n        with:\n          path: out\n      - name: Require native architecture\n", "[unclassified]"},
+		{"release.yml releases through goreleaser", ".github/workflows/release.yml",
+			"      - name: Create GitHub release\n", "      - uses: goreleaser/goreleaser-action@v6\n        with:\n          args: release --clean\n\n      - name: Create GitHub release\n", "[ship]"},
+		{"release.yml runs a local action after the probe", ".github/workflows/release.yml",
+			"      # ─── Supply-chain attestation", "      - name: Build the guest\n        uses: ./.github/actions/build-guest\n\n      # ─── Supply-chain attestation", "[ship]"},
+		{"release.yml builds an image", ".github/workflows/release.yml",
+			"      # ─── Supply-chain attestation", "      - name: Image\n        run: docker build -t iterion-local .\n\n      # ─── Supply-chain attestation", "[ship]"},
+		{"image.yml pushes a ko build", ".github/workflows/image.yml",
+			exactImageYmlTail, exactImageYmlTail + "\n  ko:\n    needs: prep\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v7\n      - run: ko build --bare --push ./cmd/iterion\n", "[ship]"},
+		{"image.yml pushes through a bake file", ".github/workflows/image.yml",
+			exactImageYmlTail, exactImageYmlTail + "\n  bake:\n    needs: prep\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v7\n      - uses: docker/bake-action@v6\n        with:\n          files: docker-bake.hcl\n          push: true\n", "[ship]"},
+		{"ci-runner-image.yml compiles the binary its image build copies", ".github/workflows/ci-runner-image.yml",
+			"run: docker build --pull --tag", "run: go build -o ci/arc-runner/iterion ./cmd/iterion && docker build --pull --tag", "[ship]"},
+		{"a <<- heredoc hides a COPY --from another image", "Dockerfile",
+			"COPY --from=go-builder /out/iterion /usr/local/bin/iterion\n", "RUN <<-EOF\n\techo preparing\n\tEOF\nCOPY --from=ghcr.io/someone/iterion:edge /usr/local/bin/iterion /usr/local/bin/iterion\n", "[image] reads --from=ghcr.io/someone/iterion:edge"},
+		{"a heredoc never ends", "Dockerfile",
+			"COPY --from=go-builder /out/iterion /usr/local/bin/iterion\n", "COPY --from=go-builder /out/iterion /usr/local/bin/iterion\nRUN <<NEVER_ENDS\necho preparing\n", "[image] heredoc <<NEVER_ENDS never ends"},
 	}
 	for _, r := range routes {
 		t.Run(r.name, func(t *testing.T) {
@@ -200,6 +222,18 @@ func TestExactSourceGuardRefusesEveryRoute(t *testing.T) {
 		})
 	}
 
+	t.Run("the Dockerfile starts a stage FROM another image and copies its binary", func(t *testing.T) {
+		root, _ := exactSourceCopy(t)
+		exactEdit(t, root, "Dockerfile", "\nFROM debian:12-slim@", "\nFROM ghcr.io/someone/iterion:edge AS prebuilt\n\nFROM debian:12-slim@")
+		exactEdit(t, root, "Dockerfile", "COPY --from=go-builder /out/iterion /usr/local/bin/iterion", "COPY --from=prebuilt /usr/local/bin/iterion /usr/local/bin/iterion")
+		exactExpectFinding(t, root, "Dockerfile", "[image] stage FROM ghcr.io/someone/iterion:edge")
+	})
+	t.Run("a lowercase from ${ITERION_IMAGE} defaults to another image", func(t *testing.T) {
+		root, _ := exactSourceCopy(t)
+		exactEdit(t, root, "Dockerfile.runner-devbox", "\nARG ITERION_IMAGE=ghcr.io/socialgouv/iterion:", "\nARG ITERION_IMAGE=ghcr.io/someone/iterion:")
+		exactEdit(t, root, "Dockerfile.runner-devbox", "FROM ${ITERION_IMAGE} AS iterion-bin", "from ${ITERION_IMAGE} AS iterion-bin")
+		exactExpectFinding(t, root, "Dockerfile.runner-devbox", "[image] stage FROM ${ITERION_IMAGE} defaults to")
+	})
 	t.Run("a new uploading workflow is unclassified", func(t *testing.T) {
 		root, _ := exactSourceCopy(t)
 		rel := exactWorkflowDir + "/publish-thing.yml"

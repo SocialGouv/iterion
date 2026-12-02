@@ -41,6 +41,28 @@ var exactAllowedBuildTags = map[string]bool{"desktop": true, "webkit2_41": true}
 // check; a new ARG reaches an image build only through this list.
 var exactImageBuildArgs = map[string]bool{"VERSION": true, "COMMIT": true, "BASE": true, "ITERION_IMAGE": true}
 
+// exactBaseImages are the only external images a Dockerfile stage may start
+// FROM, by repository: upstream toolchains and runtimes, none of which ships
+// an iterion binary. A stage FROM another image could hand the image a binary
+// no probe built, through a COPY --from of its alias or as the final stage's
+// own content; a new base reaches an image build only through this list.
+// `${ITERION_IMAGE}` (its default held by its own rule) and `${BASE}` (the
+// sandbox chain's base, a build-arg) are the variables a FROM may name.
+var exactBaseImages = map[string]bool{
+	"scratch": true, "node": true, "golang": true, "debian": true,
+	"jetpackio/devbox": true, "ghcr.io/actions/actions-runner": true,
+	"${ITERION_IMAGE}": true, "${BASE}": true,
+}
+
+// exactImageRepository strips an image reference's digest and tag.
+func exactImageRepository(ref string) string {
+	ref, _, _ = strings.Cut(ref, "@")
+	if i := strings.LastIndex(ref, ":"); i > strings.LastIndex(ref, "/") {
+		ref = ref[:i]
+	}
+	return ref
+}
+
 // The workflows that upload, push, publish or build anything, each with what
 // this guard holds it to. TestNoReleaseBuildCanBeHandedTheExactTag derives
 // that set from the files — a ship marker, an opaque step (a docker:// or
@@ -83,6 +105,25 @@ var (
 	}
 )
 
+// exactAccountedShips lists, per binary or image workflow, the only ship
+// markers it may carry: each is a route this guard reads — an upload of the
+// binaries its probed builds write, an image build of a Dockerfile it
+// resolves, a call to a classified local reusable workflow. Any other marker
+// (goreleaser, ko, a bake file, a docker:// or local action, another
+// repository's reusable workflow) builds or ships where neither the probe nor
+// the Dockerfile rules reach, so it is a finding until accounted here.
+var exactAccountedShips = map[string][]string{
+	"release.yml":         {"uses actions/upload-artifact", "uses softprops/action-gh-release", "runs helm push"},
+	"desktop-release.yml": {"uses actions/upload-artifact", "uses softprops/action-gh-release"},
+	"_build-image.yml":    {"uses SocialGouv/buildkit-operator", "uses docker/build-push-action", "runs imagetools create", "runs buildx bake"},
+	"_finalize.yml":       {"calls _build-image.yml"},
+	"image.yml":           {"calls _build-image.yml"},
+	"runner-image.yml":    {"calls _build-image.yml"},
+	"release-images.yml":  {"calls _build-image.yml", "calls _finalize.yml"},
+	"sandbox-images.yml":  {"calls _build-image.yml", "calls _finalize.yml"},
+	"ci-runner-image.yml": {"uses actions/upload-artifact", "runs docker push"},
+}
+
 // exactExtraSources are build sources ADR-181 D1 names that no workflow
 // reaches through a parsed step: scripts/build.sh runs from release-it's
 // after:bump hook (.release-it.mjs) inside version.yml's release cut.
@@ -121,7 +162,9 @@ var (
 	exactOutputFlag   = regexp.MustCompile(`(?:^|\s)-o\s+("[^"]*"|'[^']*'|\S+)`)
 	exactTaskCall     = regexp.MustCompile(`(?:^|[\s;&|(])task\s+"?([A-Za-z0-9_.:${}][A-Za-z0-9_.:${}-]*)"?`)
 	exactTaskVar      = regexp.MustCompile(`\\\$\\\{[A-Za-z_][A-Za-z0-9_]*\\\}`)
-	exactHeredocStart = regexp.MustCompile(`<<-?\s*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?\s*$`)
+	exactHeredocStart = regexp.MustCompile(`<<(-?)\s*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?\s*$`)
+	// exactFrom captures a FROM's image and its stage alias.
+	exactFrom         = regexp.MustCompile(`(?i)^FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?\s*$`)
 	exactProbeRun     = regexp.MustCompile(`^RUN\s+sh\s+-s\s+--\s+(.+?)\s+<<'` + exactProbeHeredocMarker + `'$`)
 	exactDockerArg    = regexp.MustCompile(`^ARG\s+([A-Za-z_][A-Za-z0-9_]*)(?:=(\S*))?`)
 	exactArgFeedsTags = regexp.MustCompile(`(?i)goflags|tags`)
@@ -135,7 +178,6 @@ var (
 	exactSecretRef     = regexp.MustCompile(`\bsecrets\b(\.[A-Za-z_][A-Za-z0-9_]*|\[[^\]]*\]|:\s*inherit)?`)
 	exactCopyFrom      = regexp.MustCompile(`--(?:from=|mount=\S*\bfrom=)("[^"]*"|[^\s,]+)`)
 	exactCopyOrRun     = regexp.MustCompile(`(?i)^(?:COPY|RUN)\s`)
-	exactStageAlias    = regexp.MustCompile(`(?i)^FROM\s.*\sAS\s+(\S+)\s*$`)
 	exactGithubEnvSet  = regexp.MustCompile(`^\s*echo\s+"([A-Za-z_][A-Za-z0-9_]*)=([^"]*)"\s*>>\s*"?\$\{?GITHUB_ENV\}?"?\s*$`)
 )
 
@@ -399,7 +441,10 @@ func (tree exactTree) exactMarkers(t *testing.T) (ships, builds map[string][]str
 
 // classificationFindings requires the set of workflows that ship or build,
 // derived from the files, to equal the classified one, both ways, and holds
-// the non-binary uploads and the build-only workflows to what they claim.
+// each class to what it claims: a non-binary upload or a build-only workflow
+// to its markers and token, a binary or image workflow to its accounted ship
+// markers, a binary workflow to no image build and an image workflow to no
+// compile outside a Dockerfile.
 func (tree exactTree) classificationFindings(t *testing.T) []string {
 	t.Helper()
 	var findings []string
@@ -457,7 +502,52 @@ func (tree exactTree) classificationFindings(t *testing.T) []string {
 		}
 		findings = append(findings, tree.tokenFindings(name, true)...)
 	}
+	for _, name := range slices.Sorted(maps.Keys(classified)) {
+		_, binary := exactBinaryWorkflows[name]
+		_, image := exactImageWorkflows[name]
+		if !binary && !image {
+			continue
+		}
+		where := exactWorkflowDir + "/" + name
+		for _, m := range ships[name] {
+			if !slices.Contains(exactAccountedShips[name], m) {
+				findings = append(findings, fmt.Sprintf("%s: [ship] %s, a route neither the probe nor the Dockerfile rules read: what it builds ships unchecked (accounted: %q)", where, m, exactAccountedShips[name]))
+			}
+		}
+		compiles, images := tree.exactBuildLines(t, name)
+		if binary {
+			for _, line := range images {
+				findings = append(findings, fmt.Sprintf("%s: [ship] builds an image (%q): a binary workflow ships probed binaries, and no Dockerfile rule reads this build", where, line))
+			}
+		}
+		if image {
+			for _, line := range compiles {
+				findings = append(findings, fmt.Sprintf("%s: [ship] compiles in a run step (%q): an image workflow builds binaries only inside a Dockerfile it resolves, where the probe runs", where, line))
+			}
+		}
+	}
 	return findings
+}
+
+// exactBuildLines returns the compile and image-build lines of a workflow's
+// run steps and of the Taskfile tasks they call.
+func (tree exactTree) exactBuildLines(t *testing.T, name string) (compiles, images []string) {
+	t.Helper()
+	wf := tree.workflows[name]
+	for _, jobName := range slices.Sorted(maps.Keys(wf.Jobs)) {
+		for _, step := range wf.Jobs[jobName].Steps {
+			tasks, _ := tree.taskCalls(exactWorkflowDir+"/"+name, step.Run)
+			for _, line := range append(exactCode(step.Run), tree.taskClosureCode(t, tasks)...) {
+				if exactCompiles(line) {
+					compiles = append(compiles, strings.TrimSpace(line))
+				}
+				if exactImageBuild.MatchString(line) {
+					images = append(images, strings.TrimSpace(line))
+				}
+			}
+		}
+	}
+	return compiles, images
 }
 
 // exactTokenWrites lists the write grants of a permissions block.
@@ -993,6 +1083,9 @@ type dockerInstruction struct {
 	text    string
 	heredoc string // delimiter, when text opens a heredoc
 	body    string // the heredoc's body, each line newline-terminated
+	// unterminated: no line ends the heredoc, so the rest of the file was
+	// read as its body.
+	unterminated bool
 }
 
 func parseExactDockerfile(text string) []dockerInstruction {
@@ -1025,13 +1118,19 @@ func parseExactDockerfile(text string) []dockerInstruction {
 		}
 		d := dockerInstruction{stage: stage, text: instr}
 		if m := exactHeredocStart.FindStringSubmatch(instr); m != nil {
-			d.heredoc = m[1]
+			// `<<-` strips leading tabs from the body and the terminator.
+			stripTabs := m[1] == "-"
+			d.heredoc = m[2]
+			ends := func(line string) bool {
+				return line == d.heredoc || (stripTabs && strings.TrimLeft(line, "\t") == d.heredoc)
+			}
 			var body strings.Builder
-			for i++; i < len(lines) && lines[i] != d.heredoc; i++ {
+			for i++; i < len(lines) && !ends(lines[i]); i++ {
 				body.WriteString(lines[i])
 				body.WriteString("\n")
 			}
 			d.body = body.String()
+			d.unterminated = i >= len(lines)
 		}
 		out = append(out, d)
 	}
@@ -1041,8 +1140,9 @@ func parseExactDockerfile(text string) []dockerInstruction {
 // exactDockerfileFindings holds one Dockerfile an image workflow builds.
 // Every go build, in an instruction or a heredoc body, is probed later in
 // its stage; no iterion package is go installed; every COPY --from or RUN
-// --mount from names a stage of this file, so an image's binary comes from
-// a build this rule reads.
+// --mount from names a stage of this file, and every stage starts FROM an
+// earlier stage or an accepted base image, so an image's binary comes from a
+// build this rule reads; every heredoc ends where BuildKit ends it.
 func exactDockerfileFindings(t *testing.T, root, rel string, probe string) []string {
 	t.Helper()
 	instrs := parseExactDockerfile(string(mustRead(t, filepath.Join(root, rel))))
@@ -1081,7 +1181,7 @@ func exactDockerfileFindings(t *testing.T, root, rel string, probe string) []str
 				findings = append(findings, fmt.Sprintf("%s: [build-arg] declares ARG %s: a build ARG that feeds GOFLAGS or tags carries them past this guard", where, m[1]))
 			}
 		}
-		if strings.HasPrefix(d.text, "FROM ") && strings.Contains(d.text, "${ITERION_IMAGE}") {
+		if strings.HasPrefix(strings.ToUpper(d.text), "FROM ") && strings.Contains(d.text, "${ITERION_IMAGE}") {
 			if !strings.HasPrefix(args["ITERION_IMAGE"], "ghcr.io/socialgouv/iterion:") {
 				findings = append(findings, fmt.Sprintf("%s: [image] stage FROM ${ITERION_IMAGE} defaults to %q, not the iterion image the probed Dockerfile builds", where, args["ITERION_IMAGE"]))
 			}
@@ -1095,8 +1195,20 @@ func exactDockerfileFindings(t *testing.T, root, rel string, probe string) []str
 				findings = append(findings, fmt.Sprintf("%s: [image] reads --from=%s, which names no earlier stage of this file: a binary taken from another image is never probed", where, m[1]))
 			}
 		}
-		if m := exactStageAlias.FindStringSubmatch(d.text); m != nil {
-			stages[strings.ToLower(m[1])] = true
+		if strings.HasPrefix(strings.ToUpper(d.text), "FROM ") {
+			m := exactFrom.FindStringSubmatch(d.text)
+			switch {
+			case m == nil:
+				findings = append(findings, fmt.Sprintf("%s: [image] a FROM this guard cannot parse: %q", where, d.text))
+			case !stages[strings.ToLower(m[1])] && !exactBaseImages[exactImageRepository(m[1])]:
+				findings = append(findings, fmt.Sprintf("%s: [image] stage FROM %s, outside the base images this guard accepts (%v): its content — a binary no probe built — reaches the image as the final stage or through a COPY --from", where, m[1], slices.Sorted(maps.Keys(exactBaseImages))))
+			}
+			if m != nil && m[2] != "" {
+				stages[strings.ToLower(m[2])] = true
+			}
+		}
+		if d.unterminated {
+			findings = append(findings, fmt.Sprintf("%s: [image] heredoc <<%s never ends: this guard read the rest of the file as its body, where BuildKit may read instructions", where, d.heredoc))
 		}
 		compiled(where, i, d, d.text)
 		switch d.heredoc {
