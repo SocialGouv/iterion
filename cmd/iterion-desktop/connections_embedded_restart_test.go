@@ -110,8 +110,8 @@ func TestAttachOff_NoPathSpawnsADaemon(t *testing.T) {
 		t.Errorf("openLocalConn(other) with daemons off = nil, want a refusal")
 	}
 	store := filepath.Join(home, "projects", encodeProjectDirKey(other))
-	if got, err := app.GetDaemonURLForStore(store); err != nil || got != app.serverURL {
-		t.Errorf("GetDaemonURLForStore(other) with daemons off = %q, %v; want the embedded %q", got, err, app.serverURL)
+	if got, err := app.GetDaemonURLForStore(store); err != nil || got != app.embeddedURL {
+		t.Errorf("GetDaemonURLForStore(other) with daemons off = %q, %v; want the embedded %q", got, err, app.embeddedURL)
 	}
 	if n := spawns.Load(); n != 0 {
 		t.Fatalf("%d daemon spawn(s) with daemons off, want 0", n)

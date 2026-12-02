@@ -146,7 +146,9 @@ func TestOpenLocalConn_AttachOffOpensTheProjectASwitchRestartedOn(t *testing.T) 
 }
 
 // With daemons off, a run served from another project's store deep-links to
-// the embedded server, never to that project's daemon.
+// the embedded server, never to that project's daemon nor to a cloud
+// connection holding serverURL; with no embedded server running, to ""
+// (relative links).
 func TestGetDaemonURLForStore_AttachOffStaysOnTheEmbeddedServer(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("ITERION_HOME", home)
@@ -160,11 +162,17 @@ func TestGetDaemonURLForStore_AttachOffStaysOnTheEmbeddedServer(t *testing.T) {
 	t.Setenv("ITERION_DESKTOP_ATTACH_DAEMON", "0")
 	forbidDaemonSpawn(t)
 
-	app := &App{serverURL: "http://127.0.0.1:2/"}
 	store := filepath.Join(home, "projects", encodeProjectDirKey(project))
-	got, err := app.GetDaemonURLForStore(store)
-	if err != nil || got != app.serverURL {
-		t.Fatalf("GetDaemonURLForStore with daemons off = %q, %v; want the embedded %q", got, err, app.serverURL)
+	for name, app := range map[string]*App{
+		"embedded current":        {serverURL: "http://127.0.0.1:2/", embeddedURL: "http://127.0.0.1:2/"},
+		"cloud current":           {serverURL: "https://cloud.example/", embeddedURL: "http://127.0.0.1:2/"},
+		"after a failed restart":  {serverURL: "http://127.0.0.1:3/", embeddedURL: ""},
+		"cloud, nothing embedded": {serverURL: "https://cloud.example/"},
+	} {
+		got, err := app.GetDaemonURLForStore(store)
+		if err != nil || got != app.embeddedURL {
+			t.Errorf("%s: GetDaemonURLForStore with daemons off = %q, %v; want the embedded server's %q", name, got, err, app.embeddedURL)
+		}
 	}
 }
 
