@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 )
 
 // dryRun reads through the real client and prints every write instead of
@@ -47,6 +48,14 @@ func (d *dryRun) AutoMergeHistory(ctx context.Context, number int) ([]AutoMergeE
 		return nil, nil
 	}
 	return d.GitHub.AutoMergeHistory(ctx, number)
+}
+
+// Reopenings of a placeholder pull request are none: it was just "opened".
+func (d *dryRun) Reopenings(ctx context.Context, number int) ([]time.Time, error) {
+	if d.placeholders[number] {
+		return nil, nil
+	}
+	return d.GitHub.Reopenings(ctx, number)
 }
 
 func (d *dryRun) would(format string, a ...any) {

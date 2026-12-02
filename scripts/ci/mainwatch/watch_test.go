@@ -1771,7 +1771,7 @@ func TestTheDryRunReplacesEveryWrite(t *testing.T) {
 	reads := map[string]bool{
 		"Run": true, "Attempt": true, "Jobs": true, "JobLog": true, "MainRuns": true, "Compare": true,
 		"PullRequest": true, "OpenIssues": true, "Comments": true, "MainSHA": true, "File": true,
-		"BranchExists": true, "PullRequestFrom": true, "OpenPullRequests": true, "AutoMergeHistory": true, "SubIssues": true,
+		"BranchExists": true, "PullRequestFrom": true, "OpenPullRequests": true, "AutoMergeHistory": true, "Reopenings": true, "SubIssues": true,
 	}
 	f := newFixture(t)
 	out := &bytes.Buffer{}
@@ -3055,5 +3055,71 @@ func TestALaterTicketRecordsAnEarlierTicketsProposalWithoutClaimingToOpenIt(t *t
 	}
 	if f.pulls[8001].State != "closed" {
 		t.Fatalf("#8001 after the later ticket's green: %q, writes %v", f.pulls[8001].State, f.kinds())
+	}
+}
+
+// A proposal main-watch closed for its ticket and a person reopened stays
+// open, as the closing comment promises, even while the ticket is still open
+// (its close failed, or a person reopened it): the closed marker for the
+// same ticket is then not an earlier pass whose close failed, since the
+// proposal's timeline shows a reopening after it.
+func TestAProposalAPersonReopenedAfterTheCloseStaysOpen(t *testing.T) {
+	f, w := openedRevert(t)
+	f.mainRuns = []Run{recorded(t, f, redRaceRun, 1, "success")}
+	f.failOnce["close"] = errors.New("PATCH /repos/SocialGouv/iterion/issues/7000: HTTP 502")
+	if err := w.HandleRun(context.Background(), redRaceRun); err == nil {
+		t.Fatal("the pass hides the failed ticket close")
+	}
+	if got := f.kinds(); !slices.Equal(got, []string{"comment", "close-pr", "comment"}) {
+		t.Fatalf("writes = %v, want the proposal told and closed, the ticket told, its close failed", got)
+	}
+	f.reopen(8001)
+	f.writes = nil
+	if err := w.HandleRun(context.Background(), redRaceRun); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.kinds(); !slices.Equal(got, []string{"comment", "close"}) {
+		t.Fatalf("writes = %v, want the reopened proposal left open, the ticket told and closed", got)
+	}
+	if f.pulls[8001].State != "open" || len(f.comments[8001]) != 1 {
+		t.Errorf("#8001 is %s with %d comments, want it open with the one closing comment", f.pulls[8001].State, len(f.comments[8001]))
+	}
+	if c := f.write("comment #7000"); !strings.Contains(c, "The revert https://github.com/SocialGouv/iterion/pull/8001, which main-watch closed, was reopened since: it stays open for a person.") {
+		t.Errorf("the ticket does not say the reopened proposal stays open:\n%s", c)
+	}
+}
+
+// A reopening that predates main-watch's closed marker — a person closed and
+// reopened the proposal before the green run — says nothing about the close
+// after the marker: when that close failed, the next pass closes it.
+func TestAReopeningBeforeTheMarkerDoesNotKeepAFailedCloseOpen(t *testing.T) {
+	f, w := openedRevert(t)
+	f.reopen(8001)
+	f.mainRuns = []Run{recorded(t, f, redRaceRun, 1, "success")}
+	f.failOnce["close-pr"] = errors.New("PATCH /repos/SocialGouv/iterion/pulls/8001: HTTP 502")
+	if err := w.HandleRun(context.Background(), redRaceRun); err == nil {
+		t.Fatal("the pass hides the failed close")
+	}
+	f.writes = nil
+	if err := w.HandleRun(context.Background(), redRaceRun); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.kinds(); !slices.Equal(got, []string{"close-pr", "comment", "close"}) {
+		t.Fatalf("writes = %v, want #8001 closed without a second comment, then the ticket", got)
+	}
+}
+
+// A closed marker main-watch wrote carries its comment's time; one without
+// is not read as a close that failed.
+func TestAClosedMarkerWithNoTimeIsAnError(t *testing.T) {
+	f, w := openedRevert(t)
+	f.comments[8001] = append(f.comments[8001], ownComment("closing\n"+revertClosedMarker(7000)))
+	f.mainRuns = []Run{recorded(t, f, redRaceRun, 1, "success")}
+	err := w.HandleRun(context.Background(), redRaceRun)
+	if err == nil || !strings.Contains(err.Error(), "carries no comment time") {
+		t.Fatalf("err %v, want the timeless marker refused", err)
+	}
+	if slices.Contains(f.kinds(), "close-pr") {
+		t.Fatalf("writes = %v, want nothing closed", f.kinds())
 	}
 }
