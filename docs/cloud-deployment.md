@@ -1068,13 +1068,25 @@ A super-admin can read or replace the `maintenance` record in the existing
 read-only and refresh every ten seconds. To stop new launches:
 
 ```sh
+iterion remote admin maintenance fence --reason "Queue schema rollout, change CHG-123"
+iterion remote admin maintenance status
+iterion remote admin maintenance lift --reason "Rollout done, change CHG-123"
+```
+
+The CLI sends the same `PUT` as this request, which any HTTP client can send:
+
+```sh
 curl -X PUT "$ITERION_URL/api/admin/settings/maintenance" \
   -H "Authorization: Bearer $ITERION_ACCESS_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"fence_launches":true,"reason":"Queue schema rollout, change CHG-123"}'
 ```
 
-Both fields are required on each PUT. The server stamps `updated_at` and
+While the fence is armed, every signed-in user sees a banner in Studio saying
+that new launches are paused, with the reason. It reads
+`GET /api/server/maintenance`. That route is open to any signed-in user, and
+returns `fence_launches`, plus `since` and `reason` only while the fence is
+armed, never who set it. Both fields are required on each PUT. The server stamps `updated_at` and
 `updated_by`; disarm with `fence_launches:false` and an explanatory reason.
 An absent record defaults to false. Every new launch admission reads the
 shared record directly (no TTL cache), including HTTP, board dispatcher,
