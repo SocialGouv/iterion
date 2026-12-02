@@ -171,9 +171,8 @@ func TestGuardEngineRequirement_RefusesAFlooredBundleOnAnUnorderableBuild(t *tes
 			if run.Status != store.RunStatusFailed || run.FailureCode != store.FailureBotRequiresNewerEngine {
 				t.Fatalf("run = %s/%s, want failed/BOT_REQUIRES_NEWER_ENGINE", run.Status, run.FailureCode)
 			}
-			if !strings.Contains(run.Error, AllowUnorderedBuildEnv) {
-				t.Fatalf("final error = %q, want the escape hatch named for an operator on a dev runner", run.Error)
-			}
+			// The run_failed hint is checked before run.Error, which embeds that
+			// hint: a hint missing the escape hatch fails on the hint itself.
 			evs, _ := st.LoadEvents(ctx, "run-unordered")
 			var found bool
 			for _, ev := range evs {
@@ -189,6 +188,9 @@ func TestGuardEngineRequirement_RefusesAFlooredBundleOnAnUnorderableBuild(t *tes
 			}
 			if !found {
 				t.Fatal("no run_failed {code: BOT_REQUIRES_NEWER_ENGINE}: the refusal is not readable from the run")
+			}
+			if !strings.Contains(run.Error, AllowUnorderedBuildEnv) {
+				t.Fatalf("final error = %q, want the escape hatch named for an operator on a dev runner", run.Error)
 			}
 		})
 	}
@@ -278,8 +280,6 @@ func TestAllowUnorderedBuildEnvIsOperatorGrade(t *testing.T) {
 	}
 }
 
-// A nil bundle (a loose .bot, an unresolvable bot id) has no manifest and no
-// requirement — the guard must not invent one.
 // A refused RESUME on an unorderable build is not a terminal failure: the
 // guard leaves it queued for the release, which puts the run back where it
 // came from with the unorderable cause in its error (and, back to
@@ -328,6 +328,8 @@ func TestGuardEngineRequirement_UnorderableBuildReleasesARefusedResume(t *testin
 	}
 }
 
+// A nil bundle (a loose .bot, an unresolvable bot id) has no manifest and no
+// requirement — the guard must not invent one.
 func TestGuardEngineRequirement_NoBundleIsNoRequirement(t *testing.T) {
 	pinEngineBuild(t, "v3.112.7")
 	st := requirementRun(t, "run-none")
