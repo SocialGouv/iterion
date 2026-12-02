@@ -2,6 +2,7 @@ package store
 
 import (
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -113,8 +114,21 @@ func globalProjectStoreDir(absWorkDir string) string {
 // home dir (CI containers without HOME, etc.). Writers use it; a reader that
 // trusts what it finds there resolves IterionHome instead, because the
 // fallback is a shared location anyone on the host can pre-create.
+//
+// An ITERION_HOME naming a filesystem root, which IterionHome refuses, does
+// not count as "no home": its writers keep the home tier (~/.iterion), read
+// from the live environment as IterionHome's writers read it, and reach
+// <tmp>/iterion-data only when no home dir resolves either — a secrets.key
+// planted there would seal their secrets.
+// IterionHome and InheritedIterionHome return the refusal; the global runs
+// view and the InheritedIterionDataDir consumers do not surface it yet
+// (#3078).
 func GlobalIterionDataDir() string {
-	if dir, err := IterionHome(); err == nil {
+	dir, err := IterionHome()
+	if errors.Is(err, errRootIterionHome) {
+		dir, err = resolveIterionHome(testing.Testing(), withoutExplicitHome(liveEnvironment))
+	}
+	if err == nil {
 		return dir
 	}
 	return filepath.Join(os.TempDir(), "iterion-data")
@@ -132,7 +146,8 @@ func GlobalIterionDataDir() string {
 // may start on the launcher of a sandboxed run — use this one.
 //
 // Returns "" when the inherited environment names no home — ITERION_HOME
-// and the home dir unset or planted — which no caller may read as
+// and the home dir unset or planted, or an ITERION_HOME naming a filesystem
+// root, which IterionHome refuses — which no caller may read as
 // "anywhere": it means "the operator said nothing", and a trust decision on
 // it fails closed. The <tmp>/iterion-data fallback GlobalIterionDataDir's
 // writers take without a home is never the answer: any local user can create
@@ -160,8 +175,10 @@ func inheritedIterionDataDir(underTest bool) string {
 			return ""
 		}
 	}
-	if dir := trimSeparators(env); dir != "" {
-		return absOrAsGiven(dir)
+	if dir, err := explicitIterionHome(env); err != nil {
+		return ""
+	} else if dir != "" {
+		return dir
 	}
 	// The home tier of GlobalIterionDataDir, read from the inherited
 	// environment and through the same variable os.UserHomeDir reads. A tier
@@ -198,9 +215,10 @@ func homeEnvName() string {
 //  1. $ITERION_HOME — operator escape hatch
 //  2. ~/.iterion    — matches the convention iterion already uses
 //
-// It fails when no home dir resolves. The result is absolute, so every reader
-// and writer agrees on it whatever its working directory, and trailing path
-// separators are normalised away so callers can join safely.
+// It fails when no home dir resolves, and when $ITERION_HOME names a
+// filesystem root. The result is absolute, so every reader and writer agrees
+// on it whatever its working directory, and never ends with a path separator,
+// so callers can join and bound paths with home+separator safely.
 //
 // Under `go test` a test never reads nor writes the operator's: an
 // ITERION_HOME inherited from the operator is ignored and the fallback is the
@@ -231,6 +249,16 @@ var (
 	inheritedEnvironment = environment{name: "the environment the process inherited (a value a project .env set does not count)", getenv: envtrust.Inherited}
 )
 
+// withoutExplicitHome is env with ITERION_HOME unset: the home tier alone.
+func withoutExplicitHome(env environment) environment {
+	return environment{name: env.name, getenv: func(name string) string {
+		if name == "ITERION_HOME" {
+			return ""
+		}
+		return env.getenv(name)
+	}}
+}
+
 // resolveIterionHome is IterionHome read from env, with the test binary's
 // resolution switched by underTest, so a test drives the production one too.
 func resolveIterionHome(underTest bool, env environment) (string, error) {
@@ -242,8 +270,8 @@ func resolveIterionHome(underTest bool, env environment) (string, error) {
 		explicit = ""
 	}
 	if !testHomeOff.Load() {
-		if dir := trimSeparators(explicit); dir != "" {
-			return absOrAsGiven(dir), nil
+		if dir, err := explicitIterionHome(explicit); err != nil || dir != "" {
+			return dir, err
 		}
 		return testIterionHome(), nil
 	}
@@ -257,8 +285,8 @@ func resolveIterionHome(underTest bool, env environment) (string, error) {
 // value), else ~/.iterion — the home dir read from env, as os.UserHomeDir
 // reads it — else an error.
 func iterionHome(explicit string, env environment) (string, error) {
-	if dir := trimSeparators(explicit); dir != "" {
-		return absOrAsGiven(dir), nil
+	if dir, err := explicitIterionHome(explicit); err != nil || dir != "" {
+		return dir, err
 	}
 	home := env.getenv(homeEnvName())
 	if home == "" {
@@ -267,8 +295,37 @@ func iterionHome(explicit string, env environment) (string, error) {
 	return filepath.Join(absOrAsGiven(home), StoreDirName), nil
 }
 
+// errRootIterionHome marks the refusal of an ITERION_HOME naming a
+// filesystem root.
+var errRootIterionHome = errors.New("names a filesystem root")
+
+// explicitIterionHome resolves an ITERION_HOME value: "" when it names no
+// home, else its absolute form. A home whose absolute form is its own parent
+// ("/", `C:\`, `\\server\share`) is refused with errRootIterionHome: the
+// home's consumers join its children and bound what lies under it with
+// home+separator, a prefix a root already ends with, so a root home would
+// switch their containment checks off.
+func explicitIterionHome(v string) (string, error) {
+	dir := trimSeparators(v)
+	if dir == "" {
+		return "", nil
+	}
+	abs := absOrAsGiven(dir)
+	if filepath.Dir(abs) == abs {
+		return "", fmt.Errorf("store: ITERION_HOME=%q %w %s; name a directory under it", v, errRootIterionHome, abs)
+	}
+	return abs, nil
+}
+
+// trimSeparators drops the trailing path separators of p but keeps a root's
+// own: "/" stays "/" and `C:\` stays `C:\`, where `C:` alone names the
+// working directory of drive C.
 func trimSeparators(p string) string {
-	return strings.TrimRight(p, string(filepath.Separator))
+	trimmed := strings.TrimRight(p, string(filepath.Separator))
+	if len(trimmed) < len(p) && trimmed == filepath.VolumeName(p) {
+		return p[:len(trimmed)+1]
+	}
+	return trimmed
 }
 
 // processIterionHome is $ITERION_HOME as the process started, before a test

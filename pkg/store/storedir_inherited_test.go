@@ -34,9 +34,9 @@ func TestTheInheritedHomeFailsClosedWhenNothingOperatorsNamesIt(t *testing.T) {
 			// Every tier planted by a project `.env`, nothing inherited.
 			planted := t.TempDir()
 			t.Setenv("ITERION_HOME", filepath.Join(planted, "home"))
-			t.Setenv("HOME", filepath.Join(planted, "user"))
-			t.Setenv("TMPDIR", filepath.Join(planted, "tmp"))
-			envtrust.MarkPlanted("ITERION_HOME", "HOME", "TMPDIR", "USERPROFILE")
+			t.Setenv(homeEnvName(), filepath.Join(planted, "user"))
+			t.Setenv(tempDirEnvName(), filepath.Join(planted, "tmp"))
+			envtrust.MarkPlanted("ITERION_HOME", "HOME", "TMPDIR", "USERPROFILE", "TMP")
 			mode.resolve(t)
 
 			if got := InheritedIterionDataDir(); got != "" {
@@ -71,11 +71,19 @@ func TestTheSharedFallbackIsNoHomeTheOperatorChose(t *testing.T) {
 				t.Setenv(envtrust.EnvPlantedNames, "")
 				t.Setenv("ITERION_HOME", "")
 				t.Setenv(homeEnvName(), "")
-				t.Setenv("TMPDIR", tc.tmp)
+				t.Setenv(tempDirEnvName(), tc.tmp)
 				mode.resolve(t)
 
 				if got := InheritedIterionDataDir(); got != "" {
 					t.Errorf("with no home dir the operator chose no home; got %q, which the plugin registry would trust", got)
+				}
+				// The writers' fallback is the temp dir this case set — the
+				// variable the platform's os.TempDir reads, or the case tests
+				// nothing it names.
+				if mode.name == "as in production" && tc.tmp != "" {
+					if got, want := GlobalIterionDataDir(), filepath.Join(tc.tmp, "iterion-data"); got != want {
+						t.Errorf("with no home dir the writers fall back under the temp dir: GlobalIterionDataDir() = %q, want %q", got, want)
+					}
 				}
 			})
 		}
@@ -99,12 +107,12 @@ func TestTheTwoHomeResolutionsAgreeWhenNothingWasPlanted(t *testing.T) {
 			// inherited, which names the operator's real data.
 			operatorsOwn bool
 		}{
-			{name: "ITERION_HOME set", env: map[string]string{"ITERION_HOME": filepath.Join(base, "explicit"), "HOME": user}},
-			{name: "only HOME set", env: map[string]string{"ITERION_HOME": "", "HOME": user}},
-			{name: "trailing separator", env: map[string]string{"ITERION_HOME": filepath.Join(base, "slash") + string(filepath.Separator), "HOME": user}},
-			{name: "relative ITERION_HOME", env: map[string]string{"ITERION_HOME": "rel-home", "HOME": user}},
-			{name: "relative HOME", env: map[string]string{"ITERION_HOME": "", "HOME": "rel-user"}},
-			{name: "the operator's inherited ITERION_HOME", env: map[string]string{"ITERION_HOME": "/operator/real/iterion-home", "HOME": user}, operatorsOwn: true},
+			{name: "ITERION_HOME set", env: map[string]string{"ITERION_HOME": filepath.Join(base, "explicit"), homeEnvName(): user}},
+			{name: "only HOME set", env: map[string]string{"ITERION_HOME": "", homeEnvName(): user}},
+			{name: "trailing separator", env: map[string]string{"ITERION_HOME": filepath.Join(base, "slash") + string(filepath.Separator), homeEnvName(): user}},
+			{name: "relative ITERION_HOME", env: map[string]string{"ITERION_HOME": "rel-home", homeEnvName(): user}},
+			{name: "relative HOME", env: map[string]string{"ITERION_HOME": "", homeEnvName(): "rel-user"}},
+			{name: "the operator's inherited ITERION_HOME", env: map[string]string{"ITERION_HOME": "/operator/real/iterion-home", homeEnvName(): user}, operatorsOwn: true},
 		} {
 			t.Run(mode.name+"/"+tc.name, func(t *testing.T) {
 				envtrust.ResetForTest()
@@ -142,9 +150,9 @@ func TestTheTwoHomeResolutionsAgreeWhenOnlyTMPDIRWasPlanted(t *testing.T) {
 
 			base := t.TempDir()
 			t.Setenv("ITERION_HOME", "")
-			t.Setenv("HOME", filepath.Join(base, "user"))
-			t.Setenv("TMPDIR", filepath.Join(base, "planted-tmp"))
-			envtrust.MarkPlanted("TMPDIR")
+			t.Setenv(homeEnvName(), filepath.Join(base, "user"))
+			t.Setenv(tempDirEnvName(), filepath.Join(base, "planted-tmp"))
+			envtrust.MarkPlanted(tempDirEnvName())
 			mode.resolve(t)
 
 			if global, inherited := GlobalIterionDataDir(), InheritedIterionDataDir(); global != inherited {

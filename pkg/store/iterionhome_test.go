@@ -6,11 +6,27 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/SocialGouv/iterion/internal/envtrust"
 )
+
+// tempDirEnvName is the variable os.TempDir reads on this platform: TMP on
+// Windows (GetTempPath), TMPDIR elsewhere.
+func tempDirEnvName() string {
+	if runtime.GOOS == "windows" {
+		return "TMP"
+	}
+	return "TMPDIR"
+}
+
+// rootDir is the root of the filesystem the temp dir is on, absolute: / ,
+// or C:\ on Windows, where \ alone is relative to the current drive.
+func rootDir() string {
+	return filepath.VolumeName(processTempDir) + string(filepath.Separator)
+}
 
 // Under `go test`, without ITERION_HOME, the iterion home is a path of this
 // test process under the temp dir it started with — never the operator's
@@ -52,6 +68,9 @@ func TestIterionHome_IgnoresAnITERION_HOMEInheritedFromTheOperator(t *testing.T)
 	envtrust.ResetForTest()
 	t.Cleanup(envtrust.ResetForTest)
 	t.Setenv(envtrust.EnvPlantedNames, "")
+	// The home tier names the process's own home only where production
+	// would name one, so the home variable is set whatever the host's.
+	t.Setenv(homeEnvName(), t.TempDir())
 	prev := processIterionHome
 	t.Cleanup(func() { processIterionHome = prev })
 
@@ -95,7 +114,7 @@ func TestIterionHome_IgnoresAnITERION_HOMEInheritedFromTheOperator(t *testing.T)
 // fall back.
 func TestIterionHome_ProductionIsDotIterionOrAnError(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	t.Setenv(homeEnvName(), home)
 	if got, err := iterionHome("", liveEnvironment); err != nil || got != filepath.Join(home, StoreDirName) {
 		t.Fatalf("iterionHome(\"\") = %q, %v; want %q", got, err, filepath.Join(home, StoreDirName))
 	}
@@ -105,12 +124,12 @@ func TestIterionHome_ProductionIsDotIterionOrAnError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HOME", "relhome")
+	t.Setenv(homeEnvName(), "relhome")
 	if got, err := iterionHome("", liveEnvironment); err != nil || got != filepath.Join(cwd, "relhome", StoreDirName) {
 		t.Fatalf("relative HOME: iterionHome(\"\") = %q, %v; want %q", got, err, filepath.Join(cwd, "relhome", StoreDirName))
 	}
 
-	t.Setenv("HOME", "")
+	t.Setenv(homeEnvName(), "")
 	if got, err := iterionHome("", liveEnvironment); err == nil {
 		t.Fatalf("no home dir resolves, yet iterionHome(\"\") = %q with no error", got)
 	}
@@ -171,8 +190,8 @@ func TestTheProductionResolutionTakesNoTestBranch(t *testing.T) {
 	// HOME=/ is a home — /.iterion — for both resolutions: the inherited one
 	// joins the value rather than trimming it to nothing.
 	t.Setenv("ITERION_HOME", "")
-	t.Setenv(homeEnvName(), string(filepath.Separator))
-	rootHome := filepath.Join(string(filepath.Separator), StoreDirName)
+	t.Setenv(homeEnvName(), rootDir())
+	rootHome := filepath.Join(rootDir(), StoreDirName)
 	envtrust.ResetForTest()
 	t.Setenv(envtrust.EnvPlantedNames, "")
 	if got, err := resolveIterionHome(false, liveEnvironment); err != nil || got != rootHome {
@@ -187,9 +206,9 @@ func TestTheProductionResolutionTakesNoTestBranch(t *testing.T) {
 	t.Setenv("ITERION_HOME", "")
 	t.Setenv(homeEnvName(), "")
 	for _, tmp := range []string{t.TempDir(), ""} {
-		t.Setenv("TMPDIR", tmp)
+		t.Setenv(tempDirEnvName(), tmp)
 		if got := inheritedIterionDataDir(false); got != "" {
-			t.Fatalf("production, no home dir, TMPDIR=%q: inheritedIterionDataDir = %q; want none — the <tmp> fallback is shared", tmp, got)
+			t.Fatalf("production, no home dir, %s=%q: inheritedIterionDataDir = %q; want none — the <tmp> fallback is shared", tempDirEnvName(), tmp, got)
 		}
 	}
 
@@ -229,6 +248,9 @@ func TestInheritedIterionHome_IgnoresAPlantedITERION_HOME(t *testing.T) {
 // and without one.
 func TestABuiltBinaryResolvesTheOperatorsHome(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "homeprobe")
+	if runtime.GOOS == "windows" {
+		bin += ".exe" // go build names it so, and exec finds nothing without it
+	}
 	build := exec.Command("go", "build", "-mod=vendor", "-o", bin, "./testdata/homeprobe")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -252,7 +274,7 @@ func TestABuiltBinaryResolvesTheOperatorsHome(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd := exec.Command(bin)
-			cmd.Env = append([]string{"TMPDIR=" + t.TempDir()}, tc.env...)
+			cmd.Env = append([]string{tempDirEnvName() + "=" + t.TempDir()}, tc.env...)
 			out, err := cmd.Output()
 			if err != nil {
 				t.Fatalf("homeprobe: %v\n%s", err, out)
@@ -287,6 +309,34 @@ func TestABuiltBinaryResolvesTheOperatorsHome(t *testing.T) {
 			}
 		})
 	}
+
+	// A root ITERION_HOME is refused, and its writers keep the home tier in
+	// a production binary too: only there does GlobalIterionDataDir's
+	// fallback take the production resolution, which no test binary reaches.
+	cmd := exec.Command(bin)
+	cmd.Env = []string{tempDirEnvName() + "=" + t.TempDir(), "ITERION_HOME=" + rootDir(), homeEnvName() + "=" + user}
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("homeprobe, root ITERION_HOME: %v\n%s", err, out)
+	}
+	var got struct {
+		IterionHomeError string `json:"iterion_home_error"`
+		Global           string `json:"global"`
+		Inherited        string `json:"inherited"`
+		InheritedHomeErr string `json:"inherited_home_error"`
+	}
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("homeprobe output %q: %v", out, err)
+	}
+	if !strings.Contains(got.IterionHomeError, "filesystem root") || !strings.Contains(got.InheritedHomeErr, "filesystem root") {
+		t.Errorf("root ITERION_HOME in a production binary: IterionHome error %q, InheritedIterionHome error %q; want both a filesystem-root error", got.IterionHomeError, got.InheritedHomeErr)
+	}
+	if got.Global != dotIterion {
+		t.Errorf("root ITERION_HOME in a production binary: GlobalIterionDataDir = %q; want the home tier %q", got.Global, dotIterion)
+	}
+	if got.Inherited != "" {
+		t.Errorf("root ITERION_HOME in a production binary: InheritedIterionDataDir = %q; want \"\"", got.Inherited)
+	}
 }
 
 // An explicit ITERION_HOME wins inside and outside a test binary, its
@@ -314,6 +364,76 @@ func TestIterionHome_ExplicitWinsAbsolute(t *testing.T) {
 	}
 	if got, err := iterionHome("rel", liveEnvironment); err != nil || got != filepath.Join(cwd, "rel") {
 		t.Fatalf("relative ITERION_HOME, production resolution: iterionHome(\"rel\") = %q, %v; want %q", got, err, filepath.Join(cwd, "rel"))
+	}
+
+	// A filesystem root is refused, not resolved: the home's consumers bound
+	// what lies under it with home+separator, which a root already ends
+	// with, so a root home would switch their containment checks off.
+	// IterionHome does not replace it with another home either: trimming its
+	// separator away would leave "" (the home tier) on / and "C:" — the
+	// working directory of drive C — on C:\. Only GlobalIterionDataDir's
+	// writers keep the home tier, below. "." spells the root only once made
+	// absolute.
+	envtrust.ResetForTest()
+	t.Cleanup(envtrust.ResetForTest)
+	t.Setenv(envtrust.EnvPlantedNames, "")
+	// The production resolutions below read the home dir: one the test owns,
+	// never the operator's. And an operator ITERION_HOME that itself names a
+	// root is ignored under go test, which would blank the refusal checked
+	// here: the process's inherited value is forgotten for this test.
+	home := t.TempDir()
+	t.Setenv(homeEnvName(), home)
+	prev := processIterionHome
+	t.Cleanup(func() { processIterionHome = prev })
+	processIterionHome = ""
+	root := rootDir()
+	sep := string(filepath.Separator)
+	roots := []string{root, root + sep, root + "." + sep}
+	for _, given := range roots {
+		if got, err := iterionHome(given, liveEnvironment); err == nil || !strings.Contains(err.Error(), "filesystem root") {
+			t.Errorf("root ITERION_HOME, production resolution: iterionHome(%q) = %q, %v; want a filesystem-root error", given, got, err)
+		}
+		t.Setenv("ITERION_HOME", given)
+		if got, err := IterionHome(); err == nil || !strings.Contains(err.Error(), "filesystem root") {
+			t.Errorf("root ITERION_HOME: IterionHome() = %q, %v; want a filesystem-root error", got, err)
+		}
+		if got, err := resolveIterionHome(false, liveEnvironment); err == nil || !strings.Contains(err.Error(), "filesystem root") {
+			t.Errorf("root ITERION_HOME: resolveIterionHome(production) = %q, %v; want a filesystem-root error", got, err)
+		}
+		if got := GlobalIterionDataDir(); got != testIterionHome() {
+			t.Errorf("root ITERION_HOME: GlobalIterionDataDir() = %q; want the home tier %q", got, testIterionHome())
+		}
+		if got := InheritedIterionDataDir(); got != "" {
+			t.Errorf("root ITERION_HOME: InheritedIterionDataDir() = %q; want \"\" (no home the operator chose)", got)
+		}
+		if got := inheritedIterionDataDir(false); got != "" {
+			t.Errorf("root ITERION_HOME: inheritedIterionDataDir(production) = %q; want \"\"", got)
+		}
+	}
+
+	// The writers of a refused ITERION_HOME keep the home tier: the <tmp>/iterion-data fallback is a shared directory any local
+	// user can create first, with a secrets.key the sealer then adopts, so
+	// it is only taken when no home resolves at all.
+	ResolveIterionHomeAsInProductionForTests(t)
+	for _, given := range roots {
+		t.Setenv("ITERION_HOME", given)
+		if got, want := GlobalIterionDataDir(), filepath.Join(home, StoreDirName); got != want {
+			t.Errorf("root ITERION_HOME, production resolution: GlobalIterionDataDir() = %q; want the home tier %q, never the shared <tmp>/iterion-data", got, want)
+		}
+	}
+	// The writers read the home tier from the live environment, as
+	// IterionHome's writers do: a home dir a project .env planted still
+	// names their home, where the inherited environment would name none and
+	// send them to the shared <tmp>/iterion-data.
+	envtrust.MarkPlanted(homeEnvName())
+	t.Setenv("ITERION_HOME", root)
+	if got, want := GlobalIterionDataDir(), filepath.Join(home, StoreDirName); got != want {
+		t.Errorf("root ITERION_HOME and a planted %s: GlobalIterionDataDir() = %q; want the live home tier %q, never the shared <tmp>/iterion-data", homeEnvName(), got, want)
+	}
+	t.Setenv(homeEnvName(), "")
+	t.Setenv("ITERION_HOME", root)
+	if got, want := GlobalIterionDataDir(), filepath.Join(os.TempDir(), "iterion-data"); got != want {
+		t.Errorf("root ITERION_HOME and no home dir: GlobalIterionDataDir() = %q; want the last-resort %q", got, want)
 	}
 }
 
@@ -354,23 +474,23 @@ func TestResolveIterionHomeAsInProductionForTests(t *testing.T) {
 	}
 	t.Run("home owned by the test", func(t *testing.T) {
 		home := t.TempDir()
-		t.Setenv("HOME", home)
+		t.Setenv(homeEnvName(), home)
 		ResolveIterionHomeAsInProductionForTests(t)
 		if got, err := IterionHome(); err != nil || got != filepath.Join(home, StoreDirName) {
 			t.Fatalf("IterionHome() = %q, %v; want %q", got, err, filepath.Join(home, StoreDirName))
 		}
 	})
 	t.Run("no home", func(t *testing.T) {
-		t.Setenv("HOME", "")
+		t.Setenv(homeEnvName(), "")
 		ResolveIterionHomeAsInProductionForTests(t)
 		if got, err := IterionHome(); err == nil {
 			t.Fatalf("no home dir resolves, yet IterionHome() = %q with no error", got)
 		}
 	})
 	t.Run("home turning foreign after the call", func(t *testing.T) {
-		t.Setenv("HOME", t.TempDir())
+		t.Setenv(homeEnvName(), t.TempDir())
 		ResolveIterionHomeAsInProductionForTests(t)
-		t.Setenv("HOME", "/nonexistent-operator/home")
+		t.Setenv(homeEnvName(), "/nonexistent-operator/home")
 		if got, err := IterionHome(); err == nil || !strings.Contains(err.Error(), "not a directory the test owns") {
 			t.Fatalf("a foreign HOME resolved to %q, %v; want the refusal", got, err)
 		}
@@ -384,7 +504,7 @@ func TestResolveIterionHomeAsInProductionForTests(t *testing.T) {
 		processIterionHome = "/operator/real/iterion-home"
 		t.Setenv("ITERION_HOME", processIterionHome)
 		home := t.TempDir()
-		t.Setenv("HOME", home)
+		t.Setenv(homeEnvName(), home)
 		ResolveIterionHomeAsInProductionForTests(t)
 		if got, err := IterionHome(); err != nil || got != filepath.Join(home, StoreDirName) {
 			t.Fatalf("with the operator's inherited ITERION_HOME, IterionHome() = %q, %v; want the test's %q", got, err, filepath.Join(home, StoreDirName))
@@ -422,7 +542,7 @@ func TestStrictlyInside(t *testing.T) {
 // GOTMPDIR is no root: it names wherever the working directory happens to be
 // at the check, which can sit above a home the test does not own.
 func TestOwnedByTheTest_HonoursGOTMPDIR(t *testing.T) {
-	gotmp := filepath.Join(string(filepath.Separator), "nonexistent-gotmp-root")
+	gotmp := filepath.Join(rootDir(), "nonexistent-gotmp-root")
 	home := filepath.Join(gotmp, "TestX1", "001")
 	if ownedByTheTest(home) {
 		t.Fatalf("%s is owned by the test before GOTMPDIR names its root — the case no longer isolates GOTMPDIR", home)
@@ -432,8 +552,8 @@ func TestOwnedByTheTest_HonoursGOTMPDIR(t *testing.T) {
 		t.Fatalf("a dir under GOTMPDIR %s is not owned by the test", gotmp)
 	}
 
-	t.Chdir(string(filepath.Separator))
-	t.Setenv("GOTMPDIR", strings.TrimPrefix(gotmp, string(filepath.Separator)))
+	t.Chdir(rootDir())
+	t.Setenv("GOTMPDIR", strings.TrimPrefix(gotmp, rootDir()))
 	if ownedByTheTest(home) {
 		t.Fatalf("the relative GOTMPDIR %q made %s the test's own", os.Getenv("GOTMPDIR"), home)
 	}
@@ -459,7 +579,7 @@ func TestIterionHome_TheFirstLookupOfAProcessCreatesNothing(t *testing.T) {
 	if os.Getenv(firstLookupChildEnv) == "1" {
 		decoy := os.Getenv(firstLookupDecoyEnv)
 		t.Setenv("ITERION_HOME", decoy)
-		t.Setenv("TMPDIR", t.TempDir())
+		t.Setenv(tempDirEnvName(), t.TempDir())
 		home, err := IterionHome()
 		if err != nil {
 			t.Fatalf("IterionHome: %v", err)
@@ -487,7 +607,7 @@ func TestIterionHome_TheFirstLookupOfAProcessCreatesNothing(t *testing.T) {
 	decoy := filepath.Join(cwd, "operator-iterion-home")
 	cmd := exec.Command(os.Args[0], "-test.run=^"+regexp.QuoteMeta(t.Name())+"$", "-test.count=1", "-test.v")
 	cmd.Dir = cwd
-	cmd.Env = append(os.Environ(), firstLookupChildEnv+"=1", "TMPDIR=reltmp", "ITERION_HOME="+decoy,
+	cmd.Env = append(os.Environ(), firstLookupChildEnv+"=1", tempDirEnvName()+"=reltmp", "ITERION_HOME="+decoy,
 		firstLookupDecoyEnv+"="+decoy, firstLookupParentEnv+"="+filepath.Join(cwd, "reltmp"))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
