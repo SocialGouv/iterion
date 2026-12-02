@@ -1,4 +1,4 @@
-# ADR-178 — The bot is the unit of connection, and its setup is a read model
+# ADR-182 — The bot is the unit of connection, and its setup is a read model
 
 - **Status**: Proposed — the operator chose the direction on 2026-12-01 (bot-first hub, upload and push into the team store, one pull request); this record awaits acceptance with that pull request.
 - **Date**: 2026-12-01
