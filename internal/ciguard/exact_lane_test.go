@@ -98,8 +98,13 @@ const admissionWords = `incarnation|protocol[- ]?(one|1)\b|run[- ]data capabilit
 var admissionReason = regexp.MustCompile(`(?i)` + admissionWords)
 
 // laneSkipReason classifies a skip the census refuses: admission, or a
-// missing service the lane must provide.
-var laneSkipReason = regexp.MustCompile(`(?i)` + admissionWords + `|ITERION_TEST_(MONGO|NATS)_URI|\bmongo|\bnats\b|jetstream|replica[- ]?set`)
+// missing service the lane must provide: the reason names the service's
+// variable, fixture, harness, URI or topology, or says Mongo is required or
+// unavailable. The bare word Mongo is not enough: a design skip such as
+// pkg/trigger's "the race window is the Mongo twin's" misses no service.
+var laneSkipReason = regexp.MustCompile(`(?i)` + admissionWords + `|ITERION_TEST_(MONGO|NATS)_URI|mongo (fixture|conformance|harness)` +
+	`|requires? (a |the )?mongo|\bno mongo|\bmongo(db)? (is )?(unavailable|unreachable|not (set|available|reachable|running))` +
+	`|\bmongodb(\+srv)?://|\bnats\b|jetstream|replica[- ]?set`)
 
 // goSource is one Go file of the tree, repository-relative.
 type goSource struct {
@@ -690,7 +695,7 @@ func TestExactLaneTasksKeepTheirShape(t *testing.T) {
 		"test:exact":      {"task: " + exactLaneRunTask},
 		"test:exact:race": {"task: " + exactLaneRunTask, "EXACT_RACE: -race"},
 		"test:exact:mongo": {
-			"set +e", "-tags=iterion_exact", "scripts/ci/mongo-conformance.sh", "go tool test2json",
+			"set +e", `GOFLAGS="${GOFLAGS:+$GOFLAGS }-tags=iterion_exact -json"`, "scripts/ci/mongo-conformance.sh",
 			"-run '^TestExactLaneSkipCensus$' ./internal/ciguard", "^--- PASS: TestExactLaneSkipCensus ",
 		},
 	}
@@ -715,7 +720,6 @@ const laneStubGo = `#!/usr/bin/env bash
 printf '%s\n' "$*" >> "$STUB_CALLS"
 case " $* " in
   *" env GOFLAGS "*) printf '%s\n' "$GOFLAGS"; exit 0 ;;
-  *" tool test2json "*) cat; exit 0 ;;
   *" ./internal/ciguard "*) printf '%s\n' "$STUB_CENSUS_OUTPUT"; exit "$STUB_CENSUS_EXIT" ;;
   *" ./alone "*) printf '{"Action":"pass","Package":"alone"}\n'; exit "$STUB_ALONE_EXIT" ;;
   *" ./shared "*) printf '{"Action":"pass","Package":"shared"}\n'; exit "$STUB_SHARED_EXIT" ;;
@@ -725,11 +729,13 @@ exit 97
 `
 
 // laneStubConformance stands in for scripts/ci/mongo-conformance.sh: it logs
-// the GOFLAGS it runs under, writes one invocation log unless STUB_NO_LOG is
+// the GOFLAGS it runs under, writes two invocation logs unless STUB_NO_LOG is
 // set, and exits as the scenario says.
 const laneStubConformance = `printf 'GOFLAGS=%s\n' "$GOFLAGS" >> "$STUB_CALLS"
 if [ -z "${STUB_NO_LOG:-}" ]; then
-  printf '=== RUN   TestX\n--- PASS: TestX (0.00s)\nPASS\n' > "$ITERION_CI_GATE_EVIDENCE/mongo-conformance.1.log"
+  for i in 1 2; do
+    printf '{"Action":"pass","Package":"m/p%s","Test":"TestX"}\n' "$i" > "$ITERION_CI_GATE_EVIDENCE/mongo-conformance.$i.log"
+  done
 fi
 exit "$STUB_CONFORMANCE_EXIT"
 `
@@ -831,7 +837,9 @@ func TestExactLaneRunBlockExitsOnBothVerdicts(t *testing.T) {
 // TestExactLaneMongoBlockExitsOnBothVerdicts runs test:exact:mongo's block
 // with a stub conformance member and a stub go: it exits 0 only when the
 // member passes and the census prints its own PASS line, 2 when the member
-// refused, and it compiles the member's invocations with the tag.
+// refused; the member's invocations run with the tag and -json, and the
+// census reads every invocation's own stream (the stub go refuses any other
+// call, test2json included).
 func TestExactLaneMongoBlockExitsOnBothVerdicts(t *testing.T) {
 	task := readExactLaneTasks(t)["test:exact:mongo"]
 	for _, sc := range []struct {
@@ -856,10 +864,11 @@ func TestExactLaneMongoBlockExitsOnBothVerdicts(t *testing.T) {
 			t.Errorf("%s: the block exits %d; calls:\n%s", sc.name, code, calls)
 		}
 		if sc.name == "green" {
-			for _, want := range []string{"GOFLAGS=-mod=vendor -tags=iterion_exact", "tool test2json", "/mongo-conformance.1.log.json"} {
-				if !strings.Contains(calls, want) {
-					t.Errorf("%s: no call holds %q:\n%s", sc.name, want, calls)
-				}
+			if !strings.Contains(calls, "GOFLAGS=-mod=vendor -tags=iterion_exact -json\n") {
+				t.Errorf("%s: the member does not run under GOFLAGS=-mod=vendor -tags=iterion_exact -json:\n%s", sc.name, calls)
+			}
+			if !regexp.MustCompile(`(?m)-exact-census=\S+/mongo-conformance\.1\.log,\S+/mongo-conformance\.2\.log$`).MatchString(calls) {
+				t.Errorf("%s: the census does not read both invocations' own streams:\n%s", sc.name, calls)
 			}
 		}
 	}
@@ -926,19 +935,27 @@ type laneCensus struct {
 	otherSkips []string
 }
 
+// endRank orders a test's end actions: a record that holds several keeps the
+// highest, so a skip is never hidden by a pass or a fail of the same record,
+// whatever their order.
+var endRank = map[string]int{"pass": 1, "fail": 2, "skip": 3}
+
 // censusStreams reads go test -json streams and classifies every skipped
-// test by its reason. Output and actions are gathered per test before any
-// verdict, so the order of the stream's lines decides nothing.
+// test by its reason. A record is one test of one package in one stream:
+// the same name in another package, or in another invocation, is another
+// record. Output and actions are gathered per record before any verdict, and
+// a record keeps its highest-ranked end (endRank), so the order of the lines
+// decides nothing.
 func censusStreams(streams ...io.Reader) (laneCensus, error) {
 	type testRecord struct {
 		pkg, test string
 		output    strings.Builder
-		ended     string // the test's pass, fail or skip
+		ended     string // the record's highest-ranked pass, fail or skip
 	}
 	records := map[string]*testRecord{}
 	var order []string
 	c := laneCensus{results: map[string]string{}, ran: map[string]int{}}
-	for _, r := range streams {
+	for i, r := range streams {
 		sc := bufio.NewScanner(r)
 		sc.Buffer(make([]byte, 0, 1<<20), 1<<26)
 		for sc.Scan() {
@@ -959,7 +976,7 @@ func censusStreams(streams ...io.Reader) (laneCensus, error) {
 				}
 				continue
 			}
-			key := ev.Package + "\x00" + ev.Test
+			key := fmt.Sprintf("%06d\x00%s\x00%s", i, ev.Package, ev.Test)
 			rec, ok := records[key]
 			if !ok {
 				rec = &testRecord{pkg: ev.Package, test: ev.Test}
@@ -970,7 +987,9 @@ func censusStreams(streams ...io.Reader) (laneCensus, error) {
 			case "output":
 				rec.output.WriteString(ev.Output)
 			case "pass", "fail", "skip":
-				rec.ended = ev.Action
+				if endRank[ev.Action] > endRank[rec.ended] {
+					rec.ended = ev.Action
+				}
 			}
 		}
 		if err := sc.Err(); err != nil {
@@ -1143,5 +1162,92 @@ func TestExactLaneSkipCensusClassifies(t *testing.T) {
 	}
 	if _, err := censusStreams(strings.NewReader("ok  \tm/a\t0.1s\n")); err == nil {
 		t.Error("a plain-text line passed as a go test -json stream")
+	}
+}
+
+// TestExactLaneSkipReasonNamesAMissingService pins laneSkipReason both ways:
+// a reason naming admission or a missing service is the lane's, a design skip
+// that merely names the Mongo twin is not.
+func TestExactLaneSkipReasonNamesAMissingService(t *testing.T) {
+	for reason, lane := range map[string]bool{
+		"incarnation admission remains disabled":                                                                true,
+		"iterion_exact lane: ITERION_TEST_NATS_URI is unset; the service suite does not run":                    true,
+		"ITERION_TEST_MONGO_URI not set; requires Mongo conformance harness":                                    true,
+		"requires ITERION_TEST_MONGO_URI and ITERION_TEST_NATS_URI; run mongo-conformance dual-service witness": true,
+		"Mongo fixture required":                                                true,
+		"isolated Mongo fixture required":                                       true,
+		"requires Mongo conformance fixture":                                    true,
+		"[service] requires Mongo":                                              true,
+		"MongoDB is unreachable":                                                true,
+		"mongo unavailable":                                                     true,
+		"no Mongo to run against":                                               true,
+		"dial mongodb://127.0.0.1:27018: connection refused":                    true,
+		"server selection error: ReplicaSetNoPrimary":                           true,
+		"nats: no servers available for connection":                             true,
+		"the JetStream stream is absent":                                        true,
+		"the race window is the Mongo twin's: the others decide under one lock": false,
+		"the insert-then-read window is the Mongo twin's":                       false,
+		"symlinks unsupported on this filesystem":                               false,
+		"backend does not implement WatcherCursorStore":                         false,
+	} {
+		if got := laneSkipReason.MatchString(reason); got != lane {
+			t.Errorf("laneSkipReason(%q) = %v, want %v", reason, got, lane)
+		}
+	}
+}
+
+// TestExactLaneSkipCensusKeepsEveryRecord pins what one census record is: a
+// test of one package in one stream. A skip is never hidden by a pass of the
+// same record, of the same name in another package, of an unnamed package, or
+// in another stream, and a test that never ended is never hidden by the same
+// test ending in another stream, whatever the order of lines and streams.
+func TestExactLaneSkipCensusKeepsEveryRecord(t *testing.T) {
+	skip := func(pkg string) []string {
+		return []string{
+			fmt.Sprintf(`{"Action":"output","Package":%q,"Test":"TestLease","Output":"    l_test.go:9: ITERION_TEST_NATS_URI unset\n"}`, pkg),
+			fmt.Sprintf(`{"Action":"skip","Package":%q,"Test":"TestLease"}`, pkg),
+		}
+	}
+	pass := func(pkg string) []string {
+		return []string{fmt.Sprintf(`{"Action":"run","Package":%q,"Test":"TestLease"}`, pkg), fmt.Sprintf(`{"Action":"pass","Package":%q,"Test":"TestLease"}`, pkg)}
+	}
+	started := func(pkg string) []string {
+		return []string{fmt.Sprintf(`{"Action":"run","Package":%q,"Test":"TestLease"}`, pkg)}
+	}
+	for _, sc := range []struct {
+		name                 string
+		streams              [][]string
+		tests, laneSkips, un int
+	}{
+		{"a skip and a pass of one record", [][]string{append(skip("m/a"), pass("m/a")...)}, 1, 1, 0},
+		{"a skip and a pass of one record, unnamed package", [][]string{append(skip(""), pass("")...)}, 1, 1, 0},
+		{"a skip and a pass of one name in two packages", [][]string{append(skip("m/a"), pass("m/b")...)}, 2, 1, 0},
+		{"a skip and a pass of one test in two streams", [][]string{skip("m/a"), pass("m/a")}, 2, 1, 0},
+		{"a skip and a pass of one test in two streams, unnamed package", [][]string{skip(""), pass("")}, 2, 1, 0},
+		{"an unfinished test and a pass of it in two streams", [][]string{started("m/a"), pass("m/a")}, 1, 0, 1},
+	} {
+		for _, reversed := range []bool{false, true} {
+			var readers []io.Reader
+			for _, lines := range sc.streams {
+				lines = slices.Clone(lines)
+				if reversed {
+					slices.Reverse(lines)
+				}
+				readers = append(readers, strings.NewReader(strings.Join(lines, "\n")))
+			}
+			if reversed {
+				slices.Reverse(readers)
+			}
+			c, err := censusStreams(readers...)
+			if err != nil {
+				t.Fatalf("%s: %v", sc.name, err)
+			}
+			if c.tests != sc.tests || len(c.laneSkips) != sc.laneSkips || len(c.unfinished) != sc.un {
+				t.Errorf("%s (reversed %v): %d tests ended, lane skips %q, unfinished %q; want %d, %d, %d", sc.name, reversed, c.tests, c.laneSkips, c.unfinished, sc.tests, sc.laneSkips, sc.un)
+			}
+			if r := c.refusals(nil); len(r) == 0 {
+				t.Errorf("%s (reversed %v): the census refuses nothing", sc.name, reversed)
+			}
+		}
 	}
 }

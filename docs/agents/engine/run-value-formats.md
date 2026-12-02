@@ -231,7 +231,7 @@ skip keyed on a refused birth escape it.
 |---|---|
 | `task test:exact` | Every package with an admission-gated test, `-tags iterion_exact -json`, then the skip census |
 | `task test:exact:race` | The same, under `-race` |
-| `task test:exact:mongo` | CI's `mongo-conformance` job through `scripts/ci/mongo-conformance.sh`, with `GOFLAGS=-tags=iterion_exact`, then the skip census over each invocation's log |
+| `task test:exact:mongo` | CI's `mongo-conformance` job through `scripts/ci/mongo-conformance.sh`, with `GOFLAGS=-tags=iterion_exact -json`, then the skip census over each invocation's `go test -json` stream |
 
 The package lists live in the internal task `test:exact:run`. The Mongo
 store harness (`EXACT_ALONE_PACKAGES`) runs in a second invocation, alone on

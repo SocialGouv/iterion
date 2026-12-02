@@ -181,7 +181,7 @@ tasks:
         [ "$lane" -eq 0 ] && [ "$census" -eq 0 ]
 
   test:exact:mongo:
-    desc: "The iterion_exact lane's mongo-conformance leg (ADR-181 D9): CI's mongo-conformance job through its local member (scripts/ci/mongo-conformance.sh, invocations read from the job, its own replica set), compiled with -tags=iterion_exact through GOFLAGS, then the skip census over each invocation's log. Needs docker and ITERION_TEST_NATS_URI (JetStream). Exit 2 = the member refused: nothing was tested"
+    desc: "The iterion_exact lane's mongo-conformance leg (ADR-181 D9): CI's mongo-conformance job through its local member (scripts/ci/mongo-conformance.sh, invocations read from the job, its own replica set), compiled with -tags=iterion_exact and run with -json, both through GOFLAGS, then the skip census over each invocation's go test -json stream. Needs docker and ITERION_TEST_NATS_URI (JetStream). A member refusal (nothing was tested) prints 'the conformance member refused' and exits 2 under task -x; plain task exits 201 on every failure (docs/development.md)"
     preconditions:
       - sh: '[ -n "${ITERION_TEST_NATS_URI:-}" ]'
         msg: "the iterion_exact lane runs its NATS suites instead of skipping them: export ITERION_TEST_NATS_URI (JetStream); recipe in docs/agents/engine/run-value-formats.md, Qualification lane"
@@ -195,19 +195,19 @@ tasks:
         # reach the census.
         set +e
         out=$(mktemp -d "${TMPDIR:-/tmp}/iterion-exact-mongo.XXXXXX")
-        GOFLAGS="${GOFLAGS:+$GOFLAGS }-tags=iterion_exact" ITERION_CI_GATE_EVIDENCE="$out" bash scripts/ci/mongo-conformance.sh
+        # -json through GOFLAGS: each invocation logs a go test -json stream
+        # whose events carry their package, where test2json over the -v text
+        # of several packages would name none.
+        GOFLAGS="${GOFLAGS:+$GOFLAGS }-tags=iterion_exact -json" ITERION_CI_GATE_EVIDENCE="$out" bash scripts/ci/mongo-conformance.sh
         conformance=$?
         if [ "$conformance" -eq 2 ]; then
           echo "test:exact:mongo: the conformance member refused (exit 2): nothing was tested" >&2
           exit 2
         fi
-        # The job's invocations log go test -v text: test2json turns each into
-        # the stream the census reads.
         streams=""
         for log in "$out"/mongo-conformance.[0-9]*.log; do
           [ -f "$log" ] || continue
-          go tool test2json < "$log" > "$log.json"
-          streams="${streams:+$streams,}$log.json"
+          streams="${streams:+$streams,}$log"
         done
         if [ -z "$streams" ]; then
           echo "test:exact:mongo: no invocation log under $out to census" >&2
@@ -217,6 +217,9 @@ tasks:
         census=$?
         [ "$census" -ne 0 ] || grep -q '^--- PASS: TestExactLaneSkipCensus ' "$out/census.log" || census=3
         echo "test:exact:mongo: conformance exit $conformance, skip census exit $census; evidence $out" >&2
+        if [ "$conformance" -ne 0 ]; then
+          jq -r 'select(.Action == "fail" and .Test != null) | "  FAIL \(.Package) \(.Test)"' "$out"/mongo-conformance.[0-9]*.log | sort -u >&2
+        fi
         if [ "$census" -ne 0 ]; then
           cat "$out/census.log" >&2
         fi
