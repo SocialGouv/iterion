@@ -110,9 +110,10 @@ e2e binaries): Go replays cached `ok` results for inputs it cannot see.
 `task deadcode` (a member of `task check` and of the `test-unit` row of
 `.github/ci-gate-map.yaml`) runs `golang.org/x/tools/cmd/deadcode`, pinned by
 the `tool` directive of `go.mod` and vendored, as
-`go tool deadcode -test -tags live,integration,clilive -json ./...`: the whole
-module, test executables included (a function only a test reaches is live),
-with the build tags of the live, integration and clilive layers.
+`go tool deadcode -test -generated -tags live,integration,clilive -json ./...`:
+the whole module, test executables included (a function only a test reaches
+is live), files headed `// Code generated ... DO NOT EDIT.` judged like any
+other, with the build tags of the live, integration and clilive layers.
 `scripts/ci/deadcode` judges the report against two committed files next to
 it, and refuses (exit 1) on three findings:
 
@@ -132,9 +133,17 @@ accepted — a build the analysis cannot see, or a tree with a dated removal.
 are not compared): the dead functions the module carried when the gate was
 introduced, outside the allowlist. The ratchet moves one way — each deletion
 removes its line, nothing adds one — and the gate reaches its goal, nothing
-outside the allowlist, when the file is empty. Exit 2 means the gate could not
-judge (an unreadable list, a baseline entry inside an allowlist pattern, an
-analyser that failed to load the program), not that the tree is clean.
+outside the allowlist, when the file is empty. The gate accepts whatever
+`baseline.tsv` holds, so its length is pinned by `committedBaselineEntries` in
+`scripts/ci/deadcode/main_test.go` (`task test`): a prune lowers the pin with
+the file, and raising it is the edit the ratchet forbids. The same tests
+refuse an allowlist pattern over the module or a whole top-level tree
+(`pkg/...`, `cmd/...`). The helper exits 2 when the gate could not judge (an
+unreadable list, a baseline entry inside an allowlist pattern, an analyser
+that failed to load the program), which does not mean the tree is clean;
+`task deadcode` runs it through `go run`, which exits 1 for any failure after
+printing `exit status 2`, so through the task that printed line is what tells
+"could not judge" from "refused".
 
 The analysis is valid for one GOOS/GOARCH and one tag set: code built only
 under another tag (the `desktop` tag of `cmd/iterion-desktop`, for one) is

@@ -853,7 +853,7 @@ tasks:
       - task: dsl:check
 
   deadcode:
-    desc: "Dead-code gate — the vendored golang.org/x/tools deadcode (go.mod `tool`) over ./... with -test and the live,integration,clilive tags; fails on a dead function outside scripts/ci/deadcode/allowlist.tsv and baseline.tsv, on a baseline entry no longer dead and on an allowlist entry that excuses nothing (docs/development.md#the-dead-code-gate)"
+    desc: "Dead-code gate — the vendored golang.org/x/tools deadcode (go.mod `tool`) over ./... with -test, -generated and the live,integration,clilive tags; fails on a dead function outside scripts/ci/deadcode/allowlist.tsv and baseline.tsv, on a baseline entry no longer dead and on an allowlist entry that excuses nothing (docs/development.md#the-dead-code-gate)"
     cmds:
       - go run -mod=vendor ./scripts/ci/deadcode
 

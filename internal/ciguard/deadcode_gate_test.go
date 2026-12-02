@@ -17,9 +17,39 @@ import (
 
 const deadcodeGateCommand = "go run -mod=vendor ./scripts/ci/deadcode"
 
+// deadcodeTaskKeys is everything the `deadcode` task definition may carry.
+// Every other go-task key changes whether or where the command runs, or what
+// its exit means: `if`, `status`, `sources` and `platforms` skip it with exit
+// 0, `ignore_error` swallows its failure, `dir`, `env` and `vars` move or
+// reconfigure the analysis it certifies.
+var deadcodeTaskKeys = map[string]bool{"desc": true, "cmds": true}
+
+// taskfileTaskNodes reads each task definition as its raw mapping, so a key
+// no typed shape declares is still seen.
+func taskfileTaskNodes(t *testing.T) map[string]yaml.Node {
+	t.Helper()
+	var doc struct {
+		Tasks map[string]yaml.Node `yaml:"tasks"`
+	}
+	if err := yaml.Unmarshal(mustRead(t, taskfilePath), &doc); err != nil {
+		t.Fatalf("parse %s: %v", taskfilePath, err)
+	}
+	return doc.Tasks
+}
+
+// mappingKeys lists the keys of a YAML mapping, in file order.
+func mappingKeys(n yaml.Node) []string {
+	var keys []string
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		keys = append(keys, n.Content[i].Value)
+	}
+	return keys
+}
+
 // TestTheDeadcodeGateJudgesTheTreeWithoutRewritingIt holds the `deadcode`
 // task to the bare helper — no flag that prunes or substitutes the report —
-// and its single failure path.
+// its single failure path, and no task key that skips the command or
+// swallows its exit.
 func TestTheDeadcodeGateJudgesTheTreeWithoutRewritingIt(t *testing.T) {
 	t.Parallel()
 	shape, ok := taskfileShapes(t)["deadcode"]
@@ -28,6 +58,15 @@ func TestTheDeadcodeGateJudgesTheTreeWithoutRewritingIt(t *testing.T) {
 	}
 	if !shape.oneFailurePath {
 		t.Fatalf("the `deadcode` task cannot fail in one place only: %s", shape.why())
+	}
+	def := taskfileTaskNodes(t)["deadcode"]
+	if def.Kind != yaml.MappingNode {
+		t.Fatalf("the `deadcode` task is a YAML %v, want a mapping of desc and cmds", def.Kind)
+	}
+	for _, k := range mappingKeys(def) {
+		if !deadcodeTaskKeys[k] {
+			t.Fatalf("the `deadcode` task carries `%s:`: only desc and cmds are allowed, because any other key can skip the analysis, swallow its failure or change what it judges", k)
+		}
 	}
 	if shape.command != deadcodeGateCommand {
 		t.Fatalf("the `deadcode` task runs %q, want %q: a flag here (-prune rewrites the baseline, -report judges a saved file) turns the gate into something other than a verdict on the tree",
@@ -50,8 +89,20 @@ func TestTheDeadcodeGateIsAMemberOfCheckAndOfTheLocalGate(t *testing.T) {
 	}
 	var calls []string
 	for _, c := range doc.Tasks["check"].Cmds {
-		if name, ok := taskCallName(t, "check", c, false); ok {
-			calls = append(calls, name)
+		name, ok := taskCallName(t, "check", c, false)
+		if !ok {
+			continue
+		}
+		calls = append(calls, name)
+		if name != "deadcode" {
+			continue
+		}
+		// A key beside `task` conditions the call: `if` skips it, and
+		// `ignore_error` lets `check` go on and exit 0 after it failed.
+		for _, k := range mappingKeys(c) {
+			if k != "task" {
+				t.Errorf("`task check` calls `deadcode` with `%s:`: the call carries `task` alone, or `check` can pass without the gate having passed", k)
+			}
 		}
 	}
 	if !slices.Contains(calls, "deadcode") {

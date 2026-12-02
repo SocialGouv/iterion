@@ -215,9 +215,10 @@ func TestTheAnalyserPathReadsItsExitAndItsEmptyReport(t *testing.T) {
 }
 
 // The analysis the gate certifies is the plan's: the pinned tool, test
-// executables included, the three extra build layers, the whole module.
+// executables and generated files included, the three extra build layers,
+// the whole module.
 func TestTheGateRunsThePinnedAnalysisOverTheWholeModule(t *testing.T) {
-	want := []string{"tool", "deadcode", "-test", "-tags", "live,integration,clilive", "-json", "./..."}
+	want := []string{"tool", "deadcode", "-test", "-generated", "-tags", "live,integration,clilive", "-json", "./..."}
 	if !slices.Equal(toolArgs, want) {
 		t.Fatalf("toolArgs = %q, want %q", toolArgs, want)
 	}
@@ -251,6 +252,49 @@ func TestTheCommittedListsAreReadable(t *testing.T) {
 	for _, k := range base.keys {
 		if !strings.HasPrefix(k.pkg, mod) {
 			t.Errorf("baseline entry %q is outside the module", k.String())
+		}
+	}
+}
+
+// committedBaselineEntries pins the length of baseline.tsv. The gate itself
+// accepts any line a reviewer lets through, so growing the ratchet is held
+// here: a prune lowers this pin with the file, and raising it is the one
+// edit the ratchet forbids, made visible in the diff of this test.
+const committedBaselineEntries = 77
+
+func TestTheCommittedBaselineLengthIsPinned(t *testing.T) {
+	base, err := readBaseline("baseline.tsv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	switch n := len(base.keys); {
+	case n > committedBaselineEntries:
+		t.Fatalf("baseline.tsv holds %d entries, the pin allows %d: the baseline never grows — delete or use the new dead function, or give its package a reasoned allowlist entry", n, committedBaselineEntries)
+	case n < committedBaselineEntries:
+		t.Fatalf("baseline.tsv holds %d entries, the pin says %d: lower committedBaselineEntries to %d so the ratchet stays tight", n, committedBaselineEntries, n)
+	}
+}
+
+// An allowlist pattern names a reasoned subtree, never the module or one of
+// its top-level directories: a pattern that wide accepts every new dead
+// function under it, and its staleness check fires only once the whole tree
+// is clean.
+func TestNoAllowlistPatternCoversATopLevelTree(t *testing.T) {
+	allow, err := readAllowlist("allowlist.tsv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range allow {
+		tree, ok := strings.CutSuffix(e.pattern, "/...")
+		if !ok {
+			continue // an exact package covers that package alone
+		}
+		rel, inside := strings.CutPrefix(tree, mod+"/")
+		if tree != mod && !inside {
+			continue // outside the module: TestTheCommittedListsAreReadable refuses it
+		}
+		if tree == mod || !strings.Contains(rel, "/") {
+			t.Errorf("allowlist.tsv:%d: %q covers the module or a whole top-level tree: name the subtree the reason is about", e.line, e.pattern)
 		}
 	}
 }

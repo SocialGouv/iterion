@@ -1,8 +1,8 @@
 // Command deadcode is the repository's dead-code gate (`task deadcode`, a
 // member of `task check`). It runs the vendored golang.org/x/tools deadcode
-// analyser over the whole module, test executables and the live, integration
-// and clilive build tags included, and judges its report against two
-// committed files:
+// analyser over the whole module, test executables, generated files and the
+// live, integration and clilive build tags included, and judges its report
+// against two committed files:
 //
 //   - allowlist.tsv — `package-pattern<TAB>reason`. A pattern is an import
 //     path, or an import path ending in `/...` for the whole tree under it.
@@ -29,7 +29,10 @@
 // Exit status: 0 nothing outside the allowlist and the baseline, and neither
 // carries a stale entry; 1 the gate refuses (the findings are printed); 2 the
 // gate could not judge — a usage error, an unreadable or malformed list, or an
-// analyser that failed to load the program.
+// analyser that failed to load the program. These are the helper's own codes:
+// `go run`, which `task deadcode` uses, prints `exit status 2` and then exits
+// 1 for any failure, so through the task both outcomes exit 1 and the printed
+// line tells them apart.
 package main
 
 import (
@@ -48,9 +51,11 @@ import (
 
 // toolArgs is the analysis the gate certifies: the `go tool` invocation of
 // the analyser pinned by go.mod's `tool` directive, with -test so a function
-// only a test reaches is live, and the build tags that compile the live,
-// integration and clilive layers so their callers count too.
-var toolArgs = []string{"tool", "deadcode", "-test", "-tags", "live,integration,clilive", "-json", "./..."}
+// only a test reaches is live, -generated so a file headed `// Code
+// generated ... DO NOT EDIT.` is judged like any other, and the build tags
+// that compile the live, integration and clilive layers so their callers
+// count too.
+var toolArgs = []string{"tool", "deadcode", "-test", "-generated", "-tags", "live,integration,clilive", "-json", "./..."}
 
 const (
 	defaultAllowlist = "scripts/ci/deadcode/allowlist.tsv"
