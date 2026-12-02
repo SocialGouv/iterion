@@ -152,6 +152,11 @@ func extractTarGz(r io.Reader, dest string, limits ExtractLimits) (int, error) {
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
+			// The last entry left out is charged here: Next discarded its
+			// body through the meter on the way to the end.
+			if err := lim.checkSkipped("the end of the archive"); err != nil {
+				return lim.written, err
+			}
 			break
 		}
 		if errors.Is(err, errStreamPastLimit) {
@@ -169,9 +174,10 @@ func extractTarGz(r io.Reader, dest string, limits ExtractLimits) (int, error) {
 			return lim.written, err
 		}
 		if lim.skips(hdr.Name) {
-			if err := lim.readPast(hdr.Name, tr); err != nil {
-				return lim.written, err
-			}
+			// Its body is never read here: Next discards the entry's
+			// physical bytes through the meter, and checkSkipped charges
+			// them at the next header. Reading it would expand a sparse
+			// entry's holes, which no meter sees.
 			continue
 		}
 		if err := lim.countEntry(hdr.Name); err != nil {
@@ -188,10 +194,7 @@ func extractTarGz(r io.Reader, dest string, limits ExtractLimits) (int, error) {
 		case tar.TypeReg, tar.TypeRegA: //nolint:staticcheck // TypeRegA marks regular files in legacy tar archives we must still read
 			if IsDraftEntry(hdr.Name, false) {
 				// An author document never leaves an archive (see
-				// extractZip).
-				if err := lim.readPast(hdr.Name, tr); err != nil {
-					return lim.written, err
-				}
+				// extractZip); left out like a skipped entry, unread.
 				continue
 			}
 			if err := lim.writeFile(hdr.Name, fileMode(hdr.Mode), hdr.Size, tr); err != nil {
@@ -302,22 +305,6 @@ func (m *meteredReader) Read(p []byte) (int, error) {
 	n, err := m.r.Read(p)
 	m.n += int64(n)
 	return n, err
-}
-
-// readPast reads through the body of an entry the extraction leaves out, so
-// what it inflates is charged to that entry under MaxSkippedBytes, when it
-// is set.
-func (lim *extractLimits) readPast(name string, body io.Reader) error {
-	if lim.stream == nil {
-		return nil
-	}
-	if _, err := io.Copy(io.Discard, body); err != nil {
-		if errors.Is(err, errStreamPastLimit) {
-			return lim.skippedOverflow(fmt.Sprintf("%q", name))
-		}
-		return fmt.Errorf("bundle: read past %s: %w", name, err)
-	}
-	return lim.checkSkipped(name)
 }
 
 // checkSkipped refuses the extraction once the bytes the stream yielded
