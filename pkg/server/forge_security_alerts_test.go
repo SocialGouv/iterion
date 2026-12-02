@@ -1221,6 +1221,67 @@ func TestSecurityAlerts_TheGrantClaimsEachAlertOnceUnderTheRowsCap(t *testing.T)
 	}
 }
 
+// A refusal decided before the PATCH releases its claim: it takes no cap
+// slot and does not block a retry after a re-triage. Once the PATCH is
+// attempted the claim stays: an unconfirmed dismissal is never retried
+// through the grant. On both grant stores.
+//
+// Mutation witnessed: the release in dismissOneAlert's refuse removed → red
+// on the cap scenario (#1 refused cap_reached) and the retry scenario (#4
+// refused repeat).
+func TestSecurityAlerts_ARefusalBeforeThePatchReleasesItsClaim(t *testing.T) {
+	item := func(n int, sev string) dismissAlertItem {
+		return dismissAlertItem{Source: "code_scanning", Number: n, Reason: "false positive", ExpectedSeverity: sev}
+	}
+	world := func(t *testing.T, valkey bool, rowVars map[string]string) (*alertsWorld, string) {
+		w := newAlertsWorld(t)
+		if valkey {
+			_, rdb := newTestRedis(t)
+			w.s.forgePublishTokens = newValkeyForgePublishTokenStore(rdb, nil)
+		}
+		vars := map[string]string{"mode": "enforce"}
+		maps.Copy(vars, rowVars)
+		sb := w.schedule(t, "sch-1", "integ1", vars)
+		minted := w.launch(t, sb, securityManifest("write"), "run-1")
+		w.f.reset()
+		return w, minted[forgePublishVarToken]
+	}
+	for _, valkey := range []bool{false, true} {
+		t.Run(fmt.Sprintf("valkey=%v/a refusal takes no cap slot", valkey), func(t *testing.T) {
+			w, tok := world(t, valkey, map[string]string{"max_dismissals": "1"})
+			_, out, raw := w.dismiss(t, tok, "run-1", item(2, "critical"), item(1, "high"))
+			if len(out.Results) != 2 || out.Results[0].Code != dismissItemCritical || !out.Results[1].Dismissed {
+				t.Fatalf("dismissal = %s, want #2 refused critical and #1 dismissed under a cap of 1", raw)
+			}
+		})
+		t.Run(fmt.Sprintf("valkey=%v/a re-triaged item is retried", valkey), func(t *testing.T) {
+			w, tok := world(t, valkey, nil)
+			_, out, raw := w.dismiss(t, tok, "run-1", item(4, "low"))
+			if len(out.Results) != 1 || out.Results[0].Code != dismissItemSeverityChanged {
+				t.Fatalf("first call = %s, want severity_changed", raw)
+			}
+			_, out, raw = w.dismiss(t, tok, "run-1", item(4, "medium"))
+			if len(out.Results) != 1 || !out.Results[0].Dismissed {
+				t.Fatalf("retry after re-triage = %s, want dismissed", raw)
+			}
+		})
+		t.Run(fmt.Sprintf("valkey=%v/an attempted PATCH keeps its claim", valkey), func(t *testing.T) {
+			w, tok := world(t, valkey, nil)
+			w.f.mu.Lock()
+			w.f.patchFault = "502"
+			w.f.mu.Unlock()
+			_, out, raw := w.dismiss(t, tok, "run-1", item(1, "high"))
+			if len(out.Results) != 1 || out.Results[0].Code != dismissItemUnconfirmed {
+				t.Fatalf("first call = %s, want unconfirmed", raw)
+			}
+			_, out, raw = w.dismiss(t, tok, "run-1", item(1, "high"))
+			if len(out.Results) != 1 || out.Results[0].Code != dismissItemRepeat {
+				t.Fatalf("retry of an unconfirmed dismissal = %s, want repeat", raw)
+			}
+		})
+	}
+}
+
 // What the forge answers decides the result: a refusal is typed as the
 // forge's, and a write whose answer was lost is unconfirmed, never
 // dismissed and never retried.

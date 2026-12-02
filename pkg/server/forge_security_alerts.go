@@ -609,7 +609,18 @@ func (s *Server) dismissalAuthority(ctx context.Context, call securityAlertsCall
 func (s *Server) dismissOneAlert(ctx context.Context, call securityAlertsCall, item dismissAlertItem, limit int, clients map[forge.SecurityAlertSource]forge.SecurityAlertClient) dismissAlertResult {
 	source := forge.SecurityAlertSource(strings.TrimSpace(item.Source))
 	res := dismissAlertResult{Source: string(source), Number: item.Number}
+	// claimed is true once the claim is recorded. A refusal decided after it
+	// (every refuse below the claim, all before the PATCH) releases the claim:
+	// nothing reached the forge, so the item may be retried (after a
+	// re-triage, a transient failure) and does not count against the cap. The
+	// PATCH's own outcome never goes through refuse, so an attempted dismissal
+	// keeps its claim: an unconfirmed one must never be retried through the
+	// same grant.
+	claimed := false
 	refuse := func(code, reason string) dismissAlertResult {
+		if claimed {
+			s.releaseAlertDismissal(call.token, source, item.Number)
+		}
 		res.Code, res.Reason = code, reason
 		s.logWarn("forge security alerts: run %s: %s #%d on %s not dismissed (%s): %s", call.run.ID, source, item.Number, call.grant.Repo, code, reason)
 		return res
@@ -624,6 +635,7 @@ func (s *Server) dismissOneAlert(ctx context.Context, call securityAlertsCall, i
 	if code, reason := s.claimAlertDismissal(call.token, call.run.ID, source, item.Number, limit); code != "" {
 		return refuse(code, reason)
 	}
+	claimed = true
 	client, ok := clients[source]
 	if !ok {
 		c, err := s.securityAlertClientFor(ctx, call.conn, call.grant.Repo, forgegithub.SecurityAlertDismissInstallationPermissions(source))
@@ -655,6 +667,8 @@ func (s *Server) dismissOneAlert(ctx context.Context, call securityAlertsCall, i
 		"severity": current.SecuritySeverity, "bot": call.grant.Bot, "schedule": call.grant.ScheduleID,
 	}
 	s.auditSystem(call.grant.TeamID, auditActorSecurityAlerts, auditActionSecurityAlertAttempt, "run", call.run.ID, meta)
+	// From here on the result is written directly, never through refuse: the
+	// PATCH is attempted, so the claim stays whatever the forge answers.
 	_, derr := client.DismissSecurityAlert(ctx, call.grant.Repo, forge.AlertDismissal{Source: source, Number: item.Number, Reason: item.Reason, Comment: comment})
 	switch {
 	case derr == nil:
@@ -732,8 +746,10 @@ func cleanDismissNote(note string) string {
 // claimAlertDismissal records one dismissal on the grant, atomically under
 // the grant store's update, before the forge is asked. An alert already
 // claimed through this grant is a repeat, and a grant at its cap claims
-// nothing more. A claim stays recorded whatever the forge then answers: an
-// unconfirmed dismissal must not be retried through the same grant.
+// nothing more. A refusal decided before the PATCH releases the claim
+// (releaseAlertDismissal). Once the PATCH is attempted the claim stays,
+// whatever the forge answers: an unconfirmed dismissal must not be retried
+// through the same grant.
 func (s *Server) claimAlertDismissal(token, runID string, source forge.SecurityAlertSource, number, limit int) (code, reason string) {
 	found, err := s.forgePublishTokens.update(token, func(g *ForgePublishGrant) {
 		// Reset on every call: the Valkey update re-runs fn when the grant
@@ -758,6 +774,21 @@ func (s *Server) claimAlertDismissal(token, runID string, source forge.SecurityA
 		return alertsRefusedUnknownGrant, "the grant expired or was revoked"
 	}
 	return code, reason
+}
+
+// releaseAlertDismissal drops the claim this grant holds on (source,
+// number), for a dismissal refused before the forge was asked. A release the
+// store cannot record leaves the claim in place, which only costs a slot:
+// it is logged, never retried as a dismissal.
+func (s *Server) releaseAlertDismissal(token string, source forge.SecurityAlertSource, number int) {
+	_, err := s.forgePublishTokens.update(token, func(g *ForgePublishGrant) {
+		g.AlertDismissals = slices.DeleteFunc(g.AlertDismissals, func(d grantAlertDismissal) bool {
+			return d.Source == string(source) && d.Number == number
+		})
+	})
+	if err != nil {
+		s.logWarn("forge security alerts: the claim on %s #%d could not be released, it keeps its cap slot: %v", source, number, err)
+	}
 }
 
 // securityAlertClientFor resolves the security-alert capability for
