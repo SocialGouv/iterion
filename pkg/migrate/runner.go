@@ -35,9 +35,6 @@ type Outcome string
 const (
 	// OutcomeCensused: a census is recorded.
 	OutcomeCensused Outcome = "censused"
-	// OutcomeInterrupted: a census is recorded on a step whose apply was
-	// interrupted; --resume is owed.
-	OutcomeInterrupted Outcome = "interrupted"
 	// OutcomeApplied: the apply finished, Verify at zero.
 	OutcomeApplied Outcome = "applied"
 	// OutcomeNoop: the step was already applied and the census finds
@@ -45,7 +42,8 @@ const (
 	OutcomeNoop Outcome = "noop"
 	// OutcomeVerified: applied and Verify at zero.
 	OutcomeVerified Outcome = "verified"
-	// OutcomePending: Verify found the step not applied or not at zero.
+	// OutcomePending: Verify found the step not applied or not at zero. A
+	// step applying is pending and its Verify is not recorded.
 	OutcomePending Outcome = "pending"
 	// OutcomeFailed: the operation stopped on this step.
 	OutcomeFailed Outcome = "failed"
@@ -97,7 +95,8 @@ func (r *Runner) now() time.Time {
 }
 
 // Census runs each selected step's census on the read-only source and
-// records it. It stops at the first failure.
+// records it. It stops at the first failure. A step applying is refused
+// with ErrInterrupted: its apply runs under the census it claimed.
 func (r *Runner) Census(ctx context.Context, ids []string) ([]Report, error) {
 	return r.each(ctx, ids, r.censusStep)
 }
@@ -111,7 +110,9 @@ func (r *Runner) Apply(ctx context.Context, ids []string, opts ApplyOptions) ([]
 }
 
 // Verify runs each selected step's Verify, records it, and returns
-// ErrNotDone naming every step not applied or not at zero.
+// ErrNotDone naming every step not applied or not at zero. On a step
+// applying it reports the remaining count and records nothing: the apply,
+// running or interrupted, owns the entry until it finishes.
 func (r *Runner) Verify(ctx context.Context, ids []string) ([]Report, error) {
 	var pending []string
 	reports, err := r.each(ctx, ids, func(ctx context.Context, s Step) (Report, error) {
@@ -209,6 +210,11 @@ func (r *Runner) censusStep(ctx context.Context, s Step) (Report, error) {
 	if err != nil {
 		return rep, err
 	}
+	if ok && prev.State == StateApplying {
+		rep.State = prev.State
+		return rep, fmt.Errorf("%w: step %s %s; a census would replace the one it applies under: wait for it to finish, or run --resume if it stopped",
+			ErrInterrupted, s.ID(), applyingSince(prev))
+	}
 	next := Entry{StepID: s.ID()}
 	if ok {
 		next = prev.Clone()
@@ -216,8 +222,6 @@ func (r *Runner) censusStep(ctx context.Context, s Step) (Report, error) {
 	at := r.now()
 	next.Census = &CensusRecord{Fingerprint: c.Fingerprint, Count: c.Count, Notes: slices.Clone(c.Notes), At: at, Actor: r.Actor}
 	switch {
-	case next.State == StateApplying:
-		rep.Outcome = OutcomeInterrupted
 	case next.State == StateApplied && c.Count == 0:
 		rep.Outcome = OutcomeCensused
 	default:
@@ -418,6 +422,13 @@ func (r *Runner) verifyStep(ctx context.Context, s Step) (Report, error) {
 		rep.Notes = append(rep.Notes, "the ledger holds no entry: run --census, then --apply")
 		return rep, nil
 	}
+	if prev.State == StateApplying {
+		// The running apply's final compare-and-swap expects the revision
+		// it wrote; a verify record would make it fail.
+		rep.State = prev.State
+		rep.Notes = append(rep.Notes, fmt.Sprintf("the step %s: this verify is not recorded; --resume continues an apply that stopped", applyingSince(prev)))
+		return rep, nil
+	}
 	at := r.now()
 	next := prev.Clone()
 	next.Verify = &VerifyRecord{Remaining: remaining, At: at, Actor: r.Actor}
@@ -432,6 +443,15 @@ func (r *Runner) verifyStep(ctx context.Context, s Step) (Report, error) {
 		rep.Outcome = OutcomeVerified
 	}
 	return rep, nil
+}
+
+// applyingSince names the apply an applying entry records, for a refusal
+// or a note.
+func applyingSince(e Entry) string {
+	if e.Apply == nil {
+		return "is applying without an apply record"
+	}
+	return fmt.Sprintf("is applying since %s (%s), running or interrupted", e.Apply.StartedAt.Format(time.RFC3339), e.Apply.Actor)
 }
 
 func newToken() (string, error) {

@@ -45,6 +45,14 @@ queue, blob) is a new field of `Source`/`Target`, wired by the CLI.
   census.
 - `--resume` does not lease: a previous apply still alive fails its next
   ledger swap, but both may write meanwhile — steps are idempotent for that.
+- An `applying` entry belongs to its apply, running or interrupted (the
+  ledger cannot tell them apart): its final swap expects the revision it
+  wrote. `--verify` on it is read-only — it reports the remaining count,
+  `pending`, and records nothing — so it is safe to watch a long apply;
+  `--census` refuses it (`ErrInterrupted`) rather than replace the census
+  the apply runs under. Only `--resume` writes it. Witness: a verify and a
+  census run from the step's own apply, which still finishes `applied`, on
+  both stores.
 
 ## The ledger — two twins, one contract
 

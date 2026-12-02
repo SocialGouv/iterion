@@ -248,6 +248,67 @@ func RunnerContract(t *testing.T, b Backend) {
 		}
 	})
 
+	// An operator watches a long apply from another process: the apply
+	// must still record its completion. watch reports with t.Errorf, so a
+	// watcher that writes the ledger also shows what it did to the apply.
+	duringApply := func(t *testing.T, watch func(t *testing.T, env Env, step *RecordsStep)) {
+		t.Helper()
+		env := b.New(t)
+		Seed(t, env, "a", "b", "c")
+		step := &RecordsStep{StepID: stepID, Records: env.Records}
+		if _, err := mustRunner(t, env, none, step).Census(ctx, nil); err != nil {
+			t.Fatal(err)
+		}
+		watched := false
+		step.Midway = func() {
+			watched = true
+			watch(t, env, &RecordsStep{StepID: stepID, Records: env.Records})
+		}
+		reps, err := mustRunner(t, env, none, step).Apply(ctx, nil, migrate.ApplyOptions{})
+		if !watched {
+			t.Fatal("the apply never reached its midway hook")
+		}
+		if err != nil || reps[0].Outcome != migrate.OutcomeApplied || reps[0].Count != 3 {
+			t.Fatalf("apply watched midway: reports %+v err %v, want applied, 3 changed", reps, err)
+		}
+		allAt(t, env, 2, "a", "b", "c")
+		if e := mustEntry(t, env.Ledger, stepID); e.State != migrate.StateApplied || fmt.Sprint(kinds(e)) != "[census apply-start apply-done]" {
+			t.Fatalf("ledger after the watched apply = %s, want applied with history [census apply-start apply-done]", canon(t, e))
+		}
+	}
+
+	t.Run("AVerifyDuringAnApplyReportsAndRecordsNothing", func(t *testing.T) {
+		duringApply(t, func(t *testing.T, env Env, step *RecordsStep) {
+			before := mustEntry(t, env.Ledger, stepID)
+			reps, err := mustRunner(t, env, none, step).Verify(ctx, nil)
+			if !errors.Is(err, migrate.ErrNotDone) {
+				t.Errorf("verify during an apply: err = %v, want ErrNotDone", err)
+			}
+			if len(reps) != 1 || reps[0].Outcome != migrate.OutcomePending || reps[0].State != migrate.StateApplying || reps[0].Count != 2 {
+				t.Errorf("verify during an apply: reports %+v, want pending, applying, 2 remaining", reps)
+			}
+			if after := mustEntry(t, env.Ledger, stepID); canon(t, after) != canon(t, before) {
+				t.Errorf("a verify during an apply wrote the ledger:\n got %s\nwant %s", canon(t, after), canon(t, before))
+			}
+		})
+	})
+
+	t.Run("ACensusDuringAnApplyIsRefusedAndRecordsNothing", func(t *testing.T) {
+		duringApply(t, func(t *testing.T, env Env, step *RecordsStep) {
+			before := mustEntry(t, env.Ledger, stepID)
+			reps, err := mustRunner(t, env, none, step).Census(ctx, nil)
+			if !errors.Is(err, migrate.ErrInterrupted) {
+				t.Errorf("census during an apply: err = %v, want ErrInterrupted", err)
+			}
+			if len(reps) != 1 || reps[0].Outcome != migrate.OutcomeFailed || reps[0].State != migrate.StateApplying {
+				t.Errorf("census during an apply: reports %+v, want failed on an applying step", reps)
+			}
+			if after := mustEntry(t, env.Ledger, stepID); canon(t, after) != canon(t, before) {
+				t.Errorf("a census during an apply wrote the ledger:\n got %s\nwant %s", canon(t, after), canon(t, before))
+			}
+		})
+	})
+
 	t.Run("VerifyNamesTheStepsNotDone", func(t *testing.T) {
 		env := b.New(t)
 		Seed(t, env, "a", "b")

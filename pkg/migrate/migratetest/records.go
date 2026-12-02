@@ -69,6 +69,10 @@ type RecordsStep struct {
 	// block until its context ends.
 	PauseAfter int
 	Paused     func()
+	// Midway, when set, runs once after Apply's first record, then Apply
+	// goes on: what an operation started meanwhile sees of a running
+	// apply.
+	Midway func()
 }
 
 func (s *RecordsStep) ID() string      { return s.StepID }
@@ -122,6 +126,9 @@ func (s *RecordsStep) Apply(ctx context.Context, dst migrate.Target, expected in
 			return changed, err
 		}
 		changed++
+		if s.Midway != nil && i == 0 {
+			s.Midway()
+		}
 		if s.PauseAfter > 0 && i+1 == s.PauseAfter {
 			s.Paused()
 			<-ctx.Done()

@@ -216,8 +216,9 @@ var (
 	// ErrSnapshotMoved: the snapshot fingerprint taken before Apply is not
 	// the one the census recorded.
 	ErrSnapshotMoved = errors.New("migrate: snapshot moved since the census")
-	// ErrInterrupted: the step's last Apply did not finish; only --resume
-	// may continue it.
+	// ErrInterrupted: the step's last Apply has not finished, running or
+	// interrupted; only --resume may continue it, and a census of the step
+	// is refused until it is applied.
 	ErrInterrupted = errors.New("migrate: interrupted apply")
 	// ErrCapabilityMissing: the step needs a capability this binary does
 	// not compile in.
