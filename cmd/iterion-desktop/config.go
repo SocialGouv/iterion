@@ -396,6 +396,9 @@ func (c *Config) SetCurrentProject(id string) bool {
 // moved past it. The MRU order is a sort on these stamps, and on Windows
 // two touches within the system clock's granularity (milliseconds) read
 // the same time, so the stable sort kept the older project first.
+// A stamp at latestStamp is no floor: the next instant is year 10000, which
+// time.Time cannot marshal to JSON, so following it would make every Save
+// fail. Such a stamp only comes from a hand-edited or corrupt config.
 func (c *Config) openedNowLocked() time.Time {
 	clock := c.now
 	if clock == nil {
@@ -403,12 +406,16 @@ func (c *Config) openedNowLocked() time.Time {
 	}
 	now := clock().UTC()
 	for _, p := range c.RecentProjects {
-		if !now.After(p.LastOpened) {
+		if !now.After(p.LastOpened) && p.LastOpened.Before(latestStamp) {
 			now = p.LastOpened.Add(time.Nanosecond)
 		}
 	}
 	return now
 }
+
+// latestStamp is the last instant time.Time marshals to JSON (RFC 3339
+// allows four-digit years only).
+var latestStamp = time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC)
 
 func (c *Config) sortByMRU() {
 	sort.SliceStable(c.RecentProjects, func(i, j int) bool {

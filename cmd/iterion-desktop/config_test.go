@@ -151,6 +151,11 @@ func TestMRU_AFrozenClockStillOrdersEveryTouchAcrossARoundTrip(t *testing.T) {
 	// Each new-entry write follows an entry already stamped by the frozen
 	// clock, so either one bypassing it shows.
 	a := c.AddProject(filepath.Join(dir, "a"))
+	// The first stamp is the frozen instant itself: the touch reads the
+	// config's clock, so the steps below exercise the same-tick case.
+	if got := c.RecentProjects[0].LastOpened; !got.Equal(frozen) {
+		t.Fatalf("first stamp = %v, want the frozen instant %v", got, frozen)
+	}
 	cloud := c.AddCloudConnection("https://cloud.example", "user-1", "u@example.com", "")
 	head("adding the cloud connection", cloud.ID)
 	b := c.AddProject(filepath.Join(dir, "b"))
@@ -183,6 +188,43 @@ func TestMRU_AFrozenClockStillOrdersEveryTouchAcrossARoundTrip(t *testing.T) {
 			t.Fatalf("reloaded stamps tie or invert at %d: %v then %v; the order would rest on file position",
 				i, got.RecentProjects[i-1].LastOpened, got.RecentProjects[i].LastOpened)
 		}
+	}
+}
+
+// The floor reads every stamp, not the head alone: a config written out of
+// order (by hand, or by another writer) keeps its newest stamp elsewhere,
+// and the project touched next still leads.
+func TestMRU_TheTouchedProjectLeadsAnOutOfOrderList(t *testing.T) {
+	frozen := time.Date(2100, 1, 2, 3, 4, 5, 0, time.UTC)
+	c := NewConfig()
+	c.now = func() time.Time { return frozen }
+	c.RecentProjects = []Project{
+		{ID: "older", Kind: ProjectKindLocal, Dir: "/x/older", LastOpened: frozen.Add(-time.Hour)},
+		{ID: "newest", Kind: ProjectKindLocal, Dir: "/x/newest", LastOpened: frozen.Add(time.Hour)},
+		{ID: "touched", Kind: ProjectKindLocal, Dir: "/x/touched", LastOpened: frozen.Add(-2 * time.Hour)},
+	}
+	if !c.SetCurrentProject("touched") {
+		t.Fatalf("SetCurrentProject(touched) = false")
+	}
+	if got := c.RecentProjects[0].ID; got != "touched" {
+		t.Fatalf("MRU head = %q, want touched (the newest stamp sat at index 1)", got)
+	}
+}
+
+// A stamp at the last instant JSON can hold is no floor: following it would
+// stamp year 10000 and every later Save would fail to marshal the config.
+func TestMRU_AStampAtTheLastMarshalableInstantDoesNotBreakSave(t *testing.T) {
+	c := NewConfig()
+	c.path = filepath.Join(t.TempDir(), "config.json")
+	c.RecentProjects = []Project{
+		{ID: "corrupt", Kind: ProjectKindLocal, Dir: "/x/corrupt", LastOpened: latestStamp},
+	}
+	p := c.AddProject("/x/touched")
+	if y := p.LastOpened.Year(); y > 9999 {
+		t.Fatalf("touched stamp = %v, year %d cannot be marshalled", p.LastOpened, y)
+	}
+	if err := c.Save(); err != nil {
+		t.Fatalf("Save after touching past a year-9999 stamp: %v", err)
 	}
 }
 
