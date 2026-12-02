@@ -60,11 +60,13 @@ func closedPortURL(t *testing.T) string {
 	return url
 }
 
-func assertStillRunning(t *testing.T, done <-chan error, what string) {
+// assertStillRunning fails the test with failure, which names the call
+// and the process it had to leave alone, if that process exits.
+func assertStillRunning(t *testing.T, done <-chan error, failure string) {
 	t.Helper()
 	select {
 	case err := <-done:
-		t.Fatalf("%s: the process behind a stale registry entry was stopped (exit %v)", what, err)
+		t.Fatalf("%s (exit %v)", failure, err)
 	case <-time.After(2 * time.Second):
 	}
 }
@@ -81,7 +83,7 @@ func TestStopDaemonForRemovedProject_LeavesAReusedPidAlone(t *testing.T) {
 
 	(&App{}).stopDaemonForRemovedProject(project)
 
-	assertStillRunning(t, done, "stopDaemonForRemovedProject")
+	assertStillRunning(t, done, "stopDaemonForRemovedProject stopped the process behind a stale registry entry")
 	if _, err := os.Stat(daemonInfoPath(project)); !os.IsNotExist(err) {
 		t.Fatalf("registry entry of the removed project still there: %v", err)
 	}
@@ -92,7 +94,7 @@ func TestStopDaemonForRemovedProject_LeavesAReusedPidAlone(t *testing.T) {
 func TestStopAllDaemons_LeavesAReusedPidAlone(t *testing.T) {
 	pid, done := startStopWaiter(t)
 	stopAllDaemons([]daemonInfo{{PID: pid, URL: closedPortURL(t), ProjectDir: "/gone"}})
-	assertStillRunning(t, done, "stopAllDaemons")
+	assertStillRunning(t, done, "stopAllDaemons stopped the process behind a stale registry entry")
 }
 
 // The guard still lets a live daemon (its pid running, its port
@@ -161,7 +163,7 @@ func TestStopDaemonForRemovedProject_LeavesAnotherProjectsDaemonAlone(t *testing
 
 	(&App{}).stopDaemonForRemovedProject(removed)
 
-	assertStillRunning(t, done, "stopDaemonForRemovedProject of an aliased project")
+	assertStillRunning(t, done, "stopDaemonForRemovedProject of an aliased project stopped the live daemon of the project sharing its registry key")
 	if _, err := os.Stat(daemonInfoPath(other)); err != nil {
 		t.Fatalf("registry entry of project %s removed with project %s: %v", other, removed, err)
 	}
