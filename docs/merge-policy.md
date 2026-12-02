@@ -647,11 +647,15 @@ gate.** What it owes:
    **adjacent** line (`docs/merge-policy.md`), so the hunks overlapped — green
    apart, conflicting combined. Since #3932 the golden pins by content and a
    doc edit no longer moves it; it conflicts only between two re-pins (a
-   reader change against a release cut). Resolve such a conflict by
-   regenerating it (`git checkout --ours`, then `corpus-reading --write`, then
-   check the moved readings are your own), never by picking a side; and note
-   `rerere` will offer a replay from the train merge that is not valid for a
-   rebase.
+   reader change against a release cut). Resolve such a conflict by taking
+   main's golden (`git checkout --ours` in a rebase onto main, `--theirs` in
+   a merge of main), then `task corpus:reading`: content pins need no
+   regeneration for the branch's doc edits. A branch that is itself a reader
+   change re-pins its moved readings with `corpus-reading --write
+   --accept-moved` and checks they are its own; a `--write` over the
+   conflicted file judges the readings against HEAD's golden and refuses a
+   moved one without that flag. Note `rerere` will offer a replay from the
+   train merge that is not valid for a rebase.
 4. **The trailers, greppable** — `Adversarial-Rounds:` / `Adversarial-Model:`
    (the reviewer marked **self** when the loop was a self-review), plus
    `Gate-Bypass: revi/review parked (quota) — #<pr>` in the squash body, since

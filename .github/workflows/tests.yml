@@ -38,8 +38,9 @@ name: 🧪 Tests
 # before:git:beforeRelease). Over the last 100 releases (counted 2026-12-01):
 # all four 100/100 — the golden pins CHANGELOG.md, and the cut re-pins the
 # whole corpus; a release that writes only some of them is a SUBSET of this
-# list, so it is skipped too. Exactly two releases ever carried a fifth path, both from
-# `cmd/release-floors --apply` realigning syntax-floor pins.
+# list, so it is skipped too. A fifth path is rare and always
+# `cmd/release-floors --apply` realigning syntax-floor pins: three of the last
+# 100 releases, eight of the 920 ever (counted 2026-12-02).
 #
 # A release touching anything outside the list simply creates its own run: the
 # failure mode of this filter is one extra run, never a new defect. What WOULD break it silently is renaming one of these paths, so

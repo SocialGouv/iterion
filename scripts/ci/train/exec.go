@@ -280,8 +280,8 @@ func refusingMembers(dir string) ([]string, error) {
 // The committed-reading golden is not one: it pins by content, a doc edit
 // leaves it as it is, and only a deliberate re-pin or the release cut
 // rewrites it — a train that regenerated it would re-pin the corpus
-// unattended, which the cut itself refuses. Two re-pins that conflict eject
-// like any other conflict.
+// unattended, pinning any moved reading with it, which the cut itself
+// refuses. Two re-pins that conflict eject like any other conflict.
 var derivedPrefixSuffix = [][2]string{{"docs/references/map-", ".md"}}
 
 func isDerived(path string) bool {

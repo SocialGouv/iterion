@@ -29,14 +29,19 @@ devbox run -- pnpm -C studio install --prefer-offline
 # Stage intended new/deleted documentation: generators enumerate git ls-files.
 devbox run -- task gen
 devbox run -- task corpus:reading
-# A doc edit needs no re-pin. Only for a golden the check reports under its floor:
-devbox run -- task corpus:reading -- --write
-# A deliberate reader change (internal/mdcode): --write refuses it, naming the
-# moved files, until the flag accepts it; review those lines.
-devbox run -- task corpus:reading -- --write --accept-moved
 # Inspect generated diffs before validation.
 devbox run -- task check
 ```
+
+A doc edit needs no re-pin of the reading golden. Re-pin only on the
+check's word, never as a routine step:
+
+- the check reports the golden under its floor:
+  `devbox run -- task corpus:reading -- --write`;
+- the check names moved readings and the change is a deliberate reader change
+  (`internal/mdcode`): `devbox run -- task corpus:reading -- --write
+  --accept-moved`, then review those lines. On a change that is not a reader
+  change, a moved reading is the regression the check exists to catch.
 
 `task ci:gate` fetches the Helm chart's untracked sub-chart archives itself,
 before its first member (its map's `prepare`, one network step the first
