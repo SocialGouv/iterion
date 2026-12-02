@@ -1,0 +1,134 @@
+//go:build desktop
+
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// startStopWaiter runs TestHelperDaemonWaitingForStop as a child that
+// exits 0 on a stop request (SIGTERM, or its stop event on Windows) and
+// returns its pid with a channel that reports its exit.
+func startStopWaiter(t *testing.T) (int, <-chan error) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperDaemonWaitingForStop$")
+	cmd.Env = append(os.Environ(), stopHelperEnv+"=1")
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	if line, err := bufio.NewReader(out).ReadString('\n'); err != nil || strings.TrimSpace(line) != "ready" {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		t.Fatalf("helper did not get ready: %q, %v", line, err)
+	}
+	// The exit is sent once, then the channel closes: a test may read the
+	// exit and the cleanup still returns.
+	go func() { done <- cmd.Wait(); close(done) }()
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		<-done
+	})
+	return cmd.Process.Pid, done
+}
+
+// closedPortURL is a loopback URL nothing listens on: the port of a
+// listener that has been closed.
+func closedPortURL(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := "http://" + ln.Addr().String() + "/"
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return url
+}
+
+func assertStillRunning(t *testing.T, done <-chan error, what string) {
+	t.Helper()
+	select {
+	case err := <-done:
+		t.Fatalf("%s: the process behind a stale registry entry was stopped (exit %v)", what, err)
+	case <-time.After(2 * time.Second):
+	}
+}
+
+// A registry entry outlives a daemon that died without cleaning up, and
+// its pid may since belong to an unrelated process. Removing the project
+// must not stop that process.
+func TestStopDaemonForRemovedProject_LeavesAReusedPidAlone(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("ITERION_HOME", home)
+	project := filepath.Join(home, "project")
+	pid, done := startStopWaiter(t)
+	writeStaleRegistryEntry(t, project, daemonInfo{URL: closedPortURL(t), PID: pid, ProjectDir: project})
+
+	(&App{}).stopDaemonForRemovedProject(project)
+
+	assertStillRunning(t, done, "stopDaemonForRemovedProject")
+	if _, err := os.Stat(daemonInfoPath(project)); !os.IsNotExist(err) {
+		t.Fatalf("registry entry of the removed project still there: %v", err)
+	}
+}
+
+// The quit dialog lists live daemons, then waits for the operator: a
+// daemon listed may die, and its pid be reused, before the answer.
+func TestStopAllDaemons_LeavesAReusedPidAlone(t *testing.T) {
+	pid, done := startStopWaiter(t)
+	stopAllDaemons([]daemonInfo{{PID: pid, URL: closedPortURL(t), ProjectDir: "/gone"}})
+	assertStillRunning(t, done, "stopAllDaemons")
+}
+
+// The guard still lets a live daemon (its pid running, its port
+// answering) be stopped.
+func TestStopRegisteredDaemon_StopsALiveDaemon(t *testing.T) {
+	pid, done := startStopWaiter(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	if err := stopRegisteredDaemon(daemonInfo{PID: pid, URL: "http://" + ln.Addr().String() + "/"}); err != nil {
+		t.Fatalf("stopRegisteredDaemon(live daemon) = %v, want nil", err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("daemon exited with %v, want a clean exit on the stop request", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("daemon still running 10s after stopRegisteredDaemon")
+	}
+}
+
+// writeStaleRegistryEntry writes a project's registry entry as a daemon
+// that died without cleaning up leaves it.
+func writeStaleRegistryEntry(t *testing.T, project string, info daemonInfo) {
+	t.Helper()
+	target := daemonInfoPath(project)
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}

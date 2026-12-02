@@ -187,6 +187,19 @@ func daemonAlive(pid int, url string) bool {
 	return true
 }
 
+// stopRegisteredDaemon asks the daemon a registry entry names to stop,
+// and only while the entry still describes a live daemon (daemonAlive,
+// checked right before the stop). A dead daemon leaves its entry behind,
+// and its pid may since belong to an unrelated process — another
+// project's daemon on Windows, any process on Unix — which a stop by pid
+// alone would reach.
+func stopRegisteredDaemon(info daemonInfo) error {
+	if !daemonAlive(info.PID, info.URL) {
+		return fmt.Errorf("no live daemon at pid=%d url=%s: its registry entry is stale, nothing stopped", info.PID, info.URL)
+	}
+	return stopDaemonProcess(info.PID)
+}
+
 // activeRunsOnDaemon probes a daemon's HTTP surface for in-flight runs
 // and returns the count of entries with status=="running". Returns -1
 // on any probe failure so callers fall back to the safe path (don't

@@ -275,13 +275,13 @@ func (a *App) onBeforeClose(ctx context.Context) bool {
 }
 
 // stopAllDaemons asks every daemon in the list to stop, best-effort
-// (stopDaemonProcess: SIGTERM, or the stop event on Windows). Each
+// (stopRegisteredDaemon: SIGTERM, or the stop event on Windows). Each
 // daemon tears down its server and clears its discovery file. We don't
 // wait for shutdown to complete; the dialog flow needs to be responsive
 // and the daemon's drain timeout already bounds shutdown time.
 func stopAllDaemons(daemons []daemonInfo) {
 	for _, d := range daemons {
-		if err := stopDaemonProcess(d.PID); err != nil {
+		if err := stopRegisteredDaemon(d); err != nil {
 			log.Printf("desktop: stop daemon pid=%d project=%s: %v", d.PID, d.ProjectDir, err)
 			continue
 		}

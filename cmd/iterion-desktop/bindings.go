@@ -468,9 +468,9 @@ func (a *App) RemoveProject(id string) error {
 	return nil
 }
 
-// stopDaemonForRemovedProject SIGTERMs the per-project daemon (if any)
-// and removes its discovery file. Best-effort — the daemon's signal
-// handler also removes the file on graceful shutdown, but doing it here
+// stopDaemonForRemovedProject asks the per-project daemon (if any) to
+// stop (stopRegisteredDaemon) and removes its discovery file. Best-effort
+// — the daemon also removes the file on graceful shutdown, but doing it here
 // makes the post-condition explicit and survives a daemon that fails
 // to clean up on its way down.
 func (a *App) stopDaemonForRemovedProject(projectDir string) {
@@ -491,7 +491,7 @@ func (a *App) stopDaemonForRemovedProject(projectDir string) {
 		return
 	}
 	if info.PID > 0 {
-		if err := stopDaemonProcess(info.PID); err != nil {
+		if err := stopRegisteredDaemon(info); err != nil {
 			log.Printf("desktop: stop daemon pid=%d of removed project %s: %v", info.PID, projectDir, err)
 		}
 	}
