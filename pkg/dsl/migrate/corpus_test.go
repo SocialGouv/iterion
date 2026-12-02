@@ -97,23 +97,30 @@ func compileAsProfileOne(pr *parser.ParseResult) *ir.CompileResult {
 // paragraph breaks it holds, compiles to the program its profile-1 text
 // compiles to, and migrates a second time byte-identical. The compiler
 // comparison is the corpus's own witness of the literal re-spellings, apart
-// from the document oracle Bytes runs.
+// from the document oracle Bytes runs. It compares workflows only for the
+// files the table says compile one alone: a library file, or a unit's main
+// compiled outside its unit, stops at a diagnostic on both sides, so the
+// table pins which files compile and a file that stops compiling turns the
+// test red instead of leaving the comparison with no workflow to read.
 func TestMigrateTheFrozenProfile1Corpus(t *testing.T) {
-	want := map[string]struct{ literals, prompts int }{
-		"async_await_mini.bot":        {0, 0},
-		"ci_fix_until_green.bot":      {0, 4},
-		"claw_reasoning_effort.bot":   {0, 1},
-		"copilot/main.bot":            {0, 0},
-		"exhaustive_dsl_coverage.bot": {0, 6},
-		"feat_sandbox_image_env.bot":  {1, 0},
-		"feat_sched.bot":              {0, 0},
-		"feat_verified_action.bot":    {1, 0},
-		"feat_worktree.bot":           {1, 0},
-		"multi-bot/lib/schemas.bot":   {0, 0},
-		"pr_review.bot":               {1, 5},
-		"pr_review_fix.bot":           {1, 10},
-		"unit/lib/nodes.bot":          {0, 0},
-		"unit/main.bot":               {0, 0},
+	want := map[string]struct {
+		literals, prompts int
+		compiles          bool
+	}{
+		"async_await_mini.bot":        {0, 0, true},
+		"ci_fix_until_green.bot":      {0, 4, true},
+		"claw_reasoning_effort.bot":   {0, 1, true},
+		"copilot/main.bot":            {0, 0, true},
+		"exhaustive_dsl_coverage.bot": {0, 6, true},
+		"feat_sandbox_image_env.bot":  {1, 0, true},
+		"feat_sched.bot":              {0, 0, true},
+		"feat_verified_action.bot":    {1, 0, true},
+		"feat_worktree.bot":           {1, 0, true},
+		"multi-bot/lib/schemas.bot":   {0, 0, false},
+		"pr_review.bot":               {1, 5, true},
+		"pr_review_fix.bot":           {1, 10, true},
+		"unit/lib/nodes.bot":          {0, 0, false},
+		"unit/main.bot":               {0, 0, false},
 	}
 	seen := map[string]bool{}
 	err := filepath.WalkDir(profile1Corpus, func(path string, d fs.DirEntry, err error) error {
@@ -158,7 +165,11 @@ func TestMigrateTheFrozenProfile1Corpus(t *testing.T) {
 		if headers != 1 || literals != w.literals || len(res.Prompts) != w.prompts {
 			t.Errorf("%s: %d header, %d literal and %d prompt changes, want 1, %d and %d", rel, headers, literals, len(res.Prompts), w.literals, w.prompts)
 		}
-		dsltest.AssertSameProgram(t, rel, ir.Compile(parsertest.Parse(path, string(src)).File), compileAsProfileOne(parsertest.Parse(path, string(res.Migrated))))
+		direct := ir.Compile(parsertest.Parse(path, string(src)).File)
+		if (direct.Workflow != nil) != w.compiles {
+			t.Errorf("%s: its profile-1 text compiles a workflow = %v, want %v (%v)", rel, direct.Workflow != nil, w.compiles, direct.Diagnostics)
+		}
+		dsltest.AssertSameProgram(t, rel, direct, compileAsProfileOne(parsertest.Parse(path, string(res.Migrated))))
 		again, err := Bytes(path, res.Migrated, Options{})
 		if err != nil {
 			t.Errorf("%s: the migrated text is refused: %v", rel, err)

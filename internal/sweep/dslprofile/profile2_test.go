@@ -28,8 +28,7 @@ const wantProfile = 2
 const allowlistFile = "testdata/headerless.txt"
 
 // The floors say a walk that reads fewer files judged less than the tree
-// holds: 203 tracked .bot files and 160 DSL fences, 56 of them programs,
-// when the guard landed.
+// holds: 203 tracked .bot files and 161 DSL fences, 57 of them programs.
 const (
 	minBotFiles      = 150
 	minFences        = 100
