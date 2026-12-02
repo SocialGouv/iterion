@@ -86,8 +86,9 @@ var birthPrimitiveExempt = map[string]string{
 // names no declaration, an exemption that holds no primitive, and a path
 // whose bodies do not make their recorded calls down to a policy consult. It
 // reads syntax: a consult behind a condition counts, and a run document
-// written through a path held in a variable, or through a helper the
-// primitives do not name, escapes it.
+// written through a path held in a variable, an upsert option or insert
+// model built in another declaration, or a helper the primitives do not
+// name, escapes it.
 func TestEveryBirthPathConsultsThePolicy(t *testing.T) {
 	t.Parallel()
 	root, err := filepath.Abs(filepath.Join("..", ".."))
@@ -105,8 +106,11 @@ func TestEveryBirthPathConsultsThePolicy(t *testing.T) {
 // TestBirthPathGuardBites runs the guard over a fixture tree: a creation
 // path that never reaches a consult, one the inventory misses, a declaration
 // under another name that writes a run document through each birth
-// primitive, an entry that names nothing and an exemption that holds no
-// primitive are each reported; a read of the run document, an update without
+// primitive (a staged run directory published whole in a file that names no
+// other primitive, an upsert option and models held in variables included),
+// an entry that names nothing and an exemption that holds no primitive are
+// each reported; a read of the run document, a rename that moves it or its
+// directory away, a file written under the run directory, an update without
 // upsert, an upsert on another collection and an exempt primitive are not.
 func TestBirthPathGuardBites(t *testing.T) {
 	t.Parallel()
@@ -136,11 +140,32 @@ func (s *S) Read()        { os.ReadFile(s.runJSONPath("r")) }
 func (s *S) Touch()       { s.runs.UpdateOne(nil, nil, nil) }
 func (s *S) Turns()       { s.runTurns.ReplaceOne(nil, nil, nil, options.Replace().SetUpsert(true)) }
 func (s *S) Stale()       {}
+func (s *S) Restore()     { os.Rename(s.tmp, s.runJSONPath("r")) }
+func (s *S) Linked()      { os.Link(s.tmp, filepath.Join(s.stage, "run.json")) }
+func (s *S) Pointed()     { os.Symlink(s.tmp, s.runJSONPath("r")) }
+func (s *S) Archive()     { os.Rename(s.runJSONPath("r"), s.backup) }
+func (s *S) Evict()       { os.Rename(s.runDir("r"), s.trash) }
+func (s *S) Scratch()     { WriteFileAtomic(filepath.Join(s.runDir("r"), "scratch.json"), nil, 0) }
+func (s *S) Opts() {
+	o := options.UpdateOne().SetUpsert(true)
+	s.runs.UpdateOne(nil, nil, nil, o)
+}
+func (s *S) Bulk() {
+	models := []mongo.WriteModel{mongo.NewReplaceOneModel().SetUpsert(true)}
+	s.runs.BulkWrite(nil, models)
+}
+func (s *S) BulkInsert() {
+	models := []mongo.WriteModel{mongo.NewInsertOneModel()}
+	s.runs.BulkWrite(nil, models)
+}
 `
 	if err := os.MkdirAll(filepath.Join(root, "x"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "x", "x.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "x", "adopt.go"), []byte("package x\n\nfunc (s *S) Adopt() { RenameNoReplace(s.stage, s.runDir(\"r\")) }\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "x", "x_test.go"), []byte("package x\n\nfunc (s *S) CreateQueuedRun() {}\n"), 0o644); err != nil {
@@ -168,6 +193,13 @@ func (s *S) Stale()       {}
 		"x/x.go S.Rewrite is a creation path missing from the inventory",
 		"x/x.go S.Insert is a creation path missing from the inventory",
 		"x/x.go S.Upsert is a creation path missing from the inventory",
+		"x/adopt.go S.Adopt is a creation path missing from the inventory",
+		"x/x.go S.Restore is a creation path missing from the inventory",
+		"x/x.go S.Linked is a creation path missing from the inventory",
+		"x/x.go S.Pointed is a creation path missing from the inventory",
+		"x/x.go S.Opts is a creation path missing from the inventory",
+		"x/x.go S.Bulk is a creation path missing from the inventory",
+		"x/x.go S.BulkInsert is a creation path missing from the inventory",
 		"x/x.go S.Gone names no declaration",
 		"x/x.go S.Stale is exempt and holds no birth primitive",
 		"x/x.go S.Vanished is exempt and names no declaration",
@@ -176,7 +208,7 @@ func (s *S) Stale()       {}
 			t.Errorf("guard missed %q; reported %q", want, got)
 		}
 	}
-	for _, unwanted := range []string{"S.CreateRun ", "S.create ", "Publish2", "CreateQueuedRun", "S.Placeholder ", "S.Read ", "S.Touch ", "S.Turns "} {
+	for _, unwanted := range []string{"S.CreateRun ", "S.create ", "Publish2", "CreateQueuedRun", "S.Placeholder ", "S.Read ", "S.Touch ", "S.Turns ", "S.Archive ", "S.Evict ", "S.Scratch "} {
 		for _, p := range got {
 			if strings.Contains(p+" ", unwanted) {
 				t.Errorf("guard reported %q", p)
@@ -309,7 +341,7 @@ func mentionsBirthCreation(src []byte) bool {
 			return true
 		}
 	}
-	for _, word := range []string{"writeRunNewContext", "runJSONPath", `"run.json"`, "InsertOne", "InsertMany", "SetUpsert"} {
+	for _, word := range []string{"writeRunNewContext", "runJSONPath", `"run.json"`, "runDir(", "InsertOne", "InsertMany", "SetUpsert"} {
 		if bytes.Contains(src, []byte(word)) {
 			return true
 		}
@@ -321,9 +353,15 @@ func mentionsBirthCreation(src []byte) bool {
 // create or replace it.
 var runDocumentWrites = map[string]bool{"WriteFileAtomicNew": true, "writeFileAtomic": true, "WriteFileAtomic": true, "WriteFile": true, "OpenFile": true, "Create": true}
 
+// runDocumentMoves are the calls that make their second argument, the
+// destination, out of an existing path: given the run document or the run
+// directory as destination, they create or replace it.
+var runDocumentMoves = map[string]bool{"Rename": true, "RenameNoReplace": true, "Link": true, "Symlink": true}
+
 // runsCollectionInserts and runsCollectionUpserts are the writes on the runs
 // collection that can create a run document: an insert always, the others
-// with an upsert option among their arguments.
+// in a declaration that builds an upsert option, and BulkWrite also in one
+// that builds an insert model.
 var (
 	runsCollectionInserts = map[string]bool{"InsertOne": true, "InsertMany": true}
 	runsCollectionUpserts = map[string]bool{"UpdateOne": true, "UpdateMany": true, "ReplaceOne": true, "FindOneAndUpdate": true, "FindOneAndReplace": true, "BulkWrite": true}
@@ -332,10 +370,11 @@ var (
 // holdsBirthPrimitive reports whether body calls a birth primitive
 // (birthPrimitive).
 func holdsBirthPrimitive(body *ast.BlockStmt) bool {
+	upserts, inserts := callsName(body, "SetUpsert"), callsName(body, "NewInsertOneModel")
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
 		if call, ok := n.(*ast.CallExpr); ok && !found {
-			found = birthPrimitive(call)
+			found = birthPrimitive(call, upserts, inserts)
 		}
 		return !found
 	})
@@ -345,16 +384,21 @@ func holdsBirthPrimitive(body *ast.BlockStmt) bool {
 // birthPrimitive reports whether call writes a run document in a way that
 // can birth one: the filesystem's exclusive create (writeRunNewContext), a
 // file write whose arguments name the run document (a runJSONPath call or a
-// "run.json" literal), an insert into the runs collection, or a write on it
-// with an upsert option. The runs collection is any receiver that mentions
-// runs or primaryRuns (s.runs, a clone of it, a local named runs).
-func birthPrimitive(call *ast.CallExpr) bool {
+// "run.json" literal), a move whose destination names it or is a runDir call
+// (a staged run directory published whole), an insert into the runs
+// collection, or a write on it in a declaration that builds an upsert option
+// (upserts) or, for BulkWrite, an insert model (inserts). The runs collection
+// is any receiver that mentions runs or primaryRuns (s.runs, a clone of it, a
+// local named runs).
+func birthPrimitive(call *ast.CallExpr, upserts, inserts bool) bool {
 	name := calleeName(call)
 	switch {
 	case name == "writeRunNewContext":
 		return true
 	case runDocumentWrites[name]:
 		return slices.ContainsFunc(call.Args, namesRunDocument)
+	case runDocumentMoves[name]:
+		return len(call.Args) == 2 && (namesRunDocument(call.Args[1]) || isCallTo(call.Args[1], "runDir"))
 	}
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok || !mentionsRunsCollection(sel.X) {
@@ -363,7 +407,14 @@ func birthPrimitive(call *ast.CallExpr) bool {
 	if runsCollectionInserts[name] {
 		return true
 	}
-	return runsCollectionUpserts[name] && slices.ContainsFunc(call.Args, func(arg ast.Expr) bool { return callsIn(arg, "SetUpsert") })
+	return runsCollectionUpserts[name] && (upserts || name == "BulkWrite" && inserts)
+}
+
+// isCallTo reports whether expr is itself a call to a function or method
+// named name.
+func isCallTo(expr ast.Expr, name string) bool {
+	call, ok := expr.(*ast.CallExpr)
+	return ok && calleeName(call) == name
 }
 
 // calleeName is the name a call invokes: the identifier or the selector.
@@ -399,18 +450,6 @@ func mentionsRunsCollection(expr ast.Expr) bool {
 	found := false
 	ast.Inspect(expr, func(n ast.Node) bool {
 		if id, ok := n.(*ast.Ident); ok && (id.Name == "runs" || id.Name == "primaryRuns") {
-			found = true
-		}
-		return !found
-	})
-	return found
-}
-
-// callsIn reports whether expr calls a function or method named name.
-func callsIn(expr ast.Expr, name string) bool {
-	found := false
-	ast.Inspect(expr, func(n ast.Node) bool {
-		if call, ok := n.(*ast.CallExpr); ok && calleeName(call) == name {
 			found = true
 		}
 		return !found

@@ -137,9 +137,11 @@ birth. `TestEveryBirthPathConsultsThePolicy` parses the module, every build
 tag included, and holds its creation paths to the inventory `birthPaths` both
 ways, each down to a consult. A creation path is a declaration named as one,
 or one that writes a run document through a birth primitive: the FS exclusive
-create, a file write naming `run.json`, an insert or an upsert on the Mongo
-runs collection. Three primitive holders that birth no run are exempt by
-name. It reads syntax: a path held in a variable escapes it.
+create, a file write naming `run.json`, a rename or link onto it or onto the
+run directory, an insert or an upsert on the Mongo runs collection. Three
+primitive holders that birth no run are exempt by name. It reads syntax: a
+path held in a variable, an upsert option or insert model built in another
+declaration, and a write through a helper it does not name escape it.
 
 **Open windows.** D2 reads the policy inside the birth's lock or
 transaction. Two births read it outside the lock their write holds: a
