@@ -35,6 +35,13 @@ import (
 //     (exactBinaryWorkflowFindings, exactDockerfileProbe);
 //  3. the tag's name appears in no build source of what ships — a tripwire
 //     that reports the intent early (exactTripwireFindings).
+//
+// Rules 1 and 2 read workflow text, so they are a best-effort tripwire over
+// the shipping markers they recognise, not a proof that no shell spelling
+// ships around them: a step written to hide its upload (an upload inside a
+// nested substitution, say) can escape them. The guarantee stays the probe at
+// each shipping step and image stage; a new shipping route is a reviewed
+// change, and this guard makes the ordinary spellings of one red.
 
 const (
 	exactTag         = "iterion_exact"
