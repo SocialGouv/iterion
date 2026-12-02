@@ -178,7 +178,10 @@ func checkNames(f *ast.File) error {
 				return err
 			}
 		}
-		if err := checkNodeNames("group "+g.Name+", ", g.Agents, g.Judges, g.Routers, g.Humans, g.Tools, g.Computes, check, decl); err != nil {
+		// The parser refuses a reserved target only as a top-level
+		// declaration's name: a group's node is read under its use's prefix
+		// (r1.done), so done and fail are names there.
+		if err := checkNodeNames("group "+g.Name+", ", g.Agents, g.Judges, g.Routers, g.Humans, g.Tools, g.Computes, check, check); err != nil {
 			return err
 		}
 		if err := checkEdgeNames("group "+g.Name, g.Edges, check); err != nil {

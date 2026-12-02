@@ -74,6 +74,37 @@ func TestVerify_RefusesANameTheSyntaxDoesNotRead(t *testing.T) {
 	}
 }
 
+// The parser refuses a reserved target (done, fail) as the name of a
+// top-level declaration only: inside a group body the node is prefixed by
+// its use (r1.done), the program parses and compiles, and the writer must
+// write it back rather than refuse a bot the parser reads.
+func TestVerify_KeepsAGroupNodeNamedAfterAReservedTarget(t *testing.T) {
+	for _, kind := range []string{"agent", "judge", "compute"} {
+		for _, name := range []string{"done", "fail"} {
+			t.Run(kind+" "+name, func(t *testing.T) {
+				body := "    model: \"m\"\n    input: io\n    output: io\n"
+				if kind == "compute" {
+					body = "    expr:\n      text: \"'x'\"\n    output: io\n"
+				}
+				src := "schema io:\n  text: string\n\ngroup g:\n  " + kind + " " + name + ":\n" + body +
+					"\nuse g as r1\n\nworkflow main:\n  entry: r1." + name + "\n  r1." + name + " -> done\n"
+				res, err := parser.Parse("group.bot", src)
+				if err != nil || res.File == nil {
+					t.Fatalf("group bot does not parse: %v", err)
+				}
+				for _, d := range res.Diagnostics {
+					if d.Severity == parser.SeverityError {
+						t.Fatalf("the parser refuses the group bot, so this case no longer holds: %v\n%s", d, src)
+					}
+				}
+				if err := Verify(res.File, Unparse(res.File)); err != nil {
+					t.Fatalf("Verify refused a group %s named %q the parser reads: %v", kind, name, err)
+				}
+			})
+		}
+	}
+}
+
 // A name in any letters the lexer reads — not only ASCII — is a name.
 func TestVerify_KeepsUnicodeNames(t *testing.T) {
 	f := parseNamesSeed(t)
