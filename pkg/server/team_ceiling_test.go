@@ -1,0 +1,629 @@
+package server
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/SocialGouv/iterion/pkg/auth"
+	"github.com/SocialGouv/iterion/pkg/budgetfloor"
+	"github.com/SocialGouv/iterion/pkg/identity"
+	"github.com/SocialGouv/iterion/pkg/orgusage"
+	"github.com/SocialGouv/iterion/pkg/store"
+	"github.com/SocialGouv/iterion/pkg/webhooks"
+)
+
+// ceilingRig is one org (o1) and one of its teams (t1), with distinct ids
+// so a charge keyed on the wrong one shows, metered on a memory counter.
+type ceilingRig struct {
+	s       *Server
+	ctx     context.Context
+	counter *orgusage.MemoryCounter
+	team    orgusage.Subject
+	org     orgusage.Subject
+	fork    orgusage.Subject
+}
+
+func newCeilingRig(t *testing.T, org identity.Org, team identity.Team) *ceilingRig {
+	t.Helper()
+	s := newOrgTestServer(t)
+	counter := orgusage.NewMemoryCounter()
+	s.orgUsage = counter
+	now := time.Now()
+	org.ID, org.Name, org.Slug, org.CreatedAt = "o1", "o1", "o1", now
+	team.ID, team.OrgID, team.Name, team.Slug, team.CreatedAt = "t1", "o1", "t1", "t1", now
+	if _, err := s.authStore().CreateOrg(context.Background(), org); err != nil {
+		t.Fatalf("seed org: %v", err)
+	}
+	if _, err := s.authStore().CreateTeam(context.Background(), team); err != nil {
+		t.Fatalf("seed team: %v", err)
+	}
+	teamSubject, _ := orgusage.TeamSubject("o1", "t1")
+	return &ceilingRig{
+		s: s,
+		ctx: auth.WithIdentity(context.Background(), auth.Identity{
+			UserID: "u1", TeamID: "t1", OrgID: "o1", Role: identity.RoleMember,
+		}),
+		counter: counter,
+		team:    teamSubject,
+		org:     orgusage.OrgSubject("o1"),
+		fork:    orgusage.ForkAuthorSubject("o1", "github", "4242"),
+	}
+}
+
+func (r *ceilingRig) runs(t *testing.T, s orgusage.Subject) int {
+	t.Helper()
+	u, err := r.counter.Usage(context.Background(), s, time.Now())
+	if err != nil {
+		t.Fatalf("usage %s: %v", s, err)
+	}
+	return u.Runs
+}
+
+func (r *ceilingRig) spend(t *testing.T, s orgusage.Subject, usd float64) {
+	t.Helper()
+	if err := r.counter.AddSpend(context.Background(), s, time.Now(), usd, 0, 0, 0); err != nil {
+		t.Fatalf("spend: %v", err)
+	}
+}
+
+func forkLaunch() launchSubject {
+	return launchSubject{
+		Trust:      store.RunTrustFork,
+		ForkAuthor: &webhooks.ForkAuthorRef{Provider: "github", AuthorID: "4242"},
+	}
+}
+
+// failingOn is a MemoryCounter whose AllowRun errors on one subject.
+type failingOn struct {
+	*orgusage.MemoryCounter
+	subject orgusage.Subject
+}
+
+func (c *failingOn) AllowRun(ctx context.Context, s orgusage.Subject, when time.Time, maxRuns int, maxCost int64) (orgusage.DenyReason, error) {
+	if s == c.subject {
+		return orgusage.DenyNone, errGateStoreDown
+	}
+	return c.MemoryCounter.AllowRun(ctx, s, when, maxRuns, maxCost)
+}
+
+// ADR-175 D2: every refusal that follows a charge hands back every run the
+// launch took — the team's ceiling counter included — and a refusal in the
+// team's name costs the org nothing. Each row seeds one run already spent,
+// launches once into a refusal, and reads the documents back: the team's
+// and the org's run counts must be where they were. Red when a branch
+// skips releaseCharges, releases only the org, or charges the org before
+// the team.
+func TestTeamCeiling_EveryRefusalHandsBackEveryCharge(t *testing.T) {
+	cases := []struct {
+		name   string
+		org    identity.Org
+		team   identity.Team
+		subj   launchSubject
+		before func(t *testing.T, r *ceilingRig)
+		reason string
+	}{
+		{
+			name:   "the team's run ceiling",
+			team:   identity.Team{MonthlyRunQuota: 1},
+			reason: denyTeamMonthlyRunQuota,
+		},
+		{
+			name: "the team's cost ceiling",
+			team: identity.Team{MonthlyCostCapUSD: 5},
+			before: func(t *testing.T, r *ceilingRig) {
+				r.spend(t, r.team, 5)
+			},
+			reason: denyTeamMonthlyCostCap,
+		},
+		{
+			name:   "the org's run quota, after the team's charge",
+			org:    identity.Org{MonthlyRunQuota: 1},
+			team:   identity.Team{MonthlyRunQuota: 10},
+			reason: denyMonthlyRunQuota,
+		},
+		{
+			name: "the org's cost cap, after the team's charge",
+			org:  identity.Org{MonthlyCostCapUSD: 5},
+			before: func(t *testing.T, r *ceilingRig) {
+				r.spend(t, r.org, 5)
+			},
+			reason: denyMonthlyCostCap,
+		},
+		{
+			name: "the fork author's run bound, after the team's and the org's",
+			org:  identity.Org{ForkAuthorRunQuota: 1},
+			subj: forkLaunch(),
+			before: func(t *testing.T, r *ceilingRig) {
+				if _, err := r.counter.AllowRun(context.Background(), r.fork, time.Now(), 0, 0); err != nil {
+					t.Fatal(err)
+				}
+			},
+			reason: denyForkAuthorRuns,
+		},
+		{
+			name: "the fork author's dollar bound, after the team's and the org's",
+			org:  identity.Org{ForkAuthorCostCapUSD: 1},
+			subj: forkLaunch(),
+			before: func(t *testing.T, r *ceilingRig) {
+				r.spend(t, r.fork, 1)
+			},
+			reason: denyForkAuthorCost,
+		},
+		{
+			name: "an untrusted launch whose org metering errors",
+			subj: forkLaunch(),
+			before: func(t *testing.T, r *ceilingRig) {
+				r.s.orgUsage = &failingOn{MemoryCounter: r.counter, subject: r.org}
+			},
+			reason: denyForkMeteringError,
+		},
+		{
+			name: "an untrusted launch whose author metering errors",
+			subj: forkLaunch(),
+			before: func(t *testing.T, r *ceilingRig) {
+				r.s.orgUsage = &failingOn{MemoryCounter: r.counter, subject: r.fork}
+			},
+			reason: denyForkMeteringError,
+		},
+		{
+			name: "an untrusted launch whose team metering errors",
+			subj: forkLaunch(),
+			before: func(t *testing.T, r *ceilingRig) {
+				r.s.orgUsage = &failingOn{MemoryCounter: r.counter, subject: r.team}
+			},
+			reason: denyForkMeteringError,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newCeilingRig(t, tc.org, tc.team)
+			// One run already spent on the team and the org.
+			for _, s := range []orgusage.Subject{r.team, r.org} {
+				if _, err := r.counter.AllowRun(context.Background(), s, time.Now(), 0, 0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.before != nil {
+				tc.before(t, r)
+			}
+			forkBefore := r.runs(t, r.fork)
+			adm, d := r.s.gateLaunch(r.ctx, tc.subj)
+			if d == nil || d.reason != tc.reason {
+				t.Fatalf("denial = %+v (admission %+v), want %s", d, adm, tc.reason)
+			}
+			if got := r.runs(t, r.team); got != 1 {
+				t.Errorf("team ceiling counter = %d runs after the refusal, want 1 — a charge was kept", got)
+			}
+			if got := r.runs(t, r.org); got != 1 {
+				t.Errorf("org counter = %d runs after the refusal, want 1 — a charge was kept", got)
+			}
+			if got := r.runs(t, r.fork); got != forkBefore {
+				t.Errorf("fork author counter = %d runs after the refusal, want %d", got, forkBefore)
+			}
+		})
+	}
+}
+
+// A refusal in the team's name is a 402 that names the team's ceiling and
+// resets next month.
+func TestTeamCeiling_TheRefusalNamesTheTeamsCeiling(t *testing.T) {
+	r := newCeilingRig(t, identity.Org{}, identity.Team{MonthlyRunQuota: 1})
+	if _, d := r.s.gateLaunch(r.ctx, launchSubject{}); d != nil {
+		t.Fatalf("first launch refused: %+v", d)
+	}
+	_, d := r.s.gateLaunch(r.ctx, launchSubject{})
+	if d == nil || d.status != http.StatusPaymentRequired || d.reason != denyTeamMonthlyRunQuota ||
+		!strings.Contains(d.detail, "team's monthly run ceiling (1)") || !d.resetAt.After(time.Now()) {
+		t.Fatalf("denial = %+v, want a 402 naming the team's ceiling of 1, reset next month", d)
+	}
+}
+
+// An admitted launch's rollback hands back the team's run with the org's
+// and the fork author's: the handle owns every charge.
+func TestTeamCeiling_RollbackHandsBackTheTeamsRun(t *testing.T) {
+	r := newCeilingRig(t, identity.Org{}, identity.Team{MonthlyRunQuota: 5})
+	adm, d := r.s.gateLaunch(r.ctx, forkLaunch())
+	if d != nil {
+		t.Fatalf("launch refused: %+v", d)
+	}
+	for _, s := range []orgusage.Subject{r.team, r.org, r.fork} {
+		if got := r.runs(t, s); got != 1 {
+			t.Fatalf("%s = %d runs after the admission, want 1", s, got)
+		}
+	}
+	adm.rollback(r.s.gateWarn())
+	for _, s := range []orgusage.Subject{r.team, r.org, r.fork} {
+		if got := r.runs(t, s); got != 0 {
+			t.Errorf("%s = %d runs after the rollback, want 0", s, got)
+		}
+	}
+}
+
+// A ceiling the team did not set never refuses in the team's name: a team
+// at 0 (inherit) or -1 (explicitly none) is held by the org's limit alone,
+// under the org's token, even when it is the org's only spender.
+func TestTeamCeiling_AnUnsetCeilingNeverRefusesInTheTeamsName(t *testing.T) {
+	for _, ceiling := range []int{0, -1} {
+		r := newCeilingRig(t, identity.Org{MonthlyRunQuota: 1}, identity.Team{MonthlyRunQuota: ceiling})
+		if _, d := r.s.gateLaunch(r.ctx, launchSubject{}); d != nil {
+			t.Fatalf("ceiling %d: first launch refused: %+v", ceiling, d)
+		}
+		if _, d := r.s.gateLaunch(r.ctx, launchSubject{}); d == nil || d.reason != denyMonthlyRunQuota {
+			t.Fatalf("ceiling %d: denial = %+v, want the org's %s", ceiling, d, denyMonthlyRunQuota)
+		}
+		if got := r.runs(t, r.team); got != 1 {
+			t.Fatalf("ceiling %d: team counter = %d, want the one admitted run metered", ceiling, got)
+		}
+	}
+}
+
+// A dollar floor subtracts from the org's cost cap, never from a team's
+// ceiling (ADR-175 D2): with $50 of the org's $200 held for another bot, a
+// team at $55 of its $60 ceiling is still admitted. Red when the reserve
+// is taken off the team's ceiling (60 − 50 = 10 < 55).
+func TestTeamCeiling_TheFloorNeverSubtractsFromATeamCeiling(t *testing.T) {
+	r := newCeilingRig(t, identity.Org{MonthlyCostCapUSD: 200}, identity.Team{MonthlyCostCapUSD: 60})
+	withFloor(t, r.s, budgetfloor.Policy{Reservations: []budgetfloor.Reservation{
+		{BotID: "other", Reserve: budgetfloor.Reserve{MonthlyUSD: 50}},
+	}})
+	r.spend(t, r.team, 55)
+	r.spend(t, r.org, 55)
+	if _, d := r.s.gateLaunch(r.ctx, launchSubject{BotID: "mine"}); d != nil {
+		t.Fatalf("denial = %+v, want the team admitted under its own $60 ceiling", d)
+	}
+}
+
+// A team linked to no org meters its whole budget on its own key and has
+// no ceiling counter: nothing is charged beside the org key.
+func TestTeamCeiling_AnOrglessTeamHasNoCeilingCounter(t *testing.T) {
+	s := newOrgTestServer(t)
+	counter := orgusage.NewMemoryCounter()
+	s.orgUsage = counter
+	if _, err := s.authStore().CreateTeam(context.Background(), identity.Team{
+		ID: "solo", Name: "solo", Slug: "solo", MonthlyRunQuota: 1, CreatedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := auth.WithIdentity(context.Background(), auth.Identity{UserID: "u1", TeamID: "solo", Role: identity.RoleMember})
+	adm, d := s.gateLaunch(ctx, launchSubject{})
+	if d != nil {
+		t.Fatalf("refused: %+v", d)
+	}
+	if adm == nil || len(adm.charged) != 1 || adm.charged[0] != orgusage.OrgSubject("solo") {
+		t.Fatalf("handle = %+v, want the team's own key charged as the org, alone", adm)
+	}
+}
+
+// The resolver's truth table (ADR-175 D0): a tenant layer's positive value
+// is the limit, its negative value is explicitly unbounded, 0 inherits;
+// the env layer's positive value is the limit, anything else is none.
+func TestResolveLimit_FoldsTheLayersInOrder(t *testing.T) {
+	s := &Server{orgDefaults: OrgLimitDefaults{
+		MaxConcurrentRuns: 8, LaunchRatePerMin: 0, MonthlyRunQuota: 100, MonthlyCostCapUSD: 50,
+		ForkAuthorRunQuota: 20, ForkAuthorCostCapUSD: 0,
+	}}
+	cases := []struct {
+		name string
+		f    limitField
+		org  identity.Org
+		team identity.Team
+		want resolvedLimit
+	}{
+		{"team value wins", limitTeamConcurrency, identity.Org{}, identity.Team{MaxConcurrentRuns: 3}, resolvedLimit{3, true, limitLayerTeam}},
+		{"team -1 is unbounded over the env", limitTeamConcurrency, identity.Org{}, identity.Team{MaxConcurrentRuns: -1}, resolvedLimit{0, false, limitLayerTeam}},
+		{"team 0 inherits the env", limitTeamConcurrency, identity.Org{}, identity.Team{}, resolvedLimit{8, true, limitLayerEnv}},
+		{"env 0 is no limit", limitTeamLaunchRate, identity.Org{}, identity.Team{}, resolvedLimit{0, false, limitLayerBuiltin}},
+		{"org value wins", limitOrgMonthlyRuns, identity.Org{MonthlyRunQuota: 7}, identity.Team{}, resolvedLimit{7, true, limitLayerOrg}},
+		{"org -1 is unbounded over the env", limitOrgMonthlyCostUSD, identity.Org{MonthlyCostCapUSD: -1}, identity.Team{}, resolvedLimit{0, false, limitLayerOrg}},
+		{"org 0 inherits the env", limitOrgMonthlyCostUSD, identity.Org{}, identity.Team{}, resolvedLimit{50, true, limitLayerEnv}},
+		{"the org's monthly field ignores the team's ceiling", limitOrgMonthlyRuns, identity.Org{}, identity.Team{MonthlyRunQuota: 3}, resolvedLimit{100, true, limitLayerEnv}},
+		{"a team ceiling is the team's", limitTeamMonthlyRuns, identity.Org{MonthlyRunQuota: 7}, identity.Team{MonthlyRunQuota: 3}, resolvedLimit{3, true, limitLayerTeam}},
+		{"an unset team ceiling inherits nothing from the org", limitTeamMonthlyRuns, identity.Org{MonthlyRunQuota: 7}, identity.Team{}, resolvedLimit{0, false, limitLayerBuiltin}},
+		{"an unset team cost ceiling inherits nothing from the env", limitTeamMonthlyCostUSD, identity.Org{}, identity.Team{}, resolvedLimit{0, false, limitLayerBuiltin}},
+		{"fork bound: org 0 inherits the env", limitForkAuthorRuns, identity.Org{}, identity.Team{}, resolvedLimit{20, true, limitLayerEnv}},
+		{"fork bound: org -1 is the hatch", limitForkAuthorRuns, identity.Org{ForkAuthorRunQuota: -1}, identity.Team{}, resolvedLimit{0, false, limitLayerOrg}},
+		{"fork bound: env unbounded literal", limitForkAuthorCostUSD, identity.Org{}, identity.Team{}, resolvedLimit{0, false, limitLayerBuiltin}},
+	}
+	for _, tc := range cases {
+		if got := s.resolveLimit(tc.f, tc.org, tc.team); got != tc.want {
+			t.Errorf("%s: resolveLimit = %+v, want %+v", tc.name, got, tc.want)
+		}
+	}
+	// A count past what an int holds stays the largest cap, never a
+	// wrapped negative that reads as no cap.
+	if got := (resolvedLimit{value: math.MaxInt64, bounded: true}).runs(); got != math.MaxInt {
+		t.Errorf("runs() of MaxInt64 = %d, want %d", got, math.MaxInt)
+	}
+}
+
+// Only the resolver reads the platform defaults (ADR-175 D0: "a grep
+// proves it"): any other read of Server.orgDefaults in this package is a
+// second fold that will drift from the first.
+func TestOrgDefaults_AreReadOnlyByTheResolver(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	checked := 0
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") || name == "limit_resolver.go" {
+			continue
+		}
+		src, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := parser.ParseFile(fset, name, src, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", name, err)
+		}
+		checked++
+		ast.Inspect(f, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "orgDefaults" {
+				t.Errorf("%s reads orgDefaults outside the resolver — fold it through resolveLimit", fset.Position(sel.Pos()))
+			}
+			return true
+		})
+	}
+	if checked < 10 {
+		t.Fatalf("checked %d files, want the package's — the guard read nothing", checked)
+	}
+}
+
+// The caps route (ADR-175 D0 and D2): a monthly ceiling sits under the
+// org's resolved limit, -1 for a ceiling is always allowed, an executor
+// cap may not lift the team past the platform ceiling — an explicit
+// unbounded included — and a dollar ceiling the counter cannot enforce is
+// refused. Each refusal writes nothing.
+func TestTeamCaps_TheClampReadsTheResolvedLayerAbove(t *testing.T) {
+	cases := []struct {
+		name     string
+		org      identity.Org
+		defaults OrgLimitDefaults
+		body     string
+		code     int
+	}{
+		{"a ceiling under the org's quota", identity.Org{MonthlyRunQuota: 100}, OrgLimitDefaults{}, `{"monthly_run_quota":100}`, http.StatusOK},
+		{"a ceiling over the org's quota", identity.Org{MonthlyRunQuota: 100}, OrgLimitDefaults{}, `{"monthly_run_quota":101}`, http.StatusUnprocessableEntity},
+		{"a ceiling over the env default the org inherits", identity.Org{}, OrgLimitDefaults{MonthlyRunQuota: 50}, `{"monthly_run_quota":51}`, http.StatusUnprocessableEntity},
+		{"any ceiling under an explicitly unbounded org", identity.Org{MonthlyRunQuota: -1}, OrgLimitDefaults{MonthlyRunQuota: 50}, `{"monthly_run_quota":5000}`, http.StatusOK},
+		{"no ceiling at the team, under a bounded org", identity.Org{MonthlyRunQuota: 100}, OrgLimitDefaults{}, `{"monthly_run_quota":-1}`, http.StatusOK},
+		{"a dollar ceiling over the org's cap", identity.Org{MonthlyCostCapUSD: 50}, OrgLimitDefaults{}, `{"monthly_cost_cap_usd":50.01}`, http.StatusUnprocessableEntity},
+		{"a dollar ceiling the counter cannot enforce", identity.Org{}, OrgLimitDefaults{}, `{"monthly_cost_cap_usd":0.0001}`, http.StatusBadRequest},
+		{"an executor cap at the platform ceiling", identity.Org{}, OrgLimitDefaults{MaxConcurrentRuns: 10}, `{"max_concurrent_runs":10}`, http.StatusOK},
+		{"an executor cap over the platform ceiling", identity.Org{}, OrgLimitDefaults{MaxConcurrentRuns: 10}, `{"max_concurrent_runs":11}`, http.StatusUnprocessableEntity},
+		{"an explicit unbounded under a platform ceiling", identity.Org{}, OrgLimitDefaults{LaunchRatePerMin: 30}, `{"launch_rate_per_min":-1}`, http.StatusUnprocessableEntity},
+		{"an explicit unbounded executor cap with no platform default", identity.Org{}, OrgLimitDefaults{}, `{"max_concurrent_runs":-1}`, http.StatusUnprocessableEntity},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newOrgTestServer(t)
+			s.orgDefaults = tc.defaults
+			ctx := context.Background()
+			tc.org.ID, tc.org.Name, tc.org.Slug, tc.org.CreatedAt = "o1", "o1", "o1", time.Now()
+			if _, err := s.authStore().CreateOrg(ctx, tc.org); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.authStore().CreateTeam(ctx, identity.Team{ID: "t1", OrgID: "o1", Name: "t1", Slug: "t1", CreatedAt: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.authStore().UpsertOrgMembership(ctx, identity.OrgMembership{UserID: "orgadmin", OrgID: "o1", Role: identity.OrgRoleAdmin}); err != nil {
+				t.Fatal(err)
+			}
+			req := orgReq(orgAdminCtx(), http.MethodPatch, "/api/orgs/o1/teams/t1/caps", tc.body, "o1")
+			req.SetPathValue("team_id", "t1")
+			w := httptest.NewRecorder()
+			s.handleUpdateOrgTeamCaps(w, req)
+			if w.Code != tc.code {
+				t.Fatalf("code = %d body=%s, want %d", w.Code, w.Body.String(), tc.code)
+			}
+			got, err := s.authStore().GetTeam(ctx, "t1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			wrote := got.MonthlyRunQuota != 0 || got.MonthlyCostCapUSD != 0 || got.MaxConcurrentRuns != 0 || got.LaunchRatePerMin != 0
+			if wrote != (tc.code == http.StatusOK) {
+				t.Fatalf("stored %+v after a %d — a refusal wrote, or an acceptance did not", got, w.Code)
+			}
+		})
+	}
+}
+
+// Deleting a team purges its ceiling counter (ADR-175 D2) once the team is
+// gone, and nothing else: the org's counter and a sibling team's stay. A
+// purge that fails still answers the deletion, which happened; a deletion
+// that fails half-way leaves the live team's month untouched.
+func TestDeleteTeam_PurgesItsCeilingCounter(t *testing.T) {
+	cases := []struct {
+		name       string
+		failPurge  bool
+		failDelete bool
+	}{
+		{"purged", false, false},
+		{"a failed purge still deletes", true, false},
+		{"a failed deletion keeps the month", false, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newCeilingRig(t, identity.Org{}, identity.Team{})
+			ctx := context.Background()
+			if _, err := r.s.authStore().CreateTeam(ctx, identity.Team{ID: "t2", OrgID: "o1", Name: "t2", Slug: "t2", CreatedAt: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.s.authStore().UpsertOrgMembership(ctx, identity.OrgMembership{UserID: "orgadmin", OrgID: "o1", Role: identity.OrgRoleAdmin}); err != nil {
+				t.Fatal(err)
+			}
+			sibling, _ := orgusage.TeamSubject("o1", "t2")
+			for _, s := range []orgusage.Subject{r.team, r.org, sibling} {
+				if _, err := r.counter.AllowRun(ctx, s, time.Now(), 0, 0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.failPurge {
+				r.s.orgUsage = purgeFails{r.counter}
+			}
+			if tc.failDelete {
+				withIdentityStore(t, r.s, deleteFails{r.s.authStore()})
+			}
+			req := orgReq(auth.WithIdentity(ctx, auth.Identity{UserID: "orgadmin", TeamID: "t2", OrgID: "o1"}), http.MethodDelete, "/api/teams/t1", "", "t1")
+			req.SetPathValue("id", "t1")
+			w := httptest.NewRecorder()
+			r.s.handleDeleteTeam(w, req)
+			_, getErr := r.s.authStore().GetTeam(ctx, "t1")
+			wantTeamRuns := 0
+			switch {
+			case tc.failDelete:
+				if w.Code < 400 || getErr != nil {
+					t.Fatalf("failed deletion: code=%d body=%s team err=%v, want an error and the team kept", w.Code, w.Body.String(), getErr)
+				}
+				wantTeamRuns = 1
+			default:
+				if w.Code >= 300 || getErr == nil {
+					t.Fatalf("delete: code=%d body=%s team err=%v, want the team deleted", w.Code, w.Body.String(), getErr)
+				}
+				if tc.failPurge {
+					wantTeamRuns = 1
+				}
+			}
+			if got := r.runs(t, r.team); got != wantTeamRuns {
+				t.Fatalf("the team's ceiling counter holds %d runs, want %d", got, wantTeamRuns)
+			}
+			for _, kept := range []orgusage.Subject{r.org, sibling} {
+				if got := r.runs(t, kept); got != 1 {
+					t.Fatalf("%s holds %d runs after deleting t1, want 1 — the deletion reached a counter it does not own", kept, got)
+				}
+			}
+		})
+	}
+}
+
+type purgeFails struct{ *orgusage.MemoryCounter }
+
+func (purgeFails) PurgeSubject(context.Context, orgusage.Subject) error { return errGateStoreDown }
+
+// withIdentityStore rebuilds s's auth service over st.
+func withIdentityStore(t *testing.T, s *Server, st identity.Store) {
+	t.Helper()
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		t.Fatal(err)
+	}
+	signer, err := auth.NewJWTSigner(base64.RawStdEncoding.EncodeToString(key), 15*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := auth.NewService(auth.Config{Store: st, Sessions: auth.NewMemorySessionStore(), Signer: signer, SignupMode: auth.SignupOpen, RefreshTTL: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.authSvc = svc
+}
+
+// deleteFails is an identity store whose DeleteTeam errors.
+type deleteFails struct{ identity.Store }
+
+func (deleteFails) DeleteTeam(context.Context, string) error { return errGateStoreDown }
+
+// The team's subject is composed from the team's own org link, so its
+// ceiling holds when the org document cannot be read (org_read fails
+// open): the second launch is refused in the team's name. Red when the
+// subject is composed from the org read instead of Team.OrgID.
+func TestTeamCeiling_HoldsWhenTheOrgIsUnreadable(t *testing.T) {
+	s, _, orgDown, ctx, _ := failOpenServer(t)
+	one := 1
+	if _, err := s.authStore().PatchTeam(context.Background(), "t1", identity.TeamPatch{MonthlyRunQuota: &one}); err != nil {
+		t.Fatal(err)
+	}
+	orgDown.Store(true)
+	if _, d := s.gateLaunch(ctx, launchSubject{}); d != nil {
+		t.Fatalf("first launch refused: %+v", d)
+	}
+	if _, d := s.gateLaunch(ctx, launchSubject{}); d == nil || d.reason != denyTeamMonthlyRunQuota {
+		t.Fatalf("denial = %+v, want the team's ceiling to hold with the org unreadable", d)
+	}
+}
+
+// The org's monthly limits take the explicit unbounded through the
+// super-admin route (ADR-175 D0): -1 is stored and lifts the platform
+// default, so a second launch passes an env quota of 1; a dollar cap the
+// counter cannot enforce is refused.
+func TestAdminOrg_MonthlyLimitsTakeTheExplicitUnbounded(t *testing.T) {
+	r := newCeilingRig(t, identity.Org{}, identity.Team{})
+	r.s.orgDefaults = OrgLimitDefaults{MonthlyRunQuota: 1, MonthlyCostCapUSD: 1}
+	patch := func(body string) int {
+		w := httptest.NewRecorder()
+		r.s.handleAdminUpdateOrg(w, orgReq(superAdminCtx(), http.MethodPatch, "/api/admin/orgs/o1", body, "o1"))
+		return w.Code
+	}
+	if code := patch(`{"monthly_cost_cap_usd":0.0001}`); code != http.StatusBadRequest {
+		t.Fatalf("an unenforceable dollar cap: code=%d, want 400", code)
+	}
+	if code := patch(`{"monthly_run_quota":-5,"monthly_cost_cap_usd":-1}`); code != http.StatusOK {
+		t.Fatalf("the explicit unbounded: code=%d, want 200", code)
+	}
+	o, err := r.s.authStore().GetOrg(context.Background(), "o1")
+	if err != nil || o.MonthlyRunQuota != -1 || o.MonthlyCostCapUSD != -1 {
+		t.Fatalf("stored %+v (%v), want both limits at -1", o, err)
+	}
+	r.spend(t, r.org, 5)
+	for i := 0; i < 2; i++ {
+		if _, d := r.s.gateLaunch(r.ctx, launchSubject{}); d != nil {
+			t.Fatalf("launch #%d refused under an explicitly unbounded org: %+v", i, d)
+		}
+	}
+}
+
+// The usage view shows the resolved limits: the org's own value, the env
+// default it inherits, or 0 for unbounded — an explicit -1 included, which
+// must not read as the env default it lifts.
+func TestOrgUsageView_ShowsTheResolvedLimits(t *testing.T) {
+	s := newOrgTestServer(t)
+	s.orgDefaults = OrgLimitDefaults{MonthlyRunQuota: 50, MonthlyCostCapUSD: 20}
+	for _, tc := range []struct {
+		org     identity.Org
+		runs    int
+		costUSD float64
+	}{
+		{identity.Org{ID: "a", MonthlyRunQuota: 7, MonthlyCostCapUSD: 3}, 7, 3},
+		{identity.Org{ID: "b"}, 50, 20},
+		{identity.Org{ID: "c", MonthlyRunQuota: -1, MonthlyCostCapUSD: -1}, 0, 0},
+	} {
+		v := s.buildOrgUsageView(context.Background(), s.authStore(), tc.org)
+		if v.MonthlyRunQuota != tc.runs || v.MonthlyCostCapUSD != tc.costUSD {
+			t.Errorf("org %s: view shows %d runs / $%v, want %d / $%v", tc.org.ID, v.MonthlyRunQuota, v.MonthlyCostCapUSD, tc.runs, tc.costUSD)
+		}
+	}
+}
+
+// The caps route answers the team's ceilings as stored.
+func TestTeamCaps_TheAnswerCarriesTheCeilings(t *testing.T) {
+	r := newCeilingRig(t, identity.Org{}, identity.Team{})
+	if err := r.s.authStore().UpsertOrgMembership(context.Background(), identity.OrgMembership{UserID: "orgadmin", OrgID: "o1", Role: identity.OrgRoleAdmin}); err != nil {
+		t.Fatal(err)
+	}
+	req := orgReq(orgAdminCtx(), http.MethodPatch, "/api/orgs/o1/teams/t1/caps", `{"monthly_run_quota":40,"monthly_cost_cap_usd":12.5}`, "o1")
+	req.SetPathValue("team_id", "t1")
+	w := httptest.NewRecorder()
+	r.s.handleUpdateOrgTeamCaps(w, req)
+	var got map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("code=%d body=%s err=%v", w.Code, w.Body.String(), err)
+	}
+	if got["monthly_run_quota"] != float64(40) || got["monthly_cost_cap_usd"] != 12.5 {
+		t.Fatalf("answer = %v, want the ceilings 40 and 12.5", got)
+	}
+}

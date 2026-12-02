@@ -9149,6 +9149,12 @@
           "max_concurrent_runs": {
             "type": "integer"
           },
+          "monthly_cost_cap_usd": {
+            "type": "number"
+          },
+          "monthly_run_quota": {
+            "type": "integer"
+          },
           "name": {
             "type": "string"
           },

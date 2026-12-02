@@ -419,7 +419,7 @@ func TestCircuitRetryDelaySpreadsRunsAndHonorsOriginalHorizon(t *testing.T) {
 // denyForkTeamUnreadable → the six other fork tokens red, each by name.
 func TestSweepDueRetries_TransientDenialReArms(t *testing.T) {
 	for _, reason := range []string{
-		denyMonthlyRunQuota, denyMonthlyCostCap, denyConcurrencyCap, denyLaunchRateLimited, denyRepoQuota,
+		denyMonthlyRunQuota, denyMonthlyCostCap, denyTeamMonthlyRunQuota, denyTeamMonthlyCostCap, denyConcurrencyCap, denyLaunchRateLimited, denyRepoQuota,
 		denyForkTeamUnreadable, denyForkOrgUnreadable, denyForkMeteringUnavailable, denyForkMeteringError,
 		denyForkAuthorRuns, denyForkAuthorCost, denyResumeRunUnreadable, denyForkFundingUnreadable,
 	} {

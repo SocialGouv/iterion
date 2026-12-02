@@ -150,10 +150,12 @@ The tenancy model (ADR-048) already carries the governance:
   fails the request 503 rather than resolving into a policy decision nobody
   made — "I could not tell" must never read as "they pay their own way".
 - **Per-team usage caps** (studio Org → Governance): org admins set
-  `max_concurrent_runs` and `launch_rate_per_min` per team of their
+  `max_concurrent_runs`, `launch_rate_per_min` and the team's monthly
+  ceilings `monthly_run_quota` / `monthly_cost_cap_usd` per team of their
   org (`PATCH /api/orgs/{id}/teams/{team_id}/caps`) — enforced at
-  launch by the existing gate. The org-level monthly run/cost/memory
-  budget remains super-admin (platform ⇄ org contract).
+  launch by the existing gate; a ceiling sits under the org's own limit
+  (ADR-175 D2). The org-level monthly run/cost/memory budget remains
+  super-admin (platform ⇄ org contract).
 - **Shared org credentials** (`iterion remote orgs credential-audience`):
   which of the org's teams may spend the org's own LLM keys. Its zero value
   admits nobody. See

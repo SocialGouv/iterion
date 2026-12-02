@@ -222,7 +222,43 @@ func runCounterSuite(t *testing.T, c Counter) {
 	})
 }
 
+// runPurgeSuite is the PurgeSubject half of the shared suite: every month
+// of the purged subject goes, and nothing else does — not another kind on
+// the same ids, not a subject the purged one is a prefix of.
+func runPurgeSuite(t *testing.T, c Counter) {
+	t.Helper()
+	ctx := context.Background()
+	now := time.Date(2026, 6, 11, 12, 0, 0, 0, time.UTC)
+	team, _ := TeamSubject("o-purge", "t-1")
+	longer, _ := TeamSubject("o-purge", "t-10")
+	org := OrgSubject("o-purge")
+	for _, s := range []Subject{team, longer, org} {
+		for _, when := range []time.Time{now, now.AddDate(0, 1, 0)} {
+			if deny, err := c.AllowRun(ctx, s, when, 0, 0); err != nil || deny != DenyNone {
+				t.Fatalf("AllowRun %s: deny=%v err=%v", s, deny, err)
+			}
+		}
+	}
+	if err := c.PurgeSubject(ctx, team); err != nil {
+		t.Fatalf("PurgeSubject: %v", err)
+	}
+	for _, when := range []time.Time{now, now.AddDate(0, 1, 0)} {
+		if u, _ := c.Usage(ctx, team, when); u.Runs != 0 {
+			t.Fatalf("purged subject still holds %d runs in %s", u.Runs, monthKey(when))
+		}
+		for _, kept := range []Subject{longer, org} {
+			if u, _ := c.Usage(ctx, kept, when); u.Runs != 1 {
+				t.Fatalf("%s holds %d runs in %s after purging %s, want 1 — the purge reached a subject it does not name", kept, u.Runs, monthKey(when), team)
+			}
+		}
+	}
+	if err := c.PurgeSubject(ctx, team); err != nil {
+		t.Fatalf("purging a subject with no document: %v", err)
+	}
+}
+
 func TestMemoryCounter(t *testing.T) {
+	runPurgeSuite(t, NewMemoryCounter())
 	runCounterSuite(t, NewMemoryCounter())
 }
 

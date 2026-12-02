@@ -140,7 +140,7 @@ var purgedByBespokeFilter = map[string]string{
 	"price_feeds":             "composite _id (\"platform\" / \"org:<id>\" / \"team:<id>\"), ADR-163 — the platform doc is NOT an org row and stays",
 	"price_feed_state":        "composite _id (\"platform/<feed>\" / \"<scope>:<id>/<feed>\"), purged by the org: and team: scope prefixes, ADR-163 — the platform feeds' states stay",
 	"pool_attachments":        "composite _id (\"platform\" / \"org:<id>\" / \"team:<id>\" / \"bot:<team>/<bot>\"), purged by the scope prefix, ADR-164 — the platform doc is NOT an org row and stays",
-	"org_usage":               "composite _id (\"org|<id>|<month>\", \"forkauthor|<id>|…\"), purged by the id-prefix alternation",
+	"org_usage":               "composite _id (\"org|<id>|<month>\", \"forkauthor|<id>|…\", \"team|<id>|<team>|<month>\"), purged by the id-prefix alternation",
 	"schedule_launch_intents": "the tenant rides the embedded schedule document (schedule.tenant_id), not a top-level field",
 }
 
@@ -452,11 +452,12 @@ func (p *Purger) PurgeOrg(ctx context.Context, orgID string) (int64, error) {
 	for _, coll := range orgScopedCollections {
 		deleted += deleteRows(ctx, coll, orgFilter)
 	}
-	// org_usage holds TWO composite _id kinds, both second-segmented on the
-	// metering id: "org|<orgID>|<month>" (the org's own budget) and
+	// org_usage holds THREE composite _id kinds, all second-segmented on
+	// the org id: "org|<orgID>|<month>" (the org's own budget),
 	// "forkauthor|<orgID>|<provider>|<authorID>|<month>" (one outside
-	// contributor's bound on the fork review lane — orgusage.ForkAuthorSubject).
-	// Both KINDS are purged for an org id. What is NOT reached either way is
+	// contributor's bound on the fork review lane — orgusage.ForkAuthorSubject)
+	// and "team|<orgID>|<teamID>|<month>" (one team's ceiling counter —
+	// orgusage.TeamSubject). Every KIND is purged for an org id. What is NOT reached either way is
 	// a row whose second segment is a TEAM id — gateMonthlyCaps falls back to
 	// the team when the org cannot be resolved, PurgeOrg is only ever called
 	// with an org id, and org_usage is not in teamScopedCollections. That
@@ -464,7 +465,7 @@ func (p *Purger) PurgeOrg(ctx context.Context, orgID string) (int64, error) {
 	// TTL; it is named here rather than left for the next reader to discover.
 	// A new kind added to this collection has to be added to the alternation.
 	deleted += deleteRows(ctx, "org_usage",
-		bson.M{"_id": bson.M{"$regex": "^(org|forkauthor)\\|" + regexp.QuoteMeta(orgID) + "\\|"}})
+		bson.M{"_id": bson.M{"$regex": orgUsagePurgePattern(orgID)}})
 	if sweepErr != nil {
 		return deleted, sweepErr
 	}
@@ -708,4 +709,10 @@ func nextRun(now time.Time, hourUTC int) time.Time {
 		next = next.Add(24 * time.Hour)
 	}
 	return next
+}
+
+// orgUsagePurgePattern is the org_usage _id filter of one org's purge:
+// every subject kind whose second segment is the org id.
+func orgUsagePurgePattern(orgID string) string {
+	return "^(org|forkauthor|team)\\|" + regexp.QuoteMeta(orgID) + "\\|"
 }

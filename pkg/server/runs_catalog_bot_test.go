@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -283,24 +284,40 @@ func TestHandleLaunchRun_InferredStoredSlugKeepsBaseBehavior(t *testing.T) {
 	})
 }
 
+// reconcileAccountingCounter counts the charges and releases on the org's
+// budget (allowCalls, releaseCalls) apart from those on the team's ceiling
+// counter (ADR-175 D2), which every admission of an org-linked team makes
+// first. failNextOrg fails the next charge on the org's budget only.
 type reconcileAccountingCounter struct {
 	*orgusage.MemoryCounter
-	allowCalls   int
-	releaseCalls int
-	failNext     bool
+	allowCalls       int
+	releaseCalls     int
+	teamAllowCalls   int
+	teamReleaseCalls int
+	failNextOrg      bool
 }
 
+func isOrgSubject(s orgusage.Subject) bool { return strings.HasPrefix(string(s), "org|") }
+
 func (c *reconcileAccountingCounter) AllowRun(ctx context.Context, subject orgusage.Subject, when time.Time, maxRuns int, maxCostMillis int64) (orgusage.DenyReason, error) {
+	if !isOrgSubject(subject) {
+		c.teamAllowCalls++
+		return c.MemoryCounter.AllowRun(ctx, subject, when, maxRuns, maxCostMillis)
+	}
 	c.allowCalls++
-	if c.failNext {
-		c.failNext = false
+	if c.failNextOrg {
+		c.failNextOrg = false
 		return orgusage.DenyNone, context.DeadlineExceeded
 	}
 	return c.MemoryCounter.AllowRun(ctx, subject, when, maxRuns, maxCostMillis)
 }
 
 func (c *reconcileAccountingCounter) ReleaseRun(ctx context.Context, subject orgusage.Subject, when time.Time) error {
-	c.releaseCalls++
+	if isOrgSubject(subject) {
+		c.releaseCalls++
+	} else {
+		c.teamReleaseCalls++
+	}
 	return c.MemoryCounter.ReleaseRun(ctx, subject, when)
 }
 
@@ -334,10 +351,17 @@ func newReconcileCanonicalAliasServer(t *testing.T, active int) (*Server, *tierP
 	return s, pub, ctx, counter, limiter
 }
 
-func assertReconcileAccounting(t *testing.T, counter *reconcileAccountingCounter, limiter *reconcileRateLimiter, wantAllow, wantRelease, wantRateAllow, wantRateRefund, wantRuns int) {
+func assertReconcileAccounting(t *testing.T, counter *reconcileAccountingCounter, limiter *reconcileRateLimiter, wantAllow, wantRelease, wantTeamAllow, wantTeamRelease, wantRateAllow, wantRateRefund, wantRuns int) {
 	t.Helper()
 	if counter.allowCalls != wantAllow || counter.releaseCalls != wantRelease {
 		t.Errorf("monthly calls = AllowRun %d / ReleaseRun %d, want %d / %d", counter.allowCalls, counter.releaseCalls, wantAllow, wantRelease)
+	}
+	if counter.teamAllowCalls != wantTeamAllow || counter.teamReleaseCalls != wantTeamRelease {
+		t.Errorf("team ceiling calls = AllowRun %d / ReleaseRun %d, want %d / %d", counter.teamAllowCalls, counter.teamReleaseCalls, wantTeamAllow, wantTeamRelease)
+	}
+	team, _ := orgusage.TeamSubject("t1", "t1")
+	if u, err := counter.Usage(context.Background(), team, time.Now().UTC()); err != nil || u.Runs != wantRuns {
+		t.Errorf("team ceiling runs = %d (%v), want %d — the team's counter must end where the org's does", u.Runs, err, wantRuns)
 	}
 	if limiter.allowCalls != wantRateAllow || limiter.refundCalls != wantRateRefund {
 		t.Errorf("rate calls = allow %d / refund %d, want %d / %d", limiter.allowCalls, limiter.refundCalls, wantRateAllow, wantRateRefund)
@@ -361,7 +385,7 @@ func TestHandleLaunchRun_ReconcilesCanonicalInferenceWithResolvedIdentity(t *tes
 		if got := len(pub.specs); got != 0 {
 			t.Errorf("publisher calls = %d, want 0", got)
 		}
-		assertReconcileAccounting(t, counter, limiter, 1, 1, 1, 1, 0)
+		assertReconcileAccounting(t, counter, limiter, 1, 1, 1, 1, 1, 1, 0)
 	})
 
 	t.Run("ordinary capacity available launches once under the resolved identity", func(t *testing.T) {
@@ -373,7 +397,7 @@ func TestHandleLaunchRun_ReconcilesCanonicalInferenceWithResolvedIdentity(t *tes
 		if got := pub.only(t).BotID; got != "feature_dev" {
 			t.Errorf("LaunchSpec BotID = %q, want the resolved identity", got)
 		}
-		assertReconcileAccounting(t, counter, limiter, 2, 1, 2, 1, 1)
+		assertReconcileAccounting(t, counter, limiter, 2, 1, 2, 1, 2, 1, 1)
 	})
 
 	t.Run("a later refusal refunds the replacement admission", func(t *testing.T) {
@@ -385,12 +409,12 @@ func TestHandleLaunchRun_ReconcilesCanonicalInferenceWithResolvedIdentity(t *tes
 		if got := len(pub.specs); got != 0 {
 			t.Errorf("publisher calls = %d, want 0", got)
 		}
-		assertReconcileAccounting(t, counter, limiter, 2, 2, 2, 2, 0)
+		assertReconcileAccounting(t, counter, limiter, 2, 2, 2, 2, 2, 2, 0)
 	})
 
 	t.Run("a fail-open first admission still refunds its rate token", func(t *testing.T) {
 		s, pub, ctx, counter, limiter := newReconcileCanonicalAliasServer(t, 0)
-		counter.failNext = true
+		counter.failNextOrg = true
 		rec := launchIdentityRequest(t, s, ctx, map[string]string{"file_path": "bots/feature-dev/main.bot"})
 		if rec.Code != http.StatusAccepted {
 			t.Fatalf("status = %d, want 202: %s", rec.Code, rec.Body.String())
@@ -398,6 +422,8 @@ func TestHandleLaunchRun_ReconcilesCanonicalInferenceWithResolvedIdentity(t *tes
 		if got := pub.only(t).BotID; got != "feature_dev" {
 			t.Errorf("LaunchSpec BotID = %q, want the resolved identity", got)
 		}
-		assertReconcileAccounting(t, counter, limiter, 2, 0, 2, 1, 1)
+		// The first admission's org charge failed open, its team charge
+		// stood on the handle: replacing it hands the team's run back.
+		assertReconcileAccounting(t, counter, limiter, 2, 0, 2, 1, 2, 1, 1)
 	})
 }

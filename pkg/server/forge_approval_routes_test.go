@@ -539,13 +539,14 @@ func TestOrgTeamCaps_Update(t *testing.T) {
 		t.Fatalf("cross-org caps should 404: code=%d", w.Code)
 	}
 
-	// Negative value → 400.
-	req = orgReq(orgAdminCtx(), "PATCH", "/api/orgs/o1/teams/t1/caps", `{"max_concurrent_runs":-1}`, "o1")
+	// A negative executor cap is the explicit unbounded (ADR-175 D0), a
+	// platform admin's to set: the delegated route refuses it.
+	req = orgReq(orgAdminCtx(), "PATCH", "/api/orgs/o1/teams/t1/caps", `{"max_concurrent_runs":-5}`, "o1")
 	req.SetPathValue("team_id", "t1")
 	w = httptest.NewRecorder()
 	s.handleUpdateOrgTeamCaps(w, req)
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("negative caps should 400: code=%d", w.Code)
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("an explicit unbounded on the delegated route: code=%d body=%s, want 422", w.Code, w.Body.String())
 	}
 }
 

@@ -156,8 +156,10 @@ func (s *Server) handleUpdateOrgTeamCaps(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var req struct {
-		MaxConcurrentRuns *int `json:"max_concurrent_runs,omitempty"`
-		LaunchRatePerMin  *int `json:"launch_rate_per_min,omitempty"`
+		MaxConcurrentRuns *int     `json:"max_concurrent_runs,omitempty"`
+		LaunchRatePerMin  *int     `json:"launch_rate_per_min,omitempty"`
+		MonthlyRunQuota   *int     `json:"monthly_run_quota,omitempty"`
+		MonthlyCostCapUSD *float64 `json:"monthly_cost_cap_usd,omitempty"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -166,39 +168,36 @@ func (s *Server) handleUpdateOrgTeamCaps(w http.ResponseWriter, r *http.Request)
 	// fields this route must never touch (the sovereign runner pool among
 	// them), and writing back the read copy would resurrect whatever an
 	// interleaved writer changed — or erase a field this build predates.
+	// Each limit reads the resolver's convention (ADR-175 D0): -1 is
+	// explicitly unbounded at the team, 0 inherits, a positive value is
+	// the limit.
 	var patch identity.TeamPatch
-	if req.MaxConcurrentRuns != nil {
-		var v int
-		if !applyNonNegative(w, req.MaxConcurrentRuns, &v, "max_concurrent_runs") {
-			return
-		}
-		vCopy := v
-		patch.MaxConcurrentRuns = &vCopy
-	}
-	if req.LaunchRatePerMin != nil {
-		var v int
-		if !applyNonNegative(w, req.LaunchRatePerMin, &v, "launch_rate_per_min") {
-			return
-		}
-		vCopy := v
-		patch.LaunchRatePerMin = &vCopy
-	}
-	// The platform default is a CEILING for the delegated route: any non-zero
-	// team value overrides it in the launch gate (orValue), so without this
-	// clamp an org admin could raise a team above the deployment-wide limit.
-	// Raising past the ceiling stays super-admin (/api/admin/orgs). 0 keeps
-	// meaning "inherit the platform default" and is always allowed. Only the
-	// fields THIS request submitted are validated — a stored super-admin
-	// value above the ceiling must not lock the row against edits of the
-	// other field.
-	if d := s.orgDefaults.MaxConcurrentRuns; patch.MaxConcurrentRuns != nil && d > 0 && *patch.MaxConcurrentRuns > d {
-		httpError(w, http.StatusUnprocessableEntity,
-			"max_concurrent_runs %d exceeds the platform ceiling %d — a platform admin must raise it", *patch.MaxConcurrentRuns, d)
+	var v identity.Team
+	if !applyTenantLimit(w, req.MaxConcurrentRuns, &v.MaxConcurrentRuns, "max_concurrent_runs") ||
+		!applyTenantLimit(w, req.LaunchRatePerMin, &v.LaunchRatePerMin, "launch_rate_per_min") ||
+		!applyTenantLimit(w, req.MonthlyRunQuota, &v.MonthlyRunQuota, "monthly_run_quota") ||
+		!applyTenantCostLimit(w, req.MonthlyCostCapUSD, &v.MonthlyCostCapUSD, "monthly_cost_cap_usd") {
 		return
 	}
-	if d := s.orgDefaults.LaunchRatePerMin; patch.LaunchRatePerMin != nil && d > 0 && *patch.LaunchRatePerMin > d {
-		httpError(w, http.StatusUnprocessableEntity,
-			"launch_rate_per_min %d exceeds the platform ceiling %d — a platform admin must raise it", *patch.LaunchRatePerMin, d)
+	if req.MaxConcurrentRuns != nil {
+		patch.MaxConcurrentRuns = &v.MaxConcurrentRuns
+	}
+	if req.LaunchRatePerMin != nil {
+		patch.LaunchRatePerMin = &v.LaunchRatePerMin
+	}
+	if req.MonthlyRunQuota != nil {
+		patch.MonthlyRunQuota = &v.MonthlyRunQuota
+	}
+	if req.MonthlyCostCapUSD != nil {
+		patch.MonthlyCostCapUSD = &v.MonthlyCostCapUSD
+	}
+	org, err := s.authStore().GetOrg(r.Context(), orgID)
+	if err != nil {
+		s.identityFailure(w, r, fmt.Errorf("read org %s to clamp the caps of team %s: %w", orgID, teamID, err))
+		return
+	}
+	if msg := s.teamCapsClamp(org, patch); msg != "" {
+		httpError(w, http.StatusUnprocessableEntity, "%s", msg)
 		return
 	}
 	updated, err := s.authStore().PatchTeam(r.Context(), teamID, patch)
@@ -208,8 +207,58 @@ func (s *Server) handleUpdateOrgTeamCaps(w http.ResponseWriter, r *http.Request)
 	}
 	s.auditOrg(r, orgID, "team.caps_updated", "team", teamID, map[string]any{
 		"max_concurrent_runs": updated.MaxConcurrentRuns, "launch_rate_per_min": updated.LaunchRatePerMin,
+		"monthly_run_quota": updated.MonthlyRunQuota, "monthly_cost_cap_usd": updated.MonthlyCostCapUSD,
 	})
 	writeJSON(w, toTeamSummaryView(updated))
+}
+
+// teamCapsClamp checks the limits a caps PATCH writes against what the
+// layers above the team resolve to (ADR-175 D0), and names the first one
+// the delegated route may not write; "" when all fit.
+//
+//   - The executor caps may not lift the team past the layer above it: a
+//     value above it is refused, and so is an explicit unbounded (-1)
+//     whatever the layer above says — written while no platform default is
+//     set it would change nothing, then keep the team unbounded past a
+//     default set later. Lifting a cap stays super-admin (#3753).
+//   - A monthly ceiling may not exceed the org's own monthly limit: a
+//     ceiling above its envelope could never bind. -1, no ceiling at the
+//     team, is always allowed: the org's limit still holds the team.
+//
+// 0 inherits and is always allowed. Only the fields this request submitted
+// are checked — a stored super-admin value above the ceiling must not lock
+// the row against edits of another field.
+func (s *Server) teamCapsClamp(org identity.Org, p identity.TeamPatch) string {
+	above := func(f limitField) resolvedLimit { return s.resolveLimit(f, org, identity.Team{}) }
+	for _, c := range []struct {
+		name  string
+		v     *int
+		field limitField
+	}{
+		{"max_concurrent_runs", p.MaxConcurrentRuns, limitTeamConcurrency},
+		{"launch_rate_per_min", p.LaunchRatePerMin, limitTeamLaunchRate},
+	} {
+		if c.v == nil {
+			continue
+		}
+		if *c.v < 0 {
+			return fmt.Sprintf("%s -1 (unbounded) is a platform admin's to set — 0 inherits the platform default", c.name)
+		}
+		if l := above(c.field); l.exceeds(float64(*c.v)) {
+			return fmt.Sprintf("%s %d exceeds the platform ceiling %d — a platform admin must raise it", c.name, *c.v, l.runs())
+		}
+	}
+	if p.MonthlyRunQuota != nil && *p.MonthlyRunQuota > 0 {
+		if l := above(limitOrgMonthlyRuns); l.exceeds(float64(*p.MonthlyRunQuota)) {
+			return fmt.Sprintf("monthly_run_quota %d exceeds the org's monthly run quota %d — a team ceiling sits under its org's", *p.MonthlyRunQuota, l.runs())
+		}
+	}
+	if p.MonthlyCostCapUSD != nil && *p.MonthlyCostCapUSD > 0 {
+		if l := above(limitOrgMonthlyCostUSD); l.exceeds(*p.MonthlyCostCapUSD) {
+			return fmt.Sprintf("monthly_cost_cap_usd %.2f exceeds the org's monthly cost cap %.2f — a team ceiling sits under its org's", *p.MonthlyCostCapUSD, l.usd())
+		}
+	}
+	return ""
 }
 
 type orgMemberView struct {

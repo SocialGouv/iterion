@@ -10,6 +10,7 @@ import (
 	"github.com/SocialGouv/iterion/pkg/auth"
 	"github.com/SocialGouv/iterion/pkg/forge"
 	"github.com/SocialGouv/iterion/pkg/identity"
+	"github.com/SocialGouv/iterion/pkg/orgusage"
 	"github.com/SocialGouv/iterion/pkg/secrets"
 	"github.com/SocialGouv/iterion/pkg/store"
 	"github.com/SocialGouv/iterion/pkg/webhooks"
@@ -525,6 +526,21 @@ func (s *Server) handleDeleteTeam(w http.ResponseWriter, r *http.Request) {
 	meta := map[string]any{"name": t.Name, "slug": t.Slug}
 	if len(tombstones) > 0 {
 		meta["purged_webhook_tombstones"] = len(tombstones)
+	}
+	// The team's ceiling counter (ADR-175 D2) goes once the team is gone,
+	// never before: a deletion that fails half-way must not reset a live
+	// team's month. A purge that fails here leaves an inert document — team
+	// ids are never reused, and the counter's TTL and the org's purge both
+	// reach it — so it is logged and audited, not answered as a failure of
+	// a deletion that happened. The runs and dollars it counted stay on the
+	// org's budget, which is the one that bills.
+	if team, ok := orgusage.TeamSubject(t.OrgID, teamID); ok && s.orgUsage != nil {
+		if err := s.orgUsage.PurgeSubject(r.Context(), team); err != nil {
+			if s.logger != nil {
+				s.logger.Warn("team delete: the deleted team %s's usage counter %s was not purged: %v (inert; the TTL or the org purge removes it)", teamID, team, err)
+			}
+			meta["usage_counter_purge_error"] = err.Error()
+		}
 	}
 	s.auditOrg(r, t.OrgID, "team.deleted", "team", teamID, meta)
 	w.WriteHeader(http.StatusNoContent)

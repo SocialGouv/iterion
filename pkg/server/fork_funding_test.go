@@ -210,7 +210,7 @@ func TestForkGesture_AnUnfundedTeamIsRefusedBeforeMetering(t *testing.T) {
 			t.Fatalf("published %+v, want one fork run on the lane's pool", msgs)
 		}
 		if got := rec.charges(); len(got) != 2 {
-			t.Fatalf("charged %v, want the org's subject and the author's", got)
+			t.Fatalf("charged %v, want the org's subject and the author's (an org-less team has no ceiling counter)", got)
 		}
 	})
 }
@@ -435,8 +435,8 @@ func TestHandleResumeRun_AForkRunWhoseTeamLostItsKeyIsRefusedBeforeMetering(t *t
 		if msgs := rig.published(); len(msgs) != 1 || msgs[0].RunnerPool != "forks" {
 			t.Fatalf("published %+v, want the resume on the frozen lane pool", msgs)
 		}
-		if got := rec.charges(); len(got) != 2 {
-			t.Fatalf("charged %v, want the org's subject and the author's", got)
+		if got := rec.charges(); len(got) != 3 {
+			t.Fatalf("charged %v, want the team's ceiling counter, the org's subject and the author's", got)
 		}
 	})
 }
@@ -517,8 +517,8 @@ func TestSweepDueRetries_AnUnfundedForkRunIsRefusedBeforeMetering(t *testing.T) 
 		if len(resumer.calls) != 1 {
 			t.Fatalf("resumer calls=%d abandoned=%v re-armed=%v, want the funded fork run resumed", len(resumer.calls), st.abandoned, st.rearmed)
 		}
-		if got := rec.charges(); len(got) != 2 {
-			t.Fatalf("charged %v, want the org's subject and the author's", got)
+		if got := rec.charges(); len(got) != 3 {
+			t.Fatalf("charged %v, want the team's ceiling counter, the org's subject and the author's", got)
 		}
 	})
 }

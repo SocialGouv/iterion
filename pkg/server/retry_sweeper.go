@@ -583,7 +583,8 @@ func retryDenialIsTransient(reason string) bool {
 	// denyRepoQuota belongs with the other MONTHLY ceilings: it refills on
 	// the 1st like they do, so abandoning the run on it would throw work
 	// away for a condition that resolves itself on a calendar.
-	case denyMonthlyRunQuota, denyMonthlyCostCap, denyConcurrencyCap, denyLaunchRateLimited, denyRepoQuota:
+	// A team's ceilings (ADR-175 D2) refill on the same calendar.
+	case denyMonthlyRunQuota, denyMonthlyCostCap, denyTeamMonthlyRunQuota, denyTeamMonthlyCostCap, denyConcurrencyCap, denyLaunchRateLimited, denyRepoQuota:
 		return true
 	// The fork lane's fail-closed arms (ADR-162 decision 5) are all 503
 	// conditions — an unreadable team or org, a counter that cannot be

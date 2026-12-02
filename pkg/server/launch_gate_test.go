@@ -40,6 +40,9 @@ func (erroringCounter) ReleaseRun(context.Context, orgusage.Subject, time.Time) 
 func (erroringCounter) Usage(context.Context, orgusage.Subject, time.Time) (orgusage.MonthlyUsage, error) {
 	return orgusage.MonthlyUsage{}, context.DeadlineExceeded
 }
+func (erroringCounter) PurgeSubject(context.Context, orgusage.Subject) error {
+	return context.DeadlineExceeded
+}
 
 // gateSpec describes one org+team to seed for a launch-gate test. The
 // monthly run/cost budget + org suspend live on the Org; concurrency,

@@ -330,7 +330,7 @@ func TestLeaseUnwindCeiling_coversTheEngineAndEveryPostEngineStep(t *testing.T) 
 		{"the bank", bank},
 		{"the artifact upload", uploadRunFilesBudget},
 		{"the sealed credentials' deletion", runSecretsDeleteTimeout},
-		{"the spend records", 3 * spendWriteTimeout},
+		{"the spend records", orgSpendBudget},
 		{"the run log's close", runLogCloseBudget},
 	}
 	var sum time.Duration

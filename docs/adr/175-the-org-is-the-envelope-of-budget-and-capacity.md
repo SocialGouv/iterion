@@ -6,7 +6,7 @@
   - the webhook counter resets at its re-key;
   - #3254 is brought forward.
 
-  See [Operator decisions](#operator-decisions-2026-11-26). Built so far: D5 ([#3752](https://github.com/SocialGouv/iterion/issues/3752)), with the arms that exist before D2 and D3.
+  See [Operator decisions](#operator-decisions-2026-11-26). Built so far: D5 ([#3752](https://github.com/SocialGouv/iterion/issues/3752)); D2 with D0's resolver, without the plan layer ([#3774](https://github.com/SocialGouv/iterion/issues/3774)). The operator amended D2's runner charge on 2026-12-02: the runner derives the team subject, with no wire bump.
 - **Date**: 2026-11-26
 - **Deciders**: jo (the decision and its four arbitrations); Claude (the inventory, verified against the code; this draft; two adversarial review passes, one on facts and one on design)
 - **Amends**: [ADR-048](048-org-team-hierarchy.md). ADR-048 decision 2 said "Teams can optionally carry a sub-cap", and its P3 listed "per-team sub-caps". Its as-built section kept `MaxConcurrentRuns` and `LaunchRatePerMin` on `Team`, and no sub-cap was ever built.
@@ -45,7 +45,7 @@ The operator's posture bounds this record in two ways. First, nothing is built w
 
   This is the convention the fork-author org fields already ship (ADR-162), extended instead of adding a third family. A plan can never make a tenant unbounded by accident, and a tenant can be made unbounded on purpose, in a way that can be grepped.
 - **The env layer keeps its meaning.** The convention above governs the tenant and plan layers, and covers the existing team fields as well as the new ones. The env layer, `ITERION_ORG_DEFAULT_*`, is read exactly as today: unset, 0, negative or invalid means **no cap** (`orgLimitDefaultsFromEnv`). The built-in default below it is **unbounded** on every axis except two, both already shipped: the fork-author bound (20 runs / $20, ADR-162, with its own `unbounded` env literal) and the webhook call quota (10 000). The fold therefore resolves to exactly what `orValue` resolves to today for every deployment that sets no tenant or plan value, the stock chart included.
-- **One resolver.** A single function, `Resolve(ctx, org, team, field)`, folds the layers in order: team, then org, then the plan (D3: the database record, then the Helm file), then `ITERION_ORG_DEFAULT_*`, then the built-in default. It is the only site behind:
+- **One resolver.** A single function — built as `resolveLimit(field, org, team)` in `pkg/server/limit_resolver.go`, without a context until D3's plan layer reads the database — folds the layers in order: team, then org, then the plan (D3: the database record, then the Helm file), then `ITERION_ORG_DEFAULT_*`, then the built-in default. It is the only site behind:
   - `gateLaunch`;
   - the org-admin clamp on team caps, which clamps against the resolved org or plan value rather than the env;
   - the effective values the usage views show.
@@ -65,7 +65,7 @@ The operator's posture bounds this record in two ways. First, nothing is built w
 - **What a team ceiling is.** `Team.MonthlyRunQuota` and `Team.MonthlyCostCapUSD` are the most this team may consume of the org's month, charged on a new `orgusage.TeamSubject(orgID, teamID)`. A ceiling contains a team; it promises it nothing.
 - **Spelling.** The subject is `team|<orgID>|<teamID>`, escaped like `ForkAuthorSubject`, so the org purge reaches it. `orgsweep`'s alternation gains `team`, and team deletion purges the row.
 - **Gate charge.** The gate charges the team subject, then the org subject. The admission handle carries the **ordered list** of subjects it charged, and one release helper gives all of them back. That helper is called by `rollback`, every deny branch (fork-author included) and every refusal that proves nothing started (`RunMayHaveStarted`, #1725). An org-metering error after a granted team charge returns a handle that still holds the team charge. A team-metering error refuses an untrusted subject, as ADR-162 decision 5 does for its own counter.
-- **Runner charge.** Dollars are charged after the fact by the runner, so a gate-only change would leave the team's cost document at 0 forever. The gate therefore stamps the team subject on the queue message, as it stamps `ForkAuthorSubject` (a wire-version bump). `recordOrgSpend` then makes a third `AddSpend`, on the team subject, beside the org's and the fork author's. A runner older than the bump does not charge the team, so the team's cost under-counts until the fleet rolls.
+- **Runner charge.** Dollars are charged after the fact by the runner, so a gate-only change would leave the team's cost document at 0 forever. `recordOrgSpend` therefore makes a third `AddSpend`, on the team subject, beside the org's and the fork author's. The runner **derives** that subject from the queue message's `OrgID` and `TenantID`, the two ids its org charge already reads, through `orgusage.TeamSubject`, the helper the gate charges runs with. Both sides compose it from the team's own org link, never from a read of the org document, so they name one document and the ceiling holds when the org read fails open. The operator chose this on 2026-12-02 over stamping the subject on the message as `ForkAuthorSubject` is: the fork author cannot be derived from the message, the team can, and a stamp would have cost a wire-version bump that parks the runs a stale runner rejects during a roll. A runner older than this change does not charge the team, so the team's cost under-counts until the fleet rolls. A team linked to no org meters its whole budget on its own key and has no ceiling counter.
 - **What a ceiling bounds.** A ceiling stops **new** launches once the **reported** spend crosses it. It does not stop a run in flight. The overshoot is bounded by the runs in flight times their per-run spend, which `max_cost_usd` and `ITERION_CLOUD_MAX_*` bound.
 - **Oversubscription is allowed, by decision.** The ceilings of one org may sum past the org's limit, as card limits may sum past an account's balance. A rule that the ceilings must fit the org would promise a guarantee it cannot keep, because a team with no ceiling still draws freely on the same envelope. What **guarantees** capacity is a **floor**: the budget-floor reserves, keyed by bot today. When a whole team needs a guarantee, the trigger is that need, and the extension is a team key on the same reserve, not a second mechanism.
 - **Denial tokens.** A refused team ceiling answers `team_monthly_run_quota_exceeded` or `team_monthly_cost_cap_exceeded` (402), so the operator knows to raise the team's ceiling, not the org's.
@@ -104,7 +104,7 @@ ADR-033's fail-open on a store error stays, but every arm that admits on an erro
 | `allow_run` | the monthly counter errors | the launch proceeds unmetered; counted |
 | `repo_usage` | the per-repository quota read fails | counted |
 | `budget_floor_read` | a check applies the budget-floor policy while no read of it has landed on the replica | the zero policy holds no reservation back and applies no repository quota; counted by each check that applies it |
-| `team_ceiling` | the D2 team counter errors | counted, with D2 |
+| `team_ceiling` | the D2 team counter errors | the launch is neither checked against the team's ceilings nor counted on the team, the org's caps still apply; counted. An untrusted subject is refused instead. |
 | `plan_read` | the plan is unreadable, or never read since the replica started | the resolver falls through to the env; counted, with D3 |
 | `rate_limiter` | the Valkey limiter errors | it swallowed the error inside `allow()`, with no log (a code comment in `valkey_stores.go`, not a decision of ADR-033). `authRateLimiterBackend.allow` returns the error — an interface change — so that the arm is logged and counted. |
 
@@ -124,7 +124,7 @@ The 429s the auth limiter answers get their own counter, `iterion_ratelimit_deni
 |---|---|---|
 | D5 — fail-open counted | **now** ([#3752](https://github.com/SocialGouv/iterion/issues/3752)) | Operator priority (2026-11-26). Every other guard is observable only through it. The cost is an interface change on the limiter and a surfaced `orgForTeam` error. |
 | D0 — the hatch on team caps | **now** ([#3753](https://github.com/SocialGouv/iterion/issues/3753)) | A bound with no override is a defect (philosophy #1). |
-| D2 — the team ceiling of the monthly budget | **now** | Operator priority (2026-11-26): one team must not be able to spend its org's month. The cost: the gate charge and the release helper, a queue wire bump, the runner's third charge, an `orgsweep` row. It bounds new launches, not a run in flight. |
+| D2 — the team ceiling of the monthly budget | **now** | Operator priority (2026-11-26): one team must not be able to spend its org's month. The cost: the gate charge and the release helper, the runner's third charge, an `orgsweep` row. Built in [#3774](https://github.com/SocialGouv/iterion/issues/3774), with no wire bump (see D2's runner charge). It bounds new launches, not a run in flight. |
 | #3254 T2 and T4a — the stamp, the gauge, the transit guard | **now** | Operator decision (2026-11-26): a reliability gain on its own — T4a closes the redelivery hole through which a key at `max_concurrent_runs: 1` runs two — and the prerequisite of D4. |
 | D4 — the publisher enforces the concurrency cap | after #3254 T2 and T4a, on trigger | The first team or org with a concurrency cap above 0 in production. Until then the chart ships 0, and the gate's count is the cap. |
 | D1 — org capacity, `MaxTeams`, org-keyed webhook and memory counters | on trigger | An org whose teams compete for one runner fleet, or any tenant the operator does not control. |
@@ -135,7 +135,7 @@ The work items are tracked under [#3748](https://github.com/SocialGouv/iterion/i
 
 ## Consequences
 
-**No migration for the new fields.** Each one reads 0 and inherits, so nothing changes until someone sets them.
+**No migration for the new fields.** Each one reads 0 and inherits, so nothing changes until someone sets them. The team ceilings are stored under keys no earlier document carries (`ceiling_monthly_*`): team documents written while the team was the org, in June 2026, still hold that org's budget under `monthly_run_quota` / `monthly_cost_cap_usd`, and reading those as ceilings would bind teams to limits nobody set.
 
 **Re-keying is not free.** Moving the webhook counter to the org restarts the current month and shrinks a multi-team org's envelope. The new field must therefore land first. Moving memory to one org counter replaces the per-team copies. Both are acceptable while tenants are controlled; neither is once a tenant pays for its quota.
 

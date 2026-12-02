@@ -268,6 +268,8 @@ var launchDeniedReasons = []string{
 	"org_suspended",
 	"monthly_run_quota_exceeded",
 	"monthly_cost_cap_exceeded",
+	"team_monthly_run_quota_exceeded",
+	"team_monthly_cost_cap_exceeded",
 	"concurrency_cap_exceeded",
 	"launch_rate_limited",
 	"repo_quota_exceeded",
@@ -298,6 +300,7 @@ var launchGateFailOpenArms = []string{
 	"active_count",
 	"rate_limiter",
 	"allow_run",
+	"team_ceiling",
 }
 
 // rateLimitBuckets are the routes and surfaces the server's rate limiter is

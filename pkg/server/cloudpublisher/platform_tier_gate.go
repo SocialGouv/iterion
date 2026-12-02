@@ -28,8 +28,10 @@ func (p *Publisher) platformAudienceAdmits(ctx context.Context, orgID, tenantID 
 // PlatformTierConsulted reports whether a TRUSTED launch of teamID, as the
 // stores read now, consults the platform credential tier: the team is
 // neither mapped to a runner pool nor sovereign (blocksSharedTiers), and the
-// platform credential audience admits it with the org the launch charges
-// (orgIDForTeam). The model catalog reads it before counting platform
+// platform credential audience admits it with the team's org as the cache
+// orgIDForTeam answers it — which can lag the launch's fresh stamp
+// (spendOrgIDForTeam) by the cache's TTL, and answers "" on a failed read
+// (#4009). The model catalog reads it before counting platform
 // credentials as a team's, so a model only the platform funds is never
 // shown as usable to a team whose launch would never receive that
 // credential.

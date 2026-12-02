@@ -2,6 +2,7 @@ package identity
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -67,5 +68,29 @@ func TestMemoryStore_ListTeams(t *testing.T) {
 	page, _ := st.ListTeams(ctx, Page{Offset: 1, Limit: 1})
 	if len(page) != 1 || page[0].ID != "b" {
 		t.Fatalf("pagination: %+v", page)
+	}
+}
+
+// Every field a TeamPatch can write makes it non-empty: MongoStore.PatchTeam
+// answers an empty patch with a read and writes nothing, so a field Empty
+// forgets is a write that silently never lands. Each pointer field is set
+// alone. Red when Empty omits any of them, a future field included.
+func TestTeamPatch_EveryWritableFieldMakesItNonEmpty(t *testing.T) {
+	typ := reflect.TypeOf(TeamPatch{})
+	pointers := 0
+	for i := 0; i < typ.NumField(); i++ {
+		f := typ.Field(i)
+		if f.Type.Kind() != reflect.Pointer {
+			continue
+		}
+		pointers++
+		var p TeamPatch
+		reflect.ValueOf(&p).Elem().Field(i).Set(reflect.New(f.Type.Elem()))
+		if p.Empty() {
+			t.Errorf("a TeamPatch setting only %s reads as empty — the Mongo store would drop the write", f.Name)
+		}
+	}
+	if pointers < 10 {
+		t.Fatalf("saw %d pointer fields, want TeamPatch's — the guard read nothing", pointers)
 	}
 }

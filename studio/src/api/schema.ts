@@ -10211,6 +10211,8 @@ export interface components {
             launch_rate_per_min?: number;
             llm_fallback?: string;
             max_concurrent_runs?: number;
+            monthly_cost_cap_usd?: number;
+            monthly_run_quota?: number;
             name: string;
             org_id?: string;
             personal?: boolean;
