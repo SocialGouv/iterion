@@ -77,6 +77,10 @@ type InPlaceResume struct {
 	ExpectedCASVersion int64
 	// PausedAt is when the pause the run continues from was persisted.
 	PausedAt time.Time
+	// OnAdopted, when set, is called once the engine adopted the held
+	// sandbox: the run is claimed and its answers recorded by then, on
+	// every resume order — the moment a continuation is a fact.
+	OnAdopted func()
 }
 
 // WithInPlaceResume makes the engine's Resume a warm continuation.
@@ -156,6 +160,9 @@ func (e *Engine) adoptHeldSandbox(ctx context.Context, runID string, h *HeldSand
 	e.sandboxAdopted = true
 	e.attachmentsLocalDir = h.closers.attachmentsLocalDir
 	e.pinSandbox(h.active, false)
+	if p := e.inPlace; p != nil && p.OnAdopted != nil {
+		p.OnAdopted()
+	}
 	if e.logger != nil {
 		e.logger.Info("runtime: run %s continues in the sandbox its pause at %q kept warm", runID, h.nodeID)
 	}

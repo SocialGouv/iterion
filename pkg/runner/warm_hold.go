@@ -223,6 +223,9 @@ func (r *Runner) awaitWarm(ctx context.Context, msg *queue.RunMessage, held *run
 			return warmWake{cancelled: true}, since
 		case <-poll.C:
 			run, err := r.cfg.Store.LoadRun(idCtx, msg.RunID)
+			if errors.Is(err, store.ErrRunNotFound) || errors.Is(err, store.ErrRunDeleted) {
+				return warmWake{outcome: warmSuperseded}, since
+			}
 			if err != nil {
 				continue
 			}
@@ -263,12 +266,16 @@ func (r *Runner) continueWarm(ctx context.Context, msg *queue.RunMessage, hold *
 		reply := func(rp queue.WarmReply) { once.Do(func() { wake.answerReply(rp) }) }
 		opts := []runtime.EngineOption{
 			runtime.WithAdoptedSandbox(held),
-			runtime.WithInPlaceResume(runtime.InPlaceResume{ExpectedCASVersion: cmd.ExpectedCASVersion, PausedAt: held.PausedAt()}),
-			runtime.WithResumeReceiptID(cmd.ReceiptID),
-			runtime.WithOnResumeClaimed(func() {
-				close(claimed)
+			// Continued is said once the sandbox is adopted — the run claimed
+			// and its answers recorded, whichever order the resume takes.
+			runtime.WithInPlaceResume(runtime.InPlaceResume{ExpectedCASVersion: cmd.ExpectedCASVersion, PausedAt: held.PausedAt(), OnAdopted: func() {
 				reply(queue.WarmReply{Outcome: queue.WarmContinued})
-			}),
+			}}),
+			// A warm continuation claims a run still paused, never one a cold
+			// resume queued meanwhile.
+			runtime.WithExpectedResumeStatus(store.RunStatusPausedWaitingHuman),
+			runtime.WithResumeReceiptID(cmd.ReceiptID),
+			runtime.WithOnResumeClaimed(func() { close(claimed) }),
 		}
 		// The delivery's places (keys, gateways): re-asserted at the
 		// continuation's claim — a pause holds none of them.
@@ -278,8 +285,10 @@ func (r *Runner) continueWarm(ctx context.Context, msg *queue.RunMessage, hold *
 		cont := next(opts...)
 		r.registerRunEngine(msg.RunID, cont)
 		contErr := cont.ResumeWithHostInputs(ctx, msg.RunID, cmd.Answers, cmd.HostInputs)
+		didClaim := false
 		select {
 		case <-claimed:
+			didClaim = true
 			r.releaseWarm(context.WithoutCancel(ctx), msg, since, warmContinued)
 		default:
 			// Refused before its claim: nothing was written, the run still
@@ -292,7 +301,15 @@ func (r *Runner) continueWarm(ctx context.Context, msg *queue.RunMessage, hold *
 			reply(queue.WarmReply{Outcome: queue.WarmRefused, Error: reason})
 		}
 		if left := cont.UnadoptedSandbox(); left != nil {
-			return cont, r.parkWarm(ctx, msg, cont, left, since, warmWake{outcome: warmRefused})
+			if didClaim {
+				// Claimed, then failed before it adopted the sandbox: the
+				// run is the continuation's, and its error decides the
+				// delivery. The sandbox it never adopted goes down with it.
+				reply(queue.WarmReply{Outcome: queue.WarmRefused, Error: fmt.Sprintf("the continuation failed after its claim: %v", contErr)})
+				cont.TeardownHeldSandbox(context.WithoutCancel(ctx), left)
+				return cont, contErr
+			}
+			return cont, r.parkWarm(ctx, msg, cont, left, since, warmWake{outcome: warmRefused, cancelled: ctx.Err() != nil})
 		}
 		engine, runErr = cont, contErr
 	}
