@@ -802,12 +802,23 @@ exercised by `internal/ciguard/release_major_hold_test.go`:
   blank input on `main` is **refused** (red) while a major is pending;
 - only the dispatch of the **exact** `N+1.0.0` cuts the major; the word
   `major` and any higher version are refused with that message;
-- a ref other than `main` is not guarded here — the hold protects main alone,
-  and the `release/*` line owns its own rules.
+- on a `release/vN` maintenance line, no major is ever cut. A dispatch
+  releases `patch`, `minor` or an explicit `vN.x.y`. It is refused when it
+  asks for a major, when the line itself recommends one, or when the line's
+  last release is not a `vN`. An automatic run never releases a line
+  ([release line](agents/workflow/release-line.md));
+- any other ref is refused.
 
-With no breaking change pending, every run releases exactly as before. The
-release hold decides *whether this run may tag* — how the major is cut, and
-when, is a separate decision, not this hold's.
+On every ref, the hold also refuses two inputs:
+- before any rule reads it, an input that is not blank, `patch`, `minor`,
+  `major` or an explicit `X.Y.Z` with at most eight digits per number and no
+  leading zero;
+- an explicit version that is not above the branch's last release, because
+  release-it would make it the base of every later bump.
+
+Beyond those refusals, a run with no breaking change pending releases exactly
+as before. The release hold decides *whether this run may tag*. How the major
+is cut, and when, is a separate decision, not this hold's.
 
 ## A rebuilt group's older runs are cancelled
 

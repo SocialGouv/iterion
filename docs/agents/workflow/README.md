@@ -8,6 +8,7 @@
 | [adversarial-review-loop.md](adversarial-review-loop.md) | Before any push: why the round is required, budget, who pays, trailers. |
 | [billy.md](billy.md) | The paused fixer lane, and its re-arm procedure. |
 | [release.md](release.md) | Symbolic `next` floors, C168, mirrors, refused cuts, the changelog pipeline. |
+| [release-line.md](release-line.md) | Shipping a hotfix while main is held for a major: the `release/vN` line, its creation, the double-landing rule. |
 | [dogfood.md](dogfood.md) | Launching a catalog bot against this repo for real. |
 
 Board mechanics live in [../../board-epics.md](../../board-epics.md); the

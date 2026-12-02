@@ -99,11 +99,13 @@ const (
 	// releases.
 	releaseMinTagAgeHours = "20"
 
+	lineStepID    = "line"
 	heavyStepID   = "heavy"
 	dailyStepID   = "daily"
 	tipStepID     = "tip"
 	changesStepID = "changes"
 	majorStepID   = "major"
+	latestStepID  = "latest"
 	releaseItName = "Run release-it"
 
 	// raceShardJob is the tests.yml job whose legs make a run heavy.
@@ -128,7 +130,7 @@ func releaseSteps(t *testing.T) (steps []releaseStep, at map[string]int) {
 			at[key] = i
 		}
 	}
-	for _, want := range []string{heavyStepID, dailyStepID, tipStepID, changesStepID, majorStepID, releaseItName} {
+	for _, want := range []string{lineStepID, heavyStepID, dailyStepID, tipStepID, changesStepID, majorStepID, latestStepID, releaseItName} {
 		if _, ok := at[want]; !ok {
 			t.Fatalf("the version job lost the step %q this guard reads — renamed? Keep the ids in step with this test", want)
 		}
@@ -240,10 +242,10 @@ func TestReleaseFollowsAGreenHeavyRunOfMain(t *testing.T) {
 			}
 		}
 	}
-	order := []string{heavyStepID, dailyStepID, tipStepID, changesStepID, majorStepID, releaseItName}
+	order := []string{lineStepID, heavyStepID, dailyStepID, tipStepID, changesStepID, majorStepID, latestStepID, releaseItName}
 	for i := 1; i < len(order); i++ {
 		if at[order[i-1]] >= at[order[i]] {
-			t.Errorf("the version job runs %q at step %d and %q at step %d — the release rule is a chain: heavy proof, daily cap, move to the proven tip, nothing-new check, major hold, release-it", order[i-1], at[order[i-1]], order[i], at[order[i]])
+			t.Errorf("the version job runs %q at step %d and %q at step %d — the release rule is a chain: released branch, heavy proof, daily cap, move to the proven tip, nothing-new check, major hold, latest-or-not, release-it", order[i-1], at[order[i-1]], order[i], at[order[i]])
 		}
 	}
 	for _, c := range []struct{ step, want, why string }{
@@ -257,6 +259,8 @@ func TestReleaseFollowsAGreenHeavyRunOfMain(t *testing.T) {
 			"the nothing-new check runs only on the proven tip"},
 		{majorStepID, "steps.changes.outputs.has_changes == 'true'",
 			"the major hold judges exactly the runs release-it would run"},
+		{latestStepID, "steps.changes.outputs.has_changes == 'true' && steps.major.outputs.verdict == 'release'",
+			"the latest decision answers exactly the runs release-it runs"},
 		{releaseItName, "steps.changes.outputs.has_changes == 'true' && steps.major.outputs.verdict == 'release'",
 			"no run cuts unless every gate before it answered yes and the major hold answered release"},
 	} {
@@ -280,6 +284,7 @@ func TestReleaseFollowsAGreenHeavyRunOfMain(t *testing.T) {
 		{dailyStepID, "EVENT", "${{ github.event_name }}"},
 		{tipStepID, "EVENT", "${{ github.event_name }}"},
 		{tipStepID, "PROVEN_SHA", "${{ github.event.workflow_run.head_sha }}"},
+		{tipStepID, "BRANCH", "${{ steps.line.outputs.branch }}"},
 	} {
 		if got := steps[at[c.step]].Env[c.env]; got != c.want {
 			t.Errorf("step %q receives %s as %q, want %q — the fact must come from the event through env", c.step, c.env, got, c.want)
@@ -293,7 +298,7 @@ func TestReleaseFollowsAGreenHeavyRunOfMain(t *testing.T) {
 	} else if strings.Contains(heavyRun, "race-shard") || strings.Contains(heavyRun, "gh api") {
 		t.Errorf("the heavy-run proof reads jobs or names race-shard itself — the predicate lives in %s alone", heavyGateScript)
 	}
-	for _, id := range []string{heavyStepID, dailyStepID, tipStepID} {
+	for _, id := range []string{lineStepID, heavyStepID, dailyStepID, tipStepID, latestStepID} {
 		if strings.Contains(steps[at[id]].Run, "${{") {
 			t.Errorf("step %q's run embeds a GitHub expression — pass event values through env", id)
 		}
@@ -493,7 +498,7 @@ func TestTheReleaseCutsOnlyTheProvenCommit(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gittest.Run(t, work, "checkout", "-q", "-B", "main", checkedOut)
-			r := runReleaseStep(t, tipStepID, work, map[string]string{"EVENT": tc.event, "PROVEN_SHA": tc.proven})
+			r := runReleaseStep(t, tipStepID, work, map[string]string{"EVENT": tc.event, "PROVEN_SHA": tc.proven, "BRANCH": "main"})
 			if r.code != 0 {
 				t.Fatalf("exit %d\nlog: %s", r.code, r.log)
 			}
