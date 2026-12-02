@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"net"
 	"os"
@@ -38,6 +39,74 @@ func TestHelperDaemonWaitingForStop(t *testing.T) {
 		os.Exit(3)
 	}
 	os.Exit(0)
+}
+
+const exitHelperEnv = "ITERION_DESKTOP_TEST_EXIT_HELPER"
+
+// TestHelperDaemonLosingTheProjectLock is not a test: run as a child
+// process with the project lock held by its parent, it runs the daemon.
+func TestHelperDaemonLosingTheProjectLock(t *testing.T) {
+	if os.Getenv(exitHelperEnv) != "1" {
+		t.Skip("helper process only")
+	}
+	runHeadless()
+	os.Exit(0)
+}
+
+// scratchUserDirs points every per-user directory the daemon resolves
+// (config dir for the project lock, data dir for the registry) into the
+// test's temp dir.
+func scratchUserDirs(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
+	t.Setenv("APPDATA", filepath.Join(home, "appdata"))
+	t.Setenv("ITERION_HOME", filepath.Join(home, "iterion"))
+	return home
+}
+
+// A child that loses the project lock to a daemon still starting outside
+// this GUI's spawn mutex (a manual --server-only, an earlier spawn that
+// timed out): that daemon is waited for, not reported as a failed open.
+func TestAwaitDaemon_WaitsForTheDaemonHoldingTheLock(t *testing.T) {
+	home := scratchUserDirs(t)
+	project := filepath.Join(home, "project")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	url := "http://" + ln.Addr().String() + "/"
+
+	lock, err := acquireDaemonLockForProject(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHelperDaemonLosingTheProjectLock$")
+	child.Env = append(os.Environ(), exitHelperEnv+"=1", "ITERION_PROJECT="+project)
+	exitErr := child.Run()
+	if !exitedOnHeldLock(exitErr) {
+		t.Fatalf("daemon finding its project lock held exited with %v, want exit code %d", exitErr, daemonExitProjectHeld)
+	}
+	exited := make(chan error, 1)
+	exited <- exitErr
+	// The daemon holding the lock registers after the child is gone.
+	registered := make(chan error, 1)
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		registered <- writeDaemonInfo(project, url)
+	}()
+	got, err := awaitDaemon(project, exited, 10*time.Second)
+	if werr := <-registered; werr != nil {
+		t.Fatal(werr)
+	}
+	if err != nil || got != url {
+		t.Fatalf("awaitDaemon after the child lost the project lock = %q, %v; want %q, nil", got, err, url)
+	}
 }
 
 func TestStopDaemonProcess_StopsADaemonWaitingForIt(t *testing.T) {

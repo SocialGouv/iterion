@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -125,7 +126,10 @@ var startDaemonChild = func(projectDir string) (exited <-chan error, pid int, lo
 // answers, the spawned child exits, or the timeout passes. A child that
 // exits is not necessarily a failure: it dies on the project lock when a
 // daemon already serves the project, so the registry is read once more
-// before giving up.
+// before giving up. A child that reports the lock held
+// (daemonExitProjectHeld) means a daemon outside this GUI's spawn mutex is
+// starting — a manual --server-only, an earlier spawn that timed out,
+// another spelling of the directory — so the poll goes on to the deadline.
 func awaitDaemon(projectDir string, exited <-chan error, timeout time.Duration) (string, error) {
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
@@ -140,6 +144,10 @@ func awaitDaemon(projectDir string, exited <-chan error, timeout time.Duration) 
 			if url, ok := findDaemonForProject(projectDir); ok {
 				return url, nil
 			}
+			if exitedOnHeldLock(err) {
+				exited = nil
+				continue
+			}
 			if err == nil {
 				return "", fmt.Errorf("daemon for %s exited before serving", projectDir)
 			}
@@ -149,6 +157,13 @@ func awaitDaemon(projectDir string, exited <-chan error, timeout time.Duration) 
 		case <-tick.C:
 		}
 	}
+}
+
+// exitedOnHeldLock reports whether a daemon child's exit is runHeadless
+// finding its project's lock held.
+func exitedOnHeldLock(err error) bool {
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && exitErr.ExitCode() == daemonExitProjectHeld
 }
 
 // selfExecPath returns an absolute path to the running iterion-desktop

@@ -65,6 +65,10 @@ func acquireDaemonLockForProject(projectDir string) (*SingleInstance, error) {
 	return acquireLockFile("iterion-desktop-daemon" + encodeProjectDirKey(projectDir) + ".lock")
 }
 
+// errLockHeld is acquireLockFile's error when another process holds the
+// lock, as opposed to a lock file it could not open.
+var errLockHeld = errors.New("another instance is already running")
+
 func acquireLockFile(name string) (*SingleInstance, error) {
 	dir, err := instanceDir()
 	if err != nil {
@@ -77,7 +81,7 @@ func acquireLockFile(name string) (*SingleInstance, error) {
 		return nil, err
 	}
 	if !ok {
-		return nil, errors.New("another instance is already running")
+		return nil, errLockHeld
 	}
 	return &SingleInstance{lock: lock, stop: make(chan struct{})}, nil
 }

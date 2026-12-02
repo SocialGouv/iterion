@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"os"
 	"os/signal"
@@ -55,8 +56,12 @@ func runHeadless() {
 	}
 
 	lock, err := acquireDaemonLockForProject(projectDir)
+	if errors.Is(err, errLockHeld) {
+		log.Printf("daemon: another daemon is already running for project %s: %v", projectDir, err)
+		os.Exit(daemonExitProjectHeld)
+	}
 	if err != nil {
-		log.Fatalf("daemon: another daemon is already running for project %s: %v", projectDir, err)
+		log.Fatalf("daemon: project lock for %s: %v", projectDir, err)
 	}
 	defer func() { _ = lock.Release() }()
 
@@ -121,6 +126,11 @@ func runHeadless() {
 		log.Printf("daemon: stop requested by the GUI, shutting down")
 	}
 }
+
+// daemonExitProjectHeld is the daemon's exit code when another process
+// holds its project's lock: a daemon for the project exists, though it may
+// not be serving yet, so the GUI that spawned this one keeps waiting for it.
+const daemonExitProjectHeld = 3
 
 // resolveDaemonProject picks the project directory the daemon will host.
 // Precedence:
