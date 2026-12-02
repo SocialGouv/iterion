@@ -716,14 +716,17 @@ func TestExactLaneTasksKeepTheirShape(t *testing.T) {
 }
 
 // laneStubGo stands in for go in a lane task's block: it logs each call to
-// $STUB_CALLS and answers as the scenario's variables say; the shared
-// invocation prints $STUB_SHARED_STREAM's file when it is set.
+// $STUB_CALLS and answers as the scenario's variables say; the shared and
+// the alone invocation print $STUB_SHARED_STREAM's and $STUB_ALONE_STREAM's
+// file when it is set.
 const laneStubGo = `#!/usr/bin/env bash
 printf '%s\n' "$*" >> "$STUB_CALLS"
 case " $* " in
   *" env GOFLAGS "*) printf '%s\n' "$GOFLAGS"; exit 0 ;;
   *" ./internal/ciguard "*) printf '%s\n' "$STUB_CENSUS_OUTPUT"; exit "$STUB_CENSUS_EXIT" ;;
-  *" ./alone "*) printf '{"Action":"pass","Package":"alone"}\n'; exit "$STUB_ALONE_EXIT" ;;
+  *" ./alone "*)
+    if [ -n "${STUB_ALONE_STREAM:-}" ]; then cat "$STUB_ALONE_STREAM"; else printf '{"Action":"pass","Package":"alone"}\n'; fi
+    exit "$STUB_ALONE_EXIT" ;;
   *" ./shared "*)
     if [ -n "${STUB_SHARED_STREAM:-}" ]; then cat "$STUB_SHARED_STREAM"; else printf '{"Action":"pass","Package":"shared"}\n'; fi
     exit "$STUB_SHARED_EXIT" ;;
@@ -734,14 +737,19 @@ exit 97
 
 // laneStubConformance stands in for scripts/ci/mongo-conformance.sh: it logs
 // the GOFLAGS it runs under, writes two invocation logs unless STUB_NO_LOG is
-// set (the second one a copy of $STUB_LOG_STREAM's file when it is set), and
-// exits as the scenario says.
+// set (log N a copy of $STUB_LOG_STREAM_N's file when it is set), and exits
+// as the scenario says.
 const laneStubConformance = `printf 'GOFLAGS=%s\n' "$GOFLAGS" >> "$STUB_CALLS"
 if [ -z "${STUB_NO_LOG:-}" ]; then
   for i in 1 2; do
-    printf '{"Action":"pass","Package":"m/p%s","Test":"TestX"}\n' "$i" > "$ITERION_CI_GATE_EVIDENCE/mongo-conformance.$i.log"
+    log="$ITERION_CI_GATE_EVIDENCE/mongo-conformance.$i.log"
+    stream_var="STUB_LOG_STREAM_$i"
+    if [ -n "${!stream_var:-}" ]; then
+      cat "${!stream_var}" > "$log"
+    else
+      printf '{"Action":"pass","Package":"m/p%s","Test":"TestX"}\n' "$i" > "$log"
+    fi
   done
-  if [ -n "${STUB_LOG_STREAM:-}" ]; then cat "$STUB_LOG_STREAM" > "$ITERION_CI_GATE_EVIDENCE/mongo-conformance.2.log"; fi
 fi
 exit "$STUB_CONFORMANCE_EXIT"
 `
@@ -883,7 +891,10 @@ func TestExactLaneMongoBlockExitsOnBothVerdicts(t *testing.T) {
 // laneFailureStream is a red go test -json stream: its events are go1.26's,
 // trimmed of times and stack frames. m/g fails to build, m/p fails a test,
 // m/h panics in init, m/x exits from TestMain and m/tm times out: only m/p
-// has a failing test.
+// has a failing test. In m/tm, TestHang hangs beside the parallel TestQuick,
+// which passes, and test2json tags the timeout panic with TestQuick, the
+// last test it framed. m/ok passes, with a test that prints a line starting
+// with "panic: ".
 const laneFailureStream = `{"ImportPath":"m/g [m/g.test]","Action":"build-output","Output":"# m/g [m/g.test]\n"}
 {"ImportPath":"m/g [m/g.test]","Action":"build-output","Output":"g/g_test.go:5:28: undefined: undefinedThing\n"}
 {"ImportPath":"m/g [m/g.test]","Action":"build-fail"}
@@ -901,23 +912,58 @@ const laneFailureStream = `{"ImportPath":"m/g [m/g.test]","Action":"build-output
 {"Action":"fail","Package":"m/x","Elapsed":0.006}
 {"Action":"output","Package":"m/h","Output":"FAIL\tm/h\t0.007s\n"}
 {"Action":"fail","Package":"m/h","Elapsed":0.007}
-{"Action":"output","Package":"m/tm","Test":"TestSlow","Output":"panic: test timed out after 2s\n"}
-{"Action":"output","Package":"m/tm","Test":"TestSlow","Output":"\trunning tests:\n"}
+{"Action":"run","Package":"m/tm","Test":"TestHang"}
+{"Action":"pause","Package":"m/tm","Test":"TestHang"}
+{"Action":"run","Package":"m/tm","Test":"TestQuick"}
+{"Action":"pause","Package":"m/tm","Test":"TestQuick"}
+{"Action":"cont","Package":"m/tm","Test":"TestHang"}
+{"Action":"cont","Package":"m/tm","Test":"TestQuick"}
+{"Action":"output","Package":"m/tm","Test":"TestQuick","Output":"--- PASS: TestQuick (0.00s)\n"}
+{"Action":"output","Package":"m/tm","Test":"TestQuick","Output":"panic: test timed out after 2s\n"}
+{"Action":"output","Package":"m/tm","Test":"TestQuick","Output":"\trunning tests:\n"}
+{"Action":"output","Package":"m/tm","Test":"TestQuick","Output":"\t\tTestHang (2s)\n"}
+{"Action":"pass","Package":"m/tm","Test":"TestQuick"}
 {"Action":"output","Package":"m/tm","Output":"FAIL\tm/tm\t2.005s\n"}
 {"Action":"fail","Package":"m/tm","Elapsed":2.006}
+{"Action":"output","Package":"m/ok","Test":"TestOK","Output":"panic: printed by a passing test\n"}
+{"Action":"output","Package":"m/ok","Test":"TestOK","Output":"--- PASS: TestOK (0.00s)\n"}
+{"Action":"pass","Package":"m/ok","Test":"TestOK","Elapsed":0}
+{"Action":"output","Package":"m/ok","Output":"ok  \tm/ok\t0.004s\n"}
+{"Action":"pass","Package":"m/ok","Elapsed":0.005}
+`
+
+// laneSecondFailureStream is the other red invocation's go test -json
+// stream, as the conformance member logs it with its stderr merged in: the
+// go command's warning comes first. m/a dies of a runtime fatal error, and
+// m/ok fails a test in this invocation.
+const laneSecondFailureStream = `go: warning: "./empty/..." matched no packages
+{"Action":"run","Package":"m/a","Test":"TestMapWrites"}
+{"Action":"output","Package":"m/a","Test":"TestMapWrites","Output":"fatal error: concurrent map writes\n"}
+{"Action":"output","Package":"m/a","Test":"TestMapWrites","Output":"goroutine 27 [running]:\n"}
+{"Action":"output","Package":"m/a","Output":"FAIL\tm/a\t0.011s\n"}
+{"Action":"fail","Package":"m/a","Elapsed":0.011}
+{"Action":"output","Package":"m/ok","Test":"TestOther","Output":"--- FAIL: TestOther (0.00s)\n"}
+{"Action":"fail","Package":"m/ok","Test":"TestOther","Elapsed":0}
+{"Action":"output","Package":"m/ok","Output":"FAIL\tm/ok\t0.004s\n"}
+{"Action":"fail","Package":"m/ok","Elapsed":0.004}
 `
 
 // TestExactLaneFailureListingNamesEveryCulprit runs each lane task's block
-// over a red -json stream: its failure listing names every failed package,
-// the one that failed to build, panicked in init, exited from TestMain or
-// timed out included, with the build error and the panic.
+// over two red -json streams, one per invocation: its failure listing names
+// every failed package of both, the one that failed to build, panicked in
+// init, exited from TestMain, timed out or died of a runtime fatal error
+// included, with the build error, the panic and the fatal error. It reads
+// past a line that is not JSON, names no test beside a panic, and lists a
+// panic line only from a package that failed in the same stream.
 func TestExactLaneFailureListingNamesEveryCulprit(t *testing.T) {
 	if _, err := exec.LookPath("jq"); err != nil {
 		t.Fatalf("jq is required by the lane blocks' failure listing; it is declared in devbox.json, so run through `devbox run --`: %v", err)
 	}
-	stream := filepath.Join(t.TempDir(), "red.json")
-	if err := os.WriteFile(stream, []byte(laneFailureStream), 0o644); err != nil {
-		t.Fatal(err)
+	first, second := filepath.Join(t.TempDir(), "red.json"), filepath.Join(t.TempDir(), "red2.json")
+	for path, stream := range map[string]string{first: laneFailureStream, second: laneSecondFailureStream} {
+		if err := os.WriteFile(path, []byte(stream), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	want := []string{
 		"  FAIL m/g [build failed]",
@@ -927,7 +973,14 @@ func TestExactLaneFailureListingNamesEveryCulprit(t *testing.T) {
 		"  m/h: panic: boom in init",
 		"  FAIL m/x",
 		"  FAIL m/tm",
-		"  m/tm TestSlow: panic: test timed out after 2s",
+		"  m/tm: panic: test timed out after 2s",
+		"  FAIL m/a",
+		"  m/a: fatal error: concurrent map writes",
+		"  FAIL m/ok TestOther",
+	}
+	refused := map[string]string{
+		"TestQuick":                 "names TestQuick, which passed, as the test of m/tm's timeout panic",
+		"printed by a passing test": "lists a panic line of m/ok from the stream where m/ok passed",
 	}
 	tasks := readExactLaneTasks(t)
 	for _, sc := range []struct {
@@ -936,8 +989,8 @@ func TestExactLaneFailureListingNamesEveryCulprit(t *testing.T) {
 		env  []string
 	}{
 		{exactLaneRunTask, map[string]string{"EXACT_RACE": "", exactLanePackagesVar: "./shared", exactLaneAloneVar: "./alone"},
-			[]string{"STUB_SHARED_EXIT=1", "STUB_ALONE_EXIT=0", "STUB_SHARED_STREAM=" + stream}},
-		{"test:exact:mongo", nil, []string{"STUB_CONFORMANCE_EXIT=1", "STUB_LOG_STREAM=" + stream}},
+			[]string{"STUB_SHARED_EXIT=1", "STUB_ALONE_EXIT=1", "STUB_SHARED_STREAM=" + first, "STUB_ALONE_STREAM=" + second}},
+		{"test:exact:mongo", nil, []string{"STUB_CONFORMANCE_EXIT=1", "STUB_LOG_STREAM_1=" + second, "STUB_LOG_STREAM_2=" + first}},
 	} {
 		env := append([]string{"STUB_CENSUS_EXIT=0", "STUB_CENSUS_OUTPUT=" + censusPass}, sc.env...)
 		code, _, out := laneScenario(t, tasks[sc.task], sc.vars, env...)
@@ -948,6 +1001,11 @@ func TestExactLaneFailureListingNamesEveryCulprit(t *testing.T) {
 		for _, line := range want {
 			if !slices.Contains(lines, line) {
 				t.Errorf("task %s: the failure listing has no line %q:\n%s", sc.task, line, out)
+			}
+		}
+		for frag, why := range refused {
+			if strings.Contains(out, frag) {
+				t.Errorf("task %s: the failure listing %s:\n%s", sc.task, why, out)
 			}
 		}
 	}

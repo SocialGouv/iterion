@@ -174,11 +174,19 @@ tasks:
         if [ "$lane" -ne 0 ]; then
           # Every fail event, the package's own included: a package that
           # fails to build, panics in init, exits from TestMain or times out
-          # has no failing test to name it.
-          jq -r 'select(.Action == "fail") | "  FAIL \(.Package)\(if .Test then " " + .Test else "" end)\(if .FailedBuild then " [build failed]" else "" end)"' "$out/lane.json" "$out/alone.json" | sort -u >&2
+          # has no failing test to name it. A line that is not a JSON object
+          # is the census's to refuse: the listing reads past it.
+          jq -R -r 'fromjson? | objects | select(.Action == "fail") | "  FAIL \(.Package)\(if .Test then " " + .Test else "" end)\(if .FailedBuild then " [build failed]" else "" end)"' "$out/lane.json" "$out/alone.json" | sort -u >&2
           # Under -json the compiler's and vet's errors are build-output
-          # events, and a panic is an output event: they name the cause.
-          jq -r 'select(.Action == "build-output" or (.Action == "output" and (.Output | startswith("panic: ")))) | "  \(.Package // .ImportPath)\(if .Test then " " + .Test else "" end): \(.Output | rtrimstr("\n"))"' "$out/lane.json" "$out/alone.json" >&2
+          # events, and a panic or a runtime fatal error is an output event:
+          # they name the cause, the output lines only for a package that
+          # failed. They name no test: test2json tags such a line with the
+          # last test it framed, under t.Parallel an innocent one; the census
+          # names the tests that never ended. Each stream is read on its own:
+          # a package's output lines count only in the stream where it failed.
+          for stream in "$out/lane.json" "$out/alone.json"; do
+            jq -R -n -r '[inputs | fromjson? | objects] as $events | [$events[] | select(.Action == "fail") | .Package] as $failed | $events[] | select(.Action == "build-output" or (.Action == "output" and (.Package | IN($failed[])) and (.Output | test("^(panic|fatal error): ")))) | "  \(.Package // .ImportPath): \(.Output | rtrimstr("\n"))"' "$stream" >&2
+          done
           cat "$out/lane.stderr" "$out/alone.stderr" >&2
         fi
         if [ "$census" -ne 0 ]; then
@@ -226,9 +234,16 @@ tasks:
         if [ "$conformance" -ne 0 ]; then
           # The member's own failure grep reads text lines, and these logs
           # are -json streams: the listing is read from their events, as in
-          # test:exact:run.
-          jq -r 'select(.Action == "fail") | "  FAIL \(.Package)\(if .Test then " " + .Test else "" end)\(if .FailedBuild then " [build failed]" else "" end)"' "$out"/mongo-conformance.[0-9]*.log | sort -u >&2
-          jq -r 'select(.Action == "build-output" or (.Action == "output" and (.Output | startswith("panic: ")))) | "  \(.Package // .ImportPath)\(if .Test then " " + .Test else "" end): \(.Output | rtrimstr("\n"))"' "$out"/mongo-conformance.[0-9]*.log >&2
+          # test:exact:run. The member writes each log with its stderr merged
+          # in: a line that is not a JSON object (the go command's own
+          # warning) is the census's to refuse, and the listing reads past
+          # it. Each log is read on its own for the causes: the job runs
+          # ./pkg/store/mongo in more than one invocation, and a package's
+          # output lines count only in the log where it failed.
+          jq -R -r 'fromjson? | objects | select(.Action == "fail") | "  FAIL \(.Package)\(if .Test then " " + .Test else "" end)\(if .FailedBuild then " [build failed]" else "" end)"' "$out"/mongo-conformance.[0-9]*.log | sort -u >&2
+          for log in "$out"/mongo-conformance.[0-9]*.log; do
+            jq -R -n -r '[inputs | fromjson? | objects] as $events | [$events[] | select(.Action == "fail") | .Package] as $failed | $events[] | select(.Action == "build-output" or (.Action == "output" and (.Package | IN($failed[])) and (.Output | test("^(panic|fatal error): ")))) | "  \(.Package // .ImportPath): \(.Output | rtrimstr("\n"))"' "$log" >&2
+          done
         fi
         if [ "$census" -ne 0 ]; then
           cat "$out/census.log" >&2
