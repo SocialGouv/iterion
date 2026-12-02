@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // The fixtures under testdata/ were recorded from the GitHub API with
@@ -52,6 +53,8 @@ type fixtureGitHub struct {
 	compares map[string][]Commit      // "<base>...<head>" overrides of testdata/compare
 	list     string                   // the quarantine list on main
 	history  map[int][]AutoMergeEvent // the auto-merge timeline of each pull request
+	reopened map[int][]time.Time      // when each pull request was reopened
+	clock    int64                    // seconds past fixtureEpoch of the last write
 	subs     map[int][]int64          // the sub-issue ids of each issue
 	failOnce map[string]error         // a write kind ("comment #N" for a comment) that fails once
 	failAll  map[string]error         // a write kind that fails every time
@@ -262,6 +265,39 @@ func (f *fixtureGitHub) OpenPullRequests(context.Context) ([]PullRequest, error)
 	return out, nil
 }
 
+// fixtureEpoch is the time of the fixture's first write; each write is one
+// second after the one before (tick).
+var fixtureEpoch = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+
+// tick advances the fixture's clock by a second and returns it: the time of
+// a write, after every earlier write.
+func (f *fixtureGitHub) tick() time.Time {
+	f.clock++
+	return fixtureEpoch.Add(time.Duration(f.clock) * time.Second)
+}
+
+// reopen reopens a pull request now, as a person does.
+func (f *fixtureGitHub) reopen(n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	pr := f.pulls[n]
+	pr.State = "open"
+	f.pulls[n] = pr
+	if f.reopened == nil {
+		f.reopened = map[int][]time.Time{}
+	}
+	f.reopened[n] = append(f.reopened[n], f.tick())
+}
+
+func (f *fixtureGitHub) Reopenings(_ context.Context, n int) ([]time.Time, error) {
+	if _, ok := f.pulls[n]; !ok {
+		return nil, fmt.Errorf("reopenings of #%d: no such pull request in the fixture", n)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.reopened[n]), nil
+}
+
 func (f *fixtureGitHub) AutoMergeHistory(_ context.Context, n int) ([]AutoMergeEvent, error) {
 	if _, ok := f.pulls[n]; !ok {
 		return nil, fmt.Errorf("auto-merge history of #%d: no such pull request in the fixture", n)
@@ -318,7 +354,9 @@ func (f *fixtureGitHub) Comment(_ context.Context, n int, body string) error {
 		return err
 	}
 	f.mu.Lock()
-	f.comments[n] = append(f.comments[n], ownComment(body))
+	c := ownComment(body)
+	c.CreatedAt = f.tick()
+	f.comments[n] = append(f.comments[n], c)
 	f.mu.Unlock()
 	f.record("comment #%d\n%s", n, body)
 	return nil
@@ -327,6 +365,9 @@ func (f *fixtureGitHub) Comment(_ context.Context, n int, body string) error {
 // CloseIssue drops the issue from the open ones, as GitHub's open-issue
 // listing does.
 func (f *fixtureGitHub) CloseIssue(_ context.Context, n int) error {
+	if err := f.fail("close"); err != nil {
+		return err
+	}
 	f.mu.Lock()
 	f.issues = slices.DeleteFunc(f.issues, func(is Issue) bool { return is.Number == n })
 	f.mu.Unlock()

@@ -110,8 +110,9 @@ type Issue struct {
 
 // Comment is one issue or pull request comment.
 type Comment struct {
-	Body string `json:"body"`
-	User User   `json:"user"`
+	Body      string    `json:"body"`
+	User      User      `json:"user"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // Commit is one commit of a comparison.
@@ -149,6 +150,8 @@ type GitHub interface {
 	// every entry into and removal from the merge queue, and every disable,
 	// oldest first.
 	AutoMergeHistory(ctx context.Context, number int) ([]AutoMergeEvent, error)
+	// Reopenings lists when a pull request was reopened, oldest first.
+	Reopenings(ctx context.Context, number int) ([]time.Time, error)
 	// SubIssues lists the sub-issues of an issue, in any state.
 	SubIssues(ctx context.Context, number int) ([]Issue, error)
 
@@ -484,6 +487,45 @@ func (c *restClient) graphQL(ctx context.Context, query string, vars map[string]
 		return fmt.Errorf("GraphQL: decode data: %w", err)
 	}
 	return nil
+}
+
+// Reopenings reads the reopened events of the pull request's timeline; more
+// than 100 is refused rather than read in part.
+func (c *restClient) Reopenings(ctx context.Context, number int) ([]time.Time, error) {
+	owner, name, _ := strings.Cut(c.repo, "/")
+	var v struct {
+		Repository struct {
+			PullRequest *struct {
+				TimelineItems struct {
+					FilteredCount int `json:"filteredCount"`
+					Nodes         []struct {
+						Typename  string    `json:"__typename"`
+						CreatedAt time.Time `json:"createdAt"`
+					} `json:"nodes"`
+				} `json:"timelineItems"`
+			} `json:"pullRequest"`
+		} `json:"repository"`
+	}
+	const q = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { timelineItems(itemTypes: [REOPENED_EVENT], first: 100) { filteredCount nodes { __typename ... on ReopenedEvent { createdAt } } } } } }`
+	if err := c.graphQL(ctx, q, map[string]any{"owner": owner, "name": name, "number": number}, &v); err != nil {
+		return nil, fmt.Errorf("reopenings of #%d: %w", number, err)
+	}
+	pr := v.Repository.PullRequest
+	if pr == nil {
+		return nil, fmt.Errorf("reopenings of #%d: no such pull request", number)
+	}
+	items := pr.TimelineItems
+	if items.FilteredCount != len(items.Nodes) {
+		return nil, fmt.Errorf("reopenings of #%d: %d listed of %d: refusing a partial timeline", number, len(items.Nodes), items.FilteredCount)
+	}
+	out := make([]time.Time, len(items.Nodes))
+	for i, n := range items.Nodes {
+		if n.Typename != "ReopenedEvent" || n.CreatedAt.IsZero() {
+			return nil, fmt.Errorf("reopenings of #%d: item %d is a %q at %v, not a dated ReopenedEvent", number, i, n.Typename, n.CreatedAt)
+		}
+		out[i] = n.CreatedAt
+	}
+	return out, nil
 }
 
 // AutoMergeHistory reads the auto-merge and merge-queue items of the pull

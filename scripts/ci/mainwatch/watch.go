@@ -916,11 +916,11 @@ func (w *Watcher) standingRevert(ctx context.Context, st redState) (PullRequest,
 			continue
 		}
 		if pr.MergedAt == nil {
-			closedFor, err := w.closedFor(ctx, pr)
+			marks, err := w.closedFor(ctx, pr)
 			if err != nil {
 				return PullRequest{}, 0, false, err
 			}
-			if len(closedFor) > 0 {
+			if len(marks) > 0 {
 				continue
 			}
 		}
@@ -1432,20 +1432,34 @@ func (w *Watcher) green(ctx context.Context, run Run) error {
 		case pr.State != "open":
 			reverted += fmt.Sprintf(" The revert %s is already closed.", pr.HTMLURL)
 		default:
-			closedFor, err := w.closedFor(ctx, pr)
+			marks, err := w.closedFor(ctx, pr)
 			if err != nil {
 				return err
 			}
-			if slices.ContainsFunc(closedFor, func(t int) bool { return t != ticket.Number }) {
+			if slices.ContainsFunc(marks, func(m closedMark) bool { return m.Ticket != ticket.Number }) {
 				w.say("run %d: %s is open and carries main-watch's closing marker for another ticket: main-watch leaves it for a person", run.ID, pr.HTMLURL)
 				reverted += fmt.Sprintf(" The revert %s, which main-watch marked closed for another ticket, is open: it stays open for a person.", pr.HTMLURL)
 				continue
 			}
+			// A marker for this ticket already there is an earlier pass that
+			// commented, then either failed to close — it closes now — or
+			// closed it, and a person reopened it since: it stays open, as
+			// the closing comment promises.
+			if len(marks) > 0 {
+				reopened, err := w.reopenedSince(ctx, pr, marks)
+				if err != nil {
+					return err
+				}
+				if reopened {
+					w.say("run %d: %s was reopened after main-watch closed it for #%d: main-watch leaves it for a person", run.ID, pr.HTMLURL, ticket.Number)
+					reverted += fmt.Sprintf(" The revert %s, which main-watch closed, was reopened since: it stays open for a person.", pr.HTMLURL)
+					continue
+				}
+			}
 			// The closing comment, which carries the closed marker, goes first:
 			// a close whose comment failed would leave a proposal a person
-			// reopens unmarked. A marker for this ticket already there is an
-			// earlier pass that commented, then failed to close.
-			if len(closedFor) == 0 {
+			// reopens unmarked.
+			if len(marks) == 0 {
 				if err := w.GH.Comment(ctx, n, fmt.Sprintf("main is green again without this revert: run %s (commit %s). main-watch closes it; the reverted change stays. %s\n\nmain-watch: %s\n%s\n", run.HTMLURL, short(run.HeadSHA), reopenStays, w.SelfURL, revertClosedMarker(ticket.Number))); err != nil {
 					return err
 				}
@@ -1587,24 +1601,56 @@ func revertClosedMarker(ticket int) string {
 
 var revertClosedRe = regexp.MustCompile(`<!-- main-watch:revert-closed #([1-9][0-9]*) -->`)
 
-// closedFor lists the tickets whose green run main-watch closed a revert
-// proposal for, read from the closed markers in the comments it wrote on it.
-func (w *Watcher) closedFor(ctx context.Context, pr PullRequest) ([]int, error) {
+// closedMark is a closed marker main-watch wrote on a revert proposal: the
+// ticket whose green run closed it, and when the comment carrying it was
+// posted, right before the close.
+type closedMark struct {
+	Ticket int
+	At     time.Time
+}
+
+// closedFor lists the closed markers in the comments main-watch wrote on a
+// revert proposal.
+func (w *Watcher) closedFor(ctx context.Context, pr PullRequest) ([]closedMark, error) {
 	comments, err := w.GH.Comments(ctx, pr.Number)
 	if err != nil {
 		return nil, err
 	}
-	var out []int
-	for _, c := range ownComments(comments) {
-		for _, m := range revertClosedRe.FindAllStringSubmatch(c, -1) {
+	var out []closedMark
+	for _, c := range comments {
+		if c.User.Login != selfLogin {
+			continue
+		}
+		for _, m := range revertClosedRe.FindAllStringSubmatch(c.Body, -1) {
 			n, err := strconv.Atoi(m[1])
 			if err != nil {
 				return nil, fmt.Errorf("%s: closed marker %q: %w", pr.HTMLURL, m[0], err)
 			}
-			out = append(out, n)
+			out = append(out, closedMark{Ticket: n, At: c.CreatedAt})
 		}
 	}
 	return out, nil
+}
+
+// reopenedSince says whether a person reopened the proposal after the newest
+// of main-watch's closed markers on it. The marker is posted right before the
+// close, so a reopening after it means main-watch closed the proposal and a
+// person reopened it; none means the close after the marker failed.
+func (w *Watcher) reopenedSince(ctx context.Context, pr PullRequest, marks []closedMark) (bool, error) {
+	var newest time.Time
+	for _, m := range marks {
+		if m.At.IsZero() {
+			return false, fmt.Errorf("%s: main-watch's closed marker for #%d carries no comment time", pr.HTMLURL, m.Ticket)
+		}
+		if m.At.After(newest) {
+			newest = m.At
+		}
+	}
+	reopenings, err := w.GH.Reopenings(ctx, pr.Number)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(reopenings, func(t time.Time) bool { return t.After(newest) }), nil
 }
 
 // reopenStays tells a person what reopening a proposal main-watch closed does.

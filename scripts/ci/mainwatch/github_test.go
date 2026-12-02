@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The listing asks for push, schedule and workflow_dispatch runs, one listing
@@ -157,6 +158,92 @@ func TestAutoMergeHistoryReadsTheTimeline(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Reopenings reads the dated reopened events of a pull request's timeline,
+// whole or not at all.
+func TestReopeningsReadsTheTimeline(t *testing.T) {
+	at := func(s string) time.Time {
+		v, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	for name, tc := range map[string]struct {
+		answer string
+		want   []time.Time
+		err    string
+	}{
+		"reopened twice": {
+			answer: `{"data":{"repository":{"pullRequest":{"timelineItems":{"filteredCount":2,"nodes":[{"__typename":"ReopenedEvent","createdAt":"2026-12-02T10:00:00Z"},{"__typename":"ReopenedEvent","createdAt":"2026-12-02T11:30:00Z"}]}}}}}`,
+			want:   []time.Time{at("2026-12-02T10:00:00Z"), at("2026-12-02T11:30:00Z")},
+		},
+		"never reopened": {
+			answer: `{"data":{"repository":{"pullRequest":{"timelineItems":{"filteredCount":0,"nodes":[]}}}}}`,
+		},
+		"partial": {
+			answer: `{"data":{"repository":{"pullRequest":{"timelineItems":{"filteredCount":101,"nodes":[{"__typename":"ReopenedEvent","createdAt":"2026-12-02T10:00:00Z"}]}}}}}`,
+			err:    "refusing a partial timeline",
+		},
+		"another type": {
+			answer: `{"data":{"repository":{"pullRequest":{"timelineItems":{"filteredCount":1,"nodes":[{"__typename":"ClosedEvent","createdAt":"2026-12-02T10:00:00Z"}]}}}}}`,
+			err:    `item 0 is a "ClosedEvent"`,
+		},
+		"undated": {
+			answer: `{"data":{"repository":{"pullRequest":{"timelineItems":{"filteredCount":1,"nodes":[{"__typename":"ReopenedEvent"}]}}}}}`,
+			err:    "not a dated ReopenedEvent",
+		},
+		"no pull request": {
+			answer: `{"data":{"repository":{"pullRequest":null}}}`,
+			err:    "no such pull request",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var body string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				raw, _ := io.ReadAll(r.Body)
+				body = string(raw)
+				_, _ = w.Write([]byte(tc.answer))
+			}))
+			defer srv.Close()
+			c := &restClient{api: srv.URL, graphql: srv.URL + "/graphql", repo: "SocialGouv/iterion", token: "job-token", botToken: "bot-token", http: srv.Client()}
+			got, err := c.Reopenings(context.Background(), 8001)
+			if tc.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.err) {
+					t.Fatalf("err = %v, want %q", err, tc.err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.EqualFunc(got, tc.want, time.Time.Equal) {
+				t.Fatalf("reopenings = %v, want %v", got, tc.want)
+			}
+			for _, want := range []string{"filteredCount", "REOPENED_EVENT", `"number":8001`} {
+				if !strings.Contains(body, want) {
+					t.Errorf("the query lacks %s:\n%s", want, body)
+				}
+			}
+		})
+	}
+}
+
+// A comment's time is read from the REST answer's created_at.
+func TestCommentsReadTheirTime(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`[{"body":"x","user":{"login":"someone"},"created_at":"2026-12-02T14:05:00Z"}]`))
+	}))
+	defer srv.Close()
+	c := &restClient{api: srv.URL, graphql: srv.URL + "/graphql", repo: "SocialGouv/iterion", token: "job-token", botToken: "bot-token", http: srv.Client()}
+	got, err := c.Comments(context.Background(), 8001)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := time.Date(2026, 12, 2, 14, 5, 0, 0, time.UTC); len(got) != 1 || !got[0].CreatedAt.Equal(want) {
+		t.Fatalf("comments = %+v, want one created at %v", got, want)
 	}
 }
 
