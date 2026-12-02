@@ -125,6 +125,67 @@ func TestMRU_TheProjectJustTouchedLeadsWhateverTheClockSays(t *testing.T) {
 	}
 }
 
+// A clock that reads the same instant at every touch, as Windows' does
+// within its granularity: each of the five LastOpened writes (add, re-add,
+// cloud add, cloud re-add, switch) still puts its project at the MRU head,
+// and the order survives a save and load. The frozen instant sits in the
+// future, so a write that bypasses the config's clock stamps an earlier
+// time and loses the head.
+func TestMRU_AFrozenClockStillOrdersEveryTouchAcrossARoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	frozen := time.Date(2100, 1, 2, 3, 4, 5, 0, time.UTC)
+	c := NewConfig()
+	c.path = path
+	c.now = func() time.Time { return frozen }
+
+	head := func(step, want string) {
+		t.Helper()
+		if got := c.RecentProjects[0].ID; got != want {
+			t.Fatalf("after %s: MRU head = %q, want %q", step, got, want)
+		}
+		if c.CurrentProjectID != want {
+			t.Fatalf("after %s: CurrentProjectID = %q, want %q", step, c.CurrentProjectID, want)
+		}
+	}
+	// Each new-entry write follows an entry already stamped by the frozen
+	// clock, so either one bypassing it shows.
+	a := c.AddProject(filepath.Join(dir, "a"))
+	cloud := c.AddCloudConnection("https://cloud.example", "user-1", "u@example.com", "")
+	head("adding the cloud connection", cloud.ID)
+	b := c.AddProject(filepath.Join(dir, "b"))
+	head("adding b", b.ID)
+	if !c.SetCurrentProject(a.ID) {
+		t.Fatalf("SetCurrentProject(%q) = false", a.ID)
+	}
+	head("switching to a", a.ID)
+	c.AddProject(filepath.Join(dir, "b"))
+	head("re-adding b", b.ID)
+	c.AddCloudConnection("https://cloud.example", "user-1", "u@example.com", "")
+	head("re-adding the cloud connection", cloud.ID)
+
+	want := []string{cloud.ID, b.ID, a.ID}
+	if err := c.Save(); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	got, err := loadConfigFrom(path)
+	if err != nil {
+		t.Fatalf("loadConfigFrom: %v", err)
+	}
+	if len(got.RecentProjects) != len(want) {
+		t.Fatalf("reloaded %d projects, want %d", len(got.RecentProjects), len(want))
+	}
+	for i, id := range want {
+		if got.RecentProjects[i].ID != id {
+			t.Fatalf("reloaded MRU[%d] = %q, want %q", i, got.RecentProjects[i].ID, id)
+		}
+		if i > 0 && !got.RecentProjects[i-1].LastOpened.After(got.RecentProjects[i].LastOpened) {
+			t.Fatalf("reloaded stamps tie or invert at %d: %v then %v; the order would rest on file position",
+				i, got.RecentProjects[i-1].LastOpened, got.RecentProjects[i].LastOpened)
+		}
+	}
+}
+
 func TestSetCurrentProject_BumpsLastOpened(t *testing.T) {
 	c := NewConfig()
 	a := c.AddProject("/tmp/a")

@@ -48,6 +48,10 @@ type Config struct {
 	// mu guards every mutation + the in-memory copy that's about to be
 	// serialised. Acquired by Save().
 	mu sync.Mutex `json:"-"`
+	// now is the wall clock behind LastOpened; nil means time.Now. A test
+	// sets a clock that does not move between touches, as Windows' does
+	// within its granularity. Not serialised.
+	now func() time.Time `json:"-"`
 }
 
 // ProjectKindLocal / ProjectKindCloud discriminate a MRU entry. An empty
@@ -393,7 +397,11 @@ func (c *Config) SetCurrentProject(id string) bool {
 // two touches within the system clock's granularity (milliseconds) read
 // the same time, so the stable sort kept the older project first.
 func (c *Config) openedNowLocked() time.Time {
-	now := time.Now().UTC()
+	clock := c.now
+	if clock == nil {
+		clock = time.Now
+	}
+	now := clock().UTC()
 	for _, p := range c.RecentProjects {
 		if !now.After(p.LastOpened) {
 			now = p.LastOpened.Add(time.Nanosecond)
