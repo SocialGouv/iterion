@@ -215,11 +215,9 @@ func (r *Runner) swap(ctx context.Context, prev, next Entry) (Entry, error) {
 
 func (r *Runner) censusStep(ctx context.Context, s Step) (Report, error) {
 	rep := Report{StepID: s.ID(), Summary: s.Summary()}
-	c, err := r.census(ctx, s)
-	if err != nil {
-		return rep, err
-	}
-	rep.Count, rep.Fingerprint, rep.Notes = c.Count, c.Fingerprint, c.Notes
+	// The entry is read before the count, so the swap below fails when
+	// the ledger moves while the census counts: an apply ending meanwhile
+	// keeps its applied entry.
 	prev, ok, err := r.entry(ctx, s.ID())
 	if err != nil {
 		return rep, err
@@ -229,6 +227,11 @@ func (r *Runner) censusStep(ctx context.Context, s Step) (Report, error) {
 		return rep, fmt.Errorf("%w: step %s %s; a census would replace the one it applies under: wait for it to finish, or run --resume if it stopped",
 			ErrInterrupted, s.ID(), applyingSince(prev))
 	}
+	c, err := r.census(ctx, s)
+	if err != nil {
+		return rep, err
+	}
+	rep.Count, rep.Fingerprint, rep.Notes = c.Count, c.Fingerprint, c.Notes
 	next := Entry{StepID: s.ID()}
 	if ok {
 		next = prev.Clone()

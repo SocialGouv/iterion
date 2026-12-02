@@ -329,6 +329,39 @@ func RunnerContract(t *testing.T, b Backend) {
 		})
 	})
 
+	// A census that counts while an apply runs to its end compares against
+	// the entry it read before counting: the apply's swaps fail its own,
+	// and the applied entry keeps no count the census took before it.
+	t.Run("AnApplyEndingDuringACensusLeavesTheStepApplied", func(t *testing.T) {
+		env := b.New(t)
+		Seed(t, env, "a", "b", "c")
+		step := &RecordsStep{StepID: stepID, Records: env.Records}
+		if _, err := mustRunner(t, env, none, step).Census(ctx, nil); err != nil {
+			t.Fatal(err)
+		}
+		applied := false
+		watcher := &RecordsStep{StepID: stepID, Records: env.Records, Censused: func() {
+			if applied {
+				return
+			}
+			applied = true
+			if _, err := mustRunner(t, env, none, step).Apply(ctx, nil, migrate.ApplyOptions{}); err != nil {
+				t.Fatalf("apply ending during the census: %v", err)
+			}
+		}}
+		_, err := mustRunner(t, env, none, watcher).Census(ctx, nil)
+		if !applied {
+			t.Fatal("the census never reached its hook")
+		}
+		if !errors.Is(err, migrate.ErrLedgerConflict) {
+			t.Errorf("census over an apply that ended while it counted: err = %v, want ErrLedgerConflict", err)
+		}
+		allAt(t, env, 2, "a", "b", "c")
+		if e := mustEntry(t, env.Ledger, stepID); e.State != migrate.StateApplied || fmt.Sprint(kinds(e)) != "[census apply-start apply-done]" {
+			t.Fatalf("ledger after the census = %s, want applied with history [census apply-start apply-done]", canon(t, e))
+		}
+	})
+
 	// A second --apply cannot tell a running apply from a stopped one: its
 	// refusal says both, never --resume alone, which would take the
 	// running apply over.

@@ -52,6 +52,9 @@ queue, blob) is a new field of `Source`/`Target`, wired by the CLI.
   refuses it too. Both say "wait for it to finish, or run --resume if it
   stopped": only `--resume` writes it, from its apply record and a live
   census, so it also finishes an `applying` entry that holds no census.
+  `--census` reads the entry before it counts and swaps from that read:
+  an apply that ends while it counts makes it fail (`ErrLedgerConflict`)
+  and leaves the step `applied`.
 - `--verify` records only on an `applied` step. On a `censused` or
   `applying` one it reports the remaining count, `pending`, and records
   nothing, so it can watch an `--apply` from its re-census to its last
@@ -60,7 +63,8 @@ queue, blob) is a new field of `Source`/`Target`, wired by the CLI.
   and the apply stops there; rerun `--apply`. Witness: a verify run from
   the apply's re-census and from its first record, a census and a second
   `--apply` from its first record; the apply still finishes `applied`, on
-  both stores.
+  both stores. An apply run to its end inside a census's count leaves the
+  step `applied` with history `[census apply-start apply-done]`.
 
 ## The ledger — two twins, one contract
 
