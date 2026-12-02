@@ -55,7 +55,9 @@ same publish grant, and the same admission. Its idempotency key is the
 pull-request webhook lane's own (`gh|team|webhook|repo|PR|head`), so the bot
 reviews a head **once, whichever automatic door fired it**: a second door
 answers `review_launch_duplicate` with the run already reviewing it, and that
-call takes no slot of the cap. A human command (`/vetty` on the pull request)
+call takes no slot of the cap. A claim row that names no run is not a review:
+the answer is `review_launch_in_flight` while that launch is under way, and
+`review_launch_stranded` once it is older than the launch window (10 min). A human command (`/vetty` on the pull request)
 keys on its comment instead: it is a deliberate re-review, and it runs.
 
 The run fetches the pull request's branch, as every trusted pull-request lane
@@ -71,7 +73,9 @@ the provenance, and what the chain guard reads.
 | answer | meaning |
 |---|---|
 | `200 {"launched": true, "run_id": …}` | launched |
-| `200 {"code": "review_launch_duplicate", "run_id": …}` | that head is already reviewed by the bot |
+| `200 {"code": "review_launch_duplicate", "run_id": …}` | that head is already reviewed by the bot, by the run named |
+| `409` `review_launch_in_flight` | another door's launch of this head is under way and names no run yet: ask again later (a later run of the bot) |
+| `409` `review_launch_stranded` | an earlier launch of this head names no run and is no longer in flight (it died on the way, or its run is unknown): no automatic door relaunches the head, a person can (`/vetty`) |
 | `422`/`502` `review_launch_not_started` | the tail started no run (an admission denial, a launch error proven to start nothing). The claim is released, so the next call may retry |
 | `503` `review_launch_claim_unreleased` | the tail started no run, but the claim could not be released: the head answers `review_launch_repeat` through this grant |
 | `502` `review_launch_uncertain` | the launch failed after its run may have started (a persisted run, a publish that may have landed). The claim keeps its slot, and the head is not relaunched through this grant |

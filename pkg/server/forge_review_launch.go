@@ -92,6 +92,8 @@ const (
 	reviewLaunchUncertain     = "review_launch_uncertain"
 	reviewLaunchUnreleased    = "review_launch_claim_unreleased"
 	reviewLaunchDuplicate     = "review_launch_duplicate"
+	reviewLaunchInFlight      = "review_launch_in_flight"
+	reviewLaunchStranded      = "review_launch_stranded"
 	auditActionReviewLaunch   = "forge.review.launch"
 )
 
@@ -218,12 +220,25 @@ func (s *Server) handleForgeLaunchReview(w http.ResponseWriter, r *http.Request)
 	case webhooks.StatusLaunched:
 		out.Launched, out.RunID = true, res.RunID
 	case webhooks.StatusDuplicate:
-		// The same head is already reviewed by this bot (the pull-request
-		// webhook or an earlier launch): one run per head, and that is it.
-		// This call started nothing, so its claim is given back: the run
-		// another door started does not take a slot of this grant's cap.
-		out.Code, out.RunID = reviewLaunchDuplicate, res.RunID
-		out.Reason = "this head is already being reviewed, or was, by " + req.Bot
+		// The head already has a claim row under this key (the pull-request
+		// webhook or an earlier launch): one run per head. This call started
+		// nothing, so its claim is given back: the run another door started
+		// takes no slot of this grant's cap. A review is a run, though: a row
+		// that names none is a launch still in flight (ask again later), or
+		// past acceptedLaunchWindow a stranded one (it died on the way, or
+		// its run is unknown), never a review.
+		out.RunID = res.RunID
+		switch {
+		case res.RunID != "":
+			out.Code = reviewLaunchDuplicate
+			out.Reason = "this head is already being reviewed, or was, by " + req.Bot + " (run " + res.RunID + ")"
+		case !res.claimedAt.IsZero() && s.gateNow().Sub(res.claimedAt) < acceptedLaunchWindow:
+			status, out.Code = http.StatusConflict, reviewLaunchInFlight
+			out.Reason = fmt.Sprintf("a launch of %s on this head is claimed since %s and names no run yet: ask again later", req.Bot, res.claimedAt.Format(time.RFC3339))
+		default:
+			status, out.Code = http.StatusConflict, reviewLaunchStranded
+			out.Reason = fmt.Sprintf("an earlier launch of %s on this head names no run and is no longer in flight (it died on the way, or its run is unknown): no automatic door relaunches this head; a person can", req.Bot)
+		}
 		if err := s.releaseReviewLaunch(call.token, req); err != nil {
 			out.Reason += fmt.Sprintf("; this call's claim could not be released (%v), so it keeps a slot of the cap", err)
 		}
