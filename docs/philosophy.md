@@ -98,7 +98,7 @@ and a migration next quarter.
 | Seam | Interface | Shipped implementations |
 |---|---|---|
 | Node execution | `NodeExecutor` ([engine.go](../pkg/runtime/engine.go)) | `ClawExecutor`, test stubs |
-| LLM/agent backend | `delegate.Backend` + `SystemPromptModeForBackend` ([delegate.go](../pkg/backend/delegate/delegate.go)) | claw, claude_code, codex, pi, kimi, grok, opencode — [ADR-065](adr/065-dedicated-cli-agent-backend.md), [backends](backends.md) |
+| LLM/agent backend | `delegate.Backend` + `SystemPromptModeForBackend` ([delegate.go](../pkg/backend/delegate/delegate.go)) | claw, the only harness ([ADR-178](adr/178-claw-is-the-only-harness.md)); claude_code, a frozen bridge until v9; codex, pi, kimi, grok, opencode, registered until the v8 pruning release retires them — [ADR-065](adr/065-dedicated-cli-agent-backend.md), [backends](backends.md) |
 | Issue tracker | `tracker.Tracker` ([tracker.go](../pkg/dispatcher/tracker/tracker.go)) | native kanban, GitHub, Forgejo |
 | Git forge | [`pkg/forge`](../pkg/forge/) provider adapters | GitHub, GitLab, Forgejo — [ADR-049](adr/049-forge-as-interchangeable-substrate.md) |
 | Shared memory | `knowledge.MemoryStore` ([pkg/knowledge](../pkg/knowledge/)) | filesystem, Mongo — [memory](memory-and-knowledge.md) |
@@ -313,13 +313,18 @@ So, concretely:
 
 ## Backend parity — claw ↔ claude_code *(pre-arbitrated)*
 
-`claw`
-(the claw runtime, folded into `pkg/claw`) is meant to be feature-paritary with
-`claude_code`, and the two backends are meant to be **interchangeable** on
-the same node: `claude_code` is the more stable and mature harness today;
-`claw` reaches every provider the registry knows. This doctrine is an
-**addendum** to the numbered five above, not a sixth principle — equally
-settled, equally not to re-litigate. Consequences, settled:
+`claw` (the claw runtime, folded into `pkg/claw`) is the **only harness**
+iterion builds on ([ADR-178](adr/178-claw-is-the-only-harness.md), the
+operator's decision D1). `claude_code` is a **frozen bridge**: it keeps
+serving the Claude subscription it is declared for, gains no capability and
+no knob, and retires in v9 once its retirement gates hold. The five CLI-agent
+backends (codex, pi, kimi, grok, opencode) retire in the v8 pruning release,
+refused with a typed diagnostic. Until a retirement ships, the backend still
+runs: the record's
+[decided-and-executed table](adr/178-claw-is-the-only-harness.md#decided-and-executed)
+says which. This doctrine is an **addendum** to the numbered five above, not
+a sixth principle — equally settled, equally not to re-litigate.
+Consequences, settled:
 
 - A claw error, gap or limitation met in real use is a **claw-code-go
   backlog item, not a disqualification** — fix the harness, then re-judge
@@ -328,14 +333,17 @@ settled, equally not to re-litigate. Consequences, settled:
   servers and mid-tool-loop `ask_user` under the sandboxed
   `__claw-runner` shipped in V2-2/V2-3 — see
   [docs/sandbox.md](sandbox.md).)
-- Every engine-side capability wired for one of the two (credentials,
-  fingerprinting/meters, permission gate, session resume, events) must be
-  wired — or explicitly refused with a typed diagnostic — for the other.
-  A feature that silently works on one backend only is a defect (see 1).
-- Backend fallback/switching (run-level `fallback`, per-node overrides) is
-  the interchangeability mechanism: every production switch is also a
-  parity measurement. Keep switches observable (events name the backend
-  and the served model).
+- Every engine-side capability wired for `claw` (credentials,
+  fingerprinting/meters, permission gate, session resume, events) is wired
+  for `claude_code` only where it already was — otherwise it is
+  **explicitly refused there with a typed diagnostic**. A gap met on
+  `claude_code` is answered by moving the node to claw, not by wiring the
+  bridge. A feature that silently works on one backend only is a defect
+  (see 1).
+- Backend fallback/switching (run-level `fallback`, `fallbacks:` routes,
+  per-node overrides) is how a node moves off a retiring backend: every
+  production switch measures what the move costs. Keep switches observable
+  (events name the backend and the served model).
 
 ---
 
