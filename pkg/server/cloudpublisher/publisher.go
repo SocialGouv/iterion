@@ -235,6 +235,8 @@ type Publisher struct {
 	// Tests replace it with zero delays while exercising the same choke point.
 	publishRetryDelays []time.Duration
 	cancelRun          func(string, store.LeaseIdentity) error
+	// warmRun sends a command on a run's warm subject (ADR-183, warm.go).
+	warmRun func(ctx context.Context, runID string, cmd queue.WarmCommand, admitted store.LeaseIdentity, timeout time.Duration) (queue.WarmReply, error)
 	// maxPayload reports the NATS server-negotiated max message size so
 	// the offload path can size a RunMessage against it. Nil (the default
 	// in unit tests) disables IR offload — the message is published as-is.
@@ -569,6 +571,7 @@ func New(cfg Config) (*Publisher, error) {
 		return err
 	}
 	p.cancelRun = cfg.NATS.CancelRun
+	p.warmRun = cfg.NATS.WarmRun
 	p.maxPayload = cfg.NATS.MaxPayload
 	return p, nil
 }
@@ -4861,6 +4864,11 @@ func publishInstant(now time.Time, marker time.Time, grant *credpool.Grant) time
 }
 
 func (p *Publisher) SubmitResume(ctx context.Context, spec runview.ResumeSpec, wf *ir.Workflow, cs *runview.CompiledSource) (retErr error) {
+	// A run its runner holds warm (ADR-183) continues in place there; any
+	// other answer, or one the holder does not continue, resumes cold below.
+	if p.tryWarmResume(ctx, spec) {
+		return nil
+	}
 	// The program this attempt runs: a frozen re-admission republishes the
 	// parked delivery's IR byte for byte, under the identity the envelope
 	// records (runview.FrozenResume); any other resume publishes what the run
