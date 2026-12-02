@@ -384,10 +384,10 @@ func muxEscapes(fset *token.FileSet, f *ast.File) []string {
 		if !ok {
 			return true
 		}
-		switch {
-		case sel.Sel.Name == "router":
+		switch sel.Sel.Name {
+		case "router":
 			out = append(out, fset.Position(sel.Sel.Pos()).String()+": reaches the recording mux's router")
-		case sel.Sel.Name == "ServeMux" || sel.Sel.Name == "NewServeMux":
+		case "ServeMux", "NewServeMux":
 			if id, ok := sel.X.(*ast.Ident); ok && httpNames[id.Name] {
 				out = append(out, fset.Position(sel.Sel.Pos()).String()+": uses net/http's "+sel.Sel.Name)
 			}
