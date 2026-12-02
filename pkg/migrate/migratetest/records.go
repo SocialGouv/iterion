@@ -73,6 +73,10 @@ type RecordsStep struct {
 	// goes on: what an operation started meanwhile sees of a running
 	// apply.
 	Midway func()
+	// Censused, when set, runs after each census, before it returns: what
+	// an operation started meanwhile sees of an apply still re-taking its
+	// census.
+	Censused func()
 }
 
 func (s *RecordsStep) ID() string      { return s.StepID }
@@ -97,6 +101,9 @@ func (s *RecordsStep) Census(ctx context.Context, src migrate.Source) (migrate.C
 		for _, id := range ids {
 			fp.Add(id)
 		}
+	}
+	if s.Censused != nil {
+		s.Censused()
 	}
 	return migrate.Census{Fingerprint: fp.Sum(), Count: int64(len(ids))}, nil
 }

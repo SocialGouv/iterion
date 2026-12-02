@@ -47,11 +47,19 @@ queue, blob) is a new field of `Source`/`Target`, wired by the CLI.
   ledger swap, but both may write meanwhile — steps are idempotent for that.
 - An `applying` entry belongs to its apply, running or interrupted (the
   ledger cannot tell them apart): its final swap expects the revision it
-  wrote. `--verify` on it is read-only — it reports the remaining count,
-  `pending`, and records nothing — so it is safe to watch a long apply;
-  `--census` refuses it (`ErrInterrupted`) rather than replace the census
-  the apply runs under. Only `--resume` writes it. Witness: a verify and a
-  census run from the step's own apply, which still finishes `applied`, on
+  wrote. `--census` refuses it (`ErrInterrupted`) rather than replace the
+  census the apply runs under, and goes on to the next step; `--apply`
+  refuses it too. Both say "wait for it to finish, or run --resume if it
+  stopped": only `--resume` writes it, from its apply record and a live
+  census, so it also finishes an `applying` entry that holds no census.
+- `--verify` records only on an `applied` step. On a `censused` or
+  `applying` one it reports the remaining count, `pending`, and records
+  nothing, so it can watch an `--apply` from its re-census to its last
+  swap. On an `applied` step it records: a verify that lands while
+  `--apply` replays that step makes the replay fail (`ErrLedgerConflict`),
+  and the apply stops there; rerun `--apply`. Witness: a verify run from
+  the apply's re-census and from its first record, a census and a second
+  `--apply` from its first record; the apply still finishes `applied`, on
   both stores.
 
 ## The ledger — two twins, one contract

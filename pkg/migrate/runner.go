@@ -43,9 +43,10 @@ const (
 	// OutcomeVerified: applied and Verify at zero.
 	OutcomeVerified Outcome = "verified"
 	// OutcomePending: Verify found the step not applied or not at zero. A
-	// step applying is pending and its Verify is not recorded.
+	// step not applied is pending and its Verify is not recorded.
 	OutcomePending Outcome = "pending"
-	// OutcomeFailed: the operation stopped on this step.
+	// OutcomeFailed: the operation failed or was refused on this step;
+	// Error says why.
 	OutcomeFailed Outcome = "failed"
 )
 
@@ -96,9 +97,21 @@ func (r *Runner) now() time.Time {
 
 // Census runs each selected step's census on the read-only source and
 // records it. It stops at the first failure. A step applying is refused
-// with ErrInterrupted: its apply runs under the census it claimed.
+// with ErrInterrupted, since its apply runs under the census it claimed,
+// and the census goes on to the next step; the refusals are joined into
+// the returned error.
 func (r *Runner) Census(ctx context.Context, ids []string) ([]Report, error) {
-	return r.each(ctx, ids, r.censusStep)
+	var refused []error
+	reports, err := r.each(ctx, ids, func(ctx context.Context, s Step) (Report, error) {
+		rep, err := r.censusStep(ctx, s)
+		if rep.State == StateApplying && errors.Is(err, ErrInterrupted) {
+			rep.Outcome, rep.Error = OutcomeFailed, err.Error()
+			refused = append(refused, err)
+			return rep, nil
+		}
+		return rep, err
+	})
+	return reports, errors.Join(append(refused, err)...)
 }
 
 // Apply applies each selected step in registry order and stops at the
@@ -109,10 +122,11 @@ func (r *Runner) Apply(ctx context.Context, ids []string, opts ApplyOptions) ([]
 	})
 }
 
-// Verify runs each selected step's Verify, records it, and returns
-// ErrNotDone naming every step not applied or not at zero. On a step
-// applying it reports the remaining count and records nothing: the apply,
-// running or interrupted, owns the entry until it finishes.
+// Verify runs each selected step's Verify and returns ErrNotDone naming
+// every step not applied or not at zero. It records the Verify of an
+// applied step only: on a step censused or applying it reports the
+// remaining count and records nothing, so an --apply that runs meanwhile,
+// from its census to its last swap, finds the revision it read.
 func (r *Runner) Verify(ctx context.Context, ids []string) ([]Report, error) {
 	var pending []string
 	reports, err := r.each(ctx, ids, func(ctx context.Context, s Step) (Report, error) {
@@ -251,7 +265,9 @@ func (r *Runner) applyStep(ctx context.Context, s Step, resume bool) (Report, er
 	if err != nil {
 		return rep, err
 	}
-	if !ok || prev.Census == nil {
+	// An applying entry is resumed from its apply record and a live
+	// census; the census it was claimed under is not read again.
+	if !ok || (prev.Census == nil && prev.State != StateApplying) {
 		return rep, fmt.Errorf("%w for step %s: run --census first", ErrNoCensus, s.ID())
 	}
 	rep.State = prev.State
@@ -261,8 +277,8 @@ func (r *Runner) applyStep(ctx context.Context, s Step, resume bool) (Report, er
 			return rep, fmt.Errorf("migrate: step %s: the ledger records it applying without an apply record", s.ID())
 		}
 		if !resume {
-			return rep, fmt.Errorf("%w: step %s started applying at %s (%s) and did not finish; run --resume",
-				ErrInterrupted, s.ID(), prev.Apply.StartedAt.Format(time.RFC3339), prev.Apply.Actor)
+			return rep, fmt.Errorf("%w: step %s %s; wait for it to finish, or run --resume if it stopped",
+				ErrInterrupted, s.ID(), applyingSince(prev))
 		}
 		return r.resumeStep(ctx, s, prev, rep)
 	case StateApplied:
@@ -422,11 +438,18 @@ func (r *Runner) verifyStep(ctx context.Context, s Step) (Report, error) {
 		rep.Notes = append(rep.Notes, "the ledger holds no entry: run --census, then --apply")
 		return rep, nil
 	}
-	if prev.State == StateApplying {
-		// The running apply's final compare-and-swap expects the revision
-		// it wrote; a verify record would make it fail.
+	// An apply's compare-and-swaps expect the revision it read: the claim
+	// a censused one, the last swap the applying one it wrote. A verify
+	// record on either would make that apply fail.
+	switch prev.State {
+	case StateApplied:
+	case StateApplying:
 		rep.State = prev.State
 		rep.Notes = append(rep.Notes, fmt.Sprintf("the step %s: this verify is not recorded; --resume continues an apply that stopped", applyingSince(prev)))
+		return rep, nil
+	default:
+		rep.State = prev.State
+		rep.Notes = append(rep.Notes, fmt.Sprintf("the step is %s, not applied: this verify is not recorded", prev.State))
 		return rep, nil
 	}
 	at := r.now()
