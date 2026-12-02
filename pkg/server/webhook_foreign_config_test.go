@@ -239,6 +239,7 @@ var webhookConfigReaders = map[string]string{
 	"repoLaunchPolicy":            "forge publish: the id comes from the repo integration, re-checked against the integration's tenant",
 	"autofixForRunID":             "forge auto-fix lane: the id comes from the run's repo integration",
 	"relaunchDeadGateRun":         "dead-gate relaunch: the id comes from the run's repo integration",
+	"reviewLaunchRule":            "review launch: the id comes from the grant's repo integration (its team checked against the grant's)",
 	"scheduledIntegrationKeyPins": "scheduled tick: the id comes from the schedule's stored repo integration (itself tenant-checked by scheduledRepoBinding), and the config is re-checked against the schedule's tenant",
 }
 

@@ -54,11 +54,12 @@ var unpublishedAPIRoutes = []unpublishedFamily{
 	},
 	{
 		Key:    "run-token-forge",
-		Reason: "BY DESIGN. The deterministic forge delivery seam a run's tail calls (publish a review, read the pull request, preflight a delivery, dispatch a workflow, read and dismiss the repository's security alerts): authenticated by the per-launch `X-Iterion-Run` grant injectForgePublishVars mints, registered on the raw mux and past the operator-JWT gate (isPublicPath); not a client API.",
+		Reason: "BY DESIGN. The deterministic forge delivery seam a run's tail calls (publish a review, read the pull request, preflight a delivery, dispatch a workflow, read and dismiss the repository's security alerts, launch a reviewing bot on a pull request the run opened): authenticated by the per-launch `X-Iterion-Run` grant injectForgePublishVars mints, registered on the raw mux and past the operator-JWT gate (isPublicPath); not a client API.",
 		Routes: []string{
 			"POST /api/v1/forge/delivery-preflight",
 			"POST /api/v1/forge/dismiss-alerts",
 			"POST /api/v1/forge/dispatch-workflow",
+			"POST /api/v1/forge/launch-review",
 			"POST /api/v1/forge/publish-review",
 			"GET /api/v1/forge/pull-request",
 			"POST /api/v1/forge/security-alerts",

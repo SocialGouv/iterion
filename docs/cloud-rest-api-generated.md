@@ -41,7 +41,7 @@ know, with the key of the reason it stays out. Those rows are registered
 by `board_cloud_routes.go`, `board_forge.go`, `local_secrets_routes.go`, `mcp_board_handler.go`, `notifications_routes.go`, `queue_sweeper.go`, `schedules_routes.go`, `server_routes.go`. The keys:
 
 - `run-token-mcp` — BY DESIGN. The host-MCP endpoints a sandboxed run calls (board, runs, connector facade): JSON-RPC over Streamable HTTP, authenticated by the run's `X-Iterion-Run` token the host mints per node — the operator-JWT gate lets them through (isPublicPath) and the handler refuses a missing or unknown token; a `GET` is the transport's 405 probe. The board and runs endpoints mount on the main mux and on the dedicated host-MCP gateway listener (hostMCPMux), the connector facade on the gateway listener only; an operator session cannot call them, so a generated client has no use for them.
-- `run-token-forge` — BY DESIGN. The deterministic forge delivery seam a run's tail calls (publish a review, read the pull request, preflight a delivery, dispatch a workflow, read and dismiss the repository's security alerts): authenticated by the per-launch `X-Iterion-Run` grant injectForgePublishVars mints, registered on the raw mux and past the operator-JWT gate (isPublicPath); not a client API.
+- `run-token-forge` — BY DESIGN. The deterministic forge delivery seam a run's tail calls (publish a review, read the pull request, preflight a delivery, dispatch a workflow, read and dismiss the repository's security alerts, launch a reviewing bot on a pull request the run opened): authenticated by the per-launch `X-Iterion-Run` grant injectForgePublishVars mints, registered on the raw mux and past the operator-JWT gate (isPublicPath); not a client API.
 - `local-only-dispatcher` — BY DESIGN. The local studio's dispatcher control surface: mounted only when the server owns a dispatcher manager (Config.Dispatcher, wired by the local studio); a cloud server never mounts it — its board dispatch is boarddispatch.go's — and the published spec is the cloud surface.
 - `local-only-secrets` — BY DESIGN. The local single-operator secret store: mounted only off cloud mode, with the layered generic secret store (`Mode != "cloud"`, server_routes.go); a cloud server never mounts it — its secrets are the team-scoped families — and the published spec is the cloud surface.
 - `board-unwired` — PUBLICATION OWED. The kanban board REST family the studio calls (api/native.ts), mounted by the native registrar on a cloud server (CloudBoardFor, per-team boards, boardWriteAuth) and on a local one (NativeTrackerStore, requireAuth). The offline spec build wires neither board store; publishing it is a board stub in specConfig, then `task openapi:gen`.
@@ -269,6 +269,7 @@ by `board_cloud_routes.go`, `board_forge.go`, `local_secrets_routes.go`, `mcp_bo
 | `POST` | `/api/v1/forge/delivery-preflight` | open | no (`run-token-forge`) |
 | `POST` | `/api/v1/forge/dismiss-alerts` | open | no (`run-token-forge`) |
 | `POST` | `/api/v1/forge/dispatch-workflow` | open | no (`run-token-forge`) |
+| `POST` | `/api/v1/forge/launch-review` | open | no (`run-token-forge`) |
 | `POST` | `/api/v1/forge/publish-review` | open | no (`run-token-forge`) |
 | `GET` | `/api/v1/forge/pull-request` | open | no (`run-token-forge`) |
 | `POST` | `/api/v1/forge/security-alerts` | open | no (`run-token-forge`) |

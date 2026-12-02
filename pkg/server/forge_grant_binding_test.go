@@ -362,7 +362,7 @@ func TestEveryPullRequestSurfaceResolvesItsGrantThroughTheBinding(t *testing.T) 
 	rawLookupAllowed := map[string]string{
 		"pullRequestGrant":            "the binding itself",
 		"handleForgeDispatchWorkflow": "a surface a grant bound to no pull request serves — gated on its dispatch capability",
-		"authorizeSecurityAlertsCall": "the security-alert read and dismissal, surfaces a grant bound to no pull request serves — gated on the alert capabilities a schedule's grant alone carries",
+		"authorizeScheduleGrantCall":  "the schedule-grant surfaces (alert read and dismissal, review launch) a grant bound to no pull request serves — gated on the capabilities a schedule's grant alone carries",
 		"injectForgePublishVars":      "the tenant door of a pinned token; the binding is asked of pullRequestGrant right after it",
 		"withoutCardGrant":            "the tenant door of a board card's token, which is dropped whatever its binding",
 		"relaunchStillRunning":        "reads Deferred, which only a pull-request surface writes",

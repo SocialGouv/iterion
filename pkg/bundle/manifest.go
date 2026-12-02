@@ -740,6 +740,10 @@ const (
 	SecurityAlertsModeVar          = "security_alerts_mode"
 	SecurityAlertsModeEnforce      = "enforce"
 	SecurityAlertsMaxDismissalsVar = "security_alerts_max_dismissals"
+	// ReviewLaunchMaxVar caps the review launches one run's grant may make
+	// (forge.review_bots). Reserved the same way: a cap on paid runs is the
+	// team admin's, on the schedule row.
+	ReviewLaunchMaxVar = "max_review_launches"
 )
 
 // DispatchWorkflowVar is the launch var naming the workflow file a bot
@@ -822,6 +826,17 @@ type ForgeRequirements struct {
 	// Rationale is free text shown verbatim in the Integrations enable
 	// dialog so the operator understands why each scope is requested.
 	Rationale string `yaml:"rationale,omitempty"`
+
+	// ReviewBots names the catalogue bots (slugs) a repo-bound schedule's
+	// run of this bot may ask the server to launch on a pull request it
+	// opened (POST /api/v1/forge/launch-review): a posture bot hands each
+	// remediation PR to the bot that judges dependency PRs. Declaring it
+	// mints the review_launch capability on the schedule grant. The server
+	// launches only a listed bot that is also enabled on the repository's
+	// integration, only on a PR the run's own App identity opened on a branch
+	// under iterion/<this bot>/, once per head. It never widens the launched
+	// bot's own author filters.
+	ReviewBots []string `yaml:"review_bots,omitempty"`
 }
 
 // ForgeWebhookHints are the webhook-launch knobs an auto-provisioned
@@ -1928,6 +1943,16 @@ func validateForgeRequirements(f *ForgeRequirements) error {
 			return fmt.Errorf("forge.token_scopes[%s]: invalid level %q (want read, write, or admin)", key, level)
 		}
 	}
+	seenReview := map[string]bool{}
+	for _, slug := range f.ReviewBots {
+		if !reviewBotSlug(slug) {
+			return fmt.Errorf("forge.review_bots: %q is not a bot slug (lowercase letters, digits and dashes)", slug)
+		}
+		if seenReview[slug] {
+			return fmt.Errorf("forge.review_bots: %q is listed twice", slug)
+		}
+		seenReview[slug] = true
+	}
 	if f.Webhook != nil {
 		switch scope := strings.ToLower(strings.TrimSpace(f.Webhook.AuthorScope)); scope {
 		case "", AuthorScopeShared, AuthorScopeExclusive:
@@ -1936,6 +1961,20 @@ func validateForgeRequirements(f *ForgeRequirements) error {
 		}
 	}
 	return nil
+}
+
+// reviewBotSlug reports whether s spells a catalogue bot slug: lowercase
+// letters, digits and single dashes, starting with a letter.
+func reviewBotSlug(s string) bool {
+	if s == "" || len(s) > 64 || s[0] < 'a' || s[0] > 'z' || strings.HasSuffix(s, "-") || strings.Contains(s, "--") {
+		return false
+	}
+	for _, r := range s {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+			return false
+		}
+	}
+	return true
 }
 
 // validateDispatchWorkflowDefault refuses an invocation default_vars naming
@@ -1984,10 +2023,10 @@ func validateSecurityAlertsModeDefault(m *Manifest) error {
 		case inv.Keepalive != nil:
 			defaults = inv.Keepalive.DefaultVars
 		}
-		for _, name := range []string{SecurityAlertsModeVar, SecurityAlertsMaxDismissalsVar} {
+		for _, name := range []string{SecurityAlertsModeVar, SecurityAlertsMaxDismissalsVar, ReviewLaunchMaxVar} {
 			if _, ok := defaults[name]; ok {
-				return fmt.Errorf("invocations[%d]: default_vars names %q, a schedule-row var reserved to a team admin (the %s dismissal authority): a manifest never sets it",
-					idx, name, ForgeScopeSecurityAlerts)
+				return fmt.Errorf("invocations[%d]: default_vars names %q, a schedule-row var reserved to a team admin (an authority the server reads from the row): a manifest never sets it",
+					idx, name)
 			}
 		}
 	}

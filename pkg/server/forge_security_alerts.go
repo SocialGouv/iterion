@@ -174,63 +174,85 @@ type securityAlertsCall struct {
 	conn  forge.Connection
 }
 
-// authorizeSecurityAlertsCall runs the checks both endpoints share, in the
-// dispatch endpoint's order: the bearer, the capability, the repository, the
-// run (it holds this very grant, may present it, is still running), the
-// connection (a provider the server reads alerts through). Every refusal is
-// decided before the forge is asked.
+// grantCallCodes are the typed codes one schedule-grant surface answers its
+// shared checks with, and the predicate deciding which connections it serves.
+type grantCallCodes struct {
+	what                                                        string
+	noToken, unknownGrant, notEnabled, badRequest, noCapability string
+	repo, run, runOver, noConnection, unsupported, unavailable  string
+	supported                                                   func(forge.Connection) error
+}
+
+// securityAlertsCodes are the alert endpoints' codes.
+var securityAlertsCodes = grantCallCodes{
+	what: "security alerts", noToken: alertsRefusedNoToken, unknownGrant: alertsRefusedUnknownGrant,
+	notEnabled: alertsRefusedNotEnabled, badRequest: alertsRefusedBadRequest, noCapability: alertsRefusedNoCapability,
+	repo: alertsRefusedRepo, run: alertsRefusedRun, runOver: alertsRefusedRunOver, noConnection: alertsRefusedNoConnection,
+	unsupported: alertsRefusedUnsupported, unavailable: alertsUnavailable, supported: securityAlertsSupported,
+}
+
+// authorizeSecurityAlertsCall runs the checks both alert endpoints share
+// (authorizeScheduleGrantCall) with the alert endpoints' codes.
 func (s *Server) authorizeSecurityAlertsCall(r *http.Request, token, runID, repo, capability string) (securityAlertsCall, *securityAlertsRefusal) {
+	return s.authorizeScheduleGrantCall(r, token, runID, repo, capability, securityAlertsCodes)
+}
+
+// authorizeScheduleGrantCall runs the checks every schedule-grant surface
+// shares, in the dispatch endpoint's order: the bearer, the capability, the
+// repository, the run (it holds this very grant, may present it, is still
+// running), the connection (a provider this surface serves). Every refusal is
+// decided before the forge is asked.
+func (s *Server) authorizeScheduleGrantCall(r *http.Request, token, runID, repo, capability string, c grantCallCodes) (securityAlertsCall, *securityAlertsRefusal) {
 	refuse := func(status int, code, reason string) (securityAlertsCall, *securityAlertsRefusal) {
 		return securityAlertsCall{}, &securityAlertsRefusal{status: status, code: code, reason: reason}
 	}
 	if token == "" {
-		return refuse(http.StatusUnauthorized, alertsRefusedNoToken, "missing X-Iterion-Run header (the run's forge_publish_token)")
+		return refuse(http.StatusUnauthorized, c.noToken, "missing X-Iterion-Run header (the run's forge_publish_token)")
 	}
 	if s.forgePublishTokens == nil || s.forgeConnections == nil {
-		return refuse(http.StatusNotFound, alertsRefusedNotEnabled, "security alerts are not enabled on this server (no forge connections wired)")
+		return refuse(http.StatusNotFound, c.notEnabled, c.what+" is not enabled on this server (no forge connections wired)")
 	}
 	grant, ok := s.forgePublishTokens.lookup(token)
 	if !ok {
-		return refuse(http.StatusUnauthorized, alertsRefusedUnknownGrant, "unknown or expired run token")
+		return refuse(http.StatusUnauthorized, c.unknownGrant, "unknown or expired run token")
 	}
 	if runID == "" || repo == "" {
-		return refuse(http.StatusBadRequest, alertsRefusedBadRequest, "run_id and repo are required")
+		return refuse(http.StatusBadRequest, c.badRequest, "run_id and repo are required")
 	}
 	if !slices.Contains(grant.Capabilities, capability) {
-		return refuse(http.StatusForbidden, alertsRefusedNoCapability,
-			"the publish grant lacks capability "+capability+": it is minted only for a repo-bound schedule's run of a bot declaring forge.token_scopes security_alerts ("+
-				"read for the read, write for the dismissal)")
+		return refuse(http.StatusForbidden, c.noCapability,
+			"the publish grant lacks capability "+capability+": it is minted only for a repo-bound schedule's run of a bot whose manifest declares it")
 	}
 	if !strings.EqualFold(repo, grant.Repo) {
-		return refuse(http.StatusForbidden, alertsRefusedRepo, fmt.Sprintf("the run token is scoped to repository %q, not %q", grant.Repo, repo))
+		return refuse(http.StatusForbidden, c.repo, fmt.Sprintf("the run token is scoped to repository %q, not %q", grant.Repo, repo))
 	}
 	if s.cfg.Store == nil {
-		return refuse(http.StatusServiceUnavailable, alertsUnavailable, "no run store is wired, so the run presenting the grant cannot be verified")
+		return refuse(http.StatusServiceUnavailable, c.unavailable, "no run store is wired, so the run presenting the grant cannot be verified")
 	}
 	run, err := s.cfg.Store.LoadRun(store.WithoutTenantFilter(r.Context()), runID)
 	if err != nil && !errors.Is(err, store.ErrRunNotFound) {
-		return refuse(http.StatusServiceUnavailable, alertsUnavailable, "the run presenting the grant could not be read: "+err.Error())
+		return refuse(http.StatusServiceUnavailable, c.unavailable, "the run presenting the grant could not be read: "+err.Error())
 	}
 	if err != nil || run == nil || !sameGrantToken(runInputString(run, forgePublishVarToken), token) {
-		return refuse(http.StatusForbidden, alertsRefusedRun, "run "+runID+" does not hold this publish grant")
+		return refuse(http.StatusForbidden, c.run, "run "+runID+" does not hold this publish grant")
 	}
-	if !s.runOwnsGrant(run, grant, "security alerts") {
+	if !s.runOwnsGrant(run, grant, c.what) {
 		code := grantTenantMismatchReason
 		if !run.Trust.Trusted() {
 			code = grantUntrustedRunReason
 		}
-		return refuse(http.StatusForbidden, code, "the run may not present this grant: a run whose workspace holds code the tenant did not write, or of another tenant, never reads or dismisses alerts")
+		return refuse(http.StatusForbidden, code, "the run may not present this grant: a run whose workspace holds code the tenant did not write, or of another tenant, never acts through it")
 	}
 	if runIsOver(run, false) {
-		return refuse(http.StatusForbidden, alertsRefusedRunOver,
-			fmt.Sprintf("run %s is over (%s): a grant outlives its run for the gate repairs, never for an alert call", run.ID, run.Status))
+		return refuse(http.StatusForbidden, c.runOver,
+			fmt.Sprintf("run %s is over (%s): a grant outlives its run for the gate repairs, never for this call", run.ID, run.Status))
 	}
 	conn, err := s.forgeConnections.Get(r.Context(), grant.TeamID, grant.ConnectionID)
 	if err != nil {
-		return refuse(http.StatusNotFound, alertsRefusedNoConnection, "the grant's forge connection "+grant.ConnectionID+" could not be read: "+err.Error())
+		return refuse(http.StatusNotFound, c.noConnection, "the grant's forge connection "+grant.ConnectionID+" could not be read: "+err.Error())
 	}
-	if err := securityAlertsSupported(conn); err != nil {
-		return refuse(http.StatusUnprocessableEntity, alertsRefusedUnsupported, err.Error())
+	if err := c.supported(conn); err != nil {
+		return refuse(http.StatusUnprocessableEntity, c.unsupported, err.Error())
 	}
 	return securityAlertsCall{token: token, grant: grant, run: run, conn: conn}, nil
 }
@@ -562,50 +584,71 @@ func (s *Server) handleForgeDismissAlerts(w http.ResponseWriter, r *http.Request
 }
 
 // dismissalAuthority reads the dismissal's authority: the schedule row the
-// grant was minted for, which must be the row that launched the run, still
-// bound to the grant's integration and bot, enabled, and pinned to
-// mode=enforce now. It answers the per-grant cap the row sets.
+// grant was minted for (scheduleRowOf), pinned to mode=enforce now. It
+// answers the per-grant cap the row sets.
 func (s *Server) dismissalAuthority(ctx context.Context, call securityAlertsCall) (int, *securityAlertsRefusal) {
-	notEnforce := func(reason string) (int, *securityAlertsRefusal) {
-		return 0, &securityAlertsRefusal{status: http.StatusForbidden, code: dismissRefusedNotEnforce, reason: reason}
+	row, ref := s.scheduleRowOf(ctx, call, dismissRefusedNotEnforce, alertsUnavailable)
+	if ref != nil {
+		return 0, ref
+	}
+	g := call.grant
+	if mode := strings.TrimSpace(row.Vars[securityAlertsModeVar]); mode != securityAlertsModeEnforce {
+		return 0, &securityAlertsRefusal{status: http.StatusForbidden, code: dismissRefusedNotEnforce, reason: fmt.Sprintf(
+			"schedule row %s pins %s=%q: dismissals are proposed, not made, until a team admin sets %s=%s on the row",
+			g.ScheduleID, securityAlertsModeVar, mode, securityAlertsModeVar, securityAlertsModeEnforce)}
+	}
+	return rowCap(row, securityAlertsMaxDismissalsVar, defaultMaxDismissals, dismissRefusedCapInvalid)
+}
+
+// scheduleRowOf reads, now, the schedule row a schedule grant was minted
+// for. The row must be the one that launched the run, still bound to the
+// grant's team, integration and bot, and enabled. Every other answer refuses
+// with refusedCode (403), or unavailableCode (503) when the store cannot
+// answer. It is the authority every schedule-grant gesture re-reads at the
+// call, never a value frozen at the tick.
+func (s *Server) scheduleRowOf(ctx context.Context, call securityAlertsCall, refusedCode, unavailableCode string) (cloudsched.ScheduledBot, *securityAlertsRefusal) {
+	refuse := func(reason string) (cloudsched.ScheduledBot, *securityAlertsRefusal) {
+		return cloudsched.ScheduledBot{}, &securityAlertsRefusal{status: http.StatusForbidden, code: refusedCode, reason: reason}
 	}
 	g := call.grant
 	if g.ScheduleID == "" {
-		return notEnforce("the grant names no schedule row: only a repo-bound schedule's run may dismiss, under its row's mode pin")
+		return refuse("the grant names no schedule row: only a repo-bound schedule's run may act through it, under its row")
 	}
 	if call.run.Source == nil || call.run.Source.ScheduleID != g.ScheduleID {
-		return notEnforce("run " + call.run.ID + " was not launched by the schedule row the grant was minted for")
+		return refuse("run " + call.run.ID + " was not launched by the schedule row the grant was minted for")
 	}
 	if s.cfg.ScheduledBots == nil {
-		return 0, &securityAlertsRefusal{status: http.StatusServiceUnavailable, code: alertsUnavailable, reason: "no schedule store is wired, so the mode pin cannot be read"}
+		return cloudsched.ScheduledBot{}, &securityAlertsRefusal{status: http.StatusServiceUnavailable, code: unavailableCode, reason: "no schedule store is wired, so the schedule row cannot be read"}
 	}
 	row, err := s.cfg.ScheduledBots.Get(store.WithoutTenantFilter(ctx), g.ScheduleID)
 	switch {
 	case errors.Is(err, cloudsched.ErrNotFound):
-		return notEnforce("schedule row " + g.ScheduleID + " no longer exists: its mode pin went with it")
+		return refuse("schedule row " + g.ScheduleID + " no longer exists: its pins went with it")
 	case err != nil:
-		return 0, &securityAlertsRefusal{status: http.StatusServiceUnavailable, code: alertsUnavailable, reason: "schedule row " + g.ScheduleID + " could not be read: " + err.Error()}
+		return cloudsched.ScheduledBot{}, &securityAlertsRefusal{status: http.StatusServiceUnavailable, code: unavailableCode, reason: "schedule row " + g.ScheduleID + " could not be read: " + err.Error()}
 	}
 	if row.TenantID != g.TeamID || row.RepoIntegrationID != g.RepoIntegrationID || strings.TrimSpace(row.BotID) != g.Bot {
-		return notEnforce("schedule row " + g.ScheduleID + " is no longer this grant's (its team, integration or bot changed)")
+		return refuse("schedule row " + g.ScheduleID + " is no longer this grant's (its team, integration or bot changed)")
 	}
 	if row.Disabled {
-		return notEnforce("schedule row " + g.ScheduleID + " is disabled")
+		return refuse("schedule row " + g.ScheduleID + " is disabled")
 	}
-	if mode := strings.TrimSpace(row.Vars[securityAlertsModeVar]); mode != securityAlertsModeEnforce {
-		return notEnforce(fmt.Sprintf("schedule row %s pins %s=%q: dismissals are proposed, not made, until a team admin sets %s=%s on the row",
-			g.ScheduleID, securityAlertsModeVar, mode, securityAlertsModeVar, securityAlertsModeEnforce))
+	return row, nil
+}
+
+// rowCap reads a non-negative integer cap from a schedule row's var name,
+// def when the row sets none; an invalid value refuses with invalidCode.
+func rowCap(row cloudsched.ScheduledBot, name string, def int, invalidCode string) (int, *securityAlertsRefusal) {
+	raw := strings.TrimSpace(row.Vars[name])
+	if raw == "" {
+		return def, nil
 	}
-	limit := defaultMaxDismissals
-	if raw := strings.TrimSpace(row.Vars[securityAlertsMaxDismissalsVar]); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < 0 {
-			return 0, &securityAlertsRefusal{status: http.StatusForbidden, code: dismissRefusedCapInvalid,
-				reason: fmt.Sprintf("schedule row %s pins %s=%q, not a non-negative integer", g.ScheduleID, securityAlertsMaxDismissalsVar, raw)}
-		}
-		limit = n
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		return 0, &securityAlertsRefusal{status: http.StatusForbidden, code: invalidCode,
+			reason: fmt.Sprintf("schedule row %s pins %s=%q, not a non-negative integer", row.ID, name, raw)}
 	}
-	return limit, nil
+	return n, nil
 }
 
 // dismissOneAlert decides and, when admitted, makes one dismissal. Its

@@ -465,6 +465,10 @@ func (s *Server) routes() {
 		// forgeDismissAlertsPath) for the REST inventory.
 		s.mux.ServeMux.HandleFunc("POST /api/v1/forge/security-alerts", s.handleForgeSecurityAlerts)
 		s.mux.ServeMux.HandleFunc("POST /api/v1/forge/dismiss-alerts", s.handleForgeDismissAlerts)
+		// The review launch of the same grant, honoured only for a grant
+		// carrying publishCapReviewLaunch (forge.review_bots). Spelled
+		// literally (= forgeLaunchReviewPath) for the REST inventory.
+		s.mux.ServeMux.HandleFunc("POST /api/v1/forge/launch-review", s.handleForgeLaunchReview)
 	}
 	// Event-driven trigger subscription CRUD backing the Triggers /
 	// Automations view. No-op without a TriggerStore.

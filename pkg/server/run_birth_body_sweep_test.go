@@ -32,10 +32,12 @@ var bodyRunExemptions = map[string]string{
 	"dispatchWorkflowRequest.RunID":             "bot-only: the run presenting its forge_publish_token (X-Iterion-Run), authenticated by that token",
 	"securityAlertsRequest.RunID":               "bot-only: the run presenting its forge_publish_token (X-Iterion-Run), authenticated by that token",
 	"dismissAlertsRequest.RunID":                "bot-only: the run presenting its forge_publish_token (X-Iterion-Run), authenticated by that token",
+	"launchReviewRequest.RunID":                 "bot-only: the run presenting its forge_publish_token (X-Iterion-Run), authenticated by that token",
 	"assistantContextResolveRequest.References": "typed references carry `@<birth>` (cutReferenceBirth)",
 	"runJSONShape.ParentRunID":                  "not a request body: the global-active listing decodes run.json files it reads from disk",
 	"ForgePublishGrant.Dispatches.RunID":        "not a request body: the persisted forge publish grant, decoded from its own store",
 	"ForgePublishGrant.AlertDismissals.RunID":   "not a request body: the persisted forge publish grant, decoded from its own store",
+	"ForgePublishGrant.ReviewLaunches.RunID":    "not a request body: the persisted forge publish grant, decoded from its own store",
 	"workspaceHandoff.SourceRunID":              "not a request body: the durable handoff record WorkspaceHost reloads from disk",
 	"workspaceHandoff.DestinationRunID":         "not a request body: the durable handoff record WorkspaceHost reloads from disk",
 }
