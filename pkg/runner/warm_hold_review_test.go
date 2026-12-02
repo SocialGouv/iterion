@@ -333,7 +333,7 @@ func TestWarmHoldReview_CancelBetweenAnswerAndClaim(t *testing.T) {
 	ps.afterLoad = func(_ context.Context, r *store.Run) {
 		once.Do(func() {
 			// The server's cancel: the document flipped, then the NATS cancel.
-			_ = ps.RunStore.UpdateRunStatus(context.Background(), r.ID, store.RunStatusCancelled, "cancelled by operator")
+			_ = ps.UpdateRunStatus(context.Background(), r.ID, store.RunStatusCancelled, "cancelled by operator")
 			cancel(runtime.ErrRunCancelled)
 		})
 	}
@@ -370,7 +370,7 @@ func TestWarmHoldReview_DeletedRunStaysHeld(t *testing.T) {
 	g, ps := newProbeRig(t, "run-probe-deleted", "15m")
 	done := g.start(context.Background())
 	probeAwaitHeld(t, g)
-	if err := ps.RunStore.DeleteRun(context.Background(), g.msg.RunID); err != nil {
+	if err := ps.DeleteRun(context.Background(), g.msg.RunID); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	if _, err := ps.RunStore.LoadRun(context.Background(), g.msg.RunID); err == nil {
