@@ -172,7 +172,13 @@ tasks:
         [ "$census" -ne 0 ] || grep -q '^--- PASS: TestExactLaneSkipCensus ' "$out/census.log" || census=3
         echo "test:exact: go test exits $shared and $alone (alone: {{.EXACT_ALONE_PACKAGES}}), skip census exit $census; streams and census under $out" >&2
         if [ "$lane" -ne 0 ]; then
-          jq -r 'select(.Action == "fail" and .Test != null) | "  FAIL \(.Package) \(.Test)"' "$out/lane.json" "$out/alone.json" | sort -u >&2
+          # Every fail event, the package's own included: a package that
+          # fails to build, panics in init, exits from TestMain or times out
+          # has no failing test to name it.
+          jq -r 'select(.Action == "fail") | "  FAIL \(.Package)\(if .Test then " " + .Test else "" end)\(if .FailedBuild then " [build failed]" else "" end)"' "$out/lane.json" "$out/alone.json" | sort -u >&2
+          # Under -json the compiler's and vet's errors are build-output
+          # events, and a panic is an output event: they name the cause.
+          jq -r 'select(.Action == "build-output" or (.Action == "output" and (.Output | startswith("panic: ")))) | "  \(.Package // .ImportPath)\(if .Test then " " + .Test else "" end): \(.Output | rtrimstr("\n"))"' "$out/lane.json" "$out/alone.json" >&2
           cat "$out/lane.stderr" "$out/alone.stderr" >&2
         fi
         if [ "$census" -ne 0 ]; then
@@ -218,7 +224,11 @@ tasks:
         [ "$census" -ne 0 ] || grep -q '^--- PASS: TestExactLaneSkipCensus ' "$out/census.log" || census=3
         echo "test:exact:mongo: conformance exit $conformance, skip census exit $census; evidence $out" >&2
         if [ "$conformance" -ne 0 ]; then
-          jq -r 'select(.Action == "fail" and .Test != null) | "  FAIL \(.Package) \(.Test)"' "$out"/mongo-conformance.[0-9]*.log | sort -u >&2
+          # The member's own failure grep reads text lines, and these logs
+          # are -json streams: the listing is read from their events, as in
+          # test:exact:run.
+          jq -r 'select(.Action == "fail") | "  FAIL \(.Package)\(if .Test then " " + .Test else "" end)\(if .FailedBuild then " [build failed]" else "" end)"' "$out"/mongo-conformance.[0-9]*.log | sort -u >&2
+          jq -r 'select(.Action == "build-output" or (.Action == "output" and (.Output | startswith("panic: ")))) | "  \(.Package // .ImportPath)\(if .Test then " " + .Test else "" end): \(.Output | rtrimstr("\n"))"' "$out"/mongo-conformance.[0-9]*.log >&2
         fi
         if [ "$census" -ne 0 ]; then
           cat "$out/census.log" >&2

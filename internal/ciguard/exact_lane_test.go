@@ -39,8 +39,9 @@ import (
 //     tests are admission-gated, derived from the tree, and no gated test sits
 //     in a file the lane's build excludes;
 //   - TestExactLaneTasksKeepTheirShape, and the block tests that run each
-//     task's shell with a stub go: the tag, the package list, the census, and
-//     an exit that is 0 only when the tests and the census both pass;
+//     task's shell with a stub go: the tag, the package list, the census, an
+//     exit that is 0 only when the tests and the census both pass, and a
+//     failure listing that names every failed package;
 //   - TestExactLaneSkipCensus: the lane's go test stream holds no admission or
 //     infrastructure skip and no test that never ended, and every listed
 //     package ran a test;
@@ -715,14 +716,17 @@ func TestExactLaneTasksKeepTheirShape(t *testing.T) {
 }
 
 // laneStubGo stands in for go in a lane task's block: it logs each call to
-// $STUB_CALLS and answers as the scenario's variables say.
+// $STUB_CALLS and answers as the scenario's variables say; the shared
+// invocation prints $STUB_SHARED_STREAM's file when it is set.
 const laneStubGo = `#!/usr/bin/env bash
 printf '%s\n' "$*" >> "$STUB_CALLS"
 case " $* " in
   *" env GOFLAGS "*) printf '%s\n' "$GOFLAGS"; exit 0 ;;
   *" ./internal/ciguard "*) printf '%s\n' "$STUB_CENSUS_OUTPUT"; exit "$STUB_CENSUS_EXIT" ;;
   *" ./alone "*) printf '{"Action":"pass","Package":"alone"}\n'; exit "$STUB_ALONE_EXIT" ;;
-  *" ./shared "*) printf '{"Action":"pass","Package":"shared"}\n'; exit "$STUB_SHARED_EXIT" ;;
+  *" ./shared "*)
+    if [ -n "${STUB_SHARED_STREAM:-}" ]; then cat "$STUB_SHARED_STREAM"; else printf '{"Action":"pass","Package":"shared"}\n'; fi
+    exit "$STUB_SHARED_EXIT" ;;
 esac
 echo "stub go: unexpected call: $*" >&2
 exit 97
@@ -730,20 +734,22 @@ exit 97
 
 // laneStubConformance stands in for scripts/ci/mongo-conformance.sh: it logs
 // the GOFLAGS it runs under, writes two invocation logs unless STUB_NO_LOG is
-// set, and exits as the scenario says.
+// set (the second one a copy of $STUB_LOG_STREAM's file when it is set), and
+// exits as the scenario says.
 const laneStubConformance = `printf 'GOFLAGS=%s\n' "$GOFLAGS" >> "$STUB_CALLS"
 if [ -z "${STUB_NO_LOG:-}" ]; then
   for i in 1 2; do
     printf '{"Action":"pass","Package":"m/p%s","Test":"TestX"}\n' "$i" > "$ITERION_CI_GATE_EVIDENCE/mongo-conformance.$i.log"
   done
+  if [ -n "${STUB_LOG_STREAM:-}" ]; then cat "$STUB_LOG_STREAM" > "$ITERION_CI_GATE_EVIDENCE/mongo-conformance.2.log"; fi
 fi
 exit "$STUB_CONFORMANCE_EXIT"
 `
 
 // laneScenario runs one lane task's command block, rendered with vars, under
-// bash with the stub go first on PATH, and returns its exit code and the
-// calls the stubs logged.
-func laneScenario(t *testing.T, task exactLaneTask, vars map[string]string, env ...string) (int, string) {
+// bash with the stub go first on PATH, and returns its exit code, the calls
+// the stubs logged and the block's own output.
+func laneScenario(t *testing.T, task exactLaneTask, vars map[string]string, env ...string) (int, string, string) {
 	t.Helper()
 	if len(task.Cmds) != 1 || task.Cmds[0].Kind != yaml.ScalarNode {
 		t.Fatalf("a lane task runs one shell block, got %d commands", len(task.Cmds))
@@ -786,7 +792,7 @@ func laneScenario(t *testing.T, task exactLaneTask, vars map[string]string, env 
 	if bytes.Contains(out, []byte("stub go: unexpected call")) {
 		t.Fatalf("the block made a go call the stub does not know:\n%s", out)
 	}
-	return code, string(logged)
+	return code, string(logged), string(out)
 }
 
 const (
@@ -815,7 +821,7 @@ func TestExactLaneRunBlockExitsOnBothVerdicts(t *testing.T) {
 		{"census skipped", "0", "0", "0", censusSkip, false},
 		{"census ran nothing", "0", "0", "0", censusSilent, false},
 	} {
-		code, calls := laneScenario(t, task, vars, "STUB_SHARED_EXIT="+sc.shared, "STUB_ALONE_EXIT="+sc.alone,
+		code, calls, _ := laneScenario(t, task, vars, "STUB_SHARED_EXIT="+sc.shared, "STUB_ALONE_EXIT="+sc.alone,
 			"STUB_CENSUS_EXIT="+sc.cexit, "STUB_CENSUS_OUTPUT="+sc.census)
 		if (code == 0) != sc.green {
 			t.Errorf("%s: the block exits %d, want green=%v; calls:\n%s", sc.name, code, sc.green, calls)
@@ -859,7 +865,7 @@ func TestExactLaneMongoBlockExitsOnBothVerdicts(t *testing.T) {
 		if sc.noLog {
 			env = append(env, "STUB_NO_LOG=1")
 		}
-		code, calls := laneScenario(t, task, nil, env...)
+		code, calls, _ := laneScenario(t, task, nil, env...)
 		if !sc.want(code) {
 			t.Errorf("%s: the block exits %d; calls:\n%s", sc.name, code, calls)
 		}
@@ -869,6 +875,79 @@ func TestExactLaneMongoBlockExitsOnBothVerdicts(t *testing.T) {
 			}
 			if !regexp.MustCompile(`(?m)-exact-census=\S+/mongo-conformance\.1\.log,\S+/mongo-conformance\.2\.log$`).MatchString(calls) {
 				t.Errorf("%s: the census does not read both invocations' own streams:\n%s", sc.name, calls)
+			}
+		}
+	}
+}
+
+// laneFailureStream is a red go test -json stream: its events are go1.26's,
+// trimmed of times and stack frames. m/g fails to build, m/p fails a test,
+// m/h panics in init, m/x exits from TestMain and m/tm times out: only m/p
+// has a failing test.
+const laneFailureStream = `{"ImportPath":"m/g [m/g.test]","Action":"build-output","Output":"# m/g [m/g.test]\n"}
+{"ImportPath":"m/g [m/g.test]","Action":"build-output","Output":"g/g_test.go:5:28: undefined: undefinedThing\n"}
+{"ImportPath":"m/g [m/g.test]","Action":"build-fail"}
+{"Action":"output","Package":"m/g","Output":"FAIL\tm/g [build failed]\n"}
+{"Action":"fail","Package":"m/g","Elapsed":0,"FailedBuild":"m/g [m/g.test]"}
+{"Action":"output","Package":"m/p","Test":"TestP","Output":"    p_test.go:5: plain failure\n"}
+{"Action":"output","Package":"m/p","Test":"TestP","Output":"--- FAIL: TestP (0.00s)\n"}
+{"Action":"fail","Package":"m/p","Test":"TestP","Elapsed":0}
+{"Action":"output","Package":"m/p","Output":"FAIL\tm/p\t0.006s\n"}
+{"Action":"fail","Package":"m/p","Elapsed":0.006}
+{"Action":"output","Package":"m/h","Output":"panic: boom in init\n"}
+{"Action":"output","Package":"m/h","Output":"goroutine 1 [running]:\n"}
+{"Action":"output","Package":"m/x","Output":"exit status 3\n"}
+{"Action":"output","Package":"m/x","Output":"FAIL\tm/x\t0.006s\n"}
+{"Action":"fail","Package":"m/x","Elapsed":0.006}
+{"Action":"output","Package":"m/h","Output":"FAIL\tm/h\t0.007s\n"}
+{"Action":"fail","Package":"m/h","Elapsed":0.007}
+{"Action":"output","Package":"m/tm","Test":"TestSlow","Output":"panic: test timed out after 2s\n"}
+{"Action":"output","Package":"m/tm","Test":"TestSlow","Output":"\trunning tests:\n"}
+{"Action":"output","Package":"m/tm","Output":"FAIL\tm/tm\t2.005s\n"}
+{"Action":"fail","Package":"m/tm","Elapsed":2.006}
+`
+
+// TestExactLaneFailureListingNamesEveryCulprit runs each lane task's block
+// over a red -json stream: its failure listing names every failed package,
+// the one that failed to build, panicked in init, exited from TestMain or
+// timed out included, with the build error and the panic.
+func TestExactLaneFailureListingNamesEveryCulprit(t *testing.T) {
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Fatalf("jq is required by the lane blocks' failure listing; it is declared in devbox.json, so run through `devbox run --`: %v", err)
+	}
+	stream := filepath.Join(t.TempDir(), "red.json")
+	if err := os.WriteFile(stream, []byte(laneFailureStream), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"  FAIL m/g [build failed]",
+		"  m/g [m/g.test]: g/g_test.go:5:28: undefined: undefinedThing",
+		"  FAIL m/p TestP",
+		"  FAIL m/h",
+		"  m/h: panic: boom in init",
+		"  FAIL m/x",
+		"  FAIL m/tm",
+		"  m/tm TestSlow: panic: test timed out after 2s",
+	}
+	tasks := readExactLaneTasks(t)
+	for _, sc := range []struct {
+		task string
+		vars map[string]string
+		env  []string
+	}{
+		{exactLaneRunTask, map[string]string{"EXACT_RACE": "", exactLanePackagesVar: "./shared", exactLaneAloneVar: "./alone"},
+			[]string{"STUB_SHARED_EXIT=1", "STUB_ALONE_EXIT=0", "STUB_SHARED_STREAM=" + stream}},
+		{"test:exact:mongo", nil, []string{"STUB_CONFORMANCE_EXIT=1", "STUB_LOG_STREAM=" + stream}},
+	} {
+		env := append([]string{"STUB_CENSUS_EXIT=0", "STUB_CENSUS_OUTPUT=" + censusPass}, sc.env...)
+		code, _, out := laneScenario(t, tasks[sc.task], sc.vars, env...)
+		if code == 0 {
+			t.Errorf("task %s exits 0 over a red stream:\n%s", sc.task, out)
+		}
+		lines := strings.Split(out, "\n")
+		for _, line := range want {
+			if !slices.Contains(lines, line) {
+				t.Errorf("task %s: the failure listing has no line %q:\n%s", sc.task, line, out)
 			}
 		}
 	}
