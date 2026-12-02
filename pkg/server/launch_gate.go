@@ -602,29 +602,31 @@ func (s *Server) gateLaunch(ctx context.Context, subj launchSubject) (*launchAdm
 			if s.logger != nil {
 				s.logger.Warn("launch gate: team %s unreadable (%v) — launching UNGATED: suspend unchecked, run unmetered", id.TeamID, err)
 			}
+			s.countGateFailOpen(gateFailOpenTeamRead)
 			return nil, nil
 		}
 	}
 	// The team's parent org owns the monthly budget + the top-level
 	// suspend. Either level being suspended blocks the launch.
-	org := s.orgForTeam(ctx, st, id, t)
-	// orgForTeam folds a FAILED org read into the zero Org (it cannot tell
-	// the caller), and gateMonthlyCaps below would then fall back to the
-	// team id as the metering key — silently metering the fork lane's
-	// per-contributor bound on a different id than the org budget, and
-	// skipping the org-level fork caps. An untrusted subject refuses here
-	// instead: an org the gate cannot read is an org whose budget the gate
-	// cannot bound. An orgless team (no OrgID on either side) is the
-	// legitimate pre-backfill shape and meters on the team id as before.
-	if !subj.Trust.Trusted() {
-		orgID := id.OrgID
-		if orgID == "" {
-			orgID = t.OrgID
-		}
-		if orgID != "" && org.ID == "" {
+	org, orgID, orgErr := s.orgForTeam(ctx, st, id, t)
+	if orgErr != nil {
+		// A failed org read leaves the zero Org, and gateMonthlyCaps below
+		// then falls back to the team id as the metering key with the
+		// platform defaults: the org's suspend check and its caps are
+		// skipped. An untrusted subject refuses here instead — the fork
+		// lane's per-contributor bound meters on the same id the org budget
+		// does, and an org the gate cannot read is an org whose budget the
+		// gate cannot bound. A trusted one fails open, and says what it
+		// charged. An orgless team (no OrgID on either side) is the
+		// legitimate pre-backfill shape, no error, and meters on the team id.
+		if !subj.Trust.Trusted() {
 			return nil, s.forkClosedDenial(denyForkOrgUnreadable,
-				fmt.Sprintf("the fork lane's budget org %s could not be read — the per-contributor bound meters on the same id the org budget does, and an unreadable org is not one to guess", orgID))
+				fmt.Sprintf("the fork lane's budget org %s could not be read (%v) — the per-contributor bound meters on the same id the org budget does, and an unreadable org is not one to guess", orgID, orgErr))
 		}
+		if s.logger != nil {
+			s.logger.Warn("launch gate: org %s of team %s unreadable (%v) — fail-open: the org's suspend and caps unchecked, the run metered on the team's key %s with the platform defaults", orgID, t.ID, orgErr, orgusage.OrgSubject(t.ID))
+		}
+		s.countGateFailOpen(gateFailOpenOrgRead)
 	}
 	if !t.CanLaunch() {
 		return nil, &launchDenial{
@@ -686,14 +688,46 @@ func (s *Server) gateLaunch(ctx context.Context, subj launchSubject) (*launchAdm
 // budgetFloorPolicy resolves the deployment's reservations, or the zero
 // policy when the family is unwired or unwritten — which reserves and caps
 // nothing, so every gate below behaves exactly as it did before.
-func (s *Server) budgetFloorPolicy(ctx context.Context) budgetfloor.Policy {
+//
+// A policy no read of which has landed on this replica (its first read
+// failed, or has not answered yet) is that same zero policy standing in for
+// one nobody knows: the result says so, and each check that then applies it
+// — a repository quota, a slot or dollar reservation under an existing cap —
+// counts budget_floor_read at that point (Server.applied). The resolver
+// logs a failed read itself.
+func (s *Server) budgetFloorPolicy(ctx context.Context) gateFloor {
 	if s.budgetFloor == nil {
-		return budgetfloor.Policy{}
+		return gateFloor{}
 	}
-	if p := s.budgetFloor.Get(ctx); p != nil {
-		return *p
+	p, read := s.budgetFloor.Resolve(ctx)
+	f := gateFloor{unread: !read}
+	if p != nil {
+		f.policy = *p
 	}
-	return budgetfloor.Policy{}
+	return f
+}
+
+// gateFloor is the budget-floor policy an admission check consumes, with
+// whether this replica has read it. The policy is reached through
+// Server.applied only, so a check cannot apply it without counting an
+// unread one.
+type gateFloor struct {
+	policy budgetfloor.Policy
+	// unread: no read has landed, so policy is the zero policy in place of
+	// one nobody knows.
+	unread bool
+}
+
+// applied hands a check the policy at the point it applies it, past every
+// guard that makes the policy irrelevant to it (no repository, no cap to
+// hold a reserve inside of, no meter, a super-admin): applying an unread
+// policy holds no reservation back and no repository quota, so it is a
+// fail-open, counted there.
+func (s *Server) applied(f gateFloor) budgetfloor.Policy {
+	if f.unread {
+		s.countGateFailOpen(gateFailOpenBudgetFloorRead)
+	}
+	return f.policy
 }
 
 // gateRepoQuota stops ONE repository from eating the shared budget. It is a
@@ -721,7 +755,7 @@ func (s *Server) budgetFloorPolicy(ctx context.Context) budgetfloor.Policy {
 // must answer a super-admin the same way: a bypass that holds on five launch
 // paths and not on the sixth is not a bypass, it is a surface-dependent
 // refusal nobody can predict.
-func (s *Server) gateRepoQuota(ctx context.Context, floor budgetfloor.Policy, subj launchSubject, now time.Time) *launchDenial {
+func (s *Server) gateRepoQuota(ctx context.Context, floor gateFloor, subj launchSubject, now time.Time) *launchDenial {
 	// Trimmed HERE because the meter is: the runner writes its RepoID as
 	// strings.TrimSpace(run.ProjectPath), so an untrimmed slug would query a
 	// ledger key nothing ever wrote and the quota would read as unused —
@@ -733,7 +767,7 @@ func (s *Server) gateRepoQuota(ctx context.Context, floor budgetfloor.Policy, su
 	if id, _ := auth.FromContext(ctx); id.IsSuperAdmin {
 		return nil
 	}
-	maxUSD, maxSpends := floor.RepoCap(repo)
+	maxUSD, maxSpends := s.applied(floor).RepoCap(repo)
 	if maxUSD <= 0 && maxSpends <= 0 {
 		return nil
 	}
@@ -742,6 +776,7 @@ func (s *Server) gateRepoQuota(ctx context.Context, floor budgetfloor.Policy, su
 		if s.logger != nil {
 			s.logger.Warn("launch gate: repo usage for %s: %v (fail-open)", repo, err)
 		}
+		s.countGateFailOpen(gateFailOpenRepoUsage)
 		return nil
 	}
 	var spent float64
@@ -781,26 +816,31 @@ func (s *Server) gateRepoQuota(ctx context.Context, floor budgetfloor.Policy, su
 }
 
 // orgForTeam resolves the parent org for the launch gate: the JWT's
-// active OrgID when present (the common REST path — no extra read), else
-// the team's OrgID. Returns the zero Org (ID=="") on any miss; the gate
-// then falls back to team-keyed metering so a pre-backfill row still
-// launches and meters.
-func (s *Server) orgForTeam(ctx context.Context, st identity.Store, id auth.Identity, t identity.Team) identity.Org {
+// active OrgID when present (the common REST path), else the team's OrgID.
+// It returns the id it read with the org, and the read's error: on an error
+// the org is the zero Org and the caller decides (gateLaunch fails open for
+// a trusted launch, counted, and refuses an untrusted one). An orgless team
+// (no OrgID on either side, the pre-backfill shape) is the zero Org with no
+// error, and the gate meters it on the team's key.
+func (s *Server) orgForTeam(ctx context.Context, st identity.Store, id auth.Identity, t identity.Team) (identity.Org, string, error) {
 	orgID := id.OrgID
 	if orgID == "" {
 		orgID = t.OrgID
 	}
 	if orgID == "" {
-		return identity.Org{}
+		return identity.Org{}, "", nil
 	}
 	o, err := st.GetOrg(ctx, orgID)
 	if err != nil {
-		return identity.Org{}
+		return identity.Org{}, orgID, err
 	}
-	return o
+	if o.ID == "" {
+		return identity.Org{}, orgID, fmt.Errorf("org %s read back with no id", orgID)
+	}
+	return o, orgID, nil
 }
 
-func (s *Server) gateConcurrency(ctx context.Context, t identity.Team, floor budgetfloor.Policy, subj launchSubject) *launchDenial {
+func (s *Server) gateConcurrency(ctx context.Context, t identity.Team, floor gateFloor, subj launchSubject) *launchDenial {
 	maxActive := orValue(t.MaxConcurrentRuns, s.orgDefaults.MaxConcurrentRuns)
 	if maxActive <= 0 {
 		// No cap to hold slots inside of. A reservation must not create one:
@@ -835,7 +875,7 @@ func (s *Server) gateConcurrency(ctx context.Context, t identity.Team, floor bud
 	// unused part of each reserve) is the exact rule, and it needs a per-bot
 	// active count the run store does not expose today.
 	configured := maxActive
-	held := floor.OtherReservedSlots(subj.BotID)
+	held := s.applied(floor).OtherReservedSlots(subj.BotID)
 	if held > 0 {
 		if held >= maxActive {
 			// Every slot is held elsewhere. The `active >= maxActive` test
@@ -856,6 +896,7 @@ func (s *Server) gateConcurrency(ctx context.Context, t identity.Team, floor bud
 		if s.logger != nil {
 			s.logger.Warn("launch gate: active-run count for %s: %v (fail-open)", t.ID, err)
 		}
+		s.countGateFailOpen(gateFailOpenActiveCount)
 		return nil
 	}
 	seen := map[string]bool{}
@@ -907,7 +948,14 @@ func (s *Server) gateLaunchRate(t identity.Team) (string, authBucketCfg, *launch
 	}
 	bucket := authBucketCfg{rate: float64(perMin) / 60.0, burst: float64(perMin)}
 	key := "orglaunch:" + t.ID
-	if ok, retry := s.authLimiter.allow(key, bucket); !ok {
+	ok, retry, failedOpen := s.rateLimit("orglaunch", key, bucket)
+	if failedOpen {
+		// No token was taken, so there is none to refund: the admission
+		// carries no rate key.
+		s.countGateFailOpen(gateFailOpenRateLimiter)
+		return "", authBucketCfg{}, nil
+	}
+	if !ok {
 		return "", authBucketCfg{}, &launchDenial{
 			status:     http.StatusTooManyRequests,
 			reason:     denyLaunchRateLimited,
@@ -970,7 +1018,7 @@ func (s *Server) forkAuthorCaps(org identity.Org) (maxRuns int, capUSD float64) 
 // that subject: no counter, no author to meter, a metering error —
 // each is a refusal, because this subject is the perimeter against an
 // outside party, not operator policy.
-func (s *Server) gateMonthlyCaps(ctx context.Context, org identity.Org, t identity.Team, floor budgetfloor.Policy, subj launchSubject, now time.Time) (*launchAdmission, *launchDenial) {
+func (s *Server) gateMonthlyCaps(ctx context.Context, org identity.Org, t identity.Team, floor gateFloor, subj launchSubject, now time.Time) (*launchAdmission, *launchDenial) {
 	if s.orgUsage == nil {
 		if !subj.Trust.Trusted() {
 			return nil, s.forkClosedDenial(denyForkMeteringUnavailable,
@@ -1012,7 +1060,7 @@ func (s *Server) gateMonthlyCaps(ctx context.Context, org identity.Org, t identi
 	// carry, and the one that keeps an uncapped deployment uncapped.
 	configuredUSD, heldUSD := capUSD, 0.0
 	if capUSD > 0 {
-		if held := floor.OtherReservedUSD(subj.BotID); held > 0 {
+		if held := s.applied(floor).OtherReservedUSD(subj.BotID); held > 0 {
 			if held >= capUSD {
 				// Nothing left for unreserved work — and that is a DENIAL,
 				// not a zero ceiling: orgusage gates on `maxCostMillis > 0`
@@ -1040,6 +1088,7 @@ func (s *Server) gateMonthlyCaps(ctx context.Context, org identity.Org, t identi
 		if s.logger != nil {
 			s.logger.Warn("launch gate: run metering for %s: %v (fail-open, launch unmetered)", usageKey, err)
 		}
+		s.countGateFailOpen(gateFailOpenAllowRun)
 		return nil, nil
 	}
 	switch deny {

@@ -368,6 +368,10 @@ type Server struct {
 	overrideShadowSlugs     map[string]struct{}
 	overrideShadowRowsBlind bool
 
+	// rateLimitErrLog throttles the log of a limiter that does not answer
+	// (rateLimit); the zero value is ready.
+	rateLimitErrLog rateLimitErrLog
+
 	configShares   configshare.Store
 	configShareSvc *configshare.Service
 	// configShareFC overrides forge-client resolution in tests (nil in prod →
@@ -1104,7 +1108,7 @@ func New(cfg Config, logger *iterlog.Logger) *Server {
 		// instead of after the TTL.
 		s.budgetFloor = cfg.BudgetFloorResolver
 	} else if cfg.BudgetFloorSettings != nil {
-		s.budgetFloor = platformcfg.NewResolver(cfg.BudgetFloorSettings, logger.Warn)
+		s.budgetFloor = platformcfg.NewResolver(cfg.BudgetFloorSettings, budgetfloor.ResolverWarn(logger.Warn))
 	}
 	if cfg.SandboxResolver != nil {
 		// Shared with the cloud publisher (cmd wiring): ONE resolver

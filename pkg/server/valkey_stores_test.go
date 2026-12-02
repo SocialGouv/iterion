@@ -137,22 +137,22 @@ func TestValkeyAuthRateLimiter_AllowDenyRefill(t *testing.T) {
 	cfg := authBucketCfg{rate: 1.0, burst: 3} // 3 burst, 1 token/sec
 
 	for i := 0; i < 3; i++ {
-		if ok, _ := rl.allow("ip", cfg); !ok {
+		if ok, _ := allowNoErr(t, rl, "ip", cfg); !ok {
 			t.Fatalf("request %d should be allowed (within burst)", i)
 		}
 	}
 	// Bucket empty → throttled with a positive retry.
-	ok, retry := rl.allow("ip", cfg)
+	ok, retry := allowNoErr(t, rl, "ip", cfg)
 	if ok || retry <= 0 {
 		t.Fatalf("expected throttle, got ok=%v retry=%v", ok, retry)
 	}
 	// After 2s, ~2 tokens refilled → allowed again.
 	rl.now = func() time.Time { return base.Add(2 * time.Second) }
-	if ok, _ := rl.allow("ip", cfg); !ok {
+	if ok, _ := allowNoErr(t, rl, "ip", cfg); !ok {
 		t.Errorf("should be allowed after refill")
 	}
 	// A different key has its own bucket.
-	if ok, _ := rl.allow("other", cfg); !ok {
+	if ok, _ := allowNoErr(t, rl, "other", cfg); !ok {
 		t.Errorf("independent key should be allowed")
 	}
 }
@@ -195,4 +195,25 @@ func TestABoardTokenCarriesTheRunsWorkspace(t *testing.T) {
 		t.Errorf("legacy payload workDir = %q, want empty — the facade must not guess a workspace", g.WorkDir)
 	}
 	_ = mr
+}
+
+// A Valkey that does not answer is an ERROR the limiter returns, not a token
+// it grants: whether the request passes is the caller's policy
+// (Server.rateLimit admits, logs and counts it). Red when the error is
+// swallowed into a grant again.
+func TestValkeyAuthRateLimiter_ReturnsTheBackendsError(t *testing.T) {
+	mr, rdb := newTestRedis(t)
+	rl := newValkeyAuthRateLimiter(rdb)
+	mr.SetError("LOADING the dataset is not in memory")
+	ok, _, err := rl.allow("ip", authBucketCfg{rate: 1, burst: 3})
+	if err == nil {
+		t.Fatalf("allow on an erroring Valkey = (%v, nil error), want the error", ok)
+	}
+	if ok {
+		t.Errorf("allow on an erroring Valkey granted a token")
+	}
+	mr.SetError("")
+	if ok, _, err := rl.allow("ip", authBucketCfg{rate: 1, burst: 3}); err != nil || !ok {
+		t.Fatalf("allow on a recovered Valkey = (%v, %v), want a token", ok, err)
+	}
 }

@@ -565,8 +565,25 @@ func (s *Server) webhookLaunchConcurrency(ctx context.Context, cfg webhooks.Conf
 		return nil
 	}
 	team, err := st.GetTeam(ctx, cfg.TenantID)
+	if errors.Is(err, identity.ErrNotFound) {
+		// gateLaunch's answer to a team the store says is GONE: refused,
+		// since no later check can bound a run whose tenant does not exist.
+		// The team was deleted between admission and this target's launch.
+		return &launchDenial{
+			status: http.StatusForbidden,
+			reason: denyNoWorkspace,
+			detail: fmt.Sprintf("the workspace %s this webhook launches into no longer exists", cfg.TenantID),
+		}
+	}
 	if err != nil {
+		// gateLaunch's degraded-read policy: admitted, logged and counted,
+		// the recheck skipped. Admission already judged and metered this
+		// tenant.
+		if s.logger != nil {
+			s.logger.Warn("launch gate: team %s unreadable at the webhook target's concurrency recheck (%v) — fail-open: the cap unchecked", cfg.TenantID, err)
+		}
+		s.countGateFailOpen(gateFailOpenTeamRead)
 		return nil
-	} // Same degraded-read policy as gateLaunch.
+	}
 	return s.gateConcurrency(ctx, team, s.budgetFloorPolicy(ctx), launchSubject{BotID: botID, Repo: repo})
 }

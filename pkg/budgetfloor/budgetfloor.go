@@ -508,3 +508,17 @@ func (p Policy) Bots() []string {
 	sort.Strings(out)
 	return out
 }
+
+// ResolverWarn prefixes a settings resolver's warnings with the family they
+// are about: the resolver's own line ("settings read failed — serving
+// last-known values") names no family, and while the policy is unread the
+// launch gate counts budget_floor_read, whose alert points the operator at
+// this line. A nil warn stays nil.
+func ResolverWarn(warn func(string, ...any)) func(string, ...any) {
+	if warn == nil {
+		return nil
+	}
+	return func(format string, args ...any) {
+		warn("budget floor: "+format, args...)
+	}
+}

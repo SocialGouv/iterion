@@ -187,7 +187,7 @@ func (s *Server) handleConnectorIngress(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if s.authLimiter != nil {
-		if ok, retry := s.authLimiter.allow("wcip:"+s.rateBucket(r)+"|"+cfg.ID, connectorIngressIPBucket); !ok {
+		if ok, retry, _ := s.rateLimit("wcip", "wcip:"+s.rateBucket(r)+"|"+cfg.ID, connectorIngressIPBucket); !ok {
 			w.Header().Set("Retry-After", retrySeconds(retry))
 			httpError(w, http.StatusTooManyRequests, "rate limited")
 			return

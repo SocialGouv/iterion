@@ -67,7 +67,7 @@ func TestAuthRateLimiter_AllowsWithinBurst(t *testing.T) {
 	rl.now = func() time.Time { return time.Unix(0, 0) }
 	cfg := authBucketCfg{rate: 1, burst: 3}
 	for i := 0; i < 3; i++ {
-		ok, retry := rl.allow("k", cfg)
+		ok, retry := allowNoErr(t, rl, "k", cfg)
 		if !ok {
 			t.Fatalf("attempt %d should be allowed, got retry=%v", i, retry)
 		}
@@ -79,9 +79,9 @@ func TestAuthRateLimiter_RejectsBeyondBurst(t *testing.T) {
 	now := time.Unix(0, 0)
 	rl.now = func() time.Time { return now }
 	cfg := authBucketCfg{rate: 1, burst: 2}
-	rl.allow("k", cfg)
-	rl.allow("k", cfg)
-	ok, retry := rl.allow("k", cfg)
+	allowNoErr(t, rl, "k", cfg)
+	allowNoErr(t, rl, "k", cfg)
+	ok, retry := allowNoErr(t, rl, "k", cfg)
 	if ok {
 		t.Error("third attempt should be throttled at burst=2")
 	}
@@ -95,15 +95,15 @@ func TestAuthRateLimiter_RefillsOverTime(t *testing.T) {
 	now := time.Unix(0, 0)
 	rl.now = func() time.Time { return now }
 	cfg := authBucketCfg{rate: 1, burst: 1}
-	if ok, _ := rl.allow("k", cfg); !ok {
+	if ok, _ := allowNoErr(t, rl, "k", cfg); !ok {
 		t.Fatal("first call should be allowed")
 	}
-	if ok, _ := rl.allow("k", cfg); ok {
+	if ok, _ := allowNoErr(t, rl, "k", cfg); ok {
 		t.Fatal("second call without time progression should be throttled")
 	}
 	// Advance time by 2 seconds → 2 tokens refilled, capped at burst=1.
 	now = now.Add(2 * time.Second)
-	if ok, _ := rl.allow("k", cfg); !ok {
+	if ok, _ := allowNoErr(t, rl, "k", cfg); !ok {
 		t.Error("call after refill should be allowed")
 	}
 }
@@ -113,11 +113,11 @@ func TestAuthRateLimiter_KeysAreIndependent(t *testing.T) {
 	now := time.Unix(0, 0)
 	rl.now = func() time.Time { return now }
 	cfg := authBucketCfg{rate: 1, burst: 1}
-	if ok, _ := rl.allow("ip-A", cfg); !ok {
+	if ok, _ := allowNoErr(t, rl, "ip-A", cfg); !ok {
 		t.Fatal("first key should be allowed")
 	}
 	// Different key starts with a fresh bucket.
-	if ok, _ := rl.allow("ip-B", cfg); !ok {
+	if ok, _ := allowNoErr(t, rl, "ip-B", cfg); !ok {
 		t.Error("second key should have its own bucket")
 	}
 }
@@ -128,10 +128,10 @@ func TestAuthRateLimiter_LRUEvictionUnderPressure(t *testing.T) {
 	now := time.Unix(0, 0)
 	rl.now = func() time.Time { return now }
 	cfg := authBucketCfg{rate: 1, burst: 1}
-	rl.allow("a", cfg)
-	rl.allow("b", cfg)
-	rl.allow("c", cfg)
-	rl.allow("d", cfg) // should evict "a" (least recently used)
+	allowNoErr(t, rl, "a", cfg)
+	allowNoErr(t, rl, "b", cfg)
+	allowNoErr(t, rl, "c", cfg)
+	allowNoErr(t, rl, "d", cfg) // should evict "a" (least recently used)
 	if _, present := rl.buckets["a"]; present {
 		t.Error("expected 'a' to be evicted")
 	}
@@ -170,24 +170,35 @@ func TestAuthRateLimiter_RefundRestoresAToken(t *testing.T) {
 	// A slow rate keeps refill noise out of the assertions.
 	cfg := authBucketCfg{rate: 1.0 / 60.0, burst: 1}
 
-	if ok, _ := r.allow("k", cfg); !ok {
+	if ok, _ := allowNoErr(t, r, "k", cfg); !ok {
 		t.Fatal("first allow refused on a full bucket")
 	}
-	if ok, _ := r.allow("k", cfg); ok {
+	if ok, _ := allowNoErr(t, r, "k", cfg); ok {
 		t.Fatal("second allow passed an emptied bucket")
 	}
 	r.refund("k", cfg)
-	if ok, _ := r.allow("k", cfg); !ok {
+	if ok, _ := allowNoErr(t, r, "k", cfg); !ok {
 		t.Fatal("allow after refund refused — the token did not come back")
 	}
-	if ok, _ := r.allow("k", cfg); ok {
+	if ok, _ := allowNoErr(t, r, "k", cfg); ok {
 		t.Fatal("allow after the refunded token was spent passed an empty bucket")
 	}
 
 	// A key the limiter never held refunds nothing: the next allow on it
 	// starts from a full bucket, not from burst+1.
 	r.refund("ghost", cfg)
-	if ok, _ := r.allow("ghost", cfg); !ok {
+	if ok, _ := allowNoErr(t, r, "ghost", cfg); !ok {
 		t.Fatal("allow on a refunded-but-never-held key refused")
 	}
+}
+
+// allowNoErr asks the limiter for a token and fails the test on a backend
+// error: a refusal the error produced is not the refusal a test asserts.
+func allowNoErr(t *testing.T, l authRateLimiterBackend, key string, cfg authBucketCfg) (bool, time.Duration) {
+	t.Helper()
+	ok, retry, err := l.allow(key, cfg)
+	if err != nil {
+		t.Fatalf("limiter.allow(%q): %v", key, err)
+	}
+	return ok, retry
 }

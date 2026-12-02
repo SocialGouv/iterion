@@ -27,6 +27,9 @@ func TestNew_registersAllMetrics(t *testing.T) {
 	r.BotOverrideShadowsNewer.WithLabelValues("review-pr").Set(1)
 	r.BotShadowCheckUnavailable.Set(0)
 	r.BotOverrideUnorderableVersion.WithLabelValues("review-pr").Set(1)
+	r.LaunchGateFailOpenTotal.WithLabelValues("team_read").Inc()
+	r.RateLimitFailOpenTotal.WithLabelValues("login").Inc()
+	r.RateLimitDeniedTotal.WithLabelValues("login").Inc()
 }
 
 func TestHandler_servesPrometheusText(t *testing.T) {
@@ -183,6 +186,12 @@ func TestNew_ServesEveryChildARuleReadsAtZero(t *testing.T) {
 			want["iterion_webhook_throttled_total"] = append(want["iterion_webhook_throttled_total"], "provider="+provider+",reason="+reason)
 		}
 	}
+	for _, arm := range launchGateFailOpenArms {
+		want["iterion_launch_gate_fail_open_total"] = append(want["iterion_launch_gate_fail_open_total"], "arm="+arm)
+	}
+	for _, bucket := range rateLimitBuckets {
+		want["iterion_ratelimit_fail_open_total"] = append(want["iterion_ratelimit_fail_open_total"], "bucket="+bucket)
+	}
 	for name, children := range want {
 		served := bootChildren(t, r, name)
 		for _, child := range children {
@@ -196,7 +205,7 @@ func TestNew_ServesEveryChildARuleReadsAtZero(t *testing.T) {
 			}
 		}
 	}
-	if len(launchDeniedReasons) == 0 || len(webhookProviders) == 0 {
-		t.Fatal("no launch-denial reason or webhook provider to create")
+	if len(launchDeniedReasons) == 0 || len(webhookProviders) == 0 || len(launchGateFailOpenArms) == 0 || len(rateLimitBuckets) == 0 {
+		t.Fatal("no launch-denial reason, webhook provider, fail-open arm or rate-limit bucket to create")
 	}
 }

@@ -6,7 +6,7 @@
   - the webhook counter resets at its re-key;
   - #3254 is brought forward.
 
-  See [Operator decisions](#operator-decisions-2026-11-26). Nothing below is built yet.
+  See [Operator decisions](#operator-decisions-2026-11-26). Built so far: D5 ([#3752](https://github.com/SocialGouv/iterion/issues/3752)), with the arms that exist before D2 and D3.
 - **Date**: 2026-11-26
 - **Deciders**: jo (the decision and its four arbitrations); Claude (the inventory, verified against the code; this draft; two adversarial review passes, one on facts and one on design)
 - **Amends**: [ADR-048](048-org-team-hierarchy.md). ADR-048 decision 2 said "Teams can optionally carry a sub-cap", and its P3 listed "per-team sub-caps". Its as-built section kept `MaxConcurrentRuns` and `LaunchRatePerMin` on `Team`, and no sub-cap was ever built.
@@ -99,15 +99,16 @@ ADR-033's fail-open on a store error stays, but every arm that admits on an erro
 | Arm | What it is | What changes |
 |---|---|---|
 | `team_read` | the team cannot be read | counted |
-| `org_read` | the org cannot be read | `orgForTeam` folds the error into a zero org today, without logging. That skips the org's suspend check **and** meters the run on the team key, with the platform defaults. It must surface its error, log it, and say what it charged. |
+| `org_read` | the org cannot be read | `orgForTeam` folded the error into a zero org, without logging. That skips the org's suspend check **and** meters the run on the team key, with the platform defaults. It surfaces its error, logs it and says what it charged; a team naming an org that no longer exists counts here too. |
 | `active_count` | the tenant's active runs cannot be counted | counted |
 | `allow_run` | the monthly counter errors | the launch proceeds unmetered; counted |
 | `repo_usage` | the per-repository quota read fails | counted |
-| `team_ceiling` | the D2 team counter errors | counted |
-| `plan_read` | the plan is unreadable, or never read since the replica started | the resolver falls through to the env; counted |
-| `rate_limiter` | the Valkey limiter errors | it swallows the error inside `allow()` today, with no log (a code comment in `valkey_stores.go`, not a decision of ADR-033). `authRateLimiterBackend.allow` must return the error — an interface change — so that the arm can be logged and counted. |
+| `budget_floor_read` | a check applies the budget-floor policy while no read of it has landed on the replica | the zero policy holds no reservation back and applies no repository quota; counted by each check that applies it |
+| `team_ceiling` | the D2 team counter errors | counted, with D2 |
+| `plan_read` | the plan is unreadable, or never read since the replica started | the resolver falls through to the env; counted, with D3 |
+| `rate_limiter` | the Valkey limiter errors | it swallowed the error inside `allow()`, with no log (a code comment in `valkey_stores.go`, not a decision of ADR-033). `authRateLimiterBackend.allow` returns the error — an interface change — so that the arm is logged and counted. |
 
-The 429s the auth limiter answers get their own counter, `iterion_ratelimit_denied_total{bucket}`. Tracked on [#3752](https://github.com/SocialGouv/iterion/issues/3752).
+The 429s the auth limiter answers get their own counter, `iterion_ratelimit_denied_total{bucket}`. A limiter error admits on every limited route, not only the launch rate, so it is also counted by bucket, on `iterion_ratelimit_fail_open_total{bucket}`, and the starter pack alerts on it: with the chart's launch rate at 0, an outage of Valkey would otherwise show only in the log. Tracked on [#3752](https://github.com/SocialGouv/iterion/issues/3752).
 
 ### D6 — Authenticated requests are rate-limited per principal, then per team
 

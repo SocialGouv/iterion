@@ -530,7 +530,7 @@ func runServer(cmd *cobra.Command, _ []string) error {
 	// and the publisher's credential walk, so an admin write reaches both at
 	// once — a floor honoured by one and not the other would hold a band the
 	// other hands out.
-	budgetFloorResolver := platformcfg.NewResolver[budgetfloor.Policy](stores.budgetFloor, logger.Warn)
+	budgetFloorResolver := platformcfg.NewResolver[budgetfloor.Policy](stores.budgetFloor, budgetfloor.ResolverWarn(logger.Warn))
 	// The shared-tier ordering knobs' env defaults are read on every launch;
 	// a value neither parses is refused here, at boot, rather than read as
 	// the built-in default.

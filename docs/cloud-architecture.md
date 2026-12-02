@@ -329,6 +329,9 @@ FS adapter / Mongo adapter both treat it as untenanted.
 | `iterion_auth_logins_total{result}` | server | Login attempts |
 | `iterion_auth_password_resets_total{step}` | server | Reset flow (`requested`, `confirmed`) |
 | `iterion_launch_denied_total{reason}` | server | Launch gate refusals |
+| `iterion_launch_gate_fail_open_total{arm}` | server | Admission checks a launch passed on a store or limiter error, one per check skipped |
+| `iterion_ratelimit_fail_open_total{bucket}` | server | Limiter tiers that admitted a request because Valkey did not answer |
+| `iterion_ratelimit_denied_total{bucket}` | server | Requests a rate limiter refused (429) |
 | `iterion_runs_orphan_recovered_total` | server | Sweeper flips |
 | `iterion_dlq_depth` | server | Sweeper poll of NATS state |
 | `iterion_bot_override_shadows_newer{slug}` | server | The five-minute shadow poll over the platform bot rows, per slug |

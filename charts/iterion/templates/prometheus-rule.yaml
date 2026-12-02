@@ -49,6 +49,26 @@ spec:
           annotations:
             summary: "Run launches are being denied at a sustained rate"
             description: "Orgs are hitting quotas/caps (see reason label); the authorization refusal member_role_required is excluded, a viewer retrying a launch is not a quota page. Expected under abuse; worth a look if it's a paying tenant."
+        # A guard that stops guarding is invisible from its refusals (ADR-175
+        # D5): the launch gate admits on a store or limiter error (ADR-033),
+        # and the limiters admit when Valkey does not answer. Both series are
+        # served at 0 from a pod's boot, every arm and every bucket.
+        - alert: IterionLaunchGateFailingOpen
+          expr: sum by (arm) (increase(iterion_launch_gate_fail_open_total[15m])) > 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "The launch gate is passing checks it cannot make"
+            description: "Arm {{ `{{ $labels.arm }}` }}: launches passed a check a store or the rate limiter kept the gate from making — a suspend, a cap, a quota or the metering itself (org_read also counts a team naming an org that no longer exists). Check the Mongo primary and Valkey, and the server logs: \"launch gate:\" for the store arms, \"budget floor:\" for budget_floor_read, \"rate limit: bucket orglaunch\" for rate_limiter."
+        - alert: IterionRateLimiterFailingOpen
+          expr: sum by (bucket) (increase(iterion_ratelimit_fail_open_total[15m])) > 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "A rate limiter is passing requests unchecked"
+            description: "Bucket {{ `{{ $labels.bucket }}` }}: the limiter's backend did not answer, so its requests pass unchecked — the login, register and refresh buckets included. Check Valkey and the server logs (\"rate limit: bucket\")."
         - alert: IterionWebhookThrottling
           expr: increase(iterion_webhook_throttled_total[1h]) > 50
           labels:
