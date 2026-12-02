@@ -226,3 +226,22 @@ func TestWarmEvictor_anEvictedRunsNextDeliveryDoesNotJamThePool(t *testing.T) {
 		t.Fatalf("parked %v, want the pool's next hold once the bound passed", got)
 	}
 }
+
+// A park its holder never heard leaves the hold live until its until: past
+// the landing bound the pool is judged again, never jammed for the window.
+func TestWarmEvictor_aLostParkIsAskedAgainPastTheBound(t *testing.T) {
+	g := newEvictorRig(t)
+	g.hold("run-a-old", "", g.now.Add(-10*time.Minute))
+	g.backlog[""] = 1
+	ctx := context.Background()
+	g.ev.pass(ctx)
+	g.ev.pass(ctx)
+	if got := g.parkedRuns(); len(got) != 1 {
+		t.Fatalf("asked %v within the bound", got)
+	}
+	g.now = g.now.Add(warmEvictLandBound + time.Second)
+	g.ev.pass(ctx)
+	if got := g.parkedRuns(); len(got) != 2 || got[1] != "run-a-old" {
+		t.Fatalf("asked %v, want the lost park asked again past the bound", got)
+	}
+}

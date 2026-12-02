@@ -171,7 +171,10 @@ func (e *warmEvictor) pass(ctx context.Context) lease.PassVerdict {
 			// hold reads live, and while its runner still holds the run's
 			// lease — its post-engine steps, then the fetch that takes the
 			// waiting delivery — within warmEvictLandBound.
-			if heldStill(holds, last) || (e.stillLocked(ctx, last.runID) && e.now().Before(last.at.Add(warmEvictLandBound))) {
+			// Bounded either way: a park its holder never heard leaves the
+			// hold live until its until; past the bound the pool is judged
+			// again, the same hold asked again or the next oldest parked.
+			if (heldStill(holds, last) || e.stillLocked(ctx, last.runID)) && e.now().Before(last.at.Add(warmEvictLandBound)) {
 				continue
 			}
 			delete(e.pending, pool)

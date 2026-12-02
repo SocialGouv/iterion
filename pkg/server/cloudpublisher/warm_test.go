@@ -345,3 +345,71 @@ func TestParkWarmHold_deadAndRenewedHolds(t *testing.T) {
 		t.Fatalf("renewed hold: err=%v parks=%d live=%v — want both holds parked", err, parks, g.load(t).WarmHoldLive(time.Now()))
 	}
 }
+
+// The cold fallback after a warm detour resumes only the pause the answer
+// was judged against: a run the holder moved meanwhile — this answer's
+// continuation paused again at the next gate, another answer's, a
+// continuation that claimed then failed — refuses it, and nothing is
+// published. A write that only cleared the hold leaves the same pause, which
+// the answer then resumes cold.
+func TestSubmitResume_theColdFallbackResumesOnlyTheJudgedPause(t *testing.T) {
+	repause := func(g *warmPublisherRig, t *testing.T, receipt string) {
+		if err := g.st.UpdateRunStatus(g.ctx, g.runID, store.RunStatusRunning, ""); err != nil {
+			t.Error(err)
+		}
+		if receipt != "" {
+			if _, err := g.st.AppendEvent(g.ctx, g.runID, store.Event{Type: store.EventRunResumed, Data: map[string]any{"in_place": true, "receipt_id": receipt}}); err != nil {
+				t.Error(err)
+			}
+		}
+		if err := g.st.PauseRun(g.ctx, g.runID, &store.Checkpoint{NodeID: "gate2", InteractionID: "i-2"}); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Run("continued after the check, paused again", func(t *testing.T) {
+		g := newWarmPublisherRig(t, true)
+		var receipt string
+		g.fake.answer = func(cmd queue.WarmCommand) (queue.WarmReply, error) {
+			receipt = cmd.ReceiptID
+			return queue.WarmReply{}, natsq.ErrWarmTimeout
+		}
+		g.fake.onPark = func() { repause(g, t, receipt) }
+		if err := g.resume(t, runview.ResumeSpec{}); err == nil || len(g.published) != 0 {
+			t.Fatalf("SubmitResume: %v, published %d — the answer would land on gate2", err, len(g.published))
+		}
+	})
+	t.Run("no holder, another continuation paused again", func(t *testing.T) {
+		g := newWarmPublisherRig(t, true)
+		g.fake.answer = func(queue.WarmCommand) (queue.WarmReply, error) {
+			repause(g, t, "")
+			return queue.WarmReply{}, natsq.ErrWarmNoHolder
+		}
+		if err := g.resume(t, runview.ResumeSpec{}); err == nil || len(g.published) != 0 {
+			t.Fatalf("SubmitResume: %v, published %d", err, len(g.published))
+		}
+	})
+	t.Run("claimed then failed", func(t *testing.T) {
+		g := newWarmPublisherRig(t, true)
+		g.fake.answer = func(cmd queue.WarmCommand) (queue.WarmReply, error) {
+			if err := g.st.UpdateRunStatus(g.ctx, g.runID, store.RunStatusFailedResumable, "continuation failed"); err != nil {
+				t.Error(err)
+			}
+			return queue.WarmReply{Outcome: queue.WarmRefused, Error: "the continuation failed after its claim"}, nil
+		}
+		if err := g.resume(t, runview.ResumeSpec{}); err == nil || len(g.published) != 0 {
+			t.Fatalf("SubmitResume: %v, published %d — a failed continuation resumed cold on the same answer", err, len(g.published))
+		}
+	})
+	t.Run("only the hold cleared", func(t *testing.T) {
+		g := newWarmPublisherRig(t, true)
+		g.fake.answer = func(queue.WarmCommand) (queue.WarmReply, error) {
+			if err := g.st.ClearWarmHold(g.ctx, g.runID, g.load(t).WarmHold.Since); err != nil {
+				t.Error(err)
+			}
+			return queue.WarmReply{}, natsq.ErrWarmTimeout
+		}
+		if err := g.resume(t, runview.ResumeSpec{}); err != nil || len(g.published) != 1 {
+			t.Fatalf("SubmitResume: %v, published %d — the same pause, resumed cold", err, len(g.published))
+		}
+	})
+}
