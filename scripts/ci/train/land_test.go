@@ -1052,6 +1052,11 @@ func TestLoopRecord(t *testing.T) {
 		{"Adversarial-Rounds: 2\nAdversarial-Model: <your model>", 0, nil},
 		{"Adversarial-Rounds: 2\nAdversarial-Model: `<model>`", 0, nil},
 		{"Adversarial-Rounds: 2\nAdversarial-Model: TBD", 0, nil},
+		{"Adversarial-Rounds: 2\nAdversarial-Model: model", 0, nil},
+		{"Adversarial-Rounds: 2\nAdversarial-Model: Unknown", 0, nil},
+		{"Adversarial-Rounds: 2\nAdversarial-Model: pending", 0, nil},
+		// A model whose name holds one of those words still names one.
+		{"Adversarial-Rounds: 2\nAdversarial-Model: model-x-unknown", 2, []string{"model-x-unknown"}},
 		{"Adversarial-Rounds: 2\nAdversarial-Model: ?", 0, nil},
 		{"Adversarial-Rounds: 2\nAdversarial-Model: --", 0, nil},
 		{"Adversarial-Rounds: 2\nAdversarial-Model: ~", 0, nil},
@@ -1355,5 +1360,141 @@ func TestASingleRoundIsBelowTheBar(t *testing.T) {
 	gh.statuses[head] = nil
 	if r, err := l.readReview(context.Background(), head, two); err != nil || !r.ok || r.text != "local adversarial loop, 2 round(s), model claude-opus-5-5" {
 		t.Fatalf("a two-round record: %+v, %v — want it counted, its model named", r, err)
+	}
+}
+
+// A landing that stopped before landing anything can be run again; the run
+// that lands the lot leaves no stop reason behind in lot.json.
+func TestLandClearsTheReasonOfAStopThatLandedNothing(t *testing.T) {
+	f := newFixture(t, map[string]string{"a.txt": "a\n"})
+	prs := []PR{f.pr(1, map[string]string{"b.txt": "b\n"}), f.pr(2, map[string]string{"c.txt": "c\n"})}
+	rep := greenLot(t, f, prs)
+	gh := newFakeGitHub(t, f, prs)
+	reads := 0
+	gh.onRead = func(n int) {
+		if n == 1 {
+			reads++
+			// pre-flight 1, the re-read right before #1's merge 2.
+			gh.autoMerge[1] = reads == 2
+		}
+	}
+	err := lander(f, gh).Land(context.Background(), rep)
+	if err == nil || !strings.Contains(err.Error(), "stopped before #1: its auto-merge was re-armed") || len(rep.Landed) != 0 || rep.Unlanded == "" {
+		t.Fatalf("err %v, landed %+v, unlanded %q — want a stop before #1 that landed nothing, recorded", err, rep.Landed, rep.Unlanded)
+	}
+	gh.onRead = nil
+	gh.autoMerge[1] = false
+	if err := lander(f, gh).Land(context.Background(), rep); err != nil {
+		t.Fatalf("the second landing: %v", err)
+	}
+	if len(rep.Landed) != 2 || rep.Unlanded != "" {
+		t.Fatalf("landed %d, unlanded %q — want the lot landed and no stop reason left", len(rep.Landed), rep.Unlanded)
+	}
+}
+
+// Before the train writes its resolution to a branch, the pull request is
+// read again as before its merge: one closed, retargeted, pushed or re-armed
+// since the pre-flight stops the landing with the branch untouched.
+func TestLandChecksThePullRequestBeforePushingItsBranch(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(gh *fakeGitHub)
+		want   string
+	}{
+		{"closed", func(gh *fakeGitHub) { pr := gh.prs[2]; pr.State = "closed"; gh.prs[2] = pr }, "it is now closed"},
+		{"draft", func(gh *fakeGitHub) { pr := gh.prs[2]; pr.Draft = true; gh.prs[2] = pr }, "it is now open (draft true)"},
+		{"retargeted", func(gh *fakeGitHub) { pr := gh.prs[2]; pr.BaseRef = "release/v7"; gh.prs[2] = pr }, `it now targets "release/v7"`},
+		{"re-armed", func(gh *fakeGitHub) { gh.autoMerge[2] = true }, "its auto-merge was re-armed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, prs := goldenConflictLot(t)
+			rep := greenLot(t, f, prs)
+			if len(rep.Steps[1].Regenerated) == 0 {
+				t.Fatal("fixture: #2's step regenerated nothing, the test needs a branch update")
+			}
+			gh := newFakeGitHub(t, f, prs)
+			gh.afterMerge = func(n int) {
+				if n == 1 {
+					tc.change(gh)
+				}
+			}
+			err := lander(f, gh).Land(context.Background(), rep)
+			if err == nil || !strings.Contains(err.Error(), "stopped before #2: "+tc.want) {
+				t.Fatalf("err %v, want a stop before #2 saying %q", err, tc.want)
+			}
+			if branch := mustGit(t, f.origin, "rev-parse", "refs/heads/pr-2"); branch != prs[1].HeadSHA || len(rep.BranchUpdates) != 0 {
+				t.Fatalf("#2's branch %s (gated %s), updates %+v — want it untouched", short(branch), short(prs[1].HeadSHA), rep.BranchUpdates)
+			}
+		})
+	}
+}
+
+// With the override covering a review that lapsed on the branch-update path,
+// the evidence is read twice (before the push, before the merge): only the
+// read the landing records logs the override.
+func TestLandLogsTheOverrideOnceAcrossABranchUpdate(t *testing.T) {
+	f, prs := goldenConflictLot(t)
+	rep := greenLot(t, f, prs)
+	if len(rep.Steps[1].Regenerated) == 0 {
+		t.Fatal("fixture: #2's step regenerated nothing, the test needs a branch update")
+	}
+	gh := newFakeGitHub(t, f, prs)
+	gh.afterMerge = func(n int) {
+		if n == 1 {
+			gh.statuses[prs[1].HeadSHA] = append(gh.statuses[prs[1].HeadSHA], CommitStatus{ID: 9, Context: reviContext, State: "failure"})
+		}
+	}
+	var log strings.Builder
+	l := lander(f, gh)
+	l.Log = &log
+	l.ReviewOverride = "revi flaky"
+	if err := l.Land(context.Background(), rep); err != nil {
+		t.Fatalf("the override did not land: %v", err)
+	}
+	if got := strings.Count(log.String(), "#2: its review evidence no longer holds"); got != 1 {
+		t.Fatalf("the override was logged %d time(s), want once:\n%s", got, log.String())
+	}
+}
+
+// git can report a push the remote accepted — the connection dropped after
+// the ref moved. The branch is read back: one that carries the resolution is
+// recorded as updated, so the stop names it; a push that truly failed is not.
+func TestLandReadsTheBranchBackAfterAFailedPush(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		script  string // the receive-pack the train's push runs
+		updated bool
+	}{
+		{"accepted, then reported failed", "#!/bin/sh\ngit receive-pack \"$@\"\nexit 1\n", true},
+		{"refused", "#!/bin/sh\nexit 1\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, prs := goldenConflictLot(t)
+			rep := greenLot(t, f, prs)
+			if len(rep.Steps[1].Regenerated) == 0 {
+				t.Fatal("fixture: #2's step regenerated nothing, the test needs a branch update")
+			}
+			wrapper := filepath.Join(t.TempDir(), "receive-pack.sh")
+			writeFiles(t, filepath.Dir(wrapper), map[string]string{filepath.Base(wrapper): tc.script})
+			mustGit(t, f.dir, "config", "remote.origin.receivepack", "sh "+wrapper)
+			gh := newFakeGitHub(t, f, prs)
+			err := lander(f, gh).Land(context.Background(), rep)
+			branch := mustGit(t, f.origin, "rev-parse", "refs/heads/pr-2")
+			if err == nil || !strings.Contains(err.Error(), "stopped before #2") || fmt.Sprint(gh.merges) != "[1]" {
+				t.Fatalf("err %v, merges %v — want a stop before #2's merge", err, gh.merges)
+			}
+			if !tc.updated {
+				if branch != prs[1].HeadSHA || len(rep.BranchUpdates) != 0 || strings.Contains(err.Error(), "went through") {
+					t.Fatalf("branch %s, updates %+v, err %v — want a refused push recorded as nothing", short(branch), rep.BranchUpdates, err)
+				}
+				return
+			}
+			if branch == prs[1].HeadSHA {
+				t.Fatal("fixture: the wrapper's push did not move the branch")
+			}
+			if len(rep.BranchUpdates) != 1 || rep.BranchUpdates[0].To != branch || !strings.Contains(err.Error(), "the push went through") || !strings.Contains(err.Error(), "branches already carrying the train's resolution: #2") {
+				t.Fatalf("updates %+v, err %v — want the accepted push recorded and named", rep.BranchUpdates, err)
+			}
+		})
 	}
 }
