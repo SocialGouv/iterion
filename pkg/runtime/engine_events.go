@@ -46,7 +46,9 @@ func (e *Engine) emitBranch(ctx context.Context, runID, branchID string, typ sto
 	if typ == store.EventNodeFinished && nodeID != "" {
 		data = withFinishStamps(data, nodeMayWriteScratch(e.workflow, nodeID), onCycle(e.workflow, nodeID))
 	}
-	if typ == store.EventRunStarted || typ == store.EventRunResumed {
+	// A warm continuation (ADR-183) opens no attempt: the run never left
+	// the one its pause belongs to.
+	if typ == store.EventRunStarted || (typ == store.EventRunResumed && !resumedInPlace(data)) {
 		var err error
 		data, err = e.recordAttempt(ctx, runID, data)
 		if err != nil {

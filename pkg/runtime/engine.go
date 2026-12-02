@@ -268,14 +268,23 @@ type Engine struct {
 	simulation               Simulation                           // a dry run's answers to the waits on the world; zero for every production engine. Set via WithSimulation.
 	sandboxRunObserver       func(sandbox.Run)                    // optional: invoked with the live sandbox Run right after it starts, so the host (cloud runner) can drive mid-run file-secret refresh against the driver's SecretFileRefresher. nil disables it. Set via WithSandboxRunObserver.
 	sharedSandbox            *SharedSandbox                       // optional: a PARENT run's live sandbox this engine executes in, instead of starting its own (a subbot child). Set via WithSharedSandbox; nil = this engine decides its own sandbox.
-	activeShare              *SharedSandbox                       // the facts of the sandbox this run executes in (own or shared), handed to subbot children through SubbotRequest.ParentSandbox; nil when the run has no sandbox
-	answersBell              answersDoorbell                      // in-process fast-path waking await_answers nodes when an async interaction is answered (ADR-081); rung via NotifyInteractionAnswered
-	extraSkills              []string                             // operator-added skills, additive to the workflow
-	extraSkillsOrigin        string                               // flag, env, or resume
-	permissionOverride       string                               // persisted run-level tool gate choice
-	codemodeOverride         string                               // persisted launch-time codemode choice (ADR-165)
-	codemodeBoundsOverride   *scripthost.Limits                   // persisted launch-time codemode bounds raise
-	activeResumePauseHandoff string                               // fence of the locally claimed pause handoff
+	// Warm pauses (ADR-183, warm_hold.go): the holder a warm-eligible pause's
+	// sandbox is offered to, the pause noted for that offer, the held sandbox
+	// this engine adopts instead of starting one (and whether it did), and the
+	// in-place binding of a warm continuation.
+	warmHolder               WarmHolder
+	warmPause                *warmPause
+	adoptedSandbox           *HeldSandbox
+	sandboxAdopted           bool
+	inPlace                  *InPlaceResume
+	activeShare              *SharedSandbox     // the facts of the sandbox this run executes in (own or shared), handed to subbot children through SubbotRequest.ParentSandbox; nil when the run has no sandbox
+	answersBell              answersDoorbell    // in-process fast-path waking await_answers nodes when an async interaction is answered (ADR-081); rung via NotifyInteractionAnswered
+	extraSkills              []string           // operator-added skills, additive to the workflow
+	extraSkillsOrigin        string             // flag, env, or resume
+	permissionOverride       string             // persisted run-level tool gate choice
+	codemodeOverride         string             // persisted launch-time codemode choice (ADR-165)
+	codemodeBoundsOverride   *scripthost.Limits // persisted launch-time codemode bounds raise
+	activeResumePauseHandoff string             // fence of the locally claimed pause handoff
 	resumePauseBudget        *store.ResumePauseBudget
 	resumeCodemodeQueuedAt   time.Time                   // exact queued marker for a published quota restatement
 	resumeCodemodeQuota      store.CodemodeScratchLimits // explicit quota-only restatement for the resume claim
