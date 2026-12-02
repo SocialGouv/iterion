@@ -75,6 +75,53 @@ func TestRestartEmbeddedServer_DropsThePanesOfTheStoppedServer(t *testing.T) {
 	}
 }
 
+// With daemons on and the embedded server as the startup fallback, a pane
+// opened while the server restarts finds its entry still registered and
+// reuses it: no daemon is spawned for a project the server is coming back
+// on. The entry leaves the registry once the restart is through.
+func TestRestartEmbeddedServer_AnOpenMidRestartSpawnsNoDaemon(t *testing.T) {
+	t.Setenv("ITERION_HOME", t.TempDir())
+	t.Setenv("ITERION_DESKTOP_ATTACH_DAEMON", "1")
+	var spawns atomic.Int32
+	origSpawn := startDaemonChild
+	t.Cleanup(func() { startDaemonChild = origSpawn })
+	startDaemonChild = func(dir string) (<-chan error, int, string, error) {
+		spawns.Add(1)
+		return nil, 0, "", context.Canceled
+	}
+	origReload := windowReloader
+	windowReloader = nil
+	t.Cleanup(func() { windowReloader = origReload })
+
+	cfg := NewConfig()
+	alpha := cfg.AddProject(filepath.Join(t.TempDir(), "alpha"))
+	srv := &fakeEmbeddedServer{addr: "127.0.0.1:7777"}
+	app := &App{config: cfg, server: srv}
+	if err := app.startServerForCurrentProject(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	app.mu.Lock()
+	app.registerConnLocked(&activeConn{id: alpha.ID, kind: ProjectKindLocal, serverURL: app.serverURL})
+	app.mu.Unlock()
+
+	cfg.AddProject(filepath.Join(t.TempDir(), "beta")) // now current
+	srv.addr = "127.0.0.1:8888"
+	var midErr error
+	srv.onStart = func() { midErr = app.openLocalConn(&alpha) }
+	if _, err := app.restartServerForCurrentProject(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := spawns.Load(); n != 0 {
+		t.Fatalf("an open during the restart spawned %d daemon(s) (open error: %v), want 0", n, midErr)
+	}
+	if midErr != nil {
+		t.Fatalf("openLocalConn(alpha) during the restart = %v, want the registered entry reused", midErr)
+	}
+	if c := app.lookupConn(alpha.ID); c != nil {
+		t.Fatalf("alpha still registered after the restart as %+v, want it gone with the stopped server", c)
+	}
+}
+
 // With daemons off, the refusal of another project names the ways out the
 // desktop offers: switching the embedded server from its pane, or turning
 // daemons back on.

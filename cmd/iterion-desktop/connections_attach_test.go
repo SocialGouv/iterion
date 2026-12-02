@@ -85,9 +85,15 @@ func TestOpenLocalConn_AttachOffOpensTheEmbeddedProject(t *testing.T) {
 type fakeEmbeddedServer struct {
 	addr string
 	err  error
+	// onStart, when set, runs inside Start: the window in which the stopped
+	// server is not yet back.
+	onStart func()
 }
 
 func (f *fakeEmbeddedServer) Start(context.Context, string, string) (string, error) {
+	if f.onStart != nil {
+		f.onStart()
+	}
 	return f.addr, f.err
 }
 
@@ -112,6 +118,9 @@ func TestOpenLocalConn_AttachOffRefusesAfterAFailedRestart(t *testing.T) {
 	srv.err = errors.New("bind failed")
 	if _, err := app.restartServerForCurrentProject(context.Background()); err == nil {
 		t.Fatal("restart with a failing Start = nil error")
+	}
+	if c := app.lookupConn(a.ID); c != nil {
+		t.Fatalf("%s still registered after a failed restart as %+v, want it gone with the stopped server", a.ID, c)
 	}
 	if err := app.openLocalConn(&a); err == nil {
 		t.Fatalf("openLocalConn(%s) after a failed restart = nil, want a refusal (registered %+v)", a.ID, app.lookupConn(a.ID))

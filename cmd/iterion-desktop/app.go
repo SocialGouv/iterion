@@ -451,18 +451,25 @@ func (a *App) restartServerForCurrentProject(ctx context.Context) (*Project, err
 	}
 
 	a.server.Stop()
-	// The stopped server serves nothing until Start succeeds below, and it
-	// comes back on another port: a pane registered on its URL would reload
-	// onto a closed port, so it leaves the registry.
+	// Until Start returns there is no embedded server to open a pane on:
+	// with daemons off an open is refused. The panes registered on the
+	// stopped server stay in the registry meanwhile, so an open with daemons
+	// on reuses its entry instead of spawning a daemon for a project the
+	// server is coming back on.
 	a.mu.Lock()
-	a.dropConnsOnServerLocked(a.embeddedURL)
+	stoppedURL := a.embeddedURL
 	a.embeddedURL = ""
 	a.mu.Unlock()
 	addr, err := a.server.Start(ctx, dir, storeDir)
+	a.mu.Lock()
+	// The server comes back on another port, or not at all: a pane
+	// registered on the stopped one would reload onto a closed port, so it
+	// leaves the registry.
+	a.dropConnsOnServerLocked(stoppedURL)
 	if err != nil {
+		a.mu.Unlock()
 		return nil, err
 	}
-	a.mu.Lock()
 	a.serverURL = "http://" + addr + "/"
 	a.embeddedURL = a.serverURL
 	if current != nil {
