@@ -352,6 +352,8 @@ One row per package of this module, excluding vendored and generated trees. The 
 | `scripts/ci/affected` | Command affected selects the tests a diff can reach: the Go packages whose test binaries link a changed package, read a changed file, or own it, and… | — |
 | `scripts/ci/inpodbench` | Command inpodbench reports what a codemode child actually confines itself to under the posture it is GIVEN, whether that confinement REFUSES, and… | — |
 | `scripts/ci/mainwatch` | Command mainwatch keeps main from staying red (#3692). | `Git`, `GitHub` |
+| `scripts/ci/readerchange` | Command readerchange is the witness of a reader change confined to the files a pull request edits (#3979). | — |
+| `scripts/ci/readerchange/probe` | Command probe prints how internal/mdcode reads the files named on its standard input, one root-relative slash path per line: for each, the path, the… | — |
 | `scripts/ci/sandboxbenchpod` | Command sandboxbenchpod renders the pod the kubernetes sandbox driver creates for a run, so the codemode posture bench measures THAT pod and not a… | — |
 | `scripts/ci/testcaps` | Command testcaps publishes a deterministic source census of test skips and sleeps, plus optional observations of the runner's literal prerequisites. | — |
 | `scripts/ci/testquarantine` | Command testquarantine reads the checked-in flake quarantine (scripts/ci/test-quarantine.tsv) and prints what the CI jobs consume: 	testquarantine… | — |

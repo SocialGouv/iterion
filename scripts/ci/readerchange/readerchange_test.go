@@ -261,10 +261,10 @@ func TestTheEmbeddedProbeIsTheProbeFile(t *testing.T) {
 // A base the witness cannot extract is the witness's failure, never a
 // reader change: the label does not accept it.
 func TestAnUnextractableBaseIsAnErrorEvenLabelled(t *testing.T) {
-	dir, base := fixture(t)
+	dir, _ := fixture(t)
 	gittest.Run(t, dir, "rm", "-q", "go.sum")
 	gittest.Run(t, dir, "commit", "-q", "-m", "no go.sum")
-	base = strings.TrimSpace(gittest.Run(t, dir, "rev-parse", "HEAD"))
+	base := strings.TrimSpace(gittest.Run(t, dir, "rev-parse", "HEAD"))
 	commitHead(t, dir, map[string]string{
 		"go.sum":                    "",
 		"internal/mdcode/mdcode.go": fakeReader(maskBackticks),
