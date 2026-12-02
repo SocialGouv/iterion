@@ -1217,6 +1217,57 @@ re-invoked after the answer:
 This keeps multi-turn interaction attached to the same node rather than
 mistaking the pause for a completed human node.
 
+### A pause at a human gate stays warm (cloud, ADR-183)
+
+On the cloud fleet, a run that pauses at a `human` node keeps its runner, its
+sandbox and its workspace for a window — 15 minutes by default — instead of
+being parked at once:
+
+- **An answer inside the window continues the run in place.** The same runner
+  adopts the live sandbox and resumes the run through the ordinary resume path:
+  no new clone, no new pod, no scratch restore, no new attempt. Its
+  `run_resumed` carries `in_place: true`, `paused_at` and `waited_ms`.
+- **The window's end parks the run exactly as before**: the scratch banked
+  (ADR-106), the sandbox and the runner slot freed. An answer then resumes it
+  cold, as a new attempt.
+- **Capacity comes first.** When a pool's runner queue holds a delivery nobody
+  can take, the server's warm evictor parks the pool's oldest warm hold.
+- A draining runner parks its holds at once; a cancel ends the hold as a
+  cancel; a rewind parks the hold first, and answers 409 when the park does not
+  land within 60 s.
+- `run_warm_held` and `run_warm_released` (`outcome`: continued, expired,
+  evicted, drained, superseded, cancelled, refused) mark the hold on the
+  timeline; the run document's `warm_hold` records it (since, until, node,
+  runner, pool) while it is live.
+
+Only a pause the run reached at a `human` node stays warm. An agent's
+`ask_user`, a tool approval, a recovery pause and a delegate handoff park at
+once.
+
+**The window** is the run policy's `human_pause_warm`, set per level: the
+platform (`PUT /api/admin/run-policy`), an org (`/api/orgs/{id}/run-policy`), a
+team (`/api/teams/{id}/run-policy`) and a bot in its team
+(`/api/teams/{id}/bots/{bot}/run-policy`). The body is
+`{"policy": {"human_pause_warm": "15m"}}`; `{"policy": null}` clears the level,
+and `expected_updated_at` makes the write a compare-and-set. The nearest level
+that sets it wins, and `"0s"` parks at once. It is resolved at launch and
+frozen on the run (`run_policy`, with the level that won); a run launched
+before it existed parks at once, and a run whose levels could not be read is
+stamped `unavailable` and parks at once.
+
+**How the answer finds its runner.** The server sends it on the run's warm
+subject, `iterion.warm.<run_id>`; the holder replies once the run is claimed
+and the answers recorded. No holder, a refusal or a timeout: the server asks
+the holder to let the run go and resumes it cold. The warm and the cold claim
+compare-and-set the same revision, so an answer is applied once and never
+lost. A continuation also re-asserts the delivery's capacity places (keys,
+gateways) at its claim: a pause holds none of them, and one taken while it
+waited sends the answer down the cold path, which admits the run again.
+
+A runner that dies while it holds a run leaves it paused with no bank of that
+pause: the cold resume refuses the scratch's loss by name, as for a death
+mid-execution, until the operator accepts it.
+
 ### Recovery pauses re-execute the node
 
 A **recovery pause** is written by the recovery dispatcher for a node whose

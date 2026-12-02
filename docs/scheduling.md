@@ -839,6 +839,11 @@ you have accepted their loss.
   that pauses for human input will pause and persist a resumable
   checkpoint (resume it later with [`iterion resume`](resume.md)),
   not block the cron job.
+- **A scheduled cloud run that pauses at a human gate keeps its runner
+  warm** for its run policy's window (15 min by default, ADR-183): plan
+  the runner pool for the approvals that are answered quickly. A
+  launch that finds every runner busy parks the oldest warm hold — see
+  [a pause stays warm](resume.md#a-pause-at-a-human-gate-stays-warm-cloud-adr-183).
 - **A repo-bound schedule mints its clone token at the tick.** A schedule
   whose `repo_url` matched a team repo integration at creation carries
   `repo_integration_id`; each tick resolves that integration's connection
