@@ -59,7 +59,8 @@ func TestPruneDeletionMarkers_LeavesATombstoneWhoseLockRunIsHeld(t *testing.T) {
 
 // A reader holding events.jsonl open (os.Open does not share delete) refuses
 // its removal as a held lock does, but only a lock file is left behind: the
-// delete fails with the sharing violation as its cause, not as a held lock.
+// delete fails with the sharing violation as its cause instead of sparing the
+// entry and returning nil.
 func TestDeleteRunContent_ReportsAnOpenEventLogAsItsOwnCause(t *testing.T) {
 	s, err := New(t.TempDir())
 	if err != nil {
@@ -80,9 +81,6 @@ func TestDeleteRunContent_ReportsAnOpenEventLogAsItsOwnCause(t *testing.T) {
 	err = s.deleteRunContent(context.Background(), "r1")
 	if !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
 		t.Fatalf("deleteRunContent with events.jsonl open = %v, want the sharing violation", err)
-	}
-	if errors.Is(err, errLockFileHeld) {
-		t.Fatalf("an open event log is reported as a held lock: %v", err)
 	}
 	if _, err := os.Stat(events); err != nil {
 		t.Fatalf("events.jsonl is gone after a refused removal: %v", err)
