@@ -233,6 +233,10 @@ var forgeSentinelFamilies = map[string]forgeSentinelFamily{
 		err: forge.ErrAlertNotDismissed, wantStatus: 0,
 		why: "the forge refused a dismissal, the alert is unchanged — the dismissal endpoint reports the item security_alerts_refused_by_forge itself",
 	},
+	"forge.ErrAlertNotOnDefaultBranch": {
+		err: forge.ErrAlertNotOnDefaultBranch, wantStatus: 0,
+		why: "a code-scanning alert with no instance on the default branch — the alert endpoints answer 422 security_alerts_alert_not_on_default_branch themselves",
+	},
 	"forge.ErrAlertsNotEnabled": {
 		err: forge.ErrAlertsNotEnabled, wantStatus: 0,
 		why: "the producer is not switched on for the repository, a channel fact — the read endpoint answers 422 security_alerts_producer_disabled itself",

@@ -99,6 +99,7 @@ import (
 //	  forge.ErrIncompleteRead              0  a list not served whole; the read endpoint answers 502 security_alerts_incomplete_read
 //	  forge.ErrAlertNotDismissed           0  a marker beside the forge's refusal; the dismissal reports security_alerts_refused_by_forge
 //	  forge.ErrAlertsNotEnabled            0  a channel fact; the read endpoint answers 422 security_alerts_producer_disabled
+//	  forge.ErrAlertNotOnDefaultBranch     0  an alert off the default branch; the alert endpoints answer 422 security_alerts_alert_not_on_default_branch
 func forgeUpstreamStatus(err error) (int, string) {
 	if err == nil {
 		return 0, ""

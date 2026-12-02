@@ -68,7 +68,7 @@ and, failing that, the installation's live grant has been read.
 | kind | what | fields |
 |---|---|---|
 | `alerts` | one family's alerts on the default branch, newest-updated first | `source` (`code_scanning` or `dependabot`), `states` (`open` by default; `fixed`, `dismissed`, `auto_dismissed`), `updated_since` (a cursor), `max_pages` |
-| `alert` | one alert | `source`, `number` |
+| `alert` | one alert of the default branch: a code-scanning alert with no instance on it is refused `security_alerts_alert_not_on_default_branch` (422), judged on its instance list, not its latest instance's ref | `source`, `number` |
 | `analyses` | the code-scanning uploads on the default branch, newest first | `created_since` (default 30 days back, at most a year) |
 
 It is a POST because the run is checked: the body names `run_id`, and the
@@ -100,6 +100,7 @@ The answer carries `alerts` (always present on a success, possibly empty),
 | `security_alerts_permission_missing` | 403 | the installation lacks the permission |
 | `security_alerts_rate_limited` | 429 | the forge's rate limit, with its wait |
 | `security_alerts_alert_not_found` | 404 | kind `alert`: no such alert |
+| `security_alerts_alert_not_on_default_branch` | 422 | kind `alert`, or a dismissal's re-read: the code-scanning alert has no instance on the default branch (only a pull request's or another branch's analysis found it) |
 | `security_alerts_forge_error` | 502 | any other forge answer |
 
 ## Dismissing: `POST /api/v1/forge/dismiss-alerts`
@@ -138,7 +139,15 @@ server checks, in order:
 2. **The claim on the grant**, recorded before the forge is asked:
    - an alert already claimed through this grant: `security_alerts_repeat`;
    - a grant at its cap: `security_alerts_cap_reached`.
-3. **The alert, re-read with the per-call token.** It must be open
+
+   A refusal decided after the claim and before the dismissal is sent
+   (steps 3 and the mint) releases the claim: the item takes no cap slot and
+   can be retried after a re-triage. A dismissal that was sent keeps its
+   claim, whatever the answer.
+3. **The alert, re-read with the per-call token.** It must have an instance on
+   the default branch (`security_alerts_alert_not_on_default_branch`): a
+   dismissal is matched by fingerprint, so dismissing an alert only a branch
+   found would also hide it once that branch merged. It must be open
    (`security_alerts_not_open`). It must carry a security severity
    (`security_alerts_severity_unknown`): what the server cannot rate, it does
    not hide. It must not be critical (`security_alerts_severity_critical`).

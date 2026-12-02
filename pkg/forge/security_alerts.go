@@ -229,6 +229,11 @@ const MaxDismissCommentLen = 280
 // is unchanged. Any other error (no answer, a 5xx) leaves the outcome
 // unknown, and the caller must re-read the alert before saying anything
 // about it.
+//
+// GetSecurityAlert reads one alert of the default branch: a code-scanning
+// alert with no instance on it is ErrAlertNotOnDefaultBranch, decided on the
+// alert's instance list, never on its most recent instance's ref (an alert
+// present on the default branch may have last been seen on a pull request).
 type SecurityAlertClient interface {
 	ListSecurityAlerts(ctx context.Context, repo string, q AlertQuery) ([]SecurityAlert, error)
 	GetSecurityAlert(ctx context.Context, repo string, source SecurityAlertSource, number int) (SecurityAlert, error)
@@ -249,6 +254,13 @@ var ErrIncompleteRead = errors.New("forge: incomplete read")
 // or one never sent because the request was malformed: the alert is
 // unchanged.
 var ErrAlertNotDismissed = errors.New("forge: alert not dismissed")
+
+// ErrAlertNotOnDefaultBranch marks a code-scanning alert with no instance
+// on the repository's default branch: one only a pull request's or another
+// branch's analysis found. A posture reader serves the default branch only
+// (ADR-177 §2), and a dismissal is matched by fingerprint, so dismissing it
+// would also hide it once its branch merged.
+var ErrAlertNotOnDefaultBranch = errors.New("forge: alert has no instance on the default branch")
 
 // ErrAlertsNotEnabled marks a repository where the producer is not
 // switched on (code scanning never set up, dependency alerts disabled). A

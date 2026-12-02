@@ -145,6 +145,9 @@ func (c *AdminClient) GetSecurityAlert(ctx context.Context, repo string, source 
 		if err := c.getAlert(ctx, "/repos/"+repo+"/code-scanning/alerts/"+strconv.Itoa(number), "get code scanning alert", PermissionSecurityEvents+":read", &w); err != nil {
 			return forge.SecurityAlert{}, err
 		}
+		if err := c.alertOnDefaultBranch(ctx, repo, number); err != nil {
+			return forge.SecurityAlert{}, err
+		}
 		return w.normalize(), nil
 	case forge.AlertSourceDependabot:
 		var w dependabotAlertWire
@@ -155,6 +158,28 @@ func (c *AdminClient) GetSecurityAlert(ctx context.Context, repo string, source 
 	default:
 		return forge.SecurityAlert{}, fmt.Errorf("github: unknown alert source %q", source)
 	}
+}
+
+// alertOnDefaultBranch checks a code-scanning alert has at least one
+// instance on the default branch: GET
+// /repos/{repo}/code-scanning/alerts/{n}/instances?ref=refs/heads/<default>.
+// None is forge.ErrAlertNotOnDefaultBranch.
+func (c *AdminClient) alertOnDefaultBranch(ctx context.Context, repo string, number int) error {
+	ref, err := c.alertRef(ctx, repo, "")
+	if err != nil {
+		return err
+	}
+	var instances []struct {
+		Ref string `json:"ref"`
+	}
+	path := "/repos/" + repo + "/code-scanning/alerts/" + strconv.Itoa(number) + "/instances?" + url.Values{"ref": {ref}, "per_page": {"1"}}.Encode()
+	if err := c.getAlert(ctx, path, "list code scanning alert instances", PermissionSecurityEvents+":read", &instances); err != nil {
+		return err
+	}
+	if len(instances) == 0 {
+		return fmt.Errorf("%w: github: code scanning alert #%d of %s has no instance on %s", forge.ErrAlertNotOnDefaultBranch, number, repo, ref)
+	}
+	return nil
 }
 
 func (c *AdminClient) getAlert(ctx context.Context, path, op, need string, out any) error {

@@ -49,6 +49,10 @@ type fakeAlertsForge struct {
 	codeScanning map[string][]map[string]any
 	dependabot   map[string][]map[string]any
 	analyses     map[string][]map[string]any
+	// instances lists, per repository and alert number, the refs a
+	// code-scanning alert has an instance on. An alert absent here has one
+	// instance, on its most_recent_instance's ref.
+	instances map[string]map[int][]string
 	// disabled names a producer that is not switched on: "code_scanning",
 	// "dependabot".
 	disabled map[string]bool
@@ -100,6 +104,7 @@ func newFakeAlertsForge(t *testing.T) *fakeAlertsForge {
 		codeScanning: map[string][]map[string]any{},
 		dependabot:   map[string][]map[string]any{},
 		analyses:     map[string][]map[string]any{},
+		instances:    map[string]map[int][]string{},
 		disabled:     map[string]bool{},
 		pageSize:     100,
 		tokens:       map[string]mintedTokenRecord{},
@@ -291,6 +296,32 @@ func newFakeAlertsForge(t *testing.T) *fakeAlertsForge {
 		}
 		page(w, r, records)
 	})
+	mux.HandleFunc("GET /api/v3/repos/{owner}/{repo}/code-scanning/alerts/{n}/instances", func(w http.ResponseWriter, r *http.Request) {
+		record(r)
+		if !gate(w, r, "security_events", "read") {
+			return
+		}
+		f.mu.Lock()
+		a := find(f.codeScanning[r.PathValue("repo")], r.PathValue("n"))
+		n, _ := strconv.Atoi(r.PathValue("n"))
+		refs := f.instances[r.PathValue("repo")][n]
+		if a != nil && refs == nil {
+			refs = []string{a["most_recent_instance"].(map[string]any)["ref"].(string)}
+		}
+		f.mu.Unlock()
+		if a == nil {
+			reply(w, http.StatusNotFound, map[string]any{"message": "Not Found"})
+			return
+		}
+		want := r.URL.Query().Get("ref")
+		out := []map[string]any{}
+		for _, ref := range refs {
+			if want == "" || ref == want {
+				out = append(out, map[string]any{"ref": ref, "state": a["state"], "analysis_key": "k"})
+			}
+		}
+		page(w, r, out)
+	})
 	alertRoute := func(family, perm string, reasons []string) {
 		pick := func(repo string) []map[string]any {
 			if family == "code-scanning" {
@@ -469,6 +500,12 @@ func newAlertsWorld(t *testing.T) *alertsWorld {
 		csAlert("widgets", 4, "open", "medium", alertsEpoch.Add(-3*time.Hour)),
 		csAlert("widgets", 5, "fixed", "high", alertsEpoch.Add(-48*time.Hour)),
 	}
+	feature := csAlert("widgets", 6, "open", "high", alertsEpoch.Add(-5*time.Hour))
+	feature["most_recent_instance"].(map[string]any)["ref"] = "refs/heads/feature"
+	both := csAlert("widgets", 7, "open", "high", alertsEpoch.Add(-6*time.Hour))
+	both["most_recent_instance"].(map[string]any)["ref"] = "refs/pull/12/merge"
+	f.codeScanning["widgets"] = append(f.codeScanning["widgets"], feature, both)
+	f.instances["widgets"] = map[int][]string{6: {"refs/heads/feature"}, 7: {"refs/heads/main", "refs/pull/12/merge"}}
 	f.codeScanning["gadgets"] = []map[string]any{csAlert("gadgets", 1, "open", "high", alertsEpoch)}
 	f.dependabot["widgets"] = []map[string]any{
 		dbAlert("widgets", 11, "open", "high", alertsEpoch),
@@ -565,6 +602,14 @@ func (w *alertsWorld) readAlerts(t *testing.T, token, runID, repo, source string
 	var out securityAlertsResponse
 	_ = json.Unmarshal([]byte(raw), &out)
 	return code, out, raw
+}
+
+// alertsOf is a read answer's list, nil when the answer carries none.
+func alertsOf(out securityAlertsResponse) []forge.SecurityAlert {
+	if out.Alerts == nil {
+		return nil
+	}
+	return *out.Alerts
 }
 
 func (w *alertsWorld) dismiss(t *testing.T, token, runID string, items ...dismissAlertItem) (int, dismissAlertsResponse, string) {
@@ -716,14 +761,14 @@ func TestSecurityAlerts_TheReadMintsAPerCallTokenNarrowedToTheGrantRepository(t 
 	w.f.reset()
 
 	code, out, raw := w.readAlerts(t, vars[forgePublishVarToken], "run-1", "acme/widgets", "code_scanning", nil)
-	if code != http.StatusOK || out.Code != "" || out.Count == nil || *out.Count != 4 {
-		t.Fatalf("read = %d %s, want 200 with the 4 open alerts", code, raw)
+	if code != http.StatusOK || out.Code != "" || out.Count == nil || *out.Count != 6 {
+		t.Fatalf("read = %d %s, want 200 with the 6 open alerts", code, raw)
 	}
 	sev := map[int]string{}
-	for _, a := range out.Alerts {
+	for _, a := range alertsOf(out) {
 		sev[a.Number] = a.SecuritySeverity
 	}
-	if want := map[int]string{1: "high", 2: "critical", 3: "", 4: "medium"}; !maps.Equal(sev, want) {
+	if want := map[int]string{1: "high", 2: "critical", 3: "", 4: "medium", 6: "high", 7: "high"}; !maps.Equal(sev, want) {
 		t.Fatalf("severities = %v, want %v (no security level is unknown, whatever the rule's lint severity)", sev, want)
 	}
 	mints, _, requests := w.f.snapshot()
@@ -803,8 +848,8 @@ func TestSecurityAlerts_AListIsCompleteOrRefused(t *testing.T) {
 	w.f.mu.Unlock()
 
 	code, out, raw := w.readAlerts(t, tok, "run-1", "acme/widgets", "code_scanning", nil)
-	if code != http.StatusOK || out.Count == nil || *out.Count != 4 {
-		t.Fatalf("paged read = %d %s, want all 4 open alerts across 2 pages", code, raw)
+	if code != http.StatusOK || out.Count == nil || *out.Count != 6 {
+		t.Fatalf("paged read = %d %s, want all 6 open alerts across 3 pages", code, raw)
 	}
 
 	w.f.mu.Lock()
@@ -855,11 +900,11 @@ func TestSecurityAlerts_TheCursorAndTheTerminalStates(t *testing.T) {
 		t.Fatalf("read since -90m = %d %s, want alerts 1 and 2", code, raw)
 	}
 	code, out, raw = w.readAlerts(t, tok, "run-1", "acme/widgets", "code_scanning", map[string]any{"states": []string{"fixed", "dismissed"}})
-	if code != http.StatusOK || out.Count == nil || *out.Count != 1 || out.Alerts[0].Number != 5 || out.Alerts[0].State != "fixed" {
+	if code != http.StatusOK || out.Count == nil || *out.Count != 1 || alertsOf(out)[0].Number != 5 || alertsOf(out)[0].State != "fixed" {
 		t.Fatalf("terminal read = %d %s, want alert 5, fixed", code, raw)
 	}
 	code, out, raw = w.readAlerts(t, tok, "run-1", "acme/widgets", "dependabot", nil)
-	if code != http.StatusOK || out.Count == nil || *out.Count != 2 || out.Alerts[0].Package == nil || out.Alerts[0].Package.FirstPatched != "4.17.21" {
+	if code != http.StatusOK || out.Count == nil || *out.Count != 2 || alertsOf(out)[0].Package == nil || alertsOf(out)[0].Package.FirstPatched != "4.17.21" {
 		t.Fatalf("dependabot read = %d %s, want 2 alerts with their first patched version", code, raw)
 	}
 }
@@ -875,7 +920,7 @@ func TestSecurityAlerts_ADisabledProducerAndTheAnalyses(t *testing.T) {
 	code, _, raw := w.post(t, forgeSecurityAlertsPath, tok, map[string]any{"run_id": "run-1", "repo": "acme/widgets", "kind": "analyses", "created_since": alertsEpoch.Add(-60 * 24 * time.Hour)})
 	var an securityAlertsResponse
 	_ = json.Unmarshal([]byte(raw), &an)
-	if code != http.StatusOK || len(an.Analyses) != 2 || an.Analyses[1].Tool != "govulncheck" {
+	if code != http.StatusOK || an.Analyses == nil || len(*an.Analyses) != 2 || (*an.Analyses)[1].Tool != "govulncheck" {
 		t.Fatalf("analyses = %d %s, want both uploads", code, raw)
 	}
 
@@ -1279,6 +1324,43 @@ func TestSecurityAlerts_ARefusalBeforeThePatchReleasesItsClaim(t *testing.T) {
 				t.Fatalf("retry of an unconfirmed dismissal = %s, want repeat", raw)
 			}
 		})
+	}
+}
+
+// Alerts are the default branch's (ADR-177 §2): a code-scanning alert with no
+// instance on the default branch is neither read one by one nor dismissed,
+// while an alert present on it whose most recent instance is on a pull
+// request is, since the instance list is the oracle, not the most recent ref.
+// An empty list says so with an empty array.
+//
+// Mutations witnessed: the default-branch instance check removed from
+// GetSecurityAlert → red on #6 read and dismissed; the check made a
+// most_recent_instance comparison → red on #7 refused; omitempty restored on
+// the alerts list → red on the empty array.
+func TestSecurityAlerts_AlertsAreTheDefaultBranchs(t *testing.T) {
+	w, tok := enforced(t, nil)
+	code, _, raw := w.post(t, forgeSecurityAlertsPath, tok, map[string]any{"run_id": "run-1", "repo": "acme/widgets", "kind": "alert", "source": "code_scanning", "number": 6})
+	var one securityAlertsResponse
+	_ = json.Unmarshal([]byte(raw), &one)
+	if code != http.StatusUnprocessableEntity || one.Code != alertsNotOnDefaultBranch {
+		t.Fatalf("read of a feature-only alert = %d %s, want 422 %s", code, raw, alertsNotOnDefaultBranch)
+	}
+	_, out, raw := w.dismiss(t, tok, "run-1",
+		dismissAlertItem{Source: "code_scanning", Number: 6, Reason: "false positive", ExpectedSeverity: "high"},
+		dismissAlertItem{Source: "code_scanning", Number: 7, Reason: "false positive", ExpectedSeverity: "high"})
+	if len(out.Results) != 2 || out.Results[0].Code != alertsNotOnDefaultBranch || !out.Results[1].Dismissed {
+		t.Fatalf("dismissal = %s, want #6 refused %s and #7 dismissed", raw, alertsNotOnDefaultBranch)
+	}
+	if _, patches, _ := w.f.snapshot(); len(patches) != 1 || patches[0].Number != 7 {
+		t.Fatalf("patches = %+v, want #7 only", patches)
+	}
+
+	w.f.mu.Lock()
+	w.f.dependabot["widgets"] = nil
+	w.f.mu.Unlock()
+	code, _, raw = w.post(t, forgeSecurityAlertsPath, tok, map[string]any{"run_id": "run-1", "repo": "acme/widgets", "kind": "alerts", "source": "dependabot"})
+	if code != http.StatusOK || !strings.Contains(raw, `"alerts":[]`) || !strings.Contains(raw, `"count":0`) {
+		t.Fatalf("empty list = %d %s, want alerts [] and count 0", code, raw)
 	}
 }
 

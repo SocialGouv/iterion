@@ -91,6 +91,9 @@ const (
 	alertsRefusedPermission   = "security_alerts_permission_missing"
 	alertsRefusedCredential   = "security_alerts_credential_unavailable"
 	alertsRefusedNotFound     = "security_alerts_alert_not_found"
+	// alertsNotOnDefaultBranch is a code-scanning alert with no instance on
+	// the default branch: not part of the posture this surface serves.
+	alertsNotOnDefaultBranch = "security_alerts_alert_not_on_default_branch"
 	// alertsProducerDisabled is a channel fact: the producer is not switched
 	// on for the repository. A posture bot reports it; it is not a failure of
 	// the read.
@@ -280,9 +283,11 @@ type securityAlertsResponse struct {
 	// Alerts is the list of kind "alerts": present, possibly empty, on a
 	// success. A read is complete or it is refused, so an empty list means
 	// the forge has none.
-	Alerts   []forge.SecurityAlert    `json:"alerts,omitempty"`
-	Alert    *forge.SecurityAlert     `json:"alert,omitempty"`
-	Analyses []forge.SecurityAnalysis `json:"analyses,omitempty"`
+	// They are pointers so an empty list is written as [] on a success and
+	// the key is absent on a refusal (omitempty would drop an empty slice).
+	Alerts   *[]forge.SecurityAlert    `json:"alerts,omitempty"`
+	Alert    *forge.SecurityAlert      `json:"alert,omitempty"`
+	Analyses *[]forge.SecurityAnalysis `json:"analyses,omitempty"`
 	// Count is the number of alerts or analyses read, always set on a
 	// success, so an empty list is said rather than inferred from an
 	// absent key.
@@ -368,7 +373,7 @@ func (s *Server) handleForgeSecurityAlerts(w http.ResponseWriter, r *http.Reques
 				if alerts == nil {
 					alerts = []forge.SecurityAlert{}
 				}
-				out.Alerts, out.Count = alerts, intPtr(len(alerts))
+				out.Alerts, out.Count = &alerts, intPtr(len(alerts))
 			}
 		case securityAlertsKindAlert:
 			var a forge.SecurityAlert
@@ -391,7 +396,7 @@ func (s *Server) handleForgeSecurityAlerts(w http.ResponseWriter, r *http.Reques
 				if analyses == nil {
 					analyses = []forge.SecurityAnalysis{}
 				}
-				out.Analyses, out.Count = analyses, intPtr(len(analyses))
+				out.Analyses, out.Count = &analyses, intPtr(len(analyses))
 			}
 		}
 		if err != nil {
@@ -435,6 +440,8 @@ func securityAlertsReadFailure(err error) (int, string, string) {
 		return http.StatusBadGateway, alertsIncompleteRead, err.Error()
 	case errors.Is(err, forge.ErrAlertsNotEnabled):
 		return http.StatusUnprocessableEntity, alertsProducerDisabled, err.Error()
+	case errors.Is(err, forge.ErrAlertNotOnDefaultBranch):
+		return http.StatusUnprocessableEntity, alertsNotOnDefaultBranch, err.Error()
 	case errors.As(err, &perm), errors.Is(err, forge.ErrPermissionsNotGranted):
 		return http.StatusForbidden, alertsRefusedPermission, err.Error()
 	case errors.As(err, &st) && st.Limit:
