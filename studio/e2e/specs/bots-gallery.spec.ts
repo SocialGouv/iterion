@@ -14,18 +14,37 @@ test("gallery lists the discovered bots with their manifest metadata", async ({
 }) => {
   await page.goto(studio("/bots"));
 
-  const demo = page.getByRole("button", { name: /Demo Fixture/ });
+  const demo = page.getByRole("button", { name: /^Demo Fixture/ });
   await expect(demo).toBeVisible();
   await expect(demo).toContainText("demo-bot");
   await expect(demo).toContainText(
     "A deterministic tool+compute fixture used by the studio UI e2e suite.",
   );
-  await expect(page.getByRole("button", { name: /Launch Fixture/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Launch Fixture/ })).toBeVisible();
 
   // The search box filters the discovered set, not a hardcoded list.
   await page.getByRole("searchbox", { name: "Search bots" }).fill("launch");
-  await expect(page.getByRole("button", { name: /Demo Fixture/ })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /Launch Fixture/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Demo Fixture/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Launch Fixture/ })).toBeVisible();
+});
+
+// <main> clips (each view owns its scroll): the gallery must scroll itself,
+// or a short window hides every bot below the fold. Scrolled with the wheel,
+// as a person does — a programmatic scrollIntoView would move even a
+// clipped container.
+test("the gallery scrolls to its last bot in a short window", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 320 });
+  await page.goto(studio("/bots"));
+
+  // The card's own button, by its title: each card also carries an "Attach
+  // <bot> to the assistant" grip whose name contains the bot's.
+  const last = page.getByTitle(/'s bot page$/).last();
+  await expect(last).toBeAttached();
+  await expect(last).not.toBeInViewport();
+
+  await page.getByRole("searchbox", { name: "Search bots" }).hover();
+  for (let i = 0; i < 10; i++) await page.mouse.wheel(0, 400);
+  await expect(last).toBeInViewport();
 });
 
 test("bot home renders the manifest the registry read off disk", async ({
@@ -73,5 +92,5 @@ test("guided builder writes a real bundle to the workspace", async ({
 
   // …and the registry picks it up on the next gallery load.
   await page.goto(studio("/bots"));
-  await expect(page.getByRole("button", { name: /Scaffold Probe/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Scaffold Probe/ })).toBeVisible();
 });

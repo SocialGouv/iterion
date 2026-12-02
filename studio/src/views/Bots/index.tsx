@@ -303,8 +303,10 @@ export default function BotsView() {
   const filtering =
     query.trim() !== "" || activeCategory !== null || activeTags.length > 0;
 
+  // <main> clips (each view owns its scroll): the gallery scrolls itself,
+  // or a window shorter than the list hides every bot below the fold.
   return (
-    <div className="flex flex-col gap-3 p-4">
+    <div className="flex h-full flex-col gap-3 overflow-y-auto p-4">
       {/* Both pickers are driven by the import menu's items, never reached
           directly — HiddenFileInput keeps them out of the a11y tree. */}
       <HiddenFileInput
