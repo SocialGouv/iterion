@@ -1659,6 +1659,13 @@ func (s *FilesystemRunStore) writeRunLockedWithNextEpoch(ctx context.Context, r 
 	if loadErr != nil && !errors.Is(loadErr, ErrRunNotFound) {
 		return loadErr
 	}
+	if current == nil {
+		// A whole-document write that finds no run births one: the birth
+		// policy is read here, under the store lock and the run's write lock.
+		if err := RequireLegacyBirth(ctx, s); err != nil {
+			return err
+		}
+	}
 	preservedFormat, err := CheckRunFormatReplacement(ctx, current, r)
 	if err != nil {
 		return err

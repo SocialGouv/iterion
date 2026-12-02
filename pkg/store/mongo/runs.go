@@ -537,6 +537,14 @@ func (s *Store) saveRun(ctx context.Context, r *store.Run, park *store.CapacityP
 	// failure code and a fresh execution epoch. Every other computed field
 	// already resolves on the empty pre-image to what that branch writes.
 	birth := formatPreimage == nil && r.CASVersion == 0
+	if birth {
+		// A whole-document save that finds no run births one (SaveRun,
+		// SaveParkedLaunchRun): the birth policy is read here, before the
+		// insert-only upsert, never when the store was constructed.
+		if err := store.RequireLegacyBirth(ctx, s); err != nil {
+			return err
+		}
+	}
 	bornOrChanged := bson.M{"$or": bson.A{birth, statusChanged}}
 	seqBase := bson.M{"$ifNull": bson.A{"$outcome_seq", 0}}
 	// The document's own (normalized) failure code lands on a status
