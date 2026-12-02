@@ -300,6 +300,13 @@ func (s *Server) reviewLaunchRule(ctx context.Context, g ForgePublishGrant, bot 
 		return fail(http.StatusForbidden, reviewRefusedBotDisabled, fmt.Sprintf("the integration's webhook does not launch %q", bot))
 	}
 	if !cfg.HasBotRules() {
+		// A config with no bot_rules launches the ONE bot it elects for a
+		// pull request, under a key without the bot (forgeIdemKey): any
+		// other bot would take that bot's key on the head, and the elected
+		// reviewer would read its own launch as a duplicate.
+		if rules := s.resolveForgeEventBots(cfg, bundle.ForgeEventPullRequest, ""); len(rules) != 1 || rules[0].BotID != bot {
+			return fail(http.StatusForbidden, reviewRefusedBotDisabled, fmt.Sprintf("bot %q is not the bot the integration's webhook launches on pull requests of %s (a config without bot_rules launches one)", bot, g.Repo))
+		}
 		return cfg, webhooks.BotRule{BotID: bot}, 0, "", ""
 	}
 	for _, rule := range cfg.BotRules {

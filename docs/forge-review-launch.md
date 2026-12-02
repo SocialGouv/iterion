@@ -38,7 +38,7 @@ Each refusal is typed and decided before anything is launched:
 | the run was not itself launched by a review launch (no chain) | `review_launch_chain` |
 | the run's own schedule row still binds the grant: it launched the run, still has the same team, integration and bot, and is enabled | `review_launch_schedule_row` |
 | the row's `max_review_launches` (default 5) is a valid cap. It is a reserved name: no manifest defaults it, so only a team admin sets it on the row | `review_launch_cap_invalid` |
-| the bot is enabled on the repository's integration, its webhook launches it, and its rule claims pull-request events. Its **author** filters are not consulted: this lane is the authenticated exception to them | `review_launch_bot_not_enabled` |
+| the bot is enabled on the repository's integration, its webhook is live (not disabled, not retired) and launches it, and its rule claims pull-request events. A webhook without `bot_rules` launches one bot on a pull request, so only that bot is accepted. Its **author** filters are not consulted: this lane is the authenticated exception to them | `review_launch_bot_not_enabled` |
 | the pull request reads, and is open, on the grant's repository (not a fork), opened by the connection's own App identity (`<slug>[bot]`), on a branch under `iterion/<the run's bot>/`, and created after the run started | `review_launch_pr_unreadable` / `review_launch_pr_not_eligible` |
 | it is at the head the request names | `review_launch_head_moved` |
 | this grant has not launched the same (pull request, head, bot), and is under its cap | `review_launch_repeat` / `review_launch_cap_reached` |

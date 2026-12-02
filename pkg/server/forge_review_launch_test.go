@@ -316,6 +316,17 @@ func TestReviewLaunch_EachRefusalAlone(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
+		// A config with no bot_rules launches ONE bot on a pull request (its
+		// SelectBot), under a key without the bot: a launch of any other bot
+		// would take that bot's key on the head.
+		{name: "legacy config elects another bot", code: reviewRefusedBotDisabled, edit: func(t *testing.T, w *reviewWorld, _ *launchReviewRequest) {
+			cfg, _ := w.s.webhookConfigs.Get(context.Background(), "w1")
+			cfg.BotRules, cfg.DefaultBotID = nil, "code-reviewer"
+			cfg.BotIDs = append(cfg.BotIDs, "code-reviewer")
+			if err := w.s.webhookConfigs.Update(context.Background(), cfg); err != nil {
+				t.Fatal(err)
+			}
+		}},
 		{name: "row deleted", code: reviewRefusedNotBound, edit: func(t *testing.T, w *reviewWorld, _ *launchReviewRequest) {
 			if err := w.scheds.Delete(context.Background(), "sch-1"); err != nil {
 				t.Fatal(err)
@@ -379,6 +390,20 @@ func TestReviewLaunch_TheRowCapsLaunchesAndAFailedLaunchGivesItsSlotBack(t *test
 	w.gc.mu.Unlock()
 	if code, out, raw := w.launch(t, w.req(next)); code != http.StatusConflict || out.Code != reviewRefusedCapReached {
 		t.Fatalf("launch past the cap = %d %s, want 409 %s", code, raw, reviewRefusedCapReached)
+	}
+}
+
+// A config with no bot_rules launches the bot it elects for pull requests:
+// when that is the judge, the review launch reaches it.
+func TestReviewLaunch_ALegacyConfigLaunchesTheBotItElects(t *testing.T) {
+	w := newReviewWorld(t)
+	cfg, _ := w.s.webhookConfigs.Get(context.Background(), "w1")
+	cfg.BotRules, cfg.DefaultBotID = nil, "dep-update-guard"
+	if err := w.s.webhookConfigs.Update(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, raw := w.launch(t, w.req(reviewHead)); code != http.StatusOK || !out.Launched {
+		t.Fatalf("launch through a legacy config electing the judge = %d %s, want launched", code, raw)
 	}
 }
 
