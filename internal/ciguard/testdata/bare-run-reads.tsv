@@ -1,0 +1,334 @@
+# Bare run reads: the census of the reads that load a run record without
+# binding the header they read (ADR-181 D8, Exact P5b #3949). Guard:
+# internal/ciguard/bare_run_reads_test.go (TestBareRunReadsAreOnTheCensus).
+#
+# A fresh read goes through store.ObserveRun, never onto this list. Built from
+# main at 56b576642 with #3949's own migrations; from then on the guard holds it
+# both ways: a new site, or one more read at a listed site, fails; a line
+# naming a read the tree no longer makes fails too, so a migration drops it.
+#
+# Fields, tab-separated: file, enclosing function (F, T.M or (*T).M; "-"
+# outside any function), read, count, reason. The reason opens with its tag:
+#   door   the door itself
+#   store  a store's own read below the door, under its caller's context
+#   test   test support compiled into test binaries only
+#   P5c    queue pickup, migrated by Exact P5c (#3950)
+#   P5d    a listing, migrated by Exact P5d (#3951)
+#   P5e    an API or background reader, migrated by Exact P5e (#3952), or kept
+#          with a reason naming the binding it carries
+cmd/iterion/migrate.go	migrateRun	LoadRun	2	P5e: an API or background reader
+cmd/iterion/scan_shards.go	awaitTerminal	LoadRun	1	P5e: an API or background reader
+internal/subbottest/fixture.go	Fixture.Assert	LoadRun	2	test: test support; a suite reads back the fixture it wrote
+pkg/alert/opsdispatch.go	(*OpsDispatcher).classify	LoadRun	1	P5e: an API or background reader
+pkg/benchmark/asymptote/parser.go	ParseRun	LoadRun	1	P5e: an API or background reader
+pkg/benchmark/discovery/profile.go	ParseRun	LoadRun	1	P5e: an API or background reader
+pkg/benchmark/metrics.go	CollectMetrics	LoadRun	1	P5e: an API or background reader
+pkg/cli/auto_resume.go	autoResumeLoop	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/cli/bench.go	recentRunIDs	LoadRun	1	P5d: a listing reads each record it lists
+pkg/cli/inspect.go	RunInspect	LoadRun	1	P5e: an API or background reader
+pkg/cli/inspect.go	listRuns	LoadRun	2	P5d: a listing reads each record it lists
+pkg/cli/interactions.go	RunAnswer	LoadRun	1	P5e: an API or background reader
+pkg/cli/issue.go	refuseClearWhileRunAlive	LoadRun	1	P5e: an API or background reader
+pkg/cli/reliability.go	filesystemReliabilitySource.LoadRun	LoadRunForListing	1	P5d: a listing reads each record it lists
+pkg/cli/reliability.go	mongoReliabilitySource.LoadRun	LoadRunForListing	1	P5d: a listing reads each record it lists
+pkg/cli/reliability.go	reliabilityReportOver	LoadRun	2	P5e: an API or background reader
+pkg/cli/report.go	RunReport	LoadRun	1	P5e: an API or background reader
+pkg/cli/resume.go	RunResumeWithFile	LoadRunWithValueFormat	3	P5e: an API or background reader
+pkg/cli/run.go	RunRun	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/cli/run.go	buildRunExecutor	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/cli/run.go	cliRunTrust	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/cli/run.go	enrichPausedResult	LoadRun	1	P5e: an API or background reader
+pkg/cli/run.go	subbotRunnerForCLI	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/cli/run_outcome.go	runInteractiveResumeLoop	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/cli/runs_prune.go	RunPrune	LoadRun	2	P5e: an API or background reader
+pkg/cloud/orgsweep/sweep.go	(*Purger).deleteRun	LoadRun	1	P5e: an API or background reader
+pkg/dispatcher/engine_runner.go	(*EngineRunner).spawnSupervisors	LoadRun	1	P5e: an API or background reader
+pkg/dispatcher/loop.go	(*Dispatcher).lastRunHoldBeforeClaim	LoadRun	1	P5e: an API or background reader
+pkg/dispatcher/parked.go	(*Dispatcher).loadRunForDecision	LoadRun	1	P5e: an API or background reader
+pkg/dispatcher/parked.go	(*Dispatcher).reconcileStrandedPaused	LoadRun	1	P5e: an API or background reader
+pkg/dispatcher/reaper.go	(*Dispatcher).loadRunForReap	LoadRun	2	P5e: an API or background reader
+pkg/dispatcher/retry.go	(*Dispatcher).promoteIfOrphaned	LoadRun	1	P5e: an API or background reader
+pkg/dispatcher/subbot.go	subbotRunnerForDispatch	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/dryrun/run.go	runPass	LoadRun	1	P5e: an API or background reader
+pkg/notify/completion.go	(*Notifier).FireForRun	LoadRun	1	P5e: an API or background reader
+pkg/operatormcp/tools_local.go	handleLocalResume	LoadRun	1	P5e: an API or background reader
+pkg/operatormcp/tools_local.go	handleLocalRunCancel	LoadRun	1	P5e: an API or background reader
+pkg/operatormcp/tools_local.go	handleLocalRunGet	LoadRun	1	P5e: an API or background reader
+pkg/operatormcp/tools_local.go	handleLocalRunsList	LoadRun	1	P5d: a listing reads each record it lists
+pkg/runner/loop.go	(*Runner).adoptRunningUnderLock	LoadRunWithValueFormat	2	P5c: the runner reads a run it picked up from the queue
+pkg/runner/loop.go	(*Runner).awaitedAfterEngine	LoadRun	1	P5c: the runner reads a run it picked up from the queue
+pkg/runner/loop.go	(*Runner).buildExecutor	LoadRunWithValueFormat	1	P5c: the runner reads a run it picked up from the queue
+pkg/runner/loop.go	(*Runner).executeRun	LoadRun	2	P5c: the runner reads a run it picked up from the queue
+pkg/runner/loop.go	(*Runner).executorSpec	LoadRun	1	P5c: the runner reads a run it picked up from the queue
+pkg/runner/loop.go	(*Runner).launchOverridesFor	LoadRun	2	P5c: the runner reads a run it picked up from the queue
+pkg/runner/loop.go	(*Runner).resetRetryCircuitAfterSuccessfulExecution	LoadRun	1	P5c: the runner reads a run it picked up from the queue
+pkg/runner/loop.go	(*Runner).resolveDeliveryPreconditions	LoadRun	1	P5c: the runner reads a run it picked up from the queue
+pkg/runner/loop.go	(*Runner).spendResumeIntent	LoadRun	1	P5c: the runner reads a run it picked up from the queue
+pkg/runner/loop.go	(*Runner).supersededAfterEngine	LoadRun	1	P5c: the runner reads a run it picked up from the queue
+pkg/runner/loop.go	(*Runner).supersededUnderLock	LoadRun	1	P5c: the runner reads a run it picked up from the queue
+pkg/runner/loop_capacity.go	(*capacityGuard).notInTransit	LoadRun	1	P5c: the runner reads a run it picked up from the queue
+pkg/runner/loop_capacity.go	(*capacityGuard).parkLostPlace	LoadRun	2	P5c: the runner reads a run it picked up from the queue
+pkg/runner/loop_cred_spend.go	(*Runner).repoForSpend	LoadRun	1	P5c: the runner reads a run it picked up from the queue
+pkg/runner/loop_gitws.go	(*Runner).bankAttemptRef	LoadRun	1	P5c: the runner reads a run it picked up from the queue
+pkg/runner/loop_gitws.go	(*Runner).pushBank	LoadRun	1	P5c: the runner reads a run it picked up from the queue
+pkg/runner/loop_gitws.go	(*Runner).reExecutionReason	LoadRun	1	P5c: the runner reads a run it picked up from the queue
+pkg/runner/loop_gitws.go	(*Runner).recordBankFailure	LoadRun	1	P5c: the runner reads a run it picked up from the queue
+pkg/runner/loop_gitws_restore.go	(*Runner).findBankedChain	LoadRun	1	P5c: the runner reads a run it picked up from the queue
+pkg/runner/loop_lock.go	(*Runner).executeHoldingLease	LoadRunWithValueFormat	1	P5c: the runner reads a run it picked up from the queue
+pkg/runner/reaper.go	sandboxResourceReapable	LoadRun	1	P5c: the runner reads a run it picked up from the queue
+pkg/runner/subbot.go	(*Runner).subbotRunnerUnder	LoadRun	1	P5c: the runner reads a run it picked up from the queue
+pkg/runner/subbot.go	(*Runner).subbotRunnerUnder	LoadRunWithValueFormat	1	P5c: the runner reads a run it picked up from the queue
+pkg/runner/usage_cap.go	(*Runner).storedLaunchVars	LoadRun	1	P5c: the runner reads a run it picked up from the queue
+pkg/runner/usage_retry.go	(*Runner).armUsageWindowRetry	LoadRun	1	P5c: the runner reads a run it picked up from the queue
+pkg/runops/runops.go	callRunGet	LoadRun	1	P5e: an API or background reader
+pkg/runops/runops.go	callRunsList	LoadRun	1	P5d: a listing reads each record it lists
+pkg/runops/runops.go	resolveLineage	LoadRun	1	P5e: an API or background reader
+pkg/runtime/admission.go	(*Engine).admitRun	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/runtime/child_resources.go	(*Engine).persistedParentResources	LoadRun	1	P5e: an API or background reader
+pkg/runtime/engine.go	(*Engine).markFailedBestEffort	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/runtime/engine_resolve.go	(*Engine).resolveRunScratchOwner	LoadRun	1	P5e: an API or background reader
+pkg/runtime/engine_run.go	(*Engine).finalizeOnExit	LoadRunWithValueFormat	2	P5e: an API or background reader
+pkg/runtime/engine_run.go	(*Engine).runInitState	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/runtime/engine_run.go	(*Engine).runPromoteAttachments	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/runtime/engine_run.go	(*Engine).runResolveDoc	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/runtime/engine_run.go	(*Engine).runStartQueued	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/runtime/engine_run.go	(*Engine).saveRunOwned	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/runtime/node_output.go	(*Engine).loadCorrectionEpisode	LoadRun	1	P5e: an API or background reader
+pkg/runtime/output_correction_claim.go	(*Engine).acquireEntryExecution	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/runtime/output_correction_claim.go	(*Engine).acquireResumeEntry	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/runtime/output_correction_execution.go	(*correctionExecution).load	LoadRun	1	P5e: an API or background reader
+pkg/runtime/output_correction_invocation.go	(*Engine).reconcileExecutionAccounts	LoadRun	1	P5e: an API or background reader
+pkg/runtime/prepared_entry.go	stopPreparedSnapshot	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/runtime/prepared_queued_start.go	(*Engine).acquirePreparedQueuedStart	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/runtime/resume.go	(*Engine).ResumeWithHostInputs	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/runtime/resume.go	(*Engine).casSpecializedResumeClaim	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/runtime/resume.go	(*Engine).clearForkSuppliedInputs	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/runtime/resume.go	(*Engine).lostQueuedMove	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/runtime/resume.go	(*Engine).parkResumeSandboxFailure	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/runtime/resume.go	(*Engine).restampWorkflowSource	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/runtime/resume.go	(*Engine).resumeFromFailure	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/runtime/review.go	(*Engine).buildCompanionMessage	LoadRun	1	P5e: an API or background reader
+pkg/runtime/review.go	(*Engine).performGateMerge	LoadRun	1	P5e: an API or background reader
+pkg/runtime/review.go	(*Engine).persistGateMerge	LoadRun	1	P5e: an API or background reader
+pkg/runtime/run_failure.go	(*Engine).handleContextDoneWithDetail	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/runtime/scratch_bank.go	(*Engine).bankScratchOnCleanup	LoadRun	1	P5e: an API or background reader
+pkg/runtime/subbot_correction.go	(*Engine).subbotCorrectionContext	LoadRun	2	P5e: an API or background reader
+pkg/runtime/worktree_refusal.go	(*Engine).reclaimEarlyRefusalWorktree	LoadRun	1	P5e: an API or background reader
+pkg/runview/action_origin.go	(*Service).verifyOrigin	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/runview/admin_list.go	(*Service).adminScan	LoadRun	1	P5d: a listing reads each record it lists
+pkg/runview/admin_list.go	(*Service).adminScan	LoadRunForListing	1	P5d: a listing reads each record it lists
+pkg/runview/admin_list.go	(*Service).adminWindow	ListRunWindow	1	P5d: a listing reads each record it lists
+pkg/runview/conflict_agent.go	(*Service).resolveAllConflictsWithAgent	LoadRun	1	P5e: an API or background reader
+pkg/runview/conflict_agent.go	(*Service).stageAgentResolutions	LoadRun	1	P5e: an API or background reader
+pkg/runview/credential_preview.go	(*Service).ResumeFundingRefusal	LoadRun	1	P5e: an API or background reader
+pkg/runview/detached.go	waitDetachedExit	LoadRun	1	P5e: an API or background reader
+pkg/runview/diagnostic.go	BuildDiagnostic	LoadRun	1	P5e: an API or background reader
+pkg/runview/execution_context.go	rootRunID	LoadRun	1	P5e: an API or background reader
+pkg/runview/executor.go	BuildExecutor	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/runview/executor.go	SourceIssueIDOf	LoadRun	1	P5e: an API or background reader
+pkg/runview/executor.go	recordedMintedSecrets	LoadRun	1	P5e: an API or background reader
+pkg/runview/fork.go	(*Service).Fork	LoadRun	2	P5e: an API or background reader
+pkg/runview/log_origin.go	(*Service).checkLogProducerFailure	LoadRun	1	P5e: an API or background reader
+pkg/runview/log_origin.go	(*Service).resolveLogDecision	LoadRun	1	P5e: an API or background reader
+pkg/runview/pipeline_scheduler.go	(*Service).rebuildPipelineQueue	LoadRun	1	P5e: an API or background reader
+pkg/runview/pipeline_scheduler.go	(*Service).startQueuedRun	LoadRun	1	P5e: an API or background reader
+pkg/runview/pool_guard.go	(*Service).frozenContentBoundary	LoadRun	1	P5e: an API or background reader
+pkg/runview/pool_guard.go	(*Service).frozenPoolStamp	LoadRun	1	P5e: an API or background reader
+pkg/runview/rewind.go	(*Service).ResolveRewindPivot	LoadRun	1	P5e: an API or background reader
+pkg/runview/rewind.go	(*Service).Rewind	LoadRun	1	P5e: an API or background reader
+pkg/runview/rewind_files.go	(*Service).ListWorkspaceSnapshots	LoadRun	1	P5e: an API or background reader
+pkg/runview/rewind_files.go	(*Service).RestoreWorkspaceSnapshot	LoadRun	2	P5e: an API or background reader
+pkg/runview/run_origin.go	CaptureRunOriginIn	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/runview/service.go	(*Service).buildAlertManager	LoadRun	3	P5e: an API or background reader
+pkg/runview/service_artifacts.go	(*Service).listAllArtifactsFromIndex	LoadRun	1	P5e: an API or background reader
+pkg/runview/service_control.go	(*Service).CancelInactiveCtx	LoadRun	2	P5e: an API or background reader
+pkg/runview/service_control.go	(*Service).CommitAndFinalizeCtx	LoadRun	2	P5e: an API or background reader
+pkg/runview/service_control.go	(*Service).PerformMergeCtx	LoadRun	1	P5e: an API or background reader
+pkg/runview/service_control.go	(*Service).QueueMessage	LoadRun	1	P5e: an API or background reader
+pkg/runview/service_control.go	(*Service).ResolveMergeConflictFile	LoadRun	1	P5e: an API or background reader
+pkg/runview/service_control.go	(*Service).loadRunForMerge	LoadRun	1	P5e: an API or background reader
+pkg/runview/service_launch.go	(*Service).Launch	LoadRun	1	P5e: an API or background reader
+pkg/runview/service_launch.go	(*Service).PreflightResume	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/runview/service_launch.go	(*Service).Resume	LoadRunWithValueFormat	2	P5e: an API or background reader
+pkg/runview/service_launch.go	(*Service).answerSubmission	LoadRun	1	P5e: an API or background reader
+pkg/runview/service_launch.go	(*Service).launchSourceFacts	LoadRun	1	P5e: an API or background reader
+pkg/runview/service_launch.go	(*Service).spawnRun	LoadRun	1	P5e: an API or background reader
+pkg/runview/service_launch.go	(*Service).spawnRun	LoadRunWithValueFormat	5	P5e: an API or background reader
+pkg/runview/service_launch.go	(*Service).stampWatchedFromOutput	LoadRun	1	P5e: an API or background reader
+pkg/runview/service_lifecycle.go	(*Service).reconcileOrphans	LoadRun	2	P5e: an API or background reader
+pkg/runview/service_lifecycle.go	(*Service).reconcileRun	LoadRunWithValueFormat	3	P5e: an API or background reader
+pkg/runview/service_lifecycle.go	(*Service).sandboxContainerReapable	LoadRun	1	P5e: an API or background reader
+pkg/runview/service_lifecycle.go	watchDetachedExit	LoadRun	1	P5e: an API or background reader
+pkg/runview/service_live_events.go	(*liveEventStreams).subscribe	LoadRun	1	P5e: an API or background reader
+pkg/runview/service_live_logs.go	(*liveLogMerge).applyWake	LoadRun	1	P5e: an API or background reader
+pkg/runview/service_live_logs.go	(*liveLogMerge).run	LoadRun	1	P5e: an API or background reader
+pkg/runview/service_live_logs.go	(*liveLogMerge).statusPoll	LoadRun	1	P5e: an API or background reader
+pkg/runview/service_live_logs.go	(*liveLogMerge).stillTerminal	LoadRun	1	P5e: an API or background reader
+pkg/runview/service_log.go	(*Service).classifyRunLogExit	LoadRun	1	P5e: an API or background reader
+pkg/runview/service_log.go	(*Service).recordLogBirth	LoadRun	1	P5e: an API or background reader
+pkg/runview/service_runs.go	(*Service).DeleteRunCtx	LoadRun	1	P5e: an API or background reader
+pkg/runview/service_runs.go	(*Service).ListChildren	LoadRun	1	P5d: a listing reads each record it lists
+pkg/runview/service_runs.go	(*Service).ListRunRecordsCtx	LoadRun	1	P5d: a listing reads each record it lists
+pkg/runview/service_runs.go	(*Service).ListRunRecordsCtx	LoadRunForListing	1	P5d: a listing reads each record it lists
+pkg/runview/service_runs.go	(*Service).LoadRun	LoadRun	1	P5e: an API or background reader
+pkg/runview/service_runs.go	(*Service).LoadRunCtx	LoadRun	1	P5e: an API or background reader
+pkg/runview/service_runs.go	(*Service).RenameRunCtx	LoadRun	1	P5e: an API or background reader
+pkg/runview/service_runs.go	(*Service).SnapshotCtx	LoadRun	1	P5e: an API or background reader
+pkg/runview/service_runs.go	(*Service).listRunRecordsWindow	ListRunWindow	1	P5d: a listing reads each record it lists
+pkg/runview/service_runs.go	BuildChildrenFromStore	LoadRun	1	P5d: a listing reads each record it lists
+pkg/runview/service_stream.go	(*Service).eventTerminalCatchUp	LoadRun	1	P5e: an API or background reader
+pkg/runview/service_stream.go	(*Service).loadLogAdmission	LoadRun	1	P5e: an API or background reader
+pkg/runview/service_stream.go	(*Service).planLogs	LoadRun	1	P5e: an API or background reader
+pkg/runview/skills.go	(*Service).ListRunBundleSkills	LoadRun	1	P5e: an API or background reader
+pkg/runview/snapshot.go	BuildSnapshot	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/runview/subbot.go	(*Service).subbotRunnerUnder	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/runview/subbot.go	AwaitSubbotTerminal	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/runview/subbot.go	ReattachSubbotChild	LoadRun	1	P5e: an API or background reader
+pkg/runview/subbot.go	ReattachSubbotChild	LoadRunWithValueFormat	1	P5e: an API or background reader
+pkg/runview/subbot.go	SubbotParentTrust	LoadRun	1	P5e: an API or background reader
+pkg/runview/workflow_export.go	buildWireWorkflow	LoadRun	1	P5e: an API or background reader
+pkg/runview/workspace_checkpoint.go	LoadWorkspaceCheckpoint	LoadRun	1	P5e: an API or background reader
+pkg/schedgate/live_runs.go	LiveAndStaleRunsForSchedule	LoadRun	1	P5d: a listing reads each record it lists
+pkg/server/assistant_context.go	loadAssistantRunExpecting	LoadRun	1	P5e: an API or background reader
+pkg/server/assistant_mission.go	(*assistantMissionCoordinator).rewindCurrentSourceAt	LoadRun	1	P5e: an API or background reader
+pkg/server/assistant_run_watch.go	(*assistantWatchCoordinator).listIssueWatchers	LoadRun	1	P5d: a listing reads each record it lists
+pkg/server/assistant_run_watch.go	(*assistantWatchCoordinator).listIssueWatchers	LoadRunForListing	1	P5d: a listing reads each record it lists
+pkg/server/assistant_run_watch.go	(*assistantWatchCoordinator).reconcileArmedWatches	LoadRun	1	P5e: an API or background reader
+pkg/server/cloudpublisher/capacity_subjects.go	(*Publisher).lostCapacityStampRefusal	LoadRun	1	P5e: an API or background reader
+pkg/server/cloudpublisher/publisher.go	(*Publisher).CancelRunWithReason	LoadRun	2	P5e: an API or background reader
+pkg/server/cloudpublisher/publisher.go	(*Publisher).SubmitResume	LoadRun	2	P5e: an API or background reader
+pkg/server/cloudpublisher/publisher.go	(*Publisher).priorSubmission	LoadRun	1	P5e: an API or background reader
+pkg/server/cloudpublisher/steer.go	(*Publisher).SteerRun	LoadRun	1	P5e: an API or background reader
+pkg/server/forge_gate_autofix.go	(*Server).autofixForRunID	LoadRun	1	P5e: an API or background reader
+pkg/server/forge_gate_reconcile.go	(*Server).reconcileGateForRunID	LoadRun	1	P5e: an API or background reader
+pkg/server/forge_gate_relaunch.go	(*Server).gateRunError	LoadRun	1	P5e: an API or background reader
+pkg/server/forge_gate_relaunch.go	(*Server).relaunchStillRunning	LoadRun	1	P5e: an API or background reader
+pkg/server/forge_publish_expiry.go	(*Server).expireForgePublishGrantForRun	LoadRun	1	P5e: an API or background reader
+pkg/server/forge_security_alerts.go	(*Server).authorizeScheduleGrantCall	LoadRun	1	P5e: an API or background reader
+pkg/server/forge_workflow_dispatch.go	(*Server).handleForgeDispatchWorkflow	LoadRun	1	P5e: an API or background reader
+pkg/server/launch_gate.go	(*Server).gateConcurrency	LoadRun	1	P5e: an API or background reader
+pkg/server/outcome_router.go	(*Server).routeOutcomeOfferBefore	LoadRun	2	P5e: an API or background reader
+pkg/server/outcome_spine.go	(*Server).stampRunOutcome	LoadRun	1	P5e: an API or background reader
+pkg/server/pipeline_admission.go	(*Server).finishedForksByIssue	LoadRun	1	P5d: a listing reads each record it lists
+pkg/server/pipeline_admission.go	(*Server).finishedForksByIssue	LoadRunForListing	1	P5d: a listing reads each record it lists
+pkg/server/pipeline_admission.go	(*Server).reconcileFinishedTickets	LoadRun	1	P5e: an API or background reader
+pkg/server/pipeline_admission.go	pipelineTicketLaunchable	LoadRun	1	P5e: an API or background reader
+pkg/server/queue_sweeper.go	(*Server).handleDLQReplay	LoadRun	1	P5e: an API or background reader
+pkg/server/retry_probe.go	(*Server).standDownProbedRetry	LoadRun	1	P5e: an API or background reader
+pkg/server/retry_sweeper.go	(*Server).resumeDueRetry	LoadRun	2	P5e: an API or background reader
+pkg/server/retry_sweeper.go	(*Server).retryMaxAttempts	LoadRun	1	P5e: an API or background reader
+pkg/server/run_delegation.go	(*Server).prepareRunDelegation	LoadRun	1	P5e: an API or background reader
+pkg/server/runs_control.go	(*Server).shareForkGrant	LoadRun	1	P5e: an API or background reader
+pkg/server/schedules_gate.go	tenantRunLister.LoadRun	LoadRun	1	P5e: an API or background reader
+pkg/server/server.go	(*Server).boardMCPServiceOption	LoadRun	1	P5e: an API or background reader
+pkg/server/watch_coordinator.go	(*watchCoordinator).fanOut	LoadRun	1	P5e: an API or background reader
+pkg/server/webhooks_common.go	(*Server).runIsStoppable	LoadRun	1	P5e: an API or background reader
+pkg/server/webhooks_handoff.go	(*Server).realWebhookHandoff	LoadRun	1	P5e: an API or background reader
+pkg/store/attempt.go	(*FilesystemRunStore).LoadAttempt	LoadRun	1	store: a store method's own read below the door, under its caller's context
+pkg/store/credslot_fs.go	(*FilesystemRunStore).evictStaleCredSlotHolders	LoadRun	1	P5e: the credential-slot ledger reads each holder's run to judge it stale
+pkg/store/human_wait.go	HasBlockingHumanWait	LoadRun	1	P5e: the stall watchdog's oracle reads the root it is asked about
+pkg/store/human_wait.go	HasBlockingHumanWaitWithRoot	LoadRun	1	P5e: the stall watchdog's oracle reads each descendant of the root
+pkg/store/mongo/artifacts.go	(*Store).LoadLatestArtifact	LoadRun	1	store: a store method's own read below the door, under its caller's context
+pkg/store/mongo/attachments.go	(*Store).ListAttachments	LoadRun	1	store: a store method's own read below the door, under its caller's context
+pkg/store/mongo/attachments.go	(*Store).OpenAttachment	LoadRun	1	store: a store method's own read below the door, under its caller's context
+pkg/store/mongo/attachments.go	(*Store).PresignAttachment	LoadRun	1	store: a store method's own read below the door, under its caller's context
+pkg/store/mongo/attachments.go	(*Store).RemoveAttachment	LoadRun	1	store: a store method's own read below the door, under its caller's context
+pkg/store/mongo/attempt.go	(*Store).LoadAttempt	LoadRun	1	store: a store method's own read below the door, under its caller's context
+pkg/store/mongo/attempt.go	(*Store).RecordAttempt	LoadRun	1	store: a store method's own read below the door, under its caller's context
+pkg/store/mongo/irblobs.go	(*Store).GetIRBlob	LoadRun	2	store: a store method's own read below the door, under its caller's context
+pkg/store/mongo/output_correction_cas.go	(*Store).mutateOutputCorrection	LoadRun	1	store: a store method's own read below the door, under its caller's context
+pkg/store/mongo/run_create.go	(*Store).CreateRunWithValueFormat	LoadRun	1	store: the parent a child birth inherits from, read under the birth's context (ADR-181 D4)
+pkg/store/mongo/runs.go	(*Store).UpdateRunStatusCoded	LoadRun	1	store: names the refusal of a status write that matched no document
+pkg/store/mongo/runs.go	(*Store).failRunCheckpointed	LoadRun	1	store: names the refusal of a checkpointed failure that matched no document
+pkg/store/observe_run.go	ObserveRun	LoadRun	1	door: the load under the binding of the header ObserveRun observed
+pkg/store/observe_run.go	unobservedRunRefusal	LoadRun	1	door: the load that answers a failed observation in the classes LoadRun gives it; it serves no reader
+pkg/store/run_create_fs.go	(*FilesystemRunStore).newRunFromSpec	LoadRun	1	store: the parent a child birth inherits from, read under the birth's context (ADR-181 D4)
+pkg/store/run_invocation.go	PrepareRunInvocation	LoadRunWithValueFormat	1	P5e: the existing-run arm of the invocation port reads the run it prepares
+pkg/store/store_artifacts.go	(*FilesystemRunStore).LoadLatestArtifact	LoadRun	1	store: a store method's own read below the door, under its caller's context
+pkg/store/store_run.go	(*FilesystemRunStore).LoadRunForListing	LoadRun	1	store: the filesystem listing projection is LoadRun without the recorded source
+pkg/store/store_run.go	(*FilesystemRunStore).filterRunsSortedChecked	LoadRun	1	P5d: the filesystem reverse-query scan reads each run it filters and skips one it cannot read
+pkg/store/storetest/ambiguous_cancel.go	testAmbiguousCancellation	LoadRun	1	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/approval_spend.go	testToolApprovalSpend	LoadRun	1	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/attempts.go	AttemptSnapshots	LoadRun	1	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/await_answers_wait.go	RunAwaitAnswersWaitConformance	LoadRun	2	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/birth_identity.go	testBirthIdentity	LoadRun	2	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/bound_delete.go	requireBoundDeleteRunIntact	LoadRun	1	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/bound_delete.go	testBoundDeleteRefusesASuccessor	LoadRun	3	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/capacity_transit.go	loadForTransit	LoadRun	1	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/codemode_scratch.go	CodemodeScratch	LoadRun	1	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	SeedParentRun	LoadRun	1	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	capacityStampedRun	LoadRun	1	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	loadRunOrFatal	LoadRun	1	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testCapacitySubjectHolder	LoadRun	1	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testCapacitySubjectIsNotAFingerprint	LoadRun	3	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testCapacitySubjectStampRoundTrip	LoadRun	2	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testChildOfAnUnreadableParentIsRefused	LoadRun	1	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testChildRunInheritsTrust	LoadRun	3	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testCodemodeQuotaResumeClaim	LoadRun	7	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testCreateLoad	LoadRun	1	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testCredFingerprintMeter	LoadRun	4	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testCredSlotLedger	LoadRun	3	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testDeleteRun	LoadRun	4	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testDeliverableWatchers	LoadRun	2	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testEndReasonLifecycle	LoadRun	1	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testFailRunTerminal	LoadRun	2	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testFailureCodeLifecycle	LoadRun	6	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testFinalContinuationDisarmsRetry	LoadRun	4	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testForkSuppliedInputsRoundTrip	LoadRun	3	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testMergeClaimCAS	LoadRun	2	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testNodeFailureStreaksFollowTheCheckpoint	LoadRun	1	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testNodesServed	LoadRun	2	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testOutcomeSeqAndTypedCauses	LoadRun	1	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testOutputCorrectionStore	LoadRun	2	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testOutputsSurviveTerminal	LoadRun	1	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testParallelCheckpointRoundTrip	LoadRun	1	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testParentedRunCreator	LoadRun	1	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testPausePointerLifecycle	LoadRun	6	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testQueuedAttemptCAS	LoadRun	3	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testQueuedAttemptClaim	LoadRun	1	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testQueuedFlipRevert	LoadRun	8	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testQueuedResumeRelease	LoadRun	2	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testReverseTreeQueries	LoadRun	2	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testRouteDecisionRegistry	LoadRun	6	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testRoutingPolicyImmutable	LoadRun	7	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testRunListingProjection	LoadRun	2	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testRunListingProjection	LoadRunForListing	1	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testRunTrustImmutable	LoadRun	7	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testRunTrustRoundTrip	LoadRun	2	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testRunsForPR	LoadRun	1	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testSaveRunHostileValues	LoadRun	2	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testSaveRunPreservesLiveMergeClaim	LoadRun	2	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testSaveRunVersionConflicts	LoadRun	2	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testScheduleReverseQuery	LoadRun	2	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testSessionLedgerSurvivesTheFailureCheckpoint	LoadRun	1	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testSetRunBudgetOverrides	LoadRun	4	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testSetRunBudgetSnapshot	LoadRun	3	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testSetRunRecordedSource	LoadRun	3	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testSetRunnerVersion	LoadRun	2	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testStatusTransitions	LoadRun	2	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testSubbotChildren	LoadRun	2	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testTombstoneRefusesWriters	LoadRun	1	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testTransitionSideEffects	LoadRun	5	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testWatchedIssues	LoadRun	1	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testWatcherCursorStore	LoadRun	2	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/merge_expected_birth.go	requireMergeBirthState	LoadRun	1	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/merge_expected_birth.go	seedMergeBirthRun	LoadRun	1	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/output_correction.go	correctionLoad	LoadRun	1	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/pre_engine_refusal.go	RunPreEngineRefusalConformance	LoadRun	1	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/reported_session.go	RunReportedSession	LoadRun	3	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/resume_pause_handoff.go	testResumePauseHandoff	LoadRun	1	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/usage_iteration_prototype.go	RunUsageIterationPrototype	LoadRun	3	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/usage_observation_prototype.go	RunUsageObservationPricingPrototype	LoadRun	1	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/usage_observation_prototype.go	RunUsageObservationPrototype	LoadRun	1	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/usage_origin_conformance.go	RunUsageOriginConformance	LoadRun	2	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/usage_projection_v2.go	RunUsageProjectionV2	LoadRun	2	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/usage_projection_v2.go	RunUsageProjectionV2Upgrade	LoadRun	3	test: test support; a suite reads back the fixture it wrote
+pkg/store/value_format.go	LoadRunWithValueFormat	LoadRun	1	store: the format-binding read itself; its callers are on this census
+pkg/supervise/coordinator.go	(*Coordinator).restoreCursor	LoadRun	1	P5e: an API or background reader
+pkg/supervise/inproc.go	(*StoreInjector).inject	LoadRun	1	P5e: an API or background reader
+pkg/trigger/runoutcome.go	BuildRunOutcome	LoadRun	1	P5e: an API or background reader
+pkg/usernotify/dispatcher.go	(*Dispatcher).build	LoadRun	1	P5e: an API or background reader
+pkg/worktreepool/classify.go	deleteRunRecord	LoadRun	1	P5e: an API or background reader
+pkg/worktreepool/classify.go	loadRunStatuses	LoadRun	1	P5d: a listing reads each record it lists
+pkg/worktreepool/classify.go	lockRun	LoadRun	1	P5e: an API or background reader
+pkg/worktreepool/classify.go	reloadRunStatus	LoadRun	1	P5e: an API or background reader
