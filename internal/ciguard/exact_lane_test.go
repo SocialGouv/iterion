@@ -891,15 +891,16 @@ func TestExactLaneMongoBlockExitsOnBothVerdicts(t *testing.T) {
 // laneFailureStream is a red go test -json stream: its events are go1.26's,
 // trimmed of times and stack frames. m/g fails to build, m/p fails a test,
 // m/h panics in init, m/x exits from TestMain and m/tm times out: only m/p
-// has a failing test. In m/tm, TestHang hangs beside the parallel TestQuick,
-// which passes, and test2json tags the timeout panic with TestQuick, the
-// last test it framed. m/ok passes, with a test that prints a line starting
-// with "panic: ".
+// has a failing test, which logs a line holding "panic: " past its start. In
+// m/tm, TestHang hangs beside the parallel TestQuick, which passes, and
+// test2json tags the timeout panic with TestQuick, the last test it framed.
+// m/ok passes, with a test that prints a line starting with "panic: ".
 const laneFailureStream = `{"ImportPath":"m/g [m/g.test]","Action":"build-output","Output":"# m/g [m/g.test]\n"}
 {"ImportPath":"m/g [m/g.test]","Action":"build-output","Output":"g/g_test.go:5:28: undefined: undefinedThing\n"}
 {"ImportPath":"m/g [m/g.test]","Action":"build-fail"}
 {"Action":"output","Package":"m/g","Output":"FAIL\tm/g [build failed]\n"}
 {"Action":"fail","Package":"m/g","Elapsed":0,"FailedBuild":"m/g [m/g.test]"}
+{"Action":"output","Package":"m/p","Test":"TestP","Output":"    p_test.go:4: the handler recovered panic: lease lost\n"}
 {"Action":"output","Package":"m/p","Test":"TestP","Output":"    p_test.go:5: plain failure\n"}
 {"Action":"output","Package":"m/p","Test":"TestP","Output":"--- FAIL: TestP (0.00s)\n"}
 {"Action":"fail","Package":"m/p","Test":"TestP","Elapsed":0}
@@ -934,9 +935,11 @@ const laneFailureStream = `{"ImportPath":"m/g [m/g.test]","Action":"build-output
 
 // laneSecondFailureStream is the other red invocation's go test -json
 // stream, as the conformance member logs it with its stderr merged in: the
-// go command's warning comes first. m/a dies of a runtime fatal error, and
+// go command's warning comes first, then a bare JSON number, a line that
+// parses as JSON and is no event. m/a dies of a runtime fatal error, and
 // m/ok fails a test in this invocation.
 const laneSecondFailureStream = `go: warning: "./empty/..." matched no packages
+42
 {"Action":"run","Package":"m/a","Test":"TestMapWrites"}
 {"Action":"output","Package":"m/a","Test":"TestMapWrites","Output":"fatal error: concurrent map writes\n"}
 {"Action":"output","Package":"m/a","Test":"TestMapWrites","Output":"goroutine 27 [running]:\n"}
@@ -953,8 +956,9 @@ const laneSecondFailureStream = `go: warning: "./empty/..." matched no packages
 // every failed package of both, the one that failed to build, panicked in
 // init, exited from TestMain, timed out or died of a runtime fatal error
 // included, with the build error, the panic and the fatal error. It reads
-// past a line that is not JSON, names no test beside a panic, and lists a
-// panic line only from a package that failed in the same stream.
+// past a line that is not JSON and a JSON line that is no object, names no
+// test beside a panic, and lists a panic line only from a package that failed
+// in the same stream, and only when the line starts with it.
 func TestExactLaneFailureListingNamesEveryCulprit(t *testing.T) {
 	if _, err := exec.LookPath("jq"); err != nil {
 		t.Fatalf("jq is required by the lane blocks' failure listing; it is declared in devbox.json, so run through `devbox run --`: %v", err)
@@ -981,6 +985,7 @@ func TestExactLaneFailureListingNamesEveryCulprit(t *testing.T) {
 	refused := map[string]string{
 		"TestQuick":                 "names TestQuick, which passed, as the test of m/tm's timeout panic",
 		"printed by a passing test": "lists a panic line of m/ok from the stream where m/ok passed",
+		"lease lost":                "lists a log line of m/p that holds \"panic: \" past its start",
 	}
 	tasks := readExactLaneTasks(t)
 	for _, sc := range []struct {
