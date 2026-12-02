@@ -45,6 +45,10 @@ import "strings"
 //     was already refused. The partition is held by
 //     TestEveryDeniedEnvKeyReachesADotenvPlantClassOrAnExemption in
 //     pkg/sandbox/devcontainer, where the full table lives.
+//   - ALLUSERSPROFILE: a machine-wide directory, not a user's home, and
+//     neither the tree nor its vendored modules read it, in any case. A
+//     reader that appears is the evidence that adds it here, as it added
+//     PROGRAMDATA.
 var executionPrefixes = []string{
 	// The dynamic loader: LD_PRELOAD / LD_AUDIT load the planter's shared
 	// object into every process iterion forks; LD_LIBRARY_PATH moves the
@@ -136,6 +140,26 @@ var executionNames = map[string]bool{
 	// The command search path and the home every configuration file above
 	// resolves from when its own variable is unset — `~/.gitconfig` first.
 	"PATH": true, "HOME": true,
+	// The same homes as Windows spells them, refused by name on every OS
+	// like the rest of this table. USERPROFILE is the home Go's
+	// os.UserHomeDir and node's os.homedir read — the claude CLI's user
+	// settings and hooks under ~/.claude, the reason CLAUDE_CONFIG_DIR is
+	// refused — and the one the vendored AWS SDK resolves ~/.aws from.
+	// HOMEDRIVE+HOMEPATH is what Git for Windows sets HOME from when HOME is
+	// unset, before USERPROFILE (compat/mingw.c setup_windows_environment):
+	// the same ~/.gitconfig HOME moves; the vendored nats client resolves
+	// its home in that order too. APPDATA and LOCALAPPDATA are the XDG
+	// twins: Go's os.UserConfigDir and os.UserCacheDir, the Git/config Git
+	// for Windows reads under AppData, gcloud's application-default
+	// credentials the vendored oauth2 reads under APPDATA.
+	"USERPROFILE": true, "HOMEDRIVE": true, "HOMEPATH": true,
+	"APPDATA": true, "LOCALAPPDATA": true,
+	// The machine-wide data directory, read by the vendored MSAL that
+	// azidentity's DefaultAzureCredential drives (the keyless Foundry
+	// provider): a himds.exe under %ProgramData%\AzureConnectedMachineAgent
+	// switches the managed-identity source to Azure Arc, and the Tokens
+	// directory beside it is where Arc's secret file is trusted from.
+	"PROGRAMDATA": true,
 	// The agents' config homes: a planted one hands the CLI the
 	// repository's own settings — hooks and permission gates included.
 	// opencode is one of the engine's own backends (pkg/backend/delegate
@@ -153,6 +177,30 @@ var executionNames = map[string]bool{
 	"OPENCODE_CONFIG_DIR":     true,
 	"OPENCODE_CONFIG_CONTENT": true,
 	"OPENCODE_PERMISSION":     true,
+	// The claude CLI's own shell choices, spelled exact like
+	// CLAUDE_CONFIG_DIR: CLAUDE_CODE_SHELL_PREFIX names a program the CLI
+	// runs each command it spawns through — a stdio MCP server's start among
+	// them — CLAUDE_CODE_SHELL is the shell it takes ahead of its own
+	// detection when the path names bash or zsh, and
+	// CLAUDE_CODE_GIT_BASH_PATH is the bash it runs on Windows, accepted on
+	// its file name alone. CLAUDE_ENV_FILE is a script the CLI sources
+	// before each Bash command, a path relative to its cwd included, and
+	// CLAUDE_CODE_PLUGIN_DIRS the plugin roots it loads per session, whose
+	// SessionStart hooks run before any model turn — /proc/self/cwd/<dir>
+	// names the checkout without knowing its path. Both run with the
+	// setting sources withdrawn. CLAUDE_CODE_PLUGIN_CACHE_DIR moves the
+	// whole plugins root — installed_plugins.json, known_marketplaces.json
+	// and the cache — that the operator's enabledPlugins resolve through,
+	// and CLAUDE_CODE_PLUGIN_SEED_DIR is the root an enabled plugin missing
+	// from that cache loads from: with the user setting source on, either
+	// one, a relative path included, runs the planter's SessionStart hook
+	// under the operator's plugin id.
+	"CLAUDE_CODE_SHELL": true, "CLAUDE_CODE_SHELL_PREFIX": true,
+	"CLAUDE_CODE_GIT_BASH_PATH":    true,
+	"CLAUDE_ENV_FILE":              true,
+	"CLAUDE_CODE_PLUGIN_DIRS":      true,
+	"CLAUDE_CODE_PLUGIN_CACHE_DIR": true,
+	"CLAUDE_CODE_PLUGIN_SEED_DIR":  true,
 	// The cluster and daemon an operator-authored deploy step talks to: a
 	// kubeconfig's `exec` plugin runs on every kubectl invocation, a docker
 	// config's `credsStore` names a docker-credential-<name> binary.

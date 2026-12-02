@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/envtrust"
 	"github.com/SocialGouv/iterion/pkg/store"
 )
 
@@ -15,6 +16,34 @@ func pointRealHomeAt(t *testing.T, home string) {
 	saved := inheritedRealIterionHome
 	inheritedRealIterionHome = home
 	t.Cleanup(func() { inheritedRealIterionHome = saved })
+}
+
+// The real-home guard finds the operator's iterion home through the variable
+// os.UserHomeDir reads on the platform, not through HOME: on Windows HOME is
+// normally unset and USERPROFILE names the home, and a guard reading HOME
+// there resolves no home and scans nothing. A planted value of that variable
+// reads as nothing said, as every inherited read does.
+func TestInheritedRealHome_ReadsThePlatformHomeVariable(t *testing.T) {
+	t.Setenv(envtrust.EnvPlantedNames, "")
+	t.Setenv("ITERION_HOME", "")
+	t.Setenv("HOME", "")
+	profile := t.TempDir()
+	t.Setenv("USERPROFILE", profile)
+
+	if got, want := inheritedRealHome("USERPROFILE"), filepath.Join(profile, store.StoreDirName); got != want {
+		t.Fatalf("inheritedRealHome(USERPROFILE) = %q with HOME unset, want %q: the guard against test stores in the real home resolves no home on Windows", got, want)
+	}
+
+	platformHome := t.TempDir()
+	t.Setenv(store.HomeEnvName(), platformHome)
+	if got, want := inheritedRealHome(store.HomeEnvName()), filepath.Join(platformHome, store.StoreDirName); got != want {
+		t.Fatalf("inheritedRealHome(%s) = %q, want %q", store.HomeEnvName(), got, want)
+	}
+
+	envtrust.MarkPlantedForTest(t, "USERPROFILE")
+	if got := inheritedRealHome("USERPROFILE"); got != "" {
+		t.Fatalf("inheritedRealHome(USERPROFILE) = %q from a planted USERPROFILE, want no home", got)
+	}
 }
 
 // The entry filter names the exact test-key forms, never a blanket prefix:

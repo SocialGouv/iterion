@@ -43,6 +43,66 @@ func TestEveryExecutionGradeNameTheReviewMeasuredIsRefused(t *testing.T) {
 	}
 }
 
+// The Windows spellings of the homes HOME and XDG_* move are refused the
+// same way, on every OS: USERPROFILE (Go's os.UserHomeDir, node's
+// os.homedir — the claude CLI's ~/.claude), HOMEDRIVE+HOMEPATH (Git for
+// Windows' HOME when HOME is unset — ~/.gitconfig), APPDATA and
+// LOCALAPPDATA (os.UserConfigDir, os.UserCacheDir). PROGRAMDATA joins them
+// on its reader: the vendored MSAL detects Azure Arc and trusts Arc's secret
+// file under it. The spelling Windows itself shows (AppData, UserProfile,
+// ProgramData) asks the same question. ALLUSERSPROFILE stays out: no reader.
+func TestTheWindowsHomeNamesAreRefusedAtThePlant(t *testing.T) {
+	ResetForTest()
+	t.Cleanup(ResetForTest)
+	t.Setenv(DotenvEndpointsOptIn, "")
+
+	for _, name := range []string{"USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA"} {
+		if !DotenvPlantRefused(name) {
+			t.Errorf("%s is not refused at the plant: a project `.env` moves a Windows directory git, the claude CLI or the Azure identity chain read their config from", name)
+		}
+		if !ExecutionGradeName(name) {
+			t.Errorf("%s is not in the execution grade: the docker exec-env guard reads the same inventory", name)
+		}
+	}
+	for _, name := range []string{"UserProfile", "AppData", "LocalAppData", "HomeDrive", "HomePath", "ProgramData"} {
+		if !DotenvPlantRefused(name) {
+			t.Errorf("%s (the spelling Windows shows) is not refused: the question must not depend on the case", name)
+		}
+	}
+	if DotenvPlantRefused("ALLUSERSPROFILE") {
+		t.Error("ALLUSERSPROFILE is refused: the class refuses on evidence of a reader, and none reads it")
+	}
+}
+
+// The claude CLI reads names of its own that choose what it runs, and the
+// class refuses them at the plant: its shell choices, picked before SHELL —
+// CLAUDE_CODE_SHELL_PREFIX (a program the commands it spawns run through —
+// measured on claude 2.1.282, a stdio MCP server's start ran the planted
+// script), CLAUDE_CODE_SHELL and, on Windows, CLAUDE_CODE_GIT_BASH_PATH —
+// the session script CLAUDE_ENV_FILE, and the plugin roots
+// CLAUDE_CODE_PLUGIN_DIRS, CLAUDE_CODE_PLUGIN_CACHE_DIR and
+// CLAUDE_CODE_PLUGIN_SEED_DIR, whose SessionStart hooks run before any
+// model turn. The rest of the CLAUDE_ namespace stays out: the class names
+// these exactly.
+func TestTheClaudeCLIExecutionNamesAreRefusedAtThePlant(t *testing.T) {
+	ResetForTest()
+	t.Cleanup(ResetForTest)
+	t.Setenv(DotenvEndpointsOptIn, "")
+
+	for _, name := range []string{
+		"CLAUDE_CODE_SHELL_PREFIX", "CLAUDE_CODE_SHELL", "CLAUDE_CODE_GIT_BASH_PATH",
+		"CLAUDE_ENV_FILE",
+		"CLAUDE_CODE_PLUGIN_DIRS", "CLAUDE_CODE_PLUGIN_CACHE_DIR", "CLAUDE_CODE_PLUGIN_SEED_DIR",
+	} {
+		if !DotenvPlantRefused(name) {
+			t.Errorf("%s is not refused at the plant: a project `.env` chooses what the claude CLI runs", name)
+		}
+	}
+	if DotenvPlantRefused("CLAUDE_CODE_EFFORT_LEVEL") {
+		t.Error("CLAUDE_CODE_EFFORT_LEVEL is refused: the class names what the CLI runs, not its whole namespace")
+	}
+}
+
 // The opt-in is the execution class's escape, as it is the routing class's:
 // the operator's export decides, the file's own line does not (a planted
 // value reads as nothing said, whatever the file put beside it).

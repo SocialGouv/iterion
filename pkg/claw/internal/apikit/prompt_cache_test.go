@@ -2,6 +2,7 @@ package apikit
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -419,9 +420,11 @@ func TestBaseCacheRootPrecedence(t *testing.T) {
 		}
 	})
 
-	t.Run("falls back to HOME", func(t *testing.T) {
+	t.Run("falls back to the user home", func(t *testing.T) {
+		// Both spellings: os.UserHomeDir reads USERPROFILE on Windows.
 		t.Setenv("CLAUDE_CONFIG_HOME", "")
 		t.Setenv("HOME", "/home/user")
+		t.Setenv("USERPROFILE", "/home/user")
 		root := baseCacheRoot()
 		expected := filepath.Join("/home/user", ".claude", "cache", "prompt-cache")
 		if root != expected {
@@ -429,7 +432,22 @@ func TestBaseCacheRootPrecedence(t *testing.T) {
 		}
 	})
 
+	t.Run("resolves the platform home, not HOME", func(t *testing.T) {
+		// Windows: HOME is normally unset and os.UserHomeDir reads
+		// USERPROFILE. A cache root read from HOME lands in the temp dir.
+		profile := filepath.Join(t.TempDir(), "Users", "operator")
+		stubUserHomeDir(t, func() (string, error) { return profile, nil })
+		t.Setenv("CLAUDE_CONFIG_HOME", "")
+		t.Setenv("HOME", "")
+		root := baseCacheRoot()
+		expected := filepath.Join(profile, ".claude", "cache", "prompt-cache")
+		if root != expected {
+			t.Errorf("expected %s, got %s", expected, root)
+		}
+	})
+
 	t.Run("falls back to temp dir", func(t *testing.T) {
+		stubUserHomeDir(t, func() (string, error) { return "", errors.New("no home on this host") })
 		t.Setenv("CLAUDE_CONFIG_HOME", "")
 		t.Setenv("HOME", "")
 		root := baseCacheRoot()
@@ -438,4 +456,12 @@ func TestBaseCacheRootPrecedence(t *testing.T) {
 			t.Errorf("expected %s, got %s", expected, root)
 		}
 	})
+}
+
+// stubUserHomeDir stands in for the platform's home resolution for one test.
+func stubUserHomeDir(t *testing.T, resolve func() (string, error)) {
+	t.Helper()
+	saved := userHomeDir
+	userHomeDir = resolve
+	t.Cleanup(func() { userHomeDir = saved })
 }
