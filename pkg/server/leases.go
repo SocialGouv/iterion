@@ -23,6 +23,7 @@ const (
 	leasePriceFeedSync       = "price-feed-sync"
 	leasePoolSignalSync      = "pool-signal-sync"
 	leaseConnectorPollers    = "connector-pollers"
+	leaseWarmEvictor         = "warm-evictor"
 )
 
 // leasedNets is every name above, with what runs on every replica while that
@@ -55,6 +56,7 @@ var leasedNets = []struct {
 	{leasePriceFeedSync, "the price-feed refresh sweep, whose every pass re-fetches every due feed's tariff table once per replica and last-write-wins the durable state (ADR-163)", (*Server).priceFeedSyncStarts},
 	{leasePoolSignalSync, "the pool-signal sweep, whose every pass probes each attached pool's OAuth entries' usage windows once per replica and last-write-wins the shared readings (ADR-164)", (*Server).poolSignalSyncStarts},
 	{leaseConnectorPollers, "the connector pollers, whose every pass calls each due poller's vendor once per replica — the generation fence keeps one tick's writes, but every replica spends the connection's rate limit", (*Server).connectorPollersStart},
+	{leaseWarmEvictor, "the warm evictor, whose every pass parks the oldest run held warm in each pool with a backlog once per replica — several replicas park several holds for one waiting launch (ADR-183)", (*Server).warmEvictorStarts},
 }
 
 // priceFeedSyncStarts is the price-feed sweep's start condition: both
