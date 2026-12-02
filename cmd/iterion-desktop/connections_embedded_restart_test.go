@@ -122,6 +122,39 @@ func TestRestartEmbeddedServer_AnOpenMidRestartSpawnsNoDaemon(t *testing.T) {
 	}
 }
 
+// With daemons on and the embedded server as the startup fallback, a restart
+// onto a project already open on its own daemon leaves that pane on the
+// daemon: its runs keep their pane, and the embedded server does not take
+// the entry over.
+func TestRestartEmbeddedServer_KeepsTheCurrentProjectsDaemonPane(t *testing.T) {
+	t.Setenv("ITERION_HOME", t.TempDir())
+	t.Setenv("ITERION_DESKTOP_ATTACH_DAEMON", "1")
+	origReload := windowReloader
+	windowReloader = nil
+	t.Cleanup(func() { windowReloader = origReload })
+
+	cfg := NewConfig()
+	cfg.AddProject(filepath.Join(t.TempDir(), "alpha"))
+	srv := &fakeEmbeddedServer{addr: "127.0.0.1:7777"}
+	app := &App{config: cfg, server: srv}
+	if err := app.startServerForCurrentProject(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	beta := cfg.AddProject(filepath.Join(t.TempDir(), "beta")) // now current
+	const daemon = "http://127.0.0.1:9999/"
+	app.mu.Lock()
+	app.registerConnLocked(&activeConn{id: beta.ID, kind: ProjectKindLocal, serverURL: daemon})
+	app.mu.Unlock()
+
+	srv.addr = "127.0.0.1:8888"
+	if _, err := app.restartServerForCurrentProject(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if c := app.lookupConn(beta.ID); c == nil || c.serverURL != daemon {
+		t.Fatalf("beta registered as %+v after the restart, want its daemon %s kept", c, daemon)
+	}
+}
+
 // With daemons off, the refusal of another project names the ways out the
 // desktop offers: switching the embedded server from its pane, or turning
 // daemons back on.

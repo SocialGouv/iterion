@@ -472,9 +472,10 @@ func (a *App) restartServerForCurrentProject(ctx context.Context) (*Project, err
 	}
 	a.serverURL = "http://" + addr + "/"
 	a.embeddedURL = a.serverURL
-	if current != nil {
-		// As at startup, the project the server now serves is open: the
-		// reloaded workspace shows its pane.
+	// As at startup, the project the server now serves is open: the
+	// reloaded workspace shows its pane. An entry the drop above left is on
+	// another server (the project's own daemon) and keeps its pane there.
+	if current != nil && a.conns[current.ID] == nil {
 		a.registerConnLocked(&activeConn{id: current.ID, kind: ProjectKindLocal, serverURL: a.serverURL})
 	}
 	url := a.serverURL
