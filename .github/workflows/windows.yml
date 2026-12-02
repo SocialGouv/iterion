@@ -145,10 +145,10 @@ jobs:
           # every job of the lane is red, no run saves it and each run
           # compiles cold. Once the first green job saves that key, a job
           # that restores it skips the save (a primary-key hit), so no job
-          # saves again until go.sum or the Go version changes the key or
-          # the cache is evicted: the other jobs keep compiling their own
-          # packages cold. -count=1 keeps every test result out of the cache
-          # (ADR-105).
+          # saves again until go.mod (the file setup-go hashes into the key)
+          # or the Go version changes the key or the cache is evicted: the
+          # other jobs keep compiling their own packages cold. -count=1
+          # keeps every test result out of the cache (ADR-105).
           cache: true
       - name: Store tests
         # The quarantined flakes (scripts/ci/test-quarantine.tsv) are skipped

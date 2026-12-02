@@ -131,9 +131,9 @@ quarantined flakes are skipped as in `tests.yml`.
   one cache key: while every job is red, no run saves it, so each run
   compiles cold, bounded by its job's 60-minute ceiling. Once the first
   green job saves that key, every job that restores it skips the save (a
-  hit on the primary key), so no job saves again until `go.sum` or the Go
-  version changes the key or the cache is evicted: the other jobs keep
-  compiling their own packages cold.
+  hit on the primary key), so no job saves again until `go.mod` (the file
+  `setup-go` hashes into the key) or the Go version changes the key or the
+  cache is evicted: the other jobs keep compiling their own packages cold.
 - **Who reads it.** `main-watch` watches `🧪 Tests` only. The v8 Windows track
   owner reads this lane and files a ticket when a test that passed in the
   previous run on `main` fails (the push witness or the nightly): every job is
@@ -166,14 +166,19 @@ quarantined flakes are skipped as in `tests.yml`.
   script to one template — `set -euo pipefail`, the quarantine read from
   `scripts/ci/test-quarantine.tsv` in `-skip` mode, then one `go test
   -mod=vendor -count=1 -timeout <d> [-tags <tags>] -skip "$quarantine"`
-  over package paths — so no other command or argument can filter a step's
-  tests or hide their failure, and refuses what would change a step from
-  outside its script (an `env:` key other than `CGO_ENABLED`, an action
+  over package paths, whose `-tags` names only tags the `//go:build` line
+  of a Windows-only file of those packages names (today `desktop`; `race`
+  is refused) — so no other command or argument can filter a step's tests
+  or hide their failure, and refuses what would change a step from outside
+  its script (an `env:` key other than `CGO_ENABLED`, an action
   other than checkout and setup-go or an input of theirs that checks out
   another commit or installs another Go, a step shell, a step condition, a
   key of the workflow the guard does not read such as `working-directory:`, a
-  `needs:`), keeps every job's check name off the required and held contexts,
-  and requires `-count=1` on every `go test` of every workflow.
+  `needs:`), keeps its workflow name its own (no other workflow's, no
+  `workflow_run` listener's, so its concurrency group never holds a
+  `🧪 Tests` run), keeps one daily schedule and a `contents: read` token,
+  keeps every job's check name off the required and held contexts, and
+  requires `-count=1` on every `go test` of every workflow.
 
 Reproduce a compile check from Linux: `GOOS=windows CGO_ENABLED=0 go vet
 -mod=vendor ./pkg/store/...` (add `-tags desktop` for `./cmd/iterion-desktop/`).

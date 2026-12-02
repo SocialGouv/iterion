@@ -7,6 +7,7 @@ import (
 	"go/build"
 	"go/build/constraint"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -290,8 +291,8 @@ var laneScriptHead = []string{
 }
 
 // laneGoTest is the third and last command of every lane `run:` step, the
-// only part a step chooses: its timeout, its build tags and its package
-// paths. A package path is `./dir` or `./dir/...` with plain path segments,
+// only part a step chooses: its timeout, its build tags (bounded by
+// TestWindowsLaneCompilesEveryWindowsFile) and its package paths. A package path is `./dir` or `./dir/...` with plain path segments,
 // no glob, expansion or `..`.
 var laneGoTest = regexp.MustCompile(`^go test -mod=vendor -count=1 -timeout [0-9]+[smh] (?:-tags ([a-z0-9_]+(?:,[a-z0-9_]+)*) )?-skip "\$quarantine"((?: \./[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*(?:/\.\.\.)?)+)$`)
 
@@ -569,9 +570,10 @@ func (r laneRun) laneTags() []string {
 // compiles for Windows and not for Linux (windowsOnly) and requires the lane
 // to test its package on windows/amd64 with the tags the file needs: the
 // desktop's Windows files build under `-tags desktop` alone, and a run without
-// it tests main_stub.go and nothing else. A package that gains its first
-// Windows-only file joins the lane in the same change, or is exempted by name
-// with a reason, or this test names it. It also holds every package the lane
+// it tests main_stub.go and nothing else. A run's -tags names only tags the
+// `//go:build` line of a Windows-only file it tests names. A package that
+// gains its first Windows-only file joins the lane in the same change, or is
+// exempted by name with a reason, or this test names it. It also holds every package the lane
 // tests under both `paths` filters, which must be equal, carry no negation,
 // and include the workflow itself and the module's dependencies.
 func TestWindowsLaneCompilesEveryWindowsFile(t *testing.T) {
@@ -585,6 +587,12 @@ func TestWindowsLaneCompilesEveryWindowsFile(t *testing.T) {
 		}
 	}
 	exemptSeen := map[string]bool{}
+	// named holds, per run, the tags the `//go:build` lines of the
+	// Windows-only files it tests name: the only tags its -tags may set.
+	named := make([]map[string]bool, len(runs))
+	for i := range runs {
+		named[i] = map[string]bool{}
+	}
 	for _, file := range files {
 		dir := path.Dir(file)
 		if _, ok := windowsLaneExempt[dir]; ok {
@@ -593,9 +601,12 @@ func TestWindowsLaneCompilesEveryWindowsFile(t *testing.T) {
 		}
 		compiled := false
 		var coveredBy []string
-		for _, r := range runs {
+		for i, r := range runs {
 			if !r.covers(dir) {
 				continue
+			}
+			for _, tag := range buildLineTags(t, file) {
+				named[i][tag] = true
 			}
 			coveredBy = append(coveredBy, r.job)
 			if compiles(t, file, "windows", "amd64", r.laneTags()) {
@@ -607,6 +618,13 @@ func TestWindowsLaneCompilesEveryWindowsFile(t *testing.T) {
 			t.Errorf("%s is Windows-specific code, and no `go test` of %s tests its package ./%s", file, windowsWorkflowPath, dir)
 		case !compiled:
 			t.Errorf("%s: jobs %v test ./%s, and no run compiles the file on windows/amd64 with its build tags", file, coveredBy, dir)
+		}
+	}
+	for i, r := range runs {
+		for _, tag := range r.laneTags() {
+			if !named[i][tag] {
+				t.Errorf("%s job %q runs `go test -tags %s`, and no Windows-only file of its packages names %q in its `//go:build` line: a tag the lane's files do not need only changes which tests compile (`-tags race` drops the `!race` tests and skips the race-aware ones)", windowsWorkflowPath, r.job, strings.Join(r.laneTags(), ","), tag)
+			}
 		}
 	}
 	for dir, reason := range windowsLaneExempt {
@@ -662,12 +680,14 @@ func pathsFilterMatches(filter []string, file string) bool {
 // budget (the organisation shares 20 hosted jobs): it is no required check,
 // it is advisory by not being required rather than by `continue-on-error`
 // (which paints a failing step green and leaves its reader nothing to read),
-// a newer push to a pull request cancels the older run while a run in
-// progress on `main` concludes, the nightly never shares a concurrency group
-// with a push, every job is bounded in time, a nightly witnesses the changes
-// the `paths` filter does not see, and the docs name who reads it.
+// its workflow name is its own (checkLaneWorkflowName), a newer push to a
+// pull request cancels the older run while a run in progress on `main`
+// concludes, the nightly never shares a concurrency group with a push, every job is bounded in time, one daily nightly witnesses
+// the changes the `paths` filter does not see, the token reads contents and
+// nothing else, and the docs name who reads it.
 func TestWindowsLaneStaysAdvisoryAndBudgeted(t *testing.T) {
 	wf := readWindowsWorkflow(t)
+	checkLaneWorkflowName(t, wf.Name)
 	for id, job := range wf.Jobs {
 		name := cmp.Or(job.Name, id)
 		for _, context := range []string{id, name} {
@@ -701,8 +721,11 @@ func TestWindowsLaneStaysAdvisoryAndBudgeted(t *testing.T) {
 	if !slices.Equal(wf.On.Push.Branches, []string{"main"}) {
 		t.Errorf("%s pushes on %v, want [main]", windowsWorkflowPath, wf.On.Push.Branches)
 	}
-	if len(wf.On.Schedule) == 0 {
-		t.Errorf("%s has no schedule: a change outside its paths filter would never meet Windows", windowsWorkflowPath)
+	if len(wf.On.Schedule) != 1 || !dailyCron.MatchString(wf.On.Schedule[0].Cron) {
+		t.Errorf("%s schedules %+v, want one daily cron (a minute and an hour, then `* * *`): without it a change outside its paths filter never meets Windows, and a denser one spends the budget", windowsWorkflowPath, wf.On.Schedule)
+	}
+	if !maps.Equal(wf.Permissions, map[string]string{"contents": "read"}) {
+		t.Errorf("%s grants the token %v, want contents: read alone: the lane reads the tree and writes nothing", windowsWorkflowPath, wf.Permissions)
 	}
 
 	section := mdSection(t, windowsLaneDocPath, "## The Windows lane")
@@ -728,6 +751,48 @@ func TestWindowsLaneStaysAdvisoryAndBudgeted(t *testing.T) {
 	}
 	if unported == 0 {
 		t.Fatalf("%s job %q tests no package — the reading has gone blind", windowsWorkflowPath, windowsLaneUnportedJob)
+	}
+}
+
+// dailyCron is a schedule that fires once a day: a fixed minute and hour.
+var dailyCron = regexp.MustCompile(`^[0-9]{1,2} [0-9]{1,2} \* \* \*$`)
+
+// checkLaneWorkflowName requires the lane's `name:` to be its own: set, the
+// name of no other workflow, and absent from every `workflow_run.workflows`
+// list. The lane's concurrency group opens with `${{ github.workflow }}`, so
+// a name shared with tests.yml puts a waiting lane run and a waiting
+// `🧪 Tests` run of `main` in one group, where the newer cancels the other;
+// and a workflow_run listener of that name (main-watch, version.yml) would
+// read the lane's runs as its own.
+func checkLaneWorkflowName(t *testing.T, name string) {
+	t.Helper()
+	if name == "" {
+		t.Fatalf("%s sets no `name:`", windowsWorkflowPath)
+	}
+	listened := 0
+	for _, p := range discoveryWorkflows(t) {
+		var other struct {
+			Name string `yaml:"name"`
+			On   any    `yaml:"on"`
+		}
+		if err := yaml.Unmarshal(mustRead(t, p), &other); err != nil {
+			t.Fatalf("parse %s: %v", p, err)
+		}
+		if filepath.Base(p) != filepath.Base(windowsWorkflowPath) && other.Name == name {
+			t.Errorf("%s is named %q, as %s is: a concurrency group keyed by `github.workflow` and a workflow_run listener of that name mix the two workflows' runs", windowsWorkflowPath, name, p)
+		}
+		on, _ := other.On.(map[string]any)
+		run, _ := on["workflow_run"].(map[string]any)
+		listens, _ := run["workflows"].([]any)
+		for _, w := range listens {
+			listened++
+			if w == name {
+				t.Errorf("%s listens on workflow_run of %q, the Windows lane's name: it would read the lane's runs", p, name)
+			}
+		}
+	}
+	if listened == 0 {
+		t.Fatalf("no workflow lists a `workflow_run.workflows` entry — the reading has gone blind")
 	}
 }
 
