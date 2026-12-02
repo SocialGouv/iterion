@@ -78,8 +78,9 @@ interactive sessions).
 5. **Views are additive** — read models over execution and git, never a
    second source of truth.
 
-**Backend parity:** `claw` ↔ `claude_code` are interchangeable; a capability
-wired for one is wired, or typed-refused, for the other.
+**Backend parity:** `claw` is the only harness; `claude_code` is a frozen
+bridge until v9: nothing new is wired for it, a capability it lacks is
+typed-refused ([ADR-178](docs/adr/178-claw-is-the-only-harness.md)).
 
 ## Work tracking — interactive sessions
 

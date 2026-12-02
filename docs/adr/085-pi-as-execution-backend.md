@@ -2,6 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-07-27
+- **Amended by**: [ADR-178](178-claw-is-the-only-harness.md)
 - **Code**: [pkg/backend/delegate/pi.go](../../pkg/backend/delegate/pi.go) (`BackendPi`, `piProtocol`, `PiBackend`), [pkg/backend/delegate/pisdk/](../../pkg/backend/delegate/pisdk/) (ported client surface), [pkg/backend/delegate/cliagent.go](../../pkg/backend/delegate/cliagent.go) (`ExtraArgsFor`, `ParseOutputRich`, `SystemPromptViaFile`)
 - **Extends**: [ADR-065](065-dedicated-cli-agent-backend.md) (the CLI-agent seam) and [ADR-061](061-per-backend-system-prompt-composition-mode.md) (system-prompt composition mode)
 
