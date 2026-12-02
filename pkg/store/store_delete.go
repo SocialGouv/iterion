@@ -124,28 +124,30 @@ func (s *FilesystemRunStore) deleteRunContent(ctx context.Context, id string) er
 	return nil
 }
 
-// errLockFileHeld is a lock file's removal refused by its holder, as tests
-// stage it through removeRunEntry on platforms that unlink a held lock;
-// lockFileHeld recognizes the platform's own refusal (a sharing violation
-// on Windows).
+// errLockFileHeld is a lock file's removal refused by an open handle, as
+// tests stage it through removeRunEntry; lockFileHeld recognizes the
+// platform's own refusal (a sharing violation on Windows).
 var errLockFileHeld = errors.New("store: lock file held by its holder")
 
 // removeRunEntry removes one entry of a run directory. Tests replace it to
-// stand in for a held lock on platforms that unlink one.
+// stage a refused removal.
 var removeRunEntry = os.RemoveAll
 
-// heldLockEntry reports a lock file of the run directory whose holder still
-// has it open. Only such a file is left behind: the same refusal on any
-// other entry (a reader holding events.jsonl open on Windows) is the
-// delete's error, reported with its own cause.
+// heldLockEntry reports a lock file of the run directory whose removal the
+// platform refuses because a handle is open on it: its holder's, or a
+// transient opener's (a lock contender, a scanner). Such a file is left for
+// the prune to retry, behind a marker that already refuses every writer.
+// The same refusal on any other entry (a reader holding events.jsonl open on
+// Windows) is the delete's error, reported with its own cause.
 func heldLockEntry(e os.DirEntry, err error) bool {
 	return isLockFileName(e.Name()) && !e.IsDir() &&
 		(lockFileHeld(err) || errors.Is(err, errLockFileHeld))
 }
 
 // removeRunEntries removes every entry of a run directory except the
-// deletion marker. A lock file whose holder still has it open stays, and is
-// reported through held; any other failure is an error.
+// deletion marker. A lock file whose removal an open handle refuses
+// (heldLockEntry) stays, and is reported through held; any other failure is
+// an error.
 func removeRunEntries(dir string) (held bool, err error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {

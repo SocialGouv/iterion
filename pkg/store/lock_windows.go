@@ -58,9 +58,10 @@ func lockFile(path, label string) (RunLock, error) {
 	return &fileLock{fl: fl}, nil
 }
 
-// lockFileHeld reports a removal refused by an open lock handle: gofrs opens
-// the lock file without FILE_SHARE_DELETE, so deleting it while held fails
-// with a sharing violation.
+// lockFileHeld reports a removal refused by a handle open on the file: gofrs
+// opens the lock file without FILE_SHARE_DELETE, both to hold it and to try
+// it, so deleting it while any such handle is open fails with a sharing
+// violation.
 func lockFileHeld(err error) bool {
 	return errors.Is(err, windows.ERROR_SHARING_VIOLATION)
 }
