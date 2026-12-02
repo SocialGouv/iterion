@@ -308,6 +308,9 @@ packages:
   pkg/reliability:
     reads: ["docs/workflow-reliability-1006.md", "**/*_test.go", "pkg/backend/model/executor_build_task.go", "pkg/backend/model/executor_verified_action.go", "pkg/retrycoord/**", "pkg/runner/**", "pkg/supervise/**", "pkg/runtime/admission.go", "pkg/runtime/artifact_contract.go", "pkg/runtime/executor_output_correction.go", "pkg/runtime/node_output.go", "pkg/runview/diagnostic.go", "pkg/store/execution_context.go"]
     why: "the divergence-ledger tests read the rollout doc, walk every _test.go and check every ../ link of the doc's baseline (a new link target must be added here)"
+  pkg/removed:
+    reads: ["docs/migrations/v8.md"]
+    why: "the registry guard reads the migration page from the repository root and checks every entry's anchor against its headings"
   pkg/repograph:
     why: "every test builds its graph from a temp tree fixture() writes; the scan's root hit is that fixture helper, not a repository read"
   pkg/repomap:
