@@ -1084,9 +1084,9 @@ curl -X PUT "$ITERION_URL/api/admin/settings/maintenance" \
 
 While the fence is armed, every signed-in user sees a banner in Studio saying
 that new launches are paused, with the reason. It reads
-`GET /api/server/maintenance`. That route is open to any signed-in user, and
-returns `fence_launches`, plus `since` and `reason` only while the fence is
-armed, never who set it. Both fields are required on each PUT. The server stamps `updated_at` and
+`GET /api/me/maintenance`. That route is open to any signed-in user, a
+caller with no active team included, and returns `fence_launches`, plus
+`since` and `reason` only while the fence is armed, never who set it. Both fields are required on each PUT. The server stamps `updated_at` and
 `updated_by`; disarm with `fence_launches:false` and an explanatory reason.
 An absent record defaults to false. Every new launch admission reads the
 shared record directly (no TTL cache), including HTTP, board dispatcher,
