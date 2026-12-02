@@ -54,7 +54,9 @@ replaces the PR's:
    `tests.yml` job, keyed by job id, read by the runner AND by
    `internal/ciguard`'s `TestTheCIGateMapIsTotalAndHonest`. Exit codes are read
    per member, never piped, and the runner prints `ran N of N` against its own
-   plan — two members of three cannot read as three.
+   plan — two members of three cannot read as three. The map's `prepare`
+   readies the tree first, as CI does (the chart archives); a failed step
+   refuses, exit 2 (#3892).
    **Every required and staged context is COVERED** — by a member, or,
    for the two pure aggregators, by every leg's — so **exit 3** (green
    members, incomplete coverage) is no longer the standing answer. What a

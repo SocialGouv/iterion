@@ -48,6 +48,18 @@
 # turns a red into a shrug.
 refusing_members: ["ci:gofmt", "ci:mongo-conformance", "ci:vendor-check"]
 
+# The commands CI runs in the tree it tests BEFORE its Go suites, run by the
+# gate in the tree it judges before its first member. The Helm chart's
+# sub-chart archives are not tracked, so a fresh tree — a new worktree, the
+# train's own — holds none, and every chart test of `task test` fails on
+# "helm dependency build" (#3892). internal/ciguard holds this list EQUAL to
+# the workflow's `scripts/chart-check-deps.sh` lines. One asymmetry, on
+# purpose: CI wraps the step in `if command -v helm` because its Go suites skip
+# the chart tests without helm; the gate does not, because `chart:check` is one
+# of its members — no helm is a refusal (the script's exit 2), never a skip. A
+# failing step is a refusal of the whole gate (exit 2), never a red member.
+prepare: ["sh scripts/chart-check-deps.sh charts/iterion"]
+
 jobs:
   # ---- the aggregators: they read their legs' results, nothing else ----
   test:

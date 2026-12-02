@@ -793,7 +793,7 @@ tasks:
       - go run -mod=vendor ./cmd/iterion map gen
 
   ci:gate:
-    desc: "The local gate the operator direct-landing lane asks for — runs the members `.github/ci-gate-map.yaml` names, reads each exit code separately, and reports `ran N of N`, any REQUIRED context with no member, and every reached row whose coverage is only `partial`. Exit 3 = green but incomplete, not the lane's proof; exit 2 = a precondition refused, either the runner's (no yq, a map it cannot trust) or a MEMBER's (`refusing_members`: no docker for mongo, a dirty vendor tree) — and a refusal is not a verdict. `task ci:gate -- --list` prints the plan without running it"
+    desc: "The local gate the operator direct-landing lane asks for — prepares the tree it judges first (the map's `prepare`: the Helm chart's untracked sub-chart archives, fetched as CI does before its Go suites; a step that fails refuses, exit 2), then runs the members `.github/ci-gate-map.yaml` names, reads each exit code separately, and reports `ran N of N`, any REQUIRED context with no member, and every reached row whose coverage is only `partial`. Exit 3 = green but incomplete, not the lane's proof; exit 2 = a precondition refused, either the runner's (no yq, a map it cannot trust, a `prepare` step that failed) or a MEMBER's (`refusing_members`: no docker for mongo, a dirty vendor tree) — and a refusal is not a verdict. `task ci:gate -- --list` prints the plan without running it"
     cmds:
       - bash scripts/ci/gate.sh {{.CLI_ARGS}}
 

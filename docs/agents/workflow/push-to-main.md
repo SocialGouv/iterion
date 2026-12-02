@@ -35,6 +35,10 @@ devbox run -- task corpus:reading -- --write
 devbox run -- task check
 ```
 
+`task ci:gate` fetches the Helm chart's untracked sub-chart archives itself,
+before its first member (its map's `prepare`, one network step the first
+time); a fetch that fails refuses the gate, exit 2 (#3892).
+
 `--prefer-offline` uses the package cache where possible; a cold cache still
 needs an explicitly provisioned setup network. A gate run keeps egress denied
 by default. A test that genuinely needs an external service names its target,
