@@ -182,9 +182,71 @@ jobs:
           case "$GOOS_GOARCH" in
             linux/amd64)      task desktop:build:linux:amd64 ;;
             linux/arm64)      task desktop:build:linux:arm64 ;;
-            darwin/universal) task desktop:build:darwin:universal ;;
+            darwin/universal)
+              # Wails compiles each architecture slice, merges them with the
+              # `lipo` it finds on PATH, then deletes them. A lipo hook ahead
+              # of the real one probes every slice's build tags before the
+              # merge (scripts/ci/exact-tag-probe.sh --before-lipo) and lists
+              # the slices it probed for the probe step below.
+              hook="${RUNNER_TEMP}/exact-tag-probe-lipo"
+              real_lipo="$(command -v lipo)"
+              mkdir -p "$hook"
+              : > "$hook/slices"
+              printf '#!/bin/sh\nexec sh "%s" --before-lipo "%s" "%s" -- "$@"\n' \
+                "$PWD/scripts/ci/exact-tag-probe.sh" "$real_lipo" "$hook/slices" > "$hook/lipo"
+              chmod +x "$hook/lipo"
+              PATH="$hook:$PATH" task desktop:build:darwin:universal
+              ;;
             windows/amd64)    task desktop:build:windows:amd64 ;;
             windows/arm64)    task desktop:build:windows:arm64 ;;
+            *) echo "Unsupported platform: $GOOS_GOARCH" >&2; exit 1 ;;
+          esac
+
+      # No desktop artefact carries the exact-births build tag (ADR-181 D1):
+      # the probe reads each built binary's buildinfo before anything
+      # packages, signs or uploads it. The macOS universal binary is a fat
+      # Mach-O, whose buildinfo `go version -m` reads from the first slice
+      # only: its slices were probed before lipo (the hook above), and each
+      # slice of the merged binary is extracted and probed again here.
+      - name: Probe the desktop binary's build tags
+        shell: bash
+        env:
+          GOOS_GOARCH: ${{ matrix.platform }}
+          ARTIFACT_NAME: ${{ matrix.artifact_name }}
+        run: |
+          set -euo pipefail
+          probe=scripts/ci/exact-tag-probe.sh
+          case "$GOOS_GOARCH" in
+            linux/*)
+              sh "$probe" "build/bin/${ARTIFACT_NAME}"
+              ;;
+            windows/*)
+              mapfile -t exes < <(find cmd/iterion-desktop/build/bin -maxdepth 1 -name '*.exe' ! -name '*-installer.exe')
+              if [ "${#exes[@]}" -eq 0 ]; then
+                echo "no portable .exe under cmd/iterion-desktop/build/bin to probe" >&2
+                exit 1
+              fi
+              sh "$probe" "${exes[@]}"
+              ;;
+            darwin/universal)
+              probed="$(grep -c . "${RUNNER_TEMP}/exact-tag-probe-lipo/slices" || true)"
+              if [ "${probed:-0}" -lt 2 ]; then
+                echo "the lipo hook probed ${probed:-0} slice(s): wails merged the universal binary without it" >&2
+                exit 1
+              fi
+              thin="$(mktemp -d)"
+              bins=(build/bin/*.app/Contents/MacOS/*)
+              if [ ! -f "${bins[0]}" ]; then
+                echo "no binary under build/bin/*.app/Contents/MacOS to probe" >&2
+                exit 1
+              fi
+              for bin in "${bins[@]}"; do
+                for arch in $(lipo -archs "$bin"); do
+                  lipo "$bin" -thin "$arch" -output "$thin/$arch"
+                  sh "$probe" "$thin/$arch"
+                done
+              done
+              ;;
             *) echo "Unsupported platform: $GOOS_GOARCH" >&2; exit 1 ;;
           esac
 
@@ -333,6 +395,14 @@ jobs:
             amd64|arm64) task "cli:build:linux:${ARCH}" ;;
             *) echo "Unsupported arch: $ARCH" >&2; exit 1 ;;
           esac
+
+      # The .deb ships this CLI too: probed like the desktop binary above.
+      - name: Probe the CLI binary's build tags
+        if: matrix.package == 'appimage'
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: sh scripts/ci/exact-tag-probe.sh "build/bin/iterion-linux-${PLATFORM##*/}"
 
       - name: Bundle Linux .deb package
         if: matrix.package == 'appimage'

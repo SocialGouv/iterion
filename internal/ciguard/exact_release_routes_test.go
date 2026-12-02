@@ -1,0 +1,183 @@
+package ciguard
+
+import (
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// exactSourceCopy copies every file the source guard reads — the workflows,
+// Taskfile.yml, the probe script and each covered build source — into a
+// fresh root, and returns it with the covered set.
+func exactSourceCopy(t *testing.T) (string, map[string]string) {
+	t.Helper()
+	findings, covered := exactSourceFindings(t, "../..")
+	if len(findings) > 0 {
+		t.Fatalf("the source guard is red on this tree (%d findings, first: %s) — the injection witnesses need a green baseline", len(findings), findings[0])
+	}
+	files := []string{"Taskfile.yml", exactProbeScript}
+	entries, err := os.ReadDir(filepath.Join("../..", exactWorkflowDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			files = append(files, exactWorkflowDir+"/"+e.Name())
+		}
+	}
+	files = append(files, slices.Collect(maps.Keys(covered))...)
+	root := t.TempDir()
+	written := map[string]string{}
+	for _, rel := range files {
+		written[rel] = string(mustRead(t, filepath.Join("../..", rel)))
+	}
+	writeFiles(t, root, written)
+	return root, covered
+}
+
+// exactEdit replaces the one occurrence of old in root/rel.
+func exactEdit(t *testing.T, root, rel, old, replacement string) {
+	t.Helper()
+	full := filepath.Join(root, rel)
+	text := string(mustRead(t, full))
+	if n := strings.Count(text, old); n != 1 {
+		t.Fatalf("%s holds %d occurrences of %q, want exactly 1 — the injection would land elsewhere or nowhere", rel, n, old)
+	}
+	if err := os.WriteFile(full, []byte(strings.Replace(text, old, replacement, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// exactExpectFinding runs the guard over root and requires a finding about
+// rel under rule.
+func exactExpectFinding(t *testing.T, root, rel, rule string) {
+	t.Helper()
+	findings, _ := exactSourceFindings(t, root)
+	for _, f := range findings {
+		if (strings.HasPrefix(f, rel+" ") || strings.HasPrefix(f, rel+":")) && strings.Contains(f, rule) {
+			return
+		}
+	}
+	t.Fatalf("no %s finding on %s; the guard reported:\n%s", rule, rel, strings.Join(findings, "\n"))
+}
+
+// exactInjectGOFLAGS sets GOFLAGS=-tags=iterion_exact where the file kind
+// reaches every build it runs: a workflow's top-level env, a Dockerfile ENV,
+// the Taskfile's global env, wails.json's build:tags, a script's go build.
+func exactInjectGOFLAGS(t *testing.T, root, rel, kind string) (rule string) {
+	t.Helper()
+	full := filepath.Join(root, rel)
+	text := string(mustRead(t, full))
+	switch kind {
+	case "workflow":
+		if strings.Contains(text, "\nenv:\n") {
+			exactEdit(t, root, rel, "\nenv:\n", "\nenv:\n  GOFLAGS: -tags=iterion_exact\n")
+		} else {
+			exactEdit(t, root, rel, "\njobs:\n", "\nenv:\n  GOFLAGS: -tags=iterion_exact\njobs:\n")
+		}
+		return "[tag]"
+	case "dockerfile":
+		if err := os.WriteFile(full, []byte(text+"ENV GOFLAGS=-tags=iterion_exact\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return "[goflags]"
+	case "taskfile":
+		exactEdit(t, root, rel, "\nenv:\n", "\nenv:\n  GOFLAGS: -tags=iterion_exact\n")
+		return "[goflags]"
+	case "wails":
+		exactEdit(t, root, rel, `"outputfilename"`, `"build:tags": "desktop,iterion_exact",`+"\n  "+`"outputfilename"`)
+		return "[tags]"
+	case "shell":
+		exactEdit(t, root, rel, "go build", "go build -tags iterion_exact")
+		return "[tags]"
+	}
+	t.Fatalf("no injection for %s (%s)", rel, kind)
+	return ""
+}
+
+// TestExactSourceGuardRefusesEveryRoute proves the source guard against a
+// copy of the tree: the tag injected into each covered file turns it red on
+// that file, and so does each route the literal check alone would miss — a
+// tag list or GOFLAGS read from a variable, a tags build ARG, an unprobed
+// binary, a dropped or narrowed probe step, a drifted probe copy, a new
+// uploading workflow. The tag added where no shipped build reads it (the
+// test workflows, a test task) stays green: the iterion_exact qualification
+// lane lives there.
+func TestExactSourceGuardRefusesEveryRoute(t *testing.T) {
+	_, covered := exactSourceCopy(t)
+	for _, rel := range slices.Sorted(maps.Keys(covered)) {
+		t.Run("tag injected into "+rel, func(t *testing.T) {
+			root, _ := exactSourceCopy(t)
+			rule := exactInjectGOFLAGS(t, root, rel, covered[rel])
+			exactExpectFinding(t, root, rel, rule)
+		})
+	}
+
+	routes := []struct {
+		name, rel, old, replacement, rule string
+	}{
+		{"release.yml reads -tags from a variable", ".github/workflows/release.yml",
+			"go build -mod=vendor", `go build -tags "${EXTRA_TAGS}" -mod=vendor`, "[tags]"},
+		{"the Dockerfile reads GOFLAGS from a build ARG", "Dockerfile",
+			`ENV CGO_ENABLED=0 GOFLAGS="-mod=vendor -trimpath"`, "ARG EXTRA_FLAGS\n" + `ENV CGO_ENABLED=0 GOFLAGS="-mod=vendor -trimpath ${EXTRA_FLAGS}"`, "[goflags]"},
+		{"the Dockerfile declares a tags build ARG", "Dockerfile",
+			"ARG COMMIT=unknown\nARG TARGETOS\n", "ARG COMMIT=unknown\nARG GO_TAGS=\nARG TARGETOS\n", "[build-arg]"},
+		{"image.yml passes a GOFLAGS build-arg", ".github/workflows/image.yml",
+			"        COMMIT=${{ github.sha }}\n", "        COMMIT=${{ github.sha }}\n        GOFLAGS=-mod=vendor\n", "[build-arg]"},
+		{"runner-image.yml copies the binary from another image", ".github/workflows/runner-image.yml",
+			"/iterion:edge", "/iterion-unprobed:edge", "[build-arg]"},
+		{"the Dockerfile ships a binary its probe does not name", "Dockerfile",
+			"RUN sh -s -- /out/iterion /out/iterion-execenv-guest <<", "RUN sh -s -- /out/iterion <<", "[probe]"},
+		{"the Dockerfile installs iterion unprobed", "Dockerfile",
+			"\n# The guest is a leaf", "\nRUN go install ./cmd/iterion\n# The guest is a leaf", "[probe]"},
+		{"the Dockerfile's probe copy drifts", "Dockerfile",
+			"forbidden_tag=iterion_exact\n", "forbidden_tag=iterion_exacT\n", "[probe]"},
+		{"release.yml drops its probe step", ".github/workflows/release.yml",
+			"      - name: Probe the binary's build tags\n        shell: bash\n        run: sh scripts/ci/exact-tag-probe.sh \"${BIN}\"\n", "", "[probe]"},
+		{"desktop-release.yml probes the CLI under a narrower condition", ".github/workflows/desktop-release.yml",
+			"      - name: Probe the CLI binary's build tags\n        if: matrix.package == 'appimage'\n",
+			"      - name: Probe the CLI binary's build tags\n        if: matrix.platform == 'linux/amd64'\n", "[probe]"},
+		{"desktop-release.yml merges the darwin slices without the lipo hook", ".github/workflows/desktop-release.yml",
+			`PATH="$hook:$PATH" task desktop:build:darwin:universal`, "task desktop:build:darwin:universal", "[probe]"},
+		{"a desktop build task names the tag", "Taskfile.yml",
+			"wails build -tags desktop -platform darwin/universal", "wails build -tags desktop,iterion_exact -platform darwin/universal", "[tag]"},
+		{"a desktop build task reads its tags from a variable", "Taskfile.yml",
+			"wails build -tags desktop,webkit2_41 -platform linux/arm64", `wails build -tags "desktop,webkit2_41,$EXTRA" -platform linux/arm64`, "[tags]"},
+		{"the .deb's CLI task reads GOFLAGS from a variable", "Taskfile.yml",
+			"      GOOS: linux\n      GOARCH: arm64\n", "      GOOS: linux\n      GOARCH: arm64\n      GOFLAGS: \"{{.EXTRA}}\"\n", "[goflags]"},
+		{"a non-binary upload uploads the binary it builds", ".github/workflows/a11y-advisory.yml",
+			"            /tmp/tmp.*/*.err\n", "            /tmp/tmp.*/*.err\n            iterion\n", "[unclassified]"},
+	}
+	for _, r := range routes {
+		t.Run(r.name, func(t *testing.T) {
+			root, _ := exactSourceCopy(t)
+			exactEdit(t, root, r.rel, r.old, r.replacement)
+			exactExpectFinding(t, root, r.rel, r.rule)
+		})
+	}
+
+	t.Run("a new uploading workflow is unclassified", func(t *testing.T) {
+		root, _ := exactSourceCopy(t)
+		rel := exactWorkflowDir + "/publish-thing.yml"
+		writeFiles(t, root, map[string]string{rel: "name: publish\non: push\njobs:\n  ship:\n    runs-on: ubuntu-latest\n    steps:\n      - run: go build -o thing ./cmd/iterion\n      - uses: actions/upload-artifact@v7\n        with:\n          path: thing\n"})
+		exactExpectFinding(t, root, rel, "[unclassified]")
+	})
+	t.Run("a new workflow calling the image build is unclassified", func(t *testing.T) {
+		root, _ := exactSourceCopy(t)
+		rel := exactWorkflowDir + "/another-image.yml"
+		writeFiles(t, root, map[string]string{rel: "name: img\non: push\njobs:\n  build:\n    uses: ./.github/workflows/_build-image.yml\n    with:\n      image-name: x\n      routing-name: x\n      context: .\n      file: Dockerfile\n      is-pr: false\n"})
+		exactExpectFinding(t, root, rel, "[unclassified]")
+	})
+
+	t.Run("the tag where no shipped build reads it stays green", func(t *testing.T) {
+		root, _ := exactSourceCopy(t)
+		exactEdit(t, root, exactWorkflowDir+"/tests.yml", "\njobs:\n", "\nenv:\n  GOFLAGS: -tags=iterion_exact\njobs:\n")
+		exactEdit(t, root, "Taskfile.yml", "go test -tags live -count=1 -run '^$' ./...", "go test -tags live,iterion_exact -count=1 -run '^$' ./...")
+		if findings, _ := exactSourceFindings(t, root); len(findings) > 0 {
+			t.Fatalf("the guard reached a build no release ships:\n%s", strings.Join(findings, "\n"))
+		}
+	})
+}

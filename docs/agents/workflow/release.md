@@ -102,6 +102,7 @@ ships or reviews one ([merge and gate](review-and-merge.md)).
   --write` re-pins the corpus; a moved reading still needs `--accept-moved`.
 - **tests.yml** — on push/PR: gofmt, go vet, unit tests, e2e tests
 - **release.yml** — on git tags (v*): multi-platform builds (linux/darwin/windows × amd64/arm64), GitHub release
+- **No shipped artifact carries `iterion_exact`** ([ADR-181](../../adr/181-exact-runs-are-born-behind-a-compiled-capability-and-the-v8-cut-is-the-drain.md) D1) — [scripts/ci/exact-tag-probe.sh](../../../scripts/ci/exact-tag-probe.sh) reads each built binary's buildinfo before upload or push (release.yml, desktop-release.yml with a `lipo` hook for the darwin slices, a pinned heredoc copy in the Dockerfile); internal/ciguard's `exact_release_*` tests keep the tag out of every uploading workflow's build sources and fail on an unclassified one.
 - **version.yml** — conventional changelog via release-it, version from `package.json`.
   It releases after a green heavy run of `🧪 Tests` on `main`, at most once a
   day, and only the commit that run proved; a `workflow_dispatch` releases

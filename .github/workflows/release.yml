@@ -96,6 +96,13 @@ jobs:
           # GITHUB_ENV so cosign + syft don't have to recompute it.
           echo "BIN=${OUTPUT}" >> "$GITHUB_ENV"
 
+      # No release binary carries the exact-births build tag (ADR-181 D1):
+      # the probe reads the binary's buildinfo and fails the job when the tag
+      # is there, before anything signs or uploads it.
+      - name: Probe the binary's build tags
+        shell: bash
+        run: sh scripts/ci/exact-tag-probe.sh "${BIN}"
+
       # ─── Supply-chain attestation (Sprint-8 hardening) ─────────────
       # Only run on the linux/amd64 leg: SBOM is per-source, not per-
       # arch, so producing one artifact (rather than six copies) keeps
