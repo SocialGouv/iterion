@@ -91,7 +91,9 @@ them. Nothing to configure.
 **Query the graph from a `tool` node** when the workflow needs a relation
 rather than a description:
 
-```
+```iter
+dsl: 2
+
 tool who_holds_the_seam:
   command: "iterion map impact sym:pkg/knowledge.MemoryStore --depth 2 --limit 20"
 
