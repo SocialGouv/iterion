@@ -18,10 +18,12 @@ const migrationFloorRead = 30 * time.Second
 
 // migrationFloor is the boot floor of one cloud process that serves the
 // database, with that process's escape hatch. The server and the runner
-// pods each check it as soon as their store is open: after the store's own
-// index ensure (mongostore.New), before every other schema ensure, the
-// fleet registry join and, for a runner, the queue consumer and the
-// rollout epoch claim. The runners are the main writers of run records.
+// pods each check it as soon as their Mongo store is open. By then the
+// process has ensured its NATS streams and KV buckets (natsq.Connect) and
+// the store's indexes (mongostore.New); the floor precedes the Mongo
+// schema ensures beyond those indexes, the fleet registry join and, for a
+// runner, the queue consumer and the rollout epoch claim. The runners are
+// the main writers of run records.
 type migrationFloor struct {
 	process string
 	skip    bool
@@ -46,7 +48,7 @@ func (f *migrationFloor) register(cmd *cobra.Command) {
 // enforce refuses to serve a store whose migration ledger this binary
 // cannot honour (migrate.CheckFloor), unless the process's
 // --skip-migration-floor is set; each refusal the hatch overrides is
-// logged as a warning.
+// logged at error level, which no configured level filters out.
 func (f *migrationFloor) enforce(ctx context.Context, ledger migrate.Ledger, logger *iterlog.Logger) error {
 	reg, err := epoch.Registry()
 	if err != nil {
@@ -54,7 +56,7 @@ func (f *migrationFloor) enforce(ctx context.Context, ledger migrate.Ledger, log
 	}
 	ctx, cancel := context.WithTimeout(ctx, migrationFloorRead)
 	defer cancel()
-	if err := migrate.EnforceFloor(ctx, ledger, reg, epoch.Capabilities(), f.skip, logger.Warn); err != nil {
+	if err := migrate.EnforceFloor(ctx, ledger, reg, epoch.Capabilities(), f.skip, logger.Error); err != nil {
 		return fmt.Errorf("%s: %w", f.process, err)
 	}
 	return nil

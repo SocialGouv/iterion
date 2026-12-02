@@ -134,8 +134,9 @@ func runRunner(cmd *cobra.Command, _ []string) error {
 	defer closeCloudStoreWithTimeout(st)
 
 	// 3a. The migration boot floor: a ledger this binary cannot honour
-	//     stops the runner before any schema ensure beyond the store's own
-	//     indexes, the consumer bind, the fleet registry join and the
+	//     stops the runner after the NATS stream and KV ensure (step 1)
+	//     and the store's own indexes, before the Mongo schema ensures
+	//     beyond those, the consumer bind, the fleet registry join and the
 	//     rollout epoch claim.
 	if err := runnerMigrationFloor.enforce(rootCtx, mongostore.NewSchemaMigrations(st.DB()), logger); err != nil {
 		return err
