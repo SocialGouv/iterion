@@ -244,6 +244,25 @@ is now an escape hatch: set `ITERION_DESKTOP_ATTACH_DAEMON=0` (also
 daemon attach/spawn fails. That path starts `cli.RunStudio` on
 `127.0.0.1` with `Port=-1` and `NoBrowser=true`.
 
+With the setting off, no path starts or attaches to a daemon: the one
+embedded server serves one project at a time — the one Studio started
+on, until a pane's project switcher (Ctrl+P) moves it, in place and on
+the same URL. Opening a project reads what the server serves now
+(`GET /api/server/info`, its `work_dir`): the project it serves opens on
+the server's current URL; any other project fails with a message that
+names the two ways out (that switcher, or the setting and a restart),
+and a run deep-link to another project's store stays on the embedded
+server. A
+restart of the embedded server (a project switch, the end of the
+first-run wizard, removing the current project) brings it back on a new
+port, so the panes registered on the stopped server leave the workspace
+registry and the project it now serves is registered on the new URL.
+
+In the workspace shell a connection being opened shows *Opening…* and
+cannot be opened twice: a second open of the same id shares the first.
+A failed open shows its reason in an alert bar under the tab strip until
+it is dismissed or that connection opens.
+
 Both the default headless daemon and the in-process fallback use
 `cli.RunStudio`, which constructs `pkg/server.Config` with
 `DisableAuth=true`. Local desktop mode therefore does not mint a

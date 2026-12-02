@@ -32,6 +32,11 @@ type App struct {
 	// must NOT stop the server on shutdown and must NOT mutate the
 	// daemon's desktop.json discovery file — both belong to the daemon.
 	usingDaemon bool
+	// embeddedURL is where the in-process server listens, set each time it
+	// (re)starts and "" while it is stopped. serverURL can point elsewhere
+	// (a cloud connection); this never does. What it serves is read from
+	// the server (openOnEmbeddedServer): a pane can switch it in place.
+	embeddedURL string
 
 	mu       sync.RWMutex
 	config   *Config
@@ -379,6 +384,7 @@ func (a *App) startServerForCurrentProject(ctx context.Context) error {
 	}
 	a.mu.Lock()
 	a.serverURL = "http://" + addr + "/"
+	a.embeddedURL = a.serverURL
 	url := a.serverURL
 	a.mu.Unlock()
 	writeDesktopURLFile(url)
@@ -445,12 +451,33 @@ func (a *App) restartServerForCurrentProject(ctx context.Context) (*Project, err
 	}
 
 	a.server.Stop()
+	// Until Start returns there is no embedded server to open a pane on:
+	// with daemons off an open is refused. The panes registered on the
+	// stopped server stay in the registry meanwhile, so an open with daemons
+	// on reuses its entry instead of spawning a daemon for a project the
+	// server is coming back on.
+	a.mu.Lock()
+	stoppedURL := a.embeddedURL
+	a.embeddedURL = ""
+	a.mu.Unlock()
 	addr, err := a.server.Start(ctx, dir, storeDir)
+	a.mu.Lock()
+	// The server comes back on another port, or not at all: a pane
+	// registered on the stopped one would reload onto a closed port, so it
+	// leaves the registry.
+	a.dropConnsOnServerLocked(stoppedURL)
 	if err != nil {
+		a.mu.Unlock()
 		return nil, err
 	}
-	a.mu.Lock()
 	a.serverURL = "http://" + addr + "/"
+	a.embeddedURL = a.serverURL
+	// As at startup, the project the server now serves is open: the
+	// reloaded workspace shows its pane. An entry the drop above left is on
+	// another server (the project's own daemon) and keeps its pane there.
+	if current != nil && a.conns[current.ID] == nil {
+		a.registerConnLocked(&activeConn{id: current.ID, kind: ProjectKindLocal, serverURL: a.serverURL})
+	}
 	url := a.serverURL
 	a.mu.Unlock()
 	writeDesktopURLFile(url)
