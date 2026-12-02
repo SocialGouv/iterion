@@ -324,10 +324,14 @@ var exactHeredoc = regexp.MustCompile(`<<-?\s*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?
 // unquoted blanks, commands on unquoted newlines, list operators, pipes and
 // parentheses. A command substitution's commands are commands of the code,
 // and the word around it holds `$()`, so it names no literal path. An array
-// assignment's list and a `[[ ]]` test are words of their command. Commands
-// closed by a `)` no `(` opened, with those a `|` joined to them, are a case
-// pattern, no command.
-func exactCommands(code string) [][]string {
+// assignment's list and a `[[ ]]` test are words of their command; the test
+// ends at a `]]` word, which a blank, a newline or an operator glued to it
+// (`]];` `]]&&` `]])`) closes. Commands closed by a `)` no `(` opened, with
+// those a `|` joined to them, are a case pattern, no command. open names
+// what the end of the code leaves open — a `[[` no `]]` closes, or a quote
+// nothing closes (this lexer reads no ANSI-C escape, so `$'it\'s'` leaves
+// one open) — whose words swallow every command after it, none read.
+func exactCommands(code string) (cmds [][]string, open string) {
 	type frame struct {
 		words []string
 		word  string
@@ -335,7 +339,7 @@ func exactCommands(code string) [][]string {
 		close rune
 	}
 	var (
-		cmds, pending   [][]string
+		pending         [][]string
 		words           []string
 		word            strings.Builder
 		quote           rune
@@ -424,6 +428,10 @@ func exactCommands(code string) [][]string {
 		case r == '(' && inWord && strings.HasSuffix(word.String(), "="):
 			word.WriteRune(r)
 			array = true
+		case test && word.String() == "]]" && strings.ContainsRune(";&|)<>\n", r):
+			// The `]]` closes the test; the rune is read again outside it.
+			endWord()
+			i--
 		case r == ' ' || r == '\t' || (r == '\n' && test):
 			endWord()
 		case r == '#' && !inWord:
@@ -453,7 +461,13 @@ func exactCommands(code string) [][]string {
 		}
 	}
 	endCmd(false)
-	return cmds
+	switch {
+	case quote != 0:
+		open = fmt.Sprintf("a `%c` quote nothing closes", quote)
+	case test:
+		open = "a `[[` no `]]` closes"
+	}
+	return cmds, open
 }
 
 var (
@@ -582,7 +596,7 @@ type exactRunRefs struct {
 	files  []string // repository paths it names under scripts/ or executes
 	shell  []string // the files among them a shell runs
 	tasks  []string // Taskfile tasks it calls, as written
-	opaque []string // what it executes that no repository path names: a word not written literally, a path outside the repository, an interpreter reading stdin or running a python module
+	opaque []string // what it executes that no repository path names: a word not written literally, a path outside the repository, an interpreter reading stdin or running a python module, the code after a `[[` or a quote nothing closes
 }
 
 // exactSelfDir is how a script names its own directory: `$(dirname "$0")`.
@@ -617,7 +631,11 @@ func exactCodeRefs(code, dir, self string, shell bool) exactRunRefs {
 		return refs
 	}
 	for queue := []string{strings.Join(exactShellLines(code), "\n")}; len(queue) > 0; queue = queue[1:] {
-		for _, words := range exactCommands(queue[0]) {
+		cmds, open := exactCommands(queue[0])
+		if open != "" {
+			refs.opaque = append(refs.opaque, "the code after "+open)
+		}
+		for _, words := range cmds {
 			e := exactExecuted(words)
 			switch {
 			case e.file != "":
@@ -726,9 +744,10 @@ func exactTaskCode(node yaml.Node) (code []string, dir string, calls []string) {
 // a binary workflow (strict) so is every other execution this guard cannot
 // read — a file absent from the tree, a word not written literally, a path
 // outside the repository, an interpreter reading stdin or running a python
-// module — save the ones exactOpaqueRuns lists: this guard cannot tell what
-// they ship. The probe script ships nothing. builds lists the image builds
-// that code holds, whose Dockerfiles exactImageBuilds cannot resolve.
+// module, the code after a `[[` or a quote nothing closes — save the ones
+// exactOpaqueRuns lists: this guard cannot tell what they ship. The probe
+// script ships nothing. builds lists the image builds that code holds, whose
+// Dockerfiles exactImageBuilds cannot resolve.
 func (tree exactTree) exactScriptShipMarkers(step exactStep, dir string, strict bool) (markers, builds []string) {
 	type unit struct {
 		kind, name, dir string
@@ -1805,6 +1824,9 @@ func TestExactSourceGuardRefusesEachBreach(t *testing.T) {
 			exactEdit(t, root, "Taskfile.yml", "\ntasks:\n", "\ntasks:\n  exact:build:\n    cmds:\n      - go build -tags iterion_exact -o build/extra ./cmd/iterion\n")
 			exactEdit(t, root, release, "\n  # No `needs:` — chart packaging", "\n      - name: Build extra\n        run: ./.github/scripts/build-extra\n\n  # No `needs:` — chart packaging")
 		}, "Taskfile.yml task exact:build"},
+		{"execution after a test in a script a release step runs", func(t *testing.T, root string) {
+			exactEdit(t, root, "scripts/ci/release-line-latest.sh", "printf 'latest=true\\n'\n", "printf 'latest=true\\n'\n./build/uploader build/iterion-exact\n")
+		}, `step "Is this tag the latest release?": [route] runs build/uploader, which this guard cannot read`},
 		{"listed opaque run nothing reaches", func(t *testing.T, root string) {
 			exactEdit(t, root, "scripts/desktop/sign-release.sh", `"$OPENSSL" pkeyutl`, `openssl pkeyutl`)
 		}, "scripts/desktop/sign-release.sh: $OPENSSL: [stale] listed in exactOpaqueRuns and no binary workflow reaches it"},
@@ -1953,6 +1975,18 @@ func TestExactSourceGuardFollowsWhatAStepRuns(t *testing.T) {
 			"runs build/uploader, which this guard cannot read"},
 		{"listed opaque run in another script", map[string]string{".github/scripts/sign.sh": "#!/bin/bash\n\"$OPENSSL\" pkeyutl -sign -in \"$1\"\n"}, "bash .github/scripts/sign.sh build/iterion-exact",
 			"runs .github/scripts/sign.sh, which executes $OPENSSL, which this guard cannot read"},
+		{"script after a test closed by its operator", map[string]string{".github/scripts/up": upload}, "|\n          if [[ -n \"$GITHUB_REF_NAME\" ]]; then\n            ./.github/scripts/up\n          fi",
+			"runs .github/scripts/up, which runs gh release upload"},
+		{"script after a test glued to a list operator", map[string]string{".github/scripts/up": upload}, `'[[ -n "$GITHUB_REF_NAME" ]]&& ./.github/scripts/up'`,
+			"runs .github/scripts/up, which runs gh release upload"},
+		{"script after a test ending its line", map[string]string{".github/scripts/up": upload}, "|\n          [[ -n \"$GITHUB_REF_NAME\" ]]\n          ./.github/scripts/up",
+			"runs .github/scripts/up, which runs gh release upload"},
+		{"script after a test closing its subshell", map[string]string{".github/scripts/up": upload}, "|\n          ( [[ -n \"$GITHUB_REF_NAME\" ]])\n          ./.github/scripts/up",
+			"runs .github/scripts/up, which runs gh release upload"},
+		{"code after a [[ no ]] closes", map[string]string{".github/scripts/up": upload}, "|\n          echo [[ is a word here\n          ./.github/scripts/up",
+			"executes the code after a `[[` no `]]` closes, which this guard cannot read"},
+		{"code after an ANSI-C quote", map[string]string{".github/scripts/up": upload}, "|\n          echo $'it\\'s'\n          ./.github/scripts/up",
+			"executes the code after a `'` quote nothing closes, which this guard cannot read"},
 		{"here-document data", nil, "|\n          cat > notes.md <<'EOF'\n          ./build/uploader build/iterion-exact\n          EOF", ""},
 		{"case pattern", nil, "|\n          case \"$RUNNER_OS\" in\n            linux/amd64|darwin/arm64) echo unix ;;\n          esac", ""},
 	} {
