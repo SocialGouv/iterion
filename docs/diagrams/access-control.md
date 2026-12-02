@@ -168,7 +168,7 @@ done | sed -E 's/^s\.mux\.Handle(Func)?\("//; s/"$//' | sort -u | wc -l
 
 Three things the count does not say:
 
-- Sub-trees mounted on the bare `ServeMux` behind the recorder are not in it: [pkg/dispatcher/native/http.go](../../pkg/dispatcher/native/http.go) (`/api/v1/native`) and [pkg/dispatcher/manager.go](../../pkg/dispatcher/manager.go) (`/api/v1/dispatcher`) register their own, as do the board and runs MCP transports and the three `X-Iterion-Run` forge routes ([server_routes.go](../../pkg/server/server_routes.go), [route_recorder.go](../../pkg/server/route_recorder.go)).
+- Sub-trees mounted through the recording mux's raw registrar (`s.mux.ServeMux`) are not in it: [pkg/dispatcher/native/http.go](../../pkg/dispatcher/native/http.go) (`/api/v1/native`) and [pkg/dispatcher/manager.go](../../pkg/dispatcher/manager.go) (`/api/v1/dispatcher`) register their own, as do the board and runs MCP transports and the four `X-Iterion-Run` forge routes ([server_routes.go](../../pkg/server/server_routes.go), [route_recorder.go](../../pkg/server/route_recorder.go)); the connector MCP transport mounts only on the dedicated host-MCP gateway mux (`hostMCPMux`, [mcp_board_handler.go](../../pkg/server/mcp_board_handler.go)). They are recorded in its raw table and inventoried in [cloud-rest-api-generated.md](../cloud-rest-api-generated.md), where the runtime mux walk holds them.
 - A route can be *absent* rather than refused with a 403, depending on the deployment.
 - **74** of the 460 are the run-addressed class: a wildcard at the id position under `/api/runs` or `/api/ws/runs`.
 

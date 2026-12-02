@@ -15,8 +15,8 @@ import (
 // in cloud); the model can select only a run id inside that store. The
 // grant's tenant scopes every call (store.WithTenant), so a token minted
 // for one tenant reads no other tenant's runs.
-func RegisterRunsRoutes(mux *http.ServeMux, prefix string, rs store.RunStore, tokens TokenStore) {
-	if mux == nil || rs == nil || tokens == nil {
+func RegisterRunsRoutes(mux RouteMux, prefix string, rs store.RunStore, tokens TokenStore) {
+	if bare, ok := mux.(*http.ServeMux); mux == nil || (ok && bare == nil) || rs == nil || tokens == nil {
 		return
 	}
 	h := &runsHandler{store: rs, tokens: tokens}

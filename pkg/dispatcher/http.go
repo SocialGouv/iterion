@@ -39,18 +39,25 @@ func (c *Dispatcher) Routes() http.Handler {
 	return mux
 }
 
+// RouteMux is what the dispatcher registrars mount on: *http.ServeMux, or a
+// host registrar that also records each pattern it mounts (the studio
+// server's recording mux, whose REST inventory lists this sub-tree).
+type RouteMux interface {
+	Handle(pattern string, handler http.Handler)
+}
+
 // RegisterRoutes registers the dispatcher's HTTP handlers on the given
 // mux under the supplied prefix. Pass "" to mount at the mux root.
 // Method-specific patterns are used so registration coexists with
 // other method+path routes (e.g. the studio server's CORS preflight).
-func (c *Dispatcher) RegisterRoutes(mux *http.ServeMux, prefix string) {
+func (c *Dispatcher) RegisterRoutes(mux RouteMux, prefix string) {
 	c.RegisterRoutesWithMiddleware(mux, prefix, nil)
 }
 
 // RegisterRoutesWithMiddleware mounts the routes through a caller-
 // supplied wrapper (typically the studio server's requireAuth). See
 // native.Store.RegisterRoutesWithMiddleware for the rationale.
-func (c *Dispatcher) RegisterRoutesWithMiddleware(mux *http.ServeMux, prefix string, wrap func(http.Handler) http.Handler) {
+func (c *Dispatcher) RegisterRoutesWithMiddleware(mux RouteMux, prefix string, wrap func(http.Handler) http.Handler) {
 	p := strings.TrimSuffix(prefix, "/")
 	if wrap == nil {
 		wrap = func(h http.Handler) http.Handler { return h }

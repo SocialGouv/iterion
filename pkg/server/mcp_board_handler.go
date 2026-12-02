@@ -80,14 +80,36 @@ var boardMCPMethodNotAllowed = hostmcp.MethodNotAllowed
 // (pkg/runner, #2632). The handler authenticates via `X-Iterion-Run` (token
 // issued by the runtime at run-start), gates each tool by the granted
 // capability set, and dispatches into boardops.
-func RegisterBoardMCPRoutes(mux *http.ServeMux, prefix string, store *native.Store, reg BoardMCPTokenStore) {
+func RegisterBoardMCPRoutes(mux hostmcp.RouteMux, prefix string, store *native.Store, reg BoardMCPTokenStore) {
 	hostmcp.RegisterBoardRoutes(mux, prefix, func(string) native.BoardStore { return store }, reg)
+}
+
+// hostMCPMux builds the DEDICATED host-MCP mux boardMCPServiceOption hands
+// the runview Service: ONLY the token-gated board, runs and connector MCP
+// endpoints, safe to expose on the per-run gateway-reachable listener,
+// unlike s.mux which also carries authenticated routes. It is a recording
+// mux whose every route is raw — none is published in the spec, every one
+// is in the REST inventory, which reads this listener's table through here.
+// The board endpoint mounts only with the native store, the connector facade
+// only with its wiring (connectorMCPDeps).
+func (s *Server) hostMCPMux(runStore store.RunStore) *recordingMux {
+	mux := newRecordingMux()
+	if s.cfg.NativeTrackerStore != nil {
+		RegisterBoardMCPRoutes(mux.ServeMux, "/api/v1/mcp/board", s.cfg.NativeTrackerStore, s.boardMCPTokens)
+	}
+	RegisterRunsMCPRoutes(mux.ServeMux, "/api/v1/mcp/runs", runStore, s.boardMCPTokens)
+	// The connector MCP facade (#2758) shares the mux: one gateway listener,
+	// one token, one registry.
+	if deps, ok := s.connectorMCPDeps(); ok {
+		RegisterConnectorMCPRoutes(mux.ServeMux, "/api/v1/mcp/connectors", deps, s.boardMCPTokens)
+	}
+	return mux
 }
 
 // RegisterRunsMCPRoutes exposes runops over Streamable HTTP. The RunStore is
 // fixed by the host (project-scoped filesystem locally, tenant-scoped Mongo
 // in cloud); the model can select only a run id inside that store.
-func RegisterRunsMCPRoutes(mux *http.ServeMux, prefix string, rs store.RunStore, reg BoardMCPTokenStore) {
+func RegisterRunsMCPRoutes(mux hostmcp.RouteMux, prefix string, rs store.RunStore, reg BoardMCPTokenStore) {
 	hostmcp.RegisterRunsRoutes(mux, prefix, rs, reg)
 }
 

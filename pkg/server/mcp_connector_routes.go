@@ -13,6 +13,7 @@ import (
 	"github.com/SocialGouv/iterion/pkg/connector/exec"
 	"github.com/SocialGouv/iterion/pkg/connector/facade"
 	"github.com/SocialGouv/iterion/pkg/connector/spec"
+	"github.com/SocialGouv/iterion/pkg/hostmcp"
 	iterlog "github.com/SocialGouv/iterion/pkg/log"
 	"github.com/SocialGouv/iterion/pkg/secrets"
 	"github.com/SocialGouv/iterion/pkg/store"
@@ -64,7 +65,7 @@ type ConnectorMCPDeps struct {
 // RegisterConnectorMCPRoutes wires the facade endpoint onto mux — the
 // DEDICATED host-MCP mux of boardMCPServiceOption, never the authenticated
 // server mux: this handler's whole authorization is the run token.
-func RegisterConnectorMCPRoutes(mux *http.ServeMux, prefix string, deps ConnectorMCPDeps, reg BoardMCPTokenStore) {
+func RegisterConnectorMCPRoutes(mux hostmcp.RouteMux, prefix string, deps ConnectorMCPDeps, reg BoardMCPTokenStore) {
 	h := &connectorMCPHandler{deps: deps, registry: reg}
 	p := strings.TrimRight(prefix, "/")
 	mux.HandleFunc("POST "+p, h.serve)

@@ -12,30 +12,38 @@ import (
 
 // This file is the GENERATOR of docs/cloud-rest-api-generated.md, the
 // exhaustive annex that stands next to the curated cloud-rest-api.md: one
-// row per route this binary registers under /api with a literal pattern,
-// with the outer auth rung a caller meets. The curated page keeps the prose
+// row per route this binary mounts under /api, with the outer auth rung a
+// caller meets. The curated page keeps the prose
 // a generator cannot write (per-route authorization detail, refusal
 // reasons, pitfalls); the annex keeps the inventory a hand-written page
 // cannot hold (hundreds of registrations, drifting at every route
 // addition).
 //
-// Two sources, both in the tree, never a running server:
+// Three sources, none of them a deployed server:
 //
 //   - the REGISTRATION TABLE, read off this package's own source — a
 //     registrar self-gates on the stores its family needs, so a live
 //     instance's table is a DEPLOYMENT's surface, while the annex owes the
 //     binary's whole one. The scan also carries the registration's auth
 //     wrapper, which the mux never records (it sees the wrapped handler).
-//   - the committed openapi.json, cross-checked against the scan: a spec
+//   - the RAW SUB-TREES — the native board, the dispatcher and the run-token
+//     MCP endpoints, which registrars of other packages mount through
+//     non-literal patterns ("METHOD "+p+"<tail>") the scan cannot read. They
+//     come from the recording mux's raw table of an offline wiring that
+//     mounts every one of them (InventorySubtreeRoutes, openapi_spec.go),
+//     the host-MCP gateway listener included; each takes the rung of its
+//     mount line, read off this package's source (scanSubtreeMounts).
+//   - the committed openapi.json, cross-checked against both: a spec
 //     operation no registration owns is a ghost and fails the generation.
-//     The other direction is a COLUMN, not a refusal — families gated off
-//     in the offline spec build (the local-studio registrars, the DLQ, the
-//     cloud schedules) and the literal raw-mux registrations are served
-//     routes of the binary the published spec legitimately lacks, and the
-//     annex is exactly where a reader learns that.
+//     The other direction is a COLUMN — a mounted route the spec lacks is a
+//     `no` row — and a NAMED one: every such row carries the key of its
+//     family in unpublishedAPIRoutes (rest_inventory_unpublished.go), and a
+//     row no family names, or a family route the annex does not mount or
+//     the spec publishes, fails the generation.
 //
 // The freshness and two-way gates live in docs_rest_inventory_test.go; the
-// source-scan ↔ live-table cross-check is route_source_scan_test.go's.
+// source-scan ↔ live-table cross-check is route_source_scan_test.go's; the
+// runtime walk of every mux that serves /api is openapi_mux_walk_test.go's.
 
 // RESTInventoryAnnexPath is the annex's path relative to the repository root.
 const RESTInventoryAnnexPath = "docs/cloud-rest-api-generated.md"
@@ -50,6 +58,106 @@ type InventoryRoute struct {
 	Rung    string
 	File    string
 	InSpec  bool
+	// Unpublished is the key of the unpublishedAPIRoutes family that names
+	// a row the spec does not publish; empty on a published row.
+	Unpublished string
+}
+
+// subtreeMountRe reads one sub-tree mount line: a registrar handed the raw
+// registrar (`s.mux.ServeMux` on the main mux, `mux.ServeMux` on the
+// host-MCP gateway mux) with a literal /api prefix. The rest of the line
+// carries the auth wrapper of a RegisterRoutesWithMiddleware mount.
+var subtreeMountRe = regexp.MustCompile(`(?m)\b(\w+)\((?:s\.)?mux\.ServeMux, "(/api[^"]*)"(.*)$`)
+
+// subtreeWrapperRe reads the wrapper argument that closes a
+// RegisterRoutesWithMiddleware mount line.
+var subtreeWrapperRe = regexp.MustCompile(`, ([A-Za-z_][A-Za-z_.0-9]*)\)\s*$`)
+
+// subtreeMount is one sub-tree mount of the package's source: the prefix
+// the registrar mounts under, the auth wrapper its mount line passes (empty
+// for a self-authenticating registrar), and the file that mounts it.
+type subtreeMount struct {
+	prefix  string
+	wrapper string
+	file    string
+}
+
+// scanSubtreeMounts reads every sub-tree mount line of the package's
+// non-test sources. A RegisterRoutesWithMiddleware mount whose wrapper the
+// line does not spell as a name is refused: the rung of its whole sub-tree
+// would be unreadable.
+func scanSubtreeMounts(dir string) ([]subtreeMount, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("read the server package: %w", err)
+	}
+	var out []subtreeMount
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, name)) // #nosec G304 -- the package directory the caller rooted at the repo
+		if err != nil {
+			return nil, err
+		}
+		code := inventoryLineComments.ReplaceAllString(string(raw), "")
+		for _, m := range subtreeMountRe.FindAllStringSubmatch(code, -1) {
+			mount := subtreeMount{prefix: strings.TrimSuffix(m[2], "/"), file: name}
+			if m[1] == "RegisterRoutesWithMiddleware" {
+				w := subtreeWrapperRe.FindStringSubmatch(m[3])
+				if w == nil {
+					return nil, fmt.Errorf("%s mounts %s through RegisterRoutesWithMiddleware with a wrapper this generator cannot read — pass the wrapper as a name (s.requireAuth) on the mount line", name, m[2])
+				}
+				mount.wrapper = w[1]
+			}
+			out = append(out, mount)
+		}
+	}
+	return out, nil
+}
+
+// rungRank orders the rungs from the most open to the strictest, so a
+// sub-tree mounted twice under one prefix (the native board: requireAuth
+// on the local single-store mount, boardWriteAuth on the cloud per-team
+// mount) documents the stricter gate.
+var rungRank = map[string]int{"open": 0, "session": 1, "session + write rung": 2, "platform admin": 3}
+
+// mergeSubtreeRoutes adds to the literal scan every raw sub-tree route it
+// does not already hold (the raw literals — the forge run-token routes —
+// are scanned rows already), each with the rung of the strictest mount
+// whose prefix contains it and that mount's file. A raw route no mount
+// line contains is refused: the generator could not say where it mounts
+// nor who may call it.
+func mergeSubtreeRoutes(scanned []InventoryRoute, raw []RouteInfo, mounts []subtreeMount) ([]InventoryRoute, error) {
+	have := map[RouteInfo]bool{}
+	for _, r := range scanned {
+		have[RouteInfo{Method: r.Method, Pattern: r.Pattern}] = true
+	}
+	out := append([]InventoryRoute(nil), scanned...)
+	for _, r := range raw {
+		if have[r] {
+			continue
+		}
+		have[r] = true
+		row := InventoryRoute{Method: r.Method, Pattern: r.Pattern}
+		matched := false
+		for _, m := range mounts {
+			if r.Pattern != m.prefix && !strings.HasPrefix(r.Pattern, m.prefix+"/") {
+				continue
+			}
+			rung := registrationRung(m.wrapper, r.Method, r.Pattern)
+			if !matched || rungRank[rung] > rungRank[row.Rung] {
+				row.Rung, row.File = rung, m.file
+			}
+			matched = true
+		}
+		if !matched {
+			return nil, fmt.Errorf("%s %s is mounted through the raw registrar and no sub-tree mount line of pkg/server contains it — mount it through a registrar handed s.mux.ServeMux with a literal prefix, or register it with a literal pattern", displayMethod(r.Method), r.Pattern)
+		}
+		out = append(out, row)
+	}
+	return out, nil
 }
 
 // routeRegistrationRe reads one literal registration: the receiver is
@@ -268,7 +376,40 @@ func registrationRung(head, method, pattern string) string {
 // — a spec operation no registration owns fails the generation, and each
 // registration's spec membership becomes the row's Spec column.
 func GenerateRESTInventoryAnnex(root string) ([]byte, error) {
-	scanned, err := scanRouteInventory(filepath.Join(root, "pkg", "server"))
+	routes, err := inventoryAPIRoutes(root)
+	if err != nil {
+		return nil, err
+	}
+	spec, err := readSpecPairs(filepath.Join(root, "openapi.json"))
+	if err != nil {
+		return nil, err
+	}
+	for i, r := range routes {
+		routes[i].InSpec = inSpec(r, spec)
+	}
+	if problems := specGhostCheck(routes, spec); len(problems) > 0 {
+		return nil, fmt.Errorf("openapi.json publishes routes no pkg/server registration owns (run `task gen` to regenerate both):\n  %s", strings.Join(problems, "\n  "))
+	}
+	families, err := unpublishedFamilies()
+	if err != nil {
+		return nil, err
+	}
+	if problems := nameUnpublishedRows(routes, families); len(problems) > 0 {
+		return nil, fmt.Errorf("the unpublished routes disagree with unpublishedAPIRoutes (rest_inventory_unpublished.go):\n  %s", strings.Join(problems, "\n  "))
+	}
+	return []byte(renderRESTInventoryAnnex(routes, families)), nil
+}
+
+// subtreeRouteFloor is the raw sub-tree routes the offline wiring must
+// still mount: the native board, the dispatcher and the three run-token MCP
+// endpoints count 49 on 2026-12-01.
+const subtreeRouteFloor = 45
+
+// inventoryAPIRoutes is the annex's row set, before the spec column: the
+// literal source scan and the raw sub-trees, scoped to /api.
+func inventoryAPIRoutes(root string) ([]InventoryRoute, error) {
+	dir := filepath.Join(root, "pkg", "server")
+	scanned, err := scanRouteInventory(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -283,17 +424,18 @@ func GenerateRESTInventoryAnnex(root string) ([]byte, error) {
 	if len(routes) < 380 {
 		return nil, fmt.Errorf("the source scan found %d /api route(s) in pkg/server, floor 380 — the scan went blind and the annex would certify a fraction of the surface", len(routes))
 	}
-	spec, err := readSpecPairs(filepath.Join(root, "openapi.json"))
+	raw, err := InventorySubtreeRoutes()
+	if err != nil {
+		return nil, fmt.Errorf("mount the raw sub-trees offline: %w", err)
+	}
+	if len(raw) < subtreeRouteFloor {
+		return nil, fmt.Errorf("the offline wiring mounted %d raw /api route(s), floor %d — a sub-tree stopped mounting (or recording) and the annex would drop it silently", len(raw), subtreeRouteFloor)
+	}
+	mounts, err := scanSubtreeMounts(dir)
 	if err != nil {
 		return nil, err
 	}
-	for i, r := range routes {
-		routes[i].InSpec = inSpec(r, spec)
-	}
-	if problems := specGhostCheck(routes, spec); len(problems) > 0 {
-		return nil, fmt.Errorf("openapi.json publishes routes no pkg/server registration owns (run `task gen` to regenerate both):\n  %s", strings.Join(problems, "\n  "))
-	}
-	return []byte(renderRESTInventoryAnnex(routes)), nil
+	return mergeSubtreeRoutes(routes, raw, mounts)
 }
 
 // specPair is one (method, path) the committed spec publishes. The
@@ -386,8 +528,9 @@ func specGhostCheck(routes []InventoryRoute, spec map[specPair]bool) []string {
 
 // renderRESTInventoryAnnex renders the annex: one section per family (the
 // spec's own grouping), rows sorted by pattern then verb so two route
-// additions never collide on a summary line — the body carries no counts.
-func renderRESTInventoryAnnex(routes []InventoryRoute) string {
+// additions never collide on a summary line — the body carries no counts —
+// then the workspace host's section.
+func renderRESTInventoryAnnex(routes []InventoryRoute, unpublished []unpublishedFamily) string {
 	sorted := make([]InventoryRoute, len(routes))
 	copy(sorted, routes)
 	sort.Slice(sorted, func(i, j int) bool {
@@ -413,15 +556,17 @@ func renderRESTInventoryAnnex(routes []InventoryRoute) string {
 <!-- Generated by ` + "`iterion openapi inventory`" + ` (` + "`task restapi:gen`" + `) — do not edit by hand.
      The freshness and two-way gates of pkg/server/docs_rest_inventory_test.go fail on drift. -->
 
-**Scope.** Every route this binary registers under ` + "`/api`" + ` with a literal
-pattern — the recording mux's whole table, plus the few raw-mux literals —
-each with its outer auth rung. The BULK of the ` + "`/api/v1/native`" + `,
-` + "`/api/v1/dispatcher`" + ` and ` + "`/api/v1/mcp/{board,runs}`" + ` sub-trees registers
-through non-literal patterns on the raw mux and stays out, exactly as it
-stays out of the published spec — while their few literal registrations
-(the forge-facing card routes of board_forge.go and pipeline_boards.go)
-ARE in this inventory, marked ` + "`Spec: no`" + ` where the offline spec build
-leaves them unwired. The curated [cloud-rest-api.md](cloud-rest-api.md)
+**Scope.** Every route this binary mounts under ` + "`/api`" + `, each with its
+outer auth rung: the recording mux's literal registrations, read off the
+source, and the raw sub-trees registrars of other packages mount through
+non-literal patterns — ` + "`/api/v1/native`" + `, ` + "`/api/v1/dispatcher`" + ` and the
+run-token ` + "`/api/v1/mcp/{board,runs,connectors}`" + ` endpoints, the dedicated
+host-MCP gateway listener included — read off the recording mux's raw table
+of an offline wiring that mounts them all. The runtime mux walk of
+pkg/server/openapi_mux_walk_test.go holds this list to what the server's
+muxes actually serve. The last section lists the routes the
+` + "`iterion studio`" + ` workspace host answers through its own path switch,
+outside every mux. The curated [cloud-rest-api.md](cloud-rest-api.md)
 carries what a generator cannot write: per-route authorization detail,
 refusal reasons, pitfalls.
 
@@ -444,11 +589,14 @@ the generation rather than print a wrong rung):
   curated page names.
 
 **Spec** marks whether the published [` + "`openapi.json`" + `](../openapi.json) carries the
-route. ` + "`no`" + ` names a served route the offline spec build does not wire — a
-family gated on a deployment shape or a literal raw-mux registration — so
-a client generated from the spec will not know it. Those rows are
-registered by ` + noSpecRegistrars(routes) + `.
+route. ` + "`no`" + ` names a served route a client generated from the spec will not
+know, with the key of the reason it stays out. Those rows are registered
+by ` + noSpecRegistrars(routes) + `. The keys:
+
 `)
+	for _, f := range unpublished {
+		fmt.Fprintf(&b, "- `%s` — %s\n", f.Key, f.Reason)
+	}
 	for _, f := range order {
 		b.WriteString("\n## `/api/")
 		b.WriteString(f)
@@ -460,11 +608,12 @@ registered by ` + noSpecRegistrars(routes) + `.
 			}
 			spec := "yes"
 			if !r.InSpec {
-				spec = "no"
+				spec = "no (`" + r.Unpublished + "`)"
 			}
 			fmt.Fprintf(&b, "| `%s` | `%s` | %s | %s |\n", method, r.Pattern, r.Rung, spec)
 		}
 	}
+	renderWorkspaceHostSection(&b)
 	return b.String()
 }
 

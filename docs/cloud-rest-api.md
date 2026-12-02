@@ -27,21 +27,31 @@ curl .../api/routes             # just the method+pattern inventory
 ```
 
 The exhaustive, generated-by-`task restapi:gen` inventory of every route
-this binary registers — with each registration's outer auth rung, and
+this binary mounts — with each registration's outer auth rung, and
 whether the published spec carries it — is
 [cloud-rest-api-generated.md](cloud-rest-api-generated.md), held to the
-tree both ways by `pkg/server/docs_rest_inventory_test.go`.
+tree both ways by `pkg/server/docs_rest_inventory_test.go` and to what the
+server's muxes actually serve by the runtime mux walk of
+`pkg/server/openapi_mux_walk_test.go`. The routes the `iterion studio`
+workspace host answers through its own path switch, outside every mux, are
+the annex's last section, held to its WorkspaceHost sources by the same
+test file.
 
-(The `/api/v1/native`, `/api/v1/dispatcher`, `/api/v1/mcp/board` and
-`/api/v1/mcp/runs` sub-trees register on the *same* mux but bypass the
-route recorder — they are handed the bare `ServeMux` rather than the recording
-wrapper — so they are deliberately absent from that spec, and so are the four
+(The `/api/v1/native`, `/api/v1/dispatcher` and run-token
+`/api/v1/mcp/{board,runs}` sub-trees mount through the recording mux's RAW
+registrar (`s.mux.ServeMux`) — the run-token
+`/api/v1/mcp/{board,runs,connectors}` endpoints also through the dedicated
+host-MCP gateway mux's (`hostMCPMux`), the only one that mounts
+`/api/v1/mcp/connectors`: they are recorded and inventoried,
+but stay out of the spec and of `GET /api/routes`, and so do the four
 run-token forge routes (`POST /api/v1/forge/publish-review`,
 `GET /api/v1/forge/pull-request`, `POST /api/v1/forge/delivery-preflight`,
-`POST /api/v1/forge/dispatch-workflow`).
-The exception worth knowing:
-the forge-facing `/api/v1/native/issues/*` routes and the dependency
-graph go through the recorded path and therefore **do** appear.)
+`POST /api/v1/forge/dispatch-workflow`). Every route the spec leaves out is
+`Spec: no` in the annex with the key of its reason — by design for the
+run-token and local-only surfaces, publication owed for the cloud families
+the offline spec build does not wire. The forge-facing
+`/api/v1/native/issues/*` routes and the dependency graph go through the
+published path.)
 
 Authentication. Most routes accept any of:
 

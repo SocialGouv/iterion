@@ -59,9 +59,16 @@ type commentDispatcherSource interface {
 
 var errBoardAdminUnavailable = errors.New("board configuration editing is not available on this server yet")
 
+// RouteMux is what the board registrars mount on: *http.ServeMux, or a host
+// registrar that also records each pattern it mounts (the studio server's
+// recording mux, whose REST inventory lists this sub-tree).
+type RouteMux interface {
+	Handle(pattern string, handler http.Handler)
+}
+
 // RegisterRoutes mounts the native tracker's REST surface on mux under
 // prefix against a single constant store. Pass "" to mount at the mux root.
-func (s *Store) RegisterRoutes(mux *http.ServeMux, prefix string) {
+func (s *Store) RegisterRoutes(mux RouteMux, prefix string) {
 	s.RegisterRoutesWithMiddleware(mux, prefix, nil)
 }
 
@@ -69,7 +76,7 @@ func (s *Store) RegisterRoutes(mux *http.ServeMux, prefix string) {
 // through a caller-supplied wrapper (typically the studio server's
 // requireAuth). It delegates to a BoardAPI whose resolver always returns s,
 // so the self-hosted single-board behaviour is unchanged.
-func (s *Store) RegisterRoutesWithMiddleware(mux *http.ServeMux, prefix string, wrap func(http.Handler) http.Handler) {
+func (s *Store) RegisterRoutesWithMiddleware(mux RouteMux, prefix string, wrap func(http.Handler) http.Handler) {
 	(&BoardAPI{Resolve: func(*http.Request) (BoardStore, error) { return s, nil }}).
 		RegisterRoutesWithMiddleware(mux, prefix, wrap)
 }
@@ -87,7 +94,7 @@ func (s *Store) RegisterRoutesWithMiddleware(mux *http.ServeMux, prefix string, 
 // internal/sweep/serversurface/docs_rest_reference_test.go and
 // pkg/server/board_write_rung_test.go, through internal/routescan) parse THIS
 // source, and a registration they cannot read is one they cannot guard.
-func (h *BoardAPI) RegisterRoutesWithMiddleware(mux *http.ServeMux, prefix string, wrap func(http.Handler) http.Handler) {
+func (h *BoardAPI) RegisterRoutesWithMiddleware(mux RouteMux, prefix string, wrap func(http.Handler) http.Handler) {
 	p := strings.TrimSuffix(prefix, "/")
 	if wrap == nil {
 		wrap = func(hh http.Handler) http.Handler { return hh }

@@ -34,7 +34,7 @@ import (
 // reading the tables and would otherwise judge nothing.
 const restAnnexPairFloor = 400
 
-var restAnnexRow = regexp.MustCompile("^\\| `([A-Z]+)` \\| `(/api[^`]*)` \\| ([^|]+) \\| (yes|no) \\|$")
+var restAnnexRow = regexp.MustCompile("^\\| `([A-Z]+)` \\| `(/api[^`]*)` \\| ([^|]+) \\| (yes|no \\(`[a-z0-9-]+`\\)) \\|$")
 
 // annexRow is one parsed row of the generated annex, rung included — the
 // rung is the cell the rung cross-check exists to judge.
@@ -114,20 +114,26 @@ func diffAnnexAgainstRegistered(annex, registered []RouteInfo) []string {
 	return problems
 }
 
-func routeInfoString(r RouteInfo) string {
-	if r.Method == "" {
-		return "ANY " + r.Pattern
-	}
-	return r.Method + " " + r.Pattern
-}
-
 // registeredAPIRoutes is the annex's expected set: the source-derived
-// registration table, scoped to the /api tree the annex covers.
+// registration table, scoped to the /api tree the annex covers, and the raw
+// sub-trees an offline wiring mounts (InventorySubtreeRoutes).
 func registeredAPIRoutes(t *testing.T) []RouteInfo {
 	t.Helper()
+	seen := map[RouteInfo]bool{}
 	var out []RouteInfo
 	for _, r := range serverSourceRoutes(t) {
-		if strings.HasPrefix(r.Pattern, "/api/") || r.Pattern == "/api" {
+		if (strings.HasPrefix(r.Pattern, "/api/") || r.Pattern == "/api") && !seen[r] {
+			seen[r] = true
+			out = append(out, r)
+		}
+	}
+	raw, err := InventorySubtreeRoutes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range raw {
+		if !seen[r] {
+			seen[r] = true
 			out = append(out, r)
 		}
 	}
@@ -294,13 +300,14 @@ func TestTheAdminRungCannotBeMislabeled(t *testing.T) {
 	}
 }
 
-// The scan reads LITERAL registrations only; a platform-admin family
-// mounted as a sub-tree on the raw mux under /api/admin would be invisible
-// to it AND to the prefix leg above — the one hole left. Sub-tree mounts
-// live wherever a registrar puts them (board_cloud_routes.go mounts
-// /api/v1/native today, NOT only server_routes.go), so the guard walks
-// every non-test source of the package: no sub-tree mount prefix anywhere
-// starts with /api/admin.
+// The rung witness above reads LITERAL registrations only; a sub-tree
+// mounted on the raw registrar takes the rung of its mount line in the
+// annex, which no independent witness re-derives — so a platform-admin
+// family mounted as a sub-tree under /api/admin would have its rung judged
+// by the classifier alone, the one hole left. Sub-tree mounts live wherever
+// a registrar puts them (board_cloud_routes.go mounts /api/v1/native today,
+// NOT only server_routes.go), so the guard walks every non-test source of
+// the package: no sub-tree mount prefix anywhere starts with /api/admin.
 func TestNoAdminFamilyMountsOutsideTheScan(t *testing.T) {
 	mountRe := regexp.MustCompile(`RegisterRoutesWithMiddleware\(s\.mux\.ServeMux, "([^"]+)"`)
 	entries, err := os.ReadDir(".")

@@ -61,8 +61,15 @@ func MethodNotAllowed(w http.ResponseWriter, _ *http.Request) {
 	http.Error(w, "method not allowed: MCP endpoint accepts POST only", http.StatusMethodNotAllowed)
 }
 
+// RouteMux is what the MCP registrars mount on: *http.ServeMux, or a host
+// registrar that also records each pattern it mounts (the studio server's
+// recording mux, whose REST inventory lists these endpoints).
+type RouteMux interface {
+	HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request))
+}
+
 // register mounts the POST + GET pair for one token-gated MCP endpoint.
-func register(mux *http.ServeMux, prefix string, serve http.HandlerFunc) {
+func register(mux RouteMux, prefix string, serve http.HandlerFunc) {
 	p := strings.TrimRight(prefix, "/")
 	mux.HandleFunc("POST "+p, serve)
 	mux.HandleFunc("POST "+p+"/", serve)

@@ -784,16 +784,7 @@ func (s *Server) boardMCPServiceOption(logger *iterlog.Logger, runStore store.Ru
 	if (s.cfg.NativeTrackerStore == nil && runStore == nil) || s.boardMCPTokens == nil {
 		return nil, false
 	}
-	mux := http.NewServeMux()
-	if s.cfg.NativeTrackerStore != nil {
-		RegisterBoardMCPRoutes(mux, "/api/v1/mcp/board", s.cfg.NativeTrackerStore, s.boardMCPTokens)
-	}
-	RegisterRunsMCPRoutes(mux, "/api/v1/mcp/runs", runStore, s.boardMCPTokens)
-	// The connector MCP facade (#2758) shares the mux: one gateway listener,
-	// one token, one registry.
-	if deps, ok := s.connectorMCPDeps(); ok {
-		RegisterConnectorMCPRoutes(mux, "/api/v1/mcp/connectors", deps, s.boardMCPTokens)
-	}
+	mux := s.hostMCPMux(runStore)
 	reg := s.boardMCPTokens
 	return runview.WithBoardMCP(mux, func(caps []string, sourceIssueID, runID string) string {
 		token := newBoardMCPToken()
