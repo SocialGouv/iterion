@@ -115,9 +115,10 @@ func (s *FilesystemRunStore) deleteRunContent(ctx context.Context, id string) er
 	} else if err != nil {
 		return fmt.Errorf("store: check deletion marker for %s: %w", id, err)
 	}
-	// Remove everything EXCEPT the marker. A lock file its holder still has
-	// open stays beside the marker until PruneDeletionMarkers takes the
-	// directory: it is empty, and the tombstone already stops every writer.
+	// Remove everything EXCEPT the marker. A lock file whose removal an open
+	// handle refuses (heldLockEntry) stays beside the marker until a prune
+	// takes the directory: it is empty, and the tombstone already stops every
+	// writer.
 	if _, err := removeRunEntries(dir); err != nil {
 		return fmt.Errorf("store: delete run %s: %w", id, err)
 	}
@@ -127,7 +128,7 @@ func (s *FilesystemRunStore) deleteRunContent(ctx context.Context, id string) er
 // errLockFileHeld is a lock file's removal refused by an open handle, as
 // tests stage it through removeRunEntry; lockFileHeld recognizes the
 // platform's own refusal (a sharing violation on Windows).
-var errLockFileHeld = errors.New("store: lock file held by its holder")
+var errLockFileHeld = errors.New("store: lock file removal refused by an open handle")
 
 // removeRunEntry removes one entry of a run directory. Tests replace it to
 // stage a refused removal.
@@ -263,9 +264,10 @@ func (s *FilesystemRunStore) pruneDeletionMarker(ctx context.Context, id string,
 	if err := s.checkDeletionHeaderLocked(ctx, id); err != nil {
 		return false, err
 	}
-	// Empty the directory before its marker goes: a lock file still held
-	// keeps the tombstone whole (the marker still refuses every writer), and
-	// a later prune reaps it once the holder lets go.
+	// Empty the directory before its marker goes: a lock file whose removal
+	// an open handle refuses keeps the tombstone whole (the marker still
+	// refuses every writer), and a later prune reaps it once that handle
+	// closes.
 	held, err := removeRunEntries(dir)
 	if err != nil {
 		return false, fmt.Errorf("store: reap tombstone %s: %w", id, err)
