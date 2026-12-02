@@ -1,6 +1,7 @@
 package removed_test
 
 import (
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"os"
@@ -17,33 +18,62 @@ import (
 // repoRoot is the repository root seen from this package's directory.
 var repoRoot = filepath.Join("..", "..")
 
-// pageAnchors reads the migration page and returns the anchors GitHub
-// generates for it — docsguard's rule, the one the repository's link checker
-// holds every `#fragment` to.
-func pageAnchors(t *testing.T) map[string]bool {
+// pageHeadings reads the migration page and returns its headings in page
+// order, with the anchors GitHub generates for them — docsguard's rule, the
+// one the repository's link checker holds every `#fragment` to.
+func pageHeadings(t *testing.T) []removed.Heading {
 	t.Helper()
 	path := filepath.Join(repoRoot, filepath.FromSlash(removed.PagePath))
 	content, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read the migration page: %v", err)
 	}
-	return docsguard.Parse(removed.PagePath, content).Anchors
+	var out []removed.Heading
+	for _, h := range docsguard.Parse(removed.PagePath, content).Headings {
+		text := strings.TrimLeft(h.Raw, " ")
+		level := len(text) - len(strings.TrimLeft(text, "#"))
+		if level == 0 {
+			t.Fatalf("%s:%d: heading %q is not an ATX heading; the registry guard levels `#` headings only", removed.PagePath, h.Line, h.Raw)
+		}
+		out = append(out, removed.Heading{Level: level, Text: text, Anchor: h.Anchor})
+	}
+	return out
 }
 
 func TestTheRegistryHoldsAgainstTheMigrationPage(t *testing.T) {
-	if err := removed.Check(removed.All(), pageAnchors(t)); err != nil {
+	if err := removed.Check(removed.All(), pageHeadings(t)); err != nil {
 		t.Fatalf("the registry breaks its contract with %s:\n%v", removed.PagePath, err)
 	}
 }
 
-// validAnchors is a page that carries every section the contract asks for
-// and the anchor of validEntry.
-func validAnchors() map[string]bool {
-	anchors := map[string]bool{removed.SummaryAnchor: true, "backend-alpha": true, "backend-beta": true}
-	for _, k := range removed.Kinds() {
-		anchors[k.Section()] = true
+// validPage is a page that carries the summary, every kind's section, a
+// sub-heading for validEntry and one for a second backend.
+func validPage() []removed.Heading {
+	page := []removed.Heading{
+		{Level: 1, Text: "# Migrating to v8", Anchor: "migrating-to-v8"},
+		{Level: 2, Text: "## Summary", Anchor: removed.SummaryAnchor},
 	}
-	return anchors
+	for _, k := range removed.Kinds() {
+		page = append(page, removed.Heading{Level: 2, Text: "## " + string(k), Anchor: k.Section()})
+		if k == removed.KindBackend {
+			page = append(page,
+				removed.Heading{Level: 3, Text: "### Backend `alpha`", Anchor: "backend-alpha"},
+				removed.Heading{Level: 3, Text: "### Backend `beta`", Anchor: "backend-beta"},
+			)
+		}
+	}
+	return append(page, removed.Heading{Level: 2, Text: "## Named losses", Anchor: "named-losses"},
+		removed.Heading{Level: 3, Text: "### The loss of `alpha`", Anchor: "the-loss-of-alpha"})
+}
+
+// retitled returns page with the heading of anchor given text.
+func retitled(page []removed.Heading, anchor, text string) []removed.Heading {
+	for i := range page {
+		if page[i].Anchor == anchor {
+			page[i].Text = text
+		}
+	}
+	return page
 }
 
 func validEntry() removed.Removed {
@@ -60,14 +90,14 @@ func validEntry() removed.Removed {
 // a page that pass, so each refusal is witnessed alone: a check that another
 // rule happens to cover does not keep this test green.
 func TestCheckRefusesEachBreachOnItsOwn(t *testing.T) {
-	if err := removed.Check([]removed.Removed{validEntry()}, validAnchors()); err != nil {
+	if err := removed.Check([]removed.Removed{validEntry()}, validPage()); err != nil {
 		t.Fatalf("the baseline must pass for the cases below to mean anything: %v", err)
 	}
 
 	cases := []struct {
 		name    string
 		entries func() []removed.Removed
-		anchors func() map[string]bool
+		page    func() []removed.Heading
 		want    string
 	}{
 		{
@@ -77,7 +107,7 @@ func TestCheckRefusesEachBreachOnItsOwn(t *testing.T) {
 				e.Anchor = "backend-gone"
 				return []removed.Removed{e}
 			},
-			want: "anchor #backend-gone does not resolve",
+			want: "anchor #backend-gone is no heading",
 		},
 		{
 			name: "an entry with no anchor",
@@ -113,6 +143,9 @@ func TestCheckRefusesEachBreachOnItsOwn(t *testing.T) {
 				b.Name = "beta"
 				return []removed.Removed{validEntry(), b}
 			},
+			page: func() []removed.Heading {
+				return retitled(validPage(), "backend-alpha", "### Backends `alpha` and `beta`")
+			},
 			want: "anchor #backend-alpha is already",
 		},
 		{
@@ -121,6 +154,9 @@ func TestCheckRefusesEachBreachOnItsOwn(t *testing.T) {
 				b := validEntry()
 				b.Anchor = "backend-beta"
 				return []removed.Removed{validEntry(), b}
+			},
+			page: func() []removed.Heading {
+				return retitled(validPage(), "backend-beta", "### Backend `alpha`, again")
 			},
 			want: "declared twice",
 		},
@@ -140,6 +176,9 @@ func TestCheckRefusesEachBreachOnItsOwn(t *testing.T) {
 				e.Name = " "
 				return []removed.Removed{e}
 			},
+			page: func() []removed.Heading {
+				return retitled(validPage(), "backend-alpha", "### Backend ` `")
+			},
 			want: "no name",
 		},
 		{
@@ -152,22 +191,113 @@ func TestCheckRefusesEachBreachOnItsOwn(t *testing.T) {
 			want: `removed_in "v8.0.0" is not a bare X.Y.Z release`,
 		},
 		{
-			name: "a kind whose section is missing from the page",
-			anchors: func() map[string]bool {
-				a := validAnchors()
-				delete(a, removed.KindCLIFlag.Section())
-				return a
+			name: "an anchor at the summary",
+			entries: func() []removed.Removed {
+				e := validEntry()
+				e.Anchor = removed.SummaryAnchor
+				return []removed.Removed{e}
 			},
-			want: `kind "cli-flag": its section #cli-flags does not resolve`,
+			want: "anchor #summary is a whole section",
+		},
+		{
+			name: "an anchor at its kind's own section",
+			entries: func() []removed.Removed {
+				e := validEntry()
+				e.Anchor = removed.KindBackend.Section()
+				return []removed.Removed{e}
+			},
+			want: "anchor #backends is a whole section",
+		},
+		{
+			name: "an anchor under another section",
+			entries: func() []removed.Removed {
+				e := validEntry()
+				e.Anchor = "the-loss-of-alpha"
+				return []removed.Removed{e}
+			},
+			want: "anchor #the-loss-of-alpha sits under #named-losses, not under its kind's section #backends",
+		},
+		{
+			name: "an anchor under another kind's section",
+			entries: func() []removed.Removed {
+				e := validEntry()
+				e.Kind = removed.KindDSL
+				return []removed.Removed{e}
+			},
+			want: "anchor #backend-alpha sits under #backends, not under its kind's section #dsl-constructs",
+		},
+		{
+			name: "an anchor at another entry's heading",
+			entries: func() []removed.Removed {
+				e := validEntry()
+				e.Anchor = "backend-beta"
+				return []removed.Removed{e}
+			},
+			want: "does not name \"alpha\" in inline code",
+		},
+		{
+			name: "a name padded with blanks",
+			entries: func() []removed.Removed {
+				e := validEntry()
+				e.Name = " alpha "
+				return []removed.Removed{e}
+			},
+			page: func() []removed.Heading {
+				return retitled(validPage(), "backend-alpha", "### Backend ` alpha `")
+			},
+			want: "name holds U+0020",
+		},
+		{
+			name: "a name holding an invisible character",
+			entries: func() []removed.Removed {
+				e := validEntry()
+				e.Name = "al\u200bpha"
+				return []removed.Removed{e}
+			},
+			page: func() []removed.Heading {
+				return retitled(validPage(), "backend-alpha", "### Backend `al\u200bpha`")
+			},
+			want: "name holds U+200B",
+		},
+		{
+			name: "a release before v8",
+			entries: func() []removed.Removed {
+				e := validEntry()
+				e.RemovedIn = "7.44.0"
+				return []removed.Removed{e}
+			},
+			want: "removed_in 7.44.0 is before 8.0.0",
+		},
+		{
+			name: "a kind whose section is missing from the page",
+			page: func() []removed.Heading {
+				return slices.DeleteFunc(validPage(), func(h removed.Heading) bool {
+					return h.Anchor == removed.KindCLIFlag.Section()
+				})
+			},
+			want: `kind "cli-flag": its section #cli-flags is not a level-2 heading`,
+		},
+		{
+			name: "a kind whose section is not a level-2 heading",
+			page: func() []removed.Heading {
+				page := validPage()
+				for i := range page {
+					if page[i].Anchor == removed.KindCLIFlag.Section() {
+						page[i].Level = 3
+					}
+				}
+				return page
+			},
+			want: `kind "cli-flag": its section #cli-flags is not a level-2 heading`,
 		},
 		{
 			name: "a page without its summary",
-			anchors: func() map[string]bool {
-				a := validAnchors()
-				delete(a, removed.SummaryAnchor)
-				return a
+			page: func() []removed.Heading {
+				return slices.DeleteFunc(validPage(), func(h removed.Heading) bool {
+					return h.Anchor == removed.SummaryAnchor
+				})
 			},
-			want: "the summary #summary does not resolve",
+			want: "the summary #summary is not a level-2 heading",
 		},
 	}
 	for _, tc := range cases {
@@ -176,16 +306,19 @@ func TestCheckRefusesEachBreachOnItsOwn(t *testing.T) {
 			if tc.entries != nil {
 				entries = tc.entries()
 			}
-			anchors := validAnchors()
-			if tc.anchors != nil {
-				anchors = tc.anchors()
+			page := validPage()
+			if tc.page != nil {
+				page = tc.page()
 			}
-			err := removed.Check(entries, anchors)
+			err := removed.Check(entries, page)
 			if err == nil {
 				t.Fatalf("Check passed; want a refusal containing %q", tc.want)
 			}
 			if !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("Check refused with %q; want it to contain %q", err, tc.want)
+			}
+			if strings.Contains(err.Error(), "\n") {
+				t.Fatalf("Check refused in more than one way, so the case does not witness its rule alone:\n%v", err)
 			}
 		})
 	}
@@ -247,7 +380,8 @@ func TestAllReturnsACopy(t *testing.T) {
 }
 
 // The registry is read by every layer, the DSL compiler included; an import
-// of iterion here would put that layer under this package.
+// of iterion here would put that layer under this package, and a third-party
+// import would hand every layer a dependency it did not choose.
 func TestThePackageIsALeaf(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -269,12 +403,72 @@ func TestThePackageIsALeaf(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s: unquote %s: %v", name, imp.Path.Value, err)
 			}
-			if path == "github.com/SocialGouv/iterion" || strings.HasPrefix(path, "github.com/SocialGouv/iterion/") {
-				t.Errorf("%s imports %s: the registry is a leaf and imports nothing from iterion", name, path)
+			// A standard-library path has no dot in its first element; every
+			// module path, iterion's included, has one.
+			if first, _, _ := strings.Cut(path, "/"); strings.Contains(first, ".") {
+				t.Errorf("%s imports %s: the registry is a leaf and imports only the standard library", name, path)
 			}
 		}
 	}
 	if seen == 0 {
 		t.Fatal("no non-test file read: the leaf check judged nothing")
+	}
+}
+
+// Every Kind constant the package declares is one of Kinds, so it has a
+// section the page must carry: a constant left out of the list would be a
+// kind whose entries Check refuses as unknown and whose section nothing
+// holds.
+func TestEveryKindConstantIsListed(t *testing.T) {
+	f, err := parser.ParseFile(token.NewFileSet(), "removed.go", nil, 0)
+	if err != nil {
+		t.Fatalf("parse removed.go: %v", err)
+	}
+	var declared []removed.Kind
+	for _, decl := range f.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			vs := spec.(*ast.ValueSpec)
+			if id, ok := vs.Type.(*ast.Ident); !ok || id.Name != "Kind" {
+				continue
+			}
+			for _, v := range vs.Values {
+				lit, ok := v.(*ast.BasicLit)
+				if !ok {
+					t.Fatalf("a Kind constant is not a string literal: %T", v)
+				}
+				k, err := strconv.Unquote(lit.Value)
+				if err != nil {
+					t.Fatalf("unquote %s: %v", lit.Value, err)
+				}
+				declared = append(declared, removed.Kind(k))
+			}
+		}
+	}
+	if len(declared) == 0 {
+		t.Fatal("no Kind constant found: the check judged nothing")
+	}
+	listed := removed.Kinds()
+	sections := map[string]removed.Kind{}
+	for _, k := range listed {
+		sec := k.Section()
+		if sec == "" {
+			t.Errorf("kind %q is listed without a section", k)
+		}
+		if prev, dup := sections[sec]; dup {
+			t.Errorf("kinds %q and %q share the section #%s", prev, k, sec)
+		}
+		sections[sec] = k
+	}
+	for _, k := range declared {
+		if !slices.Contains(listed, k) {
+			t.Errorf("Kind constant %q is not one of Kinds(): it has no section on the migration page", k)
+		}
+	}
+	if len(listed) != len(declared) {
+		t.Errorf("Kinds() lists %d kinds, the package declares %d", len(listed), len(declared))
 	}
 }
