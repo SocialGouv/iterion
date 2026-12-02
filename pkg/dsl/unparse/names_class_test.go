@@ -82,8 +82,9 @@ func TestVerify_EveryBareNameIsSaidByName(t *testing.T) {
 	if len(files) == 0 {
 		t.Fatal("no .bot file found under examples/ or bots/")
 	}
-	// A field is tried at three of its occurrences: one tears the text if
-	// the writer puts it down bare, and three keep the walk fast. The seeds
+	// A field is tried in each of its contexts (forEachString) at three of
+	// its occurrences: one tears the text if the writer puts it down bare,
+	// and three keep the walk fast. The seeds
 	// come first: they carry the fields no bot of the tree fills.
 	seen, tried := map[string]bool{}, map[string]int{}
 	sources := map[string]string{}
@@ -184,22 +185,26 @@ type stringSlot struct {
 }
 
 // forEachString calls fn on every settable string reachable from v — a
-// field or slice element, and a string-keyed map's keys — named
-// Type.Field, skipping spans and comments. A map's values are not walked:
-// none is written bare. A field inside a group body is named
-// GroupDecl>Type.Field: the parser reads a group's nodes by rules of their
-// own (no reserved target), so they are tried apart from the top level's.
+// field or slice element, and a string-keyed map's keys — skipping spans
+// and comments. A map's values are not walked: none is written bare. A
+// string is named by its context, the types that hold it from the file
+// down, then Type.Field: WorkflowDecl>Edge>WithEntry.Key and
+// EmitDecl>WithEntry.Key are two fields, each probed on its own. A type
+// shared by several declarations is written, and checked, by each
+// declaration's own code, and a group's nodes are read by rules of their
+// own (no reserved target): a probe capped per Type.Field would try a
+// shared type in its first context only.
 func forEachString(v reflect.Value, field string, fn func(string, stringSlot)) {
 	walkStrings(v, field, "", fn)
 }
 
-// baseField is a field's name without its group context, the name
+// baseField is a field's name without its context, the Type.Field
 // namesReferencedNotDeclared lists it under.
 func baseField(field string) string {
-	return strings.TrimPrefix(field, groupContext)
+	return field[strings.LastIndex(field, contextSep)+1:]
 }
 
-const groupContext = "GroupDecl>"
+const contextSep = ">"
 
 func walkStrings(v reflect.Value, field, ctx string, fn func(string, stringSlot)) {
 	switch v.Kind() {
@@ -250,8 +255,8 @@ func walkStrings(v reflect.Value, field, ctx string, fn func(string, stringSlot)
 			return
 		}
 		inner := ctx
-		if t == reflect.TypeOf(ast.GroupDecl{}) {
-			inner = groupContext
+		if t != reflect.TypeOf(ast.File{}) {
+			inner = ctx + t.Name() + contextSep
 		}
 		for i := 0; i < v.NumField(); i++ {
 			sf := t.Field(i)

@@ -170,9 +170,10 @@ func TestVerify_TheNameRuleIsTheParsersRule(t *testing.T) {
 		t.Skip("tries every name of the corpus at every name field of the tree's bots")
 	}
 	corpus := nameCorpus(t)
-	// A field is probed at three of its occurrences, as in
-	// TestVerify_EveryBareNameIsSaidByName: a field written quoted is not
-	// a name field, and probing it in every bot of the tree only costs time.
+	// A field is probed in each of its contexts (forEachString) at three of
+	// its occurrences, as in TestVerify_EveryBareNameIsSaidByName: a field
+	// written quoted is not a name field, and probing it in every bot of
+	// the tree only costs time.
 	seen, tried := map[string]bool{}, map[string]int{}
 	fields := 0
 	for _, f := range treeBots(t) {
