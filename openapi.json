@@ -6766,6 +6766,9 @@
           "allow_repo_creation": {
             "type": "boolean"
           },
+          "allow_security_alerts": {
+            "type": "boolean"
+          },
           "allow_security_read": {
             "type": "boolean"
           },

@@ -467,7 +467,8 @@ func isPublicPath(path string) bool {
 	// runner-launched run carries no JWT.
 	if strings.HasPrefix(path, "/api/v1/mcp/") ||
 		path == "/api/v1/forge/publish-review" || path == "/api/v1/forge/pull-request" || path == "/api/v1/forge/delivery-preflight" ||
-		path == "/api/v1/forge/dispatch-workflow" {
+		path == "/api/v1/forge/dispatch-workflow" ||
+		path == "/api/v1/forge/security-alerts" || path == "/api/v1/forge/dismiss-alerts" {
 		return true
 	}
 	if strings.HasPrefix(path, "/assets/") || strings.HasPrefix(path, "/static/") {

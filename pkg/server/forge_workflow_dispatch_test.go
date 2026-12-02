@@ -309,7 +309,7 @@ func (w *dispatchWorld) manifestOf(t *testing.T, botID string) *bundle.Manifest 
 // integ1, with the schedule row's vars.
 func (w *dispatchWorld) tick(t *testing.T, botID, scheduleID string, vars map[string]string) (map[string]string, mintedGrant, error) {
 	t.Helper()
-	return w.s.scheduledDispatchGrant(context.Background(), cloudsched.ScheduledBot{
+	return w.s.scheduledRunGrant(context.Background(), cloudsched.ScheduledBot{
 		ID: scheduleID, TenantID: "team1", BotID: botID, RepoIntegrationID: "integ1",
 	}, w.manifestOf(t, botID), vars)
 }
@@ -328,7 +328,7 @@ func (w *dispatchWorld) scheduleGrantFor(t *testing.T, botID, runID, workflow st
 	t.Helper()
 	vars, minted, err := w.tick(t, botID, "sch-"+runID, map[string]string{"workflow": workflow})
 	if err != nil {
-		t.Fatalf("scheduledDispatchGrant: %v", err)
+		t.Fatalf("scheduledRunGrant: %v", err)
 	}
 	if minted == "" || vars[forgePublishVarToken] != string(minted) {
 		t.Fatalf("no grant minted for %s (vars %v) — the fixture cannot witness a dispatch it could not make", botID, vars)
@@ -551,7 +551,7 @@ func TestWorkflowDispatch_AConnectionThatCannotDispatchIsRefusedTyped(t *testing
 			}); err != nil {
 				t.Fatal(err)
 			}
-			vars, minted, err := w.s.scheduledDispatchGrant(context.Background(), cloudsched.ScheduledBot{
+			vars, minted, err := w.s.scheduledRunGrant(context.Background(), cloudsched.ScheduledBot{
 				ID: "sch-" + tc.name, TenantID: "team1", BotID: "workflow-kick", RepoIntegrationID: "integ-" + tc.name,
 			}, w.manifestOf(t, "workflow-kick"), map[string]string{"workflow": "renovate.yml"})
 			if err != nil || minted == "" {
@@ -877,7 +877,7 @@ func TestWorkflowDispatch_ForgePublishMutationsDisarmsTheScheduleGrant(t *testin
 	// orchestrator treats as authoritative — is the pull-request lane's
 	// reading (repoLaunchPolicy); the schedule lane reads the same one.
 	//
-	// Mutation witnessed: scheduledDispatchGrant reading integ.LaunchVars
+	// Mutation witnessed: scheduledRunGrant reading integ.LaunchVars
 	// instead of repoLaunchPolicy → the schedule mints its dispatch grant
 	// while the pull-request lane is disarmed → red.
 	t.Run("on the webhook config", func(t *testing.T) {
@@ -948,7 +948,7 @@ const kickProbeManifest = "name: kick\nversion: 0.1.0\nschema_version: 1\nforge:
 // dispatch capability. A bot that does not declare the scope launches with
 // neither, as every scheduled launch did before.
 //
-// Mutation witnessed: the scheduledDispatchGrant call removed from
+// Mutation witnessed: the scheduledRunGrant call removed from
 // launchScheduledBot → the dispatch bot launches with no grant → red.
 func TestLaunchScheduledBot_ADispatchBotLaunchesHoldingItsGrant(t *testing.T) {
 	pub := &spinePublisher{}

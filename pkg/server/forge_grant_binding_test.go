@@ -29,7 +29,7 @@ import (
 // refuses it typed, before any forge call, while the dispatch it was minted
 // for still goes through and a pull-request launch's grant keeps every power
 // it had. Each witness mints its grant through the production mint
-// (scheduledDispatchGrant, injectForgePublishVars) from the shipped bots'
+// (scheduledRunGrant, injectForgePublishVars) from the shipped bots'
 // manifests, and drives the production handler through the full mux.
 
 // recordingPublishForge stands behind the publish surface's two forge seams —
@@ -142,7 +142,7 @@ func assertBindingRefusal(t *testing.T, what string, code int, out map[string]an
 // Mutations witnessed: the pullRequestGrant call in handleForgePublishReview
 // replaced by the raw lookup → the review reaches the recording forge → red
 // (and the source scan below reddens); NoPullRequest dropped from
-// scheduledDispatchGrant's grant → red. The valkey arm's binding rides the
+// scheduledRunGrant's grant → red. The valkey arm's binding rides the
 // key namespace, not the JSON body (a json:"-" tag on NoPullRequest leaves
 // both arms green): TestValkeyGrantStore_AnUnboundGrantIsInvisibleToAnOlderBuild
 // and TestValkeyGrantStore_TheUnboundNamespaceBindsWhateverTheBodySays witness it.
@@ -222,13 +222,13 @@ func TestScheduleGrant_ADeliveryPreflightIsRefused(t *testing.T) {
 // posts its synthetic failure → red.
 func TestScheduleGrant_TheGateRepairPostsNothingWithIt(t *testing.T) {
 	w, rec := bindingWorld(t, "memory")
-	vars, minted, err := w.s.scheduledDispatchGrant(context.Background(), cloudsched.ScheduledBot{
+	vars, minted, err := w.s.scheduledRunGrant(context.Background(), cloudsched.ScheduledBot{
 		ID: "sch-gate-repair", TenantID: "team1", BotID: "workflow-kick", RepoIntegrationID: "integ1",
 	}, w.manifestOf(t, "workflow-kick"), map[string]string{
 		"workflow": "renovate.yml", "pr_url": w.prURL(), "gate_context": "revi/review", "head_sha": bindingHeadSHA,
 	})
 	if err != nil || minted == "" {
-		t.Fatalf("scheduledDispatchGrant = (%q, %v), want a grant — the fixture must hold one to be refused", minted, err)
+		t.Fatalf("scheduledRunGrant = (%q, %v), want a grant — the fixture must hold one to be refused", minted, err)
 	}
 	w.holdRun(t, "run-kick-dead", vars, store.RunTrustDefault)
 	if err := w.s.reconcileGateForRun(context.Background(), terminalEvent("run-kick-dead")); err != nil {
@@ -361,7 +361,8 @@ func TestScheduleGrant_ThePullRequestNoticesSayNothingWithIt(t *testing.T) {
 func TestEveryPullRequestSurfaceResolvesItsGrantThroughTheBinding(t *testing.T) {
 	rawLookupAllowed := map[string]string{
 		"pullRequestGrant":            "the binding itself",
-		"handleForgeDispatchWorkflow": "the one surface a grant bound to no pull request serves — gated on its dispatch capability",
+		"handleForgeDispatchWorkflow": "a surface a grant bound to no pull request serves — gated on its dispatch capability",
+		"authorizeSecurityAlertsCall": "the security-alert read and dismissal, surfaces a grant bound to no pull request serves — gated on the alert capabilities a schedule's grant alone carries",
 		"injectForgePublishVars":      "the tenant door of a pinned token; the binding is asked of pullRequestGrant right after it",
 		"withoutCardGrant":            "the tenant door of a board card's token, which is dropped whatever its binding",
 		"relaunchStillRunning":        "reads Deferred, which only a pull-request surface writes",

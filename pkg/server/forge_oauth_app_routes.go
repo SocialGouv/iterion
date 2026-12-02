@@ -81,6 +81,15 @@ type forgeOAuthAppReq struct {
 	// here, an existing App has to be edited on GitHub by hand and the new
 	// grant re-approved by an org owner.
 	AllowProjectBoard bool `json:"allow_project_board,omitempty"`
+	// AllowSecurityAlerts (github-manifest): request security_events:write +
+	// vulnerability_alerts:write so the server can read a repository's
+	// code-scanning and Dependabot alerts and dismiss them for a posture bot
+	// (ADR-177, docs/forge-security-alerts.md). Opt-in, because a dismissal
+	// hides an alert. At run time they are minted per server call only,
+	// narrowed to one repository and one permission, and never reach a run.
+	// Without it here, an existing App has to be edited on GitHub by hand
+	// and the new grant re-approved by an org owner.
+	AllowSecurityAlerts bool `json:"allow_security_alerts,omitempty"`
 	// WebhookBaseURL (manual and auto modes) is the hook base every
 	// connection made through this app inherits unless it pins its own — for
 	// an instance that only delivers to allowlisted hosts

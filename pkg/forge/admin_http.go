@@ -2,8 +2,10 @@ package forge
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 )
 
 // AdminHTTP is the shared HTTP core every provider's AdminClient
@@ -53,6 +55,19 @@ func (h AdminHTTP) DoErrBody(ctx context.Context, method, path string, body, out
 func (h AdminHTTP) DoFull(ctx context.Context, method, path string, body, out any) (int, http.Header, error) {
 	code, _, hdr, err := DoJSONFull(ctx, h.client, method, h.apiBase+path, h.provider, h.setHeaders, body, out)
 	return code, hdr, err
+}
+
+// DoFullURL is DoFull against an absolute URL instead of a path: a
+// pagination link the forge handed back. The link came off the wire, so
+// a URL outside this client's API base is refused before any request. The
+// client's credential follows a link only to where it would go anyway. It
+// also returns a non-2xx body, as DoErrBody does.
+func (h AdminHTTP) DoFullURL(ctx context.Context, method, rawURL string, body, out any) (int, []byte, http.Header, error) {
+	base := strings.TrimRight(h.apiBase, "/")
+	if !strings.HasPrefix(rawURL, base+"/") {
+		return 0, nil, nil, fmt.Errorf("%s: %s is not under the API base %s", h.provider, urlPath(rawURL), base)
+	}
+	return DoJSONFull(ctx, h.client, method, rawURL, h.provider, h.setHeaders, body, out)
 }
 
 // DoTyped performs one call and TYPES a non-2xx answer itself, instead of

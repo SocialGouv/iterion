@@ -9480,6 +9480,7 @@ export interface components {
             allow_app_delivery?: boolean;
             allow_project_board?: boolean;
             allow_repo_creation?: boolean;
+            allow_security_alerts?: boolean;
             allow_security_read?: boolean;
             client_id?: string;
             client_secret?: string;

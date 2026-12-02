@@ -714,6 +714,31 @@ const (
 // forge's Actions permission.
 const ForgeScopeActions = "actions"
 
+// ForgeScopeSecurityAlerts is the scope a bot declares to read a
+// repository's security alerts (code scanning, Dependabot) and, at write,
+// to dismiss them (forge.SecurityAlertClient), as ADR-177's posture bot
+// does. At read it mints the alert-read capability into the run's publish
+// grant; at write, the dismissal capability as well. Both cross the
+// deterministic publish surface, where the server mints a token per call
+// narrowed to the one repository and the one permission, and enforces the
+// dismissal policy. It never widens the run's own forge token: no run token
+// carries the forge's security_events or vulnerability_alerts permission.
+const ForgeScopeSecurityAlerts = "security_alerts"
+
+// The schedule-row vars the server reads for a bot declaring
+// ForgeScopeSecurityAlerts at write. SecurityAlertsModeVar must read
+// SecurityAlertsModeEnforce on the row that launched the run for the
+// server to make a dismissal. Any other value (the bot's dry_run included)
+// leaves dismissals proposed. SecurityAlertsMaxDismissalsVar caps the
+// dismissals one run's grant may make. Both are an operator's, written on
+// the schedule row by a team admin: a manifest never defaults the mode to
+// enforce (validateSecurityAlertsModeDefault).
+const (
+	SecurityAlertsModeVar          = "mode"
+	SecurityAlertsModeEnforce      = "enforce"
+	SecurityAlertsMaxDismissalsVar = "max_dismissals"
+)
+
 // DispatchWorkflowVar is the launch var naming the workflow file a bot
 // declaring ForgeScopeActions dispatches. The server binds the dispatch grant
 // to its value on the schedule row, which only an operator writes (the
@@ -732,6 +757,8 @@ var (
 		ForgeScopeMerge:     true, // auto-merge arming (the merge gate's arm)
 		ForgeScopeReviewers: true, // reviewer requests (escalation)
 		ForgeScopeActions:   true, // dispatch a repository workflow
+		// read and dismiss security alerts
+		ForgeScopeSecurityAlerts: true,
 	}
 	knownForgeScopeLevels = map[string]bool{
 		"read":  true,
@@ -769,12 +796,13 @@ type ForgeRequirements struct {
 
 	// TokenScopes is a normalized permission map (key -> "read" |
 	// "write" | "admin"); keys ∈ {pull_requests, repository, issues,
-	// webhooks, statuses, approvals, merge, reviewers, actions}. The
-	// provisioner always needs webhook-admin regardless of this map —
-	// declaring it is informational, except the merge-gate scopes
-	// (statuses, approvals, merge, reviewers) and actions, which mint the
-	// matching capabilities into the bots' publish grants. Unioned across
-	// co-enabled bots to size the requested OAuth scope.
+	// webhooks, statuses, approvals, merge, reviewers, actions,
+	// security_alerts}. The provisioner always needs webhook-admin
+	// regardless of this map. Declaring it is informational, except the
+	// merge-gate scopes (statuses, approvals, merge, reviewers), actions and
+	// security_alerts, which mint the matching capabilities into the bots'
+	// publish grants. Unioned across co-enabled bots to size the requested
+	// OAuth scope.
 	TokenScopes map[string]string `yaml:"token_scopes,omitempty"`
 
 	// Secret is the workflow-secret name the bundle's main.bot
@@ -1594,6 +1622,9 @@ func decodeManifest(body []byte, srcLabel string) (*Manifest, error) {
 	if err := validateInvocations(m.Invocations); err != nil {
 		return nil, fmt.Errorf("bundle: manifest %s: %w", srcLabel, err)
 	}
+	if err := validateSecurityAlertsModeDefault(&m); err != nil {
+		return nil, fmt.Errorf("bundle: manifest %s: %w", srcLabel, err)
+	}
 	if err := validateDispatchWorkflowDefault(&m); err != nil {
 		return nil, fmt.Errorf("bundle: manifest %s: %w", srcLabel, err)
 	}
@@ -1929,6 +1960,40 @@ func validateDispatchWorkflowDefault(m *Manifest) error {
 		if _, ok := defaults[DispatchWorkflowVar]; ok {
 			return fmt.Errorf("invocations[%d]: default_vars names %q, the workflow the %s scope dispatches — an operator names it on the schedule row; a manifest never supplies it",
 				idx, DispatchWorkflowVar, ForgeScopeActions)
+		}
+	}
+	return nil
+}
+
+// validateSecurityAlertsModeDefault refuses an invocation default_vars that
+// sets SecurityAlertsModeVar to SecurityAlertsModeEnforce, or names
+// SecurityAlertsMaxDismissalsVar, in a manifest that declares
+// ForgeScopeSecurityAlerts. Provisioning stamps a schedule invocation's
+// default_vars onto the schedule row, and the server reads the dismissal
+// authority from that row. A default there would let the bot's author, not
+// the team admin, switch dismissals on or raise their cap.
+func validateSecurityAlertsModeDefault(m *Manifest) error {
+	if m.Forge == nil {
+		return nil
+	}
+	if _, declared := m.Forge.TokenScopes[ForgeScopeSecurityAlerts]; !declared {
+		return nil
+	}
+	for idx, inv := range m.Invocations {
+		var defaults map[string]string
+		switch {
+		case inv.Schedule != nil:
+			defaults = inv.Schedule.DefaultVars
+		case inv.Keepalive != nil:
+			defaults = inv.Keepalive.DefaultVars
+		}
+		if strings.TrimSpace(defaults[SecurityAlertsModeVar]) == SecurityAlertsModeEnforce {
+			return fmt.Errorf("invocations[%d]: default_vars sets %s=%s for a bot declaring the %s scope: a team admin switches dismissals on, on the schedule row; a manifest never does",
+				idx, SecurityAlertsModeVar, SecurityAlertsModeEnforce, ForgeScopeSecurityAlerts)
+		}
+		if _, ok := defaults[SecurityAlertsMaxDismissalsVar]; ok {
+			return fmt.Errorf("invocations[%d]: default_vars names %q for a bot declaring the %s scope: the dismissal cap is a team admin's, on the schedule row",
+				idx, SecurityAlertsMaxDismissalsVar, ForgeScopeSecurityAlerts)
 		}
 	}
 	return nil

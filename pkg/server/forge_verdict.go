@@ -337,12 +337,13 @@ const auditActionVerdictGesture = "forge.verdict.gesture"
 // expected gestures learns it from the verdict_result refusal instead of a
 // launch failure.
 //
-// The workflow dispatch is never one of them, whatever the manifest
-// declares: it is minted at a repo-bound schedule's tick alone
-// (scheduledDispatchGrant), bound to the workflow the schedule row names. A
-// pull-request launch's vars are written by whoever launches it — a board
-// card, an API launch — so a dispatch capability there would let them name
-// any workflow of the repository.
+// The workflow dispatch and the security-alert capabilities are never among
+// them, whatever the manifest declares: they are minted at a repo-bound
+// schedule's tick alone (scheduledRunGrant), bound to the schedule row. A
+// pull-request launch's vars are written by whoever launches it (a board
+// card, an API launch), so a dispatch capability there would let them name
+// any workflow of the repository, and a dismissal capability would escape
+// the row's mode pin.
 func (s *Server) pullRequestGrantCapabilitiesFor(ctx context.Context, teamID, botID string) []string {
 	m, err := s.servingBotManifest(ctx, teamID, strings.TrimSpace(botID))
 	if err != nil {
