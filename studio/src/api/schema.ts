@@ -574,6 +574,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/run-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET /api/admin/run-policy */
+        get: operations["getAdminRunPolicy"];
+        /** PUT /api/admin/run-policy */
+        put: operations["putAdminRunPolicy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/runner-pools": {
         parameters: {
             query?: never;
@@ -2667,6 +2685,26 @@ export interface paths {
         get: operations["getOrgsByIdRoutingPolicy"];
         /** PUT /api/orgs/{id}/routing-policy */
         put: operations["putOrgsByIdRoutingPolicy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/orgs/{id}/run-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** GET /api/orgs/{id}/run-policy */
+        get: operations["getOrgsByIdRunPolicy"];
+        /** PUT /api/orgs/{id}/run-policy */
+        put: operations["putOrgsByIdRunPolicy"];
         post?: never;
         delete?: never;
         options?: never;
@@ -4810,6 +4848,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/teams/{id}/bots/{bot}/run-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                bot: string;
+            };
+            cookie?: never;
+        };
+        /** GET /api/teams/{id}/bots/{bot}/run-policy */
+        get: operations["getTeamsByIdBotsByBotRunPolicy"];
+        /** PUT /api/teams/{id}/bots/{bot}/run-policy */
+        put: operations["putTeamsByIdBotsByBotRunPolicy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/teams/{id}/bots/{name}/triggers/from-invocation": {
         parameters: {
             query?: never;
@@ -5871,6 +5930,26 @@ export interface paths {
         get: operations["getTeamsByIdRoutingPolicy"];
         /** PUT /api/teams/{id}/routing-policy */
         put: operations["putTeamsByIdRoutingPolicy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/{id}/run-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** GET /api/teams/{id}/run-policy */
+        get: operations["getTeamsByIdRunPolicy"];
+        /** PUT /api/teams/{id}/run-policy */
+        put: operations["putTeamsByIdRunPolicy"];
         post?: never;
         delete?: never;
         options?: never;
@@ -7951,7 +8030,7 @@ export interface components {
             bot_id?: string;
             codemode?: string;
             codemode_bounds?: components["schemas"]["CodemodeBoundsRequest"];
-            llm_routing?: components["schemas"]["Policy"];
+            llm_routing?: components["schemas"]["LlmroutePolicy"];
             permission?: string;
             review_mode?: string;
             source: components["schemas"]["CredentialPreviewSource"];
@@ -8336,6 +8415,21 @@ export interface components {
             raw?: string;
             str_val?: string;
         };
+        LlmroutePolicy: {
+            cross_harness?: string;
+            locks?: string[];
+            model_classes?: {
+                [key: string]: {
+                    [key: string]: string;
+                };
+            };
+            overrides?: components["schemas"]["Override"][];
+            pair_order?: string[];
+            providers?: string[];
+            refused_pinned_key?: string;
+            strict?: boolean;
+            triggers?: string[];
+        };
         Maintenance: {
             fence_launches: boolean;
             reason: string;
@@ -8585,26 +8679,14 @@ export interface components {
             facade_default?: string;
             keys_first?: boolean;
             orgs: string[];
-            routing?: components["schemas"]["Policy"];
+            routing?: components["schemas"]["LlmroutePolicy"];
             teams: string[];
             /** Format: date-time */
             updated_at: string;
             updated_by?: string;
         };
         Policy: {
-            cross_harness?: string;
-            locks?: string[];
-            model_classes?: {
-                [key: string]: {
-                    [key: string]: string;
-                };
-            };
-            overrides?: components["schemas"]["Override"][];
-            pair_order?: string[];
-            providers?: string[];
-            refused_pinned_key?: string;
-            strict?: boolean;
-            triggers?: string[];
+            human_pause_warm?: string;
         };
         PreEngineRefusal: {
             code: string;
@@ -9104,7 +9186,7 @@ export interface components {
             retry_max_attempts?: number;
             retry_max_wait?: string;
             retry_usage_window?: string;
-            routing?: components["schemas"]["Policy"];
+            routing?: components["schemas"]["LlmroutePolicy"];
             secret_overrides?: {
                 [key: string]: string;
             };
@@ -9970,7 +10052,7 @@ export interface components {
             facade_default_effective: string;
             keys_first_effective: boolean;
             origin: string;
-            routing?: components["schemas"]["Policy"];
+            routing?: components["schemas"]["LlmroutePolicy"];
             routing_effective?: components["schemas"]["RunLLMRoutePolicy"];
             routing_effective_scope: string;
             stored?: components["schemas"]["PlatformCredentials"];
@@ -10208,8 +10290,23 @@ export interface components {
         };
         routingPolicyView: {
             origin: string;
+            policy?: components["schemas"]["LlmroutePolicy"];
+            scope: string;
+            /** Format: date-time */
+            updated_at?: string;
+            updated_by?: string;
+        };
+        runPolicyResolved: {
+            human_pause_warm: string;
+            sources: {
+                [key: string]: string;
+            };
+        };
+        runPolicyView: {
+            effective: components["schemas"]["runPolicyResolved"];
             policy?: components["schemas"]["Policy"];
             scope: string;
+            scope_id: string;
             /** Format: date-time */
             updated_at?: string;
             updated_by?: string;
@@ -11808,6 +11905,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["priceFeedsSyncResponse"];
+                };
+            };
+            /** @description The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getAdminRunPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["runPolicyView"];
+                };
+            };
+            /** @description The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    putAdminRunPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["runPolicyView"];
                 };
             };
             /** @description The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone. */
@@ -15480,6 +15645,50 @@ export interface operations {
             };
         };
     };
+    getOrgsByIdRunPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["runPolicyView"];
+                };
+            };
+        };
+    };
+    putOrgsByIdRunPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["runPolicyView"];
+                };
+            };
+        };
+    };
     getOrgsByIdSettings: {
         parameters: {
             query?: never;
@@ -18587,6 +18796,52 @@ export interface operations {
             };
         };
     };
+    getTeamsByIdBotsByBotRunPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                bot: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["runPolicyView"];
+                };
+            };
+        };
+    };
+    putTeamsByIdBotsByBotRunPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                bot: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["runPolicyView"];
+                };
+            };
+        };
+    };
     postTeamsByIdBotsByNameTriggersFromInvocation: {
         parameters: {
             query?: never;
@@ -20306,6 +20561,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["routingPolicyView"];
+                };
+            };
+        };
+    };
+    getTeamsByIdRunPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["runPolicyView"];
+                };
+            };
+        };
+    };
+    putTeamsByIdRunPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["runPolicyView"];
                 };
             };
         };

@@ -1395,7 +1395,7 @@
             "$ref": "#/components/schemas/CodemodeBoundsRequest"
           },
           "llm_routing": {
-            "$ref": "#/components/schemas/Policy"
+            "$ref": "#/components/schemas/LlmroutePolicy"
           },
           "permission": {
             "type": "string"
@@ -2670,6 +2670,59 @@
         },
         "type": "object"
       },
+      "LlmroutePolicy": {
+        "properties": {
+          "cross_harness": {
+            "type": "string"
+          },
+          "locks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "model_classes": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "object"
+          },
+          "overrides": {
+            "items": {
+              "$ref": "#/components/schemas/Override"
+            },
+            "type": "array"
+          },
+          "pair_order": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "providers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "refused_pinned_key": {
+            "type": "string"
+          },
+          "strict": {
+            "type": "boolean"
+          },
+          "triggers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "Maintenance": {
         "properties": {
           "fence_launches": {
@@ -3508,7 +3561,7 @@
             "type": "array"
           },
           "routing": {
-            "$ref": "#/components/schemas/Policy"
+            "$ref": "#/components/schemas/LlmroutePolicy"
           },
           "teams": {
             "items": {
@@ -3533,53 +3586,8 @@
       },
       "Policy": {
         "properties": {
-          "cross_harness": {
+          "human_pause_warm": {
             "type": "string"
-          },
-          "locks": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "model_classes": {
-            "additionalProperties": {
-              "additionalProperties": {
-                "type": "string"
-              },
-              "type": "object"
-            },
-            "type": "object"
-          },
-          "overrides": {
-            "items": {
-              "$ref": "#/components/schemas/Override"
-            },
-            "type": "array"
-          },
-          "pair_order": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "providers": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "refused_pinned_key": {
-            "type": "string"
-          },
-          "strict": {
-            "type": "boolean"
-          },
-          "triggers": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
           }
         },
         "type": "object"
@@ -5233,7 +5241,7 @@
             "type": "string"
           },
           "routing": {
-            "$ref": "#/components/schemas/Policy"
+            "$ref": "#/components/schemas/LlmroutePolicy"
           },
           "secret_overrides": {
             "additionalProperties": {
@@ -8245,7 +8253,7 @@
             "type": "string"
           },
           "routing": {
-            "$ref": "#/components/schemas/Policy"
+            "$ref": "#/components/schemas/LlmroutePolicy"
           },
           "routing_effective": {
             "$ref": "#/components/schemas/RunLLMRoutePolicy"
@@ -9071,7 +9079,7 @@
             "type": "string"
           },
           "policy": {
-            "$ref": "#/components/schemas/Policy"
+            "$ref": "#/components/schemas/LlmroutePolicy"
           },
           "scope": {
             "type": "string"
@@ -9087,6 +9095,53 @@
         "required": [
           "scope",
           "origin"
+        ],
+        "type": "object"
+      },
+      "runPolicyResolved": {
+        "properties": {
+          "human_pause_warm": {
+            "type": "string"
+          },
+          "sources": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "human_pause_warm",
+          "sources"
+        ],
+        "type": "object"
+      },
+      "runPolicyView": {
+        "properties": {
+          "effective": {
+            "$ref": "#/components/schemas/runPolicyResolved"
+          },
+          "policy": {
+            "$ref": "#/components/schemas/Policy"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "scope_id": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updated_by": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope",
+          "scope_id",
+          "effective"
         ],
         "type": "object"
       },
@@ -10842,6 +10897,58 @@
           }
         },
         "summary": "POST /api/admin/price-feeds/sync",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/run-policy": {
+      "get": {
+        "operationId": "getAdminRunPolicy",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/runPolicyView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "description": "The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone."
+          },
+          "403": {
+            "description": "The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route."
+          }
+        },
+        "summary": "GET /api/admin/run-policy",
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "operationId": "putAdminRunPolicy",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/runPolicyView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "description": "The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone."
+          },
+          "403": {
+            "description": "The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route."
+          }
+        },
+        "summary": "PUT /api/admin/run-policy",
         "tags": [
           "admin"
         ]
@@ -14436,6 +14543,56 @@
           }
         },
         "summary": "PUT /api/orgs/{id}/routing-policy",
+        "tags": [
+          "orgs"
+        ]
+      }
+    },
+    "/api/orgs/{id}/run-policy": {
+      "get": {
+        "operationId": "getOrgsByIdRunPolicy",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/runPolicyView"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "GET /api/orgs/{id}/run-policy",
+        "tags": [
+          "orgs"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "putOrgsByIdRunPolicy",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/runPolicyView"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "PUT /api/orgs/{id}/run-policy",
         "tags": [
           "orgs"
         ]
@@ -18064,6 +18221,64 @@
         ]
       }
     },
+    "/api/teams/{id}/bots/{bot}/run-policy": {
+      "get": {
+        "operationId": "getTeamsByIdBotsByBotRunPolicy",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/runPolicyView"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "GET /api/teams/{id}/bots/{bot}/run-policy",
+        "tags": [
+          "teams"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "bot",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "putTeamsByIdBotsByBotRunPolicy",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/runPolicyView"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "PUT /api/teams/{id}/bots/{bot}/run-policy",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
     "/api/teams/{id}/bots/{name}/triggers/from-invocation": {
       "parameters": [
         {
@@ -20244,6 +20459,56 @@
           }
         },
         "summary": "PUT /api/teams/{id}/routing-policy",
+        "tags": [
+          "teams"
+        ]
+      }
+    },
+    "/api/teams/{id}/run-policy": {
+      "get": {
+        "operationId": "getTeamsByIdRunPolicy",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/runPolicyView"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "GET /api/teams/{id}/run-policy",
+        "tags": [
+          "teams"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "putTeamsByIdRunPolicy",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/runPolicyView"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "PUT /api/teams/{id}/run-policy",
         "tags": [
           "teams"
         ]

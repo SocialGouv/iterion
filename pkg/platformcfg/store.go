@@ -138,6 +138,8 @@ func updatedAtOf[T any](rec *T) time.Time {
 		return v.UpdatedAt
 	case *RoutingPolicyRecord:
 		return v.UpdatedAt
+	case *RunPolicyRecord:
+		return v.UpdatedAt
 	case *budgetfloor.Policy:
 		return v.UpdatedAt
 	}
@@ -327,6 +329,8 @@ func stampUpdatedAt[T any](rec *T) {
 	case *RunnerPools:
 		v.UpdatedAt = time.Now().UTC()
 	case *RoutingPolicyRecord:
+		v.UpdatedAt = time.Now().UTC()
+	case *RunPolicyRecord:
 		v.UpdatedAt = time.Now().UTC()
 	case *budgetfloor.Policy:
 		v.UpdatedAt = time.Now().UTC()

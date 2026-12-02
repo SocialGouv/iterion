@@ -327,6 +327,10 @@ type Server struct {
 	// policy document (ADR-121 delivery 2: "org:<id>" / "team:<id>") —
 	// nil in local mode, where no tenant level exists to fold.
 	routingPolicyStoreFor func(docID string) platformcfg.Store[platformcfg.RoutingPolicyRecord]
+	// runPolicyStoreFor builds the store of one run-policy level (ADR-183):
+	// the platform, an org, a team, a bot in its team. Nil without a Mongo
+	// database (local mode): the levels read unset there.
+	runPolicyStoreFor RunPolicyStoreFor
 	// The gateway price feed's tenant state (ADR-163): the feed lists and
 	// the reconciler's answers. nil (local mode) means no feed exists and
 	// the operator table is every run's floor; the priceFeedTransitions
@@ -1079,6 +1083,7 @@ func New(cfg Config, logger *iterlog.Logger) *Server {
 		s.routingPolicyStoreFor = func(docID string) platformcfg.Store[platformcfg.RoutingPolicyRecord] {
 			return platformcfg.NewMongoScoped[platformcfg.RoutingPolicyRecord](db, platformcfg.ColRoutingPolicies, docID)
 		}
+		s.runPolicyStoreFor = MongoRunPolicyStores(db)
 	}
 	// Platform settings families (bot_roles + sandbox): TTL resolvers over
 	// the stores. A nil store keeps them nil-safe — Get returns nil and

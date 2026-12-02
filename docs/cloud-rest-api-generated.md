@@ -101,6 +101,8 @@ by `board_cloud_routes.go`, `board_forge.go`, `local_secrets_routes.go`, `mcp_bo
 | `GET` | `/api/admin/price-feeds` | platform admin | yes |
 | `PUT` | `/api/admin/price-feeds` | platform admin | yes |
 | `POST` | `/api/admin/price-feeds/sync` | platform admin | yes |
+| `GET` | `/api/admin/run-policy` | platform admin | yes |
+| `PUT` | `/api/admin/run-policy` | platform admin | yes |
 | `GET` | `/api/admin/runner-pools` | platform admin | yes |
 | `PUT` | `/api/admin/runner-pools` | platform admin | yes |
 | `GET` | `/api/admin/runs` | platform admin | yes |
@@ -495,6 +497,8 @@ by `board_cloud_routes.go`, `board_forge.go`, `local_secrets_routes.go`, `mcp_bo
 | `POST` | `/api/orgs/{id}/provision-approvals/{approval_id}/reject` | session | yes |
 | `GET` | `/api/orgs/{id}/routing-policy` | session | yes |
 | `PUT` | `/api/orgs/{id}/routing-policy` | session | yes |
+| `GET` | `/api/orgs/{id}/run-policy` | session | yes |
+| `PUT` | `/api/orgs/{id}/run-policy` | session | yes |
 | `GET` | `/api/orgs/{id}/settings` | session | yes |
 | `PATCH` | `/api/orgs/{id}/settings` | session | yes |
 | `GET` | `/api/orgs/{id}/sso/domains` | session | yes |
@@ -733,6 +737,8 @@ by `board_cloud_routes.go`, `board_forge.go`, `local_secrets_routes.go`, `mcp_bo
 | `DELETE` | `/api/teams/{id}/bots/{bot}/pool-attachment` | session | yes |
 | `GET` | `/api/teams/{id}/bots/{bot}/pool-attachment` | session | yes |
 | `PUT` | `/api/teams/{id}/bots/{bot}/pool-attachment` | session | yes |
+| `GET` | `/api/teams/{id}/bots/{bot}/run-policy` | session | yes |
+| `PUT` | `/api/teams/{id}/bots/{bot}/run-policy` | session | yes |
 | `POST` | `/api/teams/{id}/bots/{name}/triggers/from-invocation` | session | yes |
 | `GET` | `/api/teams/{id}/config-editor/shares` | session | yes |
 | `GET` | `/api/teams/{id}/config-editor/shares/{sid}/config` | session | yes |
@@ -812,6 +818,8 @@ by `board_cloud_routes.go`, `board_forge.go`, `local_secrets_routes.go`, `mcp_bo
 | `GET` | `/api/teams/{id}/provision-approvals` | session | yes |
 | `GET` | `/api/teams/{id}/routing-policy` | session | yes |
 | `PUT` | `/api/teams/{id}/routing-policy` | session | yes |
+| `GET` | `/api/teams/{id}/run-policy` | session | yes |
+| `PUT` | `/api/teams/{id}/run-policy` | session | yes |
 | `PUT` | `/api/teams/{id}/run-visibility` | session | yes |
 | `GET` | `/api/teams/{id}/schedules` | session | no (`schedules-unwired`) |
 | `POST` | `/api/teams/{id}/schedules` | session | no (`schedules-unwired`) |

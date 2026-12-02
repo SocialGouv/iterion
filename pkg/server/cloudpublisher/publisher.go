@@ -77,6 +77,12 @@ type Config struct {
 	// An error is a level the fold could not read: the launch or resume
 	// is refused with it (ADR-166 §4).
 	PriceFeedEffective func(ctx context.Context, orgID, teamID string, named []string) (json.RawMessage, error)
+	// RunPolicyEffective answers the run policy (pkg/runpolicy, ADR-183)
+	// a launch is stamped with: the server-side fold over the bot, team,
+	// org and platform levels. It never fails a launch — a level it cannot
+	// read stamps a run that parks its pauses at once, and says so. Nil
+	// (local shape, no stores) stamps nothing: the run parks at once.
+	RunPolicyEffective func(ctx context.Context, orgID, teamID, botID string) *store.RunPolicySnapshot
 	// MongoColl is the Mongo collection the publisher counts
 	// queued runs against (for queue_position computation). The
 	// caller passes it directly so the publisher doesn't have to
@@ -267,6 +273,7 @@ type Publisher struct {
 	// — the bundle then serializes exactly as before this field existed.
 	// An error refuses the launch or resume.
 	priceFeedEffective func(ctx context.Context, orgID, teamID string, named []string) (json.RawMessage, error)
+	runPolicyEffective func(ctx context.Context, orgID, teamID, botID string) *store.RunPolicySnapshot
 	// irNonceSource is nil in production: an offloaded IR's content id
 	// draws its nonce from crypto/rand.Reader. Tests replace it to exercise
 	// a source that fails.
@@ -611,6 +618,7 @@ func newPublisher(cfg Config) *Publisher {
 		credPool:             cfg.CredPool,
 		usageCaps:            cfg.UsageCaps,
 		priceFeedEffective:   cfg.PriceFeedEffective,
+		runPolicyEffective:   cfg.RunPolicyEffective,
 		capPolicy:            cfg.CapPolicy,
 		budgetFloor:          cfg.BudgetFloor,
 		platformAudience:     cfg.PlatformCredentialAudience,
@@ -4258,6 +4266,12 @@ func (p *Publisher) SubmitLaunch(ctx context.Context, runID string, spec runview
 	orgID, err := p.spendOrgIDForTeam(ctx, tenantID)
 	if err != nil {
 		return runview.LaunchSubmission{}, err
+	}
+	// The run policy rides the queued doc like the retry and routing
+	// policies above: resolved here, where the org is known, and read by
+	// the runner from the document it loads (ADR-183's warm window).
+	if p.runPolicyEffective != nil {
+		r.RunPolicy = p.runPolicyEffective(ctx, orgID, tenantID, spec.BotID)
 	}
 	// The pinned set is derived ONCE, here, and stamped on the document
 	// before it is persisted: every later resolution of this run (every
