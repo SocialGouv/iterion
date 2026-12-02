@@ -4869,8 +4869,8 @@ func publishInstant(now time.Time, marker time.Time, grant *credpool.Grant) time
 func (p *Publisher) SubmitResume(ctx context.Context, spec runview.ResumeSpec, wf *ir.Workflow, cs *runview.CompiledSource) (retErr error) {
 	// A run its runner holds warm (ADR-183) continues in place there; any
 	// other answer, or one the holder does not continue, resumes cold below.
-	if p.tryWarmResume(ctx, spec) {
-		return nil
+	if handled, err := p.tryWarmResume(ctx, spec); handled {
+		return err
 	}
 	// The program this attempt runs: a frozen re-admission republishes the
 	// parked delivery's IR byte for byte, under the identity the envelope

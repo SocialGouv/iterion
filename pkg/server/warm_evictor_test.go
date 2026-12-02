@@ -47,7 +47,7 @@ func newEvictorRig(t *testing.T) *evictorRig {
 		now:     func() time.Time { return g.now },
 		infof:   func(string, ...any) {},
 		warnf:   func(string, ...any) {},
-		pending: map[string]string{},
+		pending: map[string]warmEviction{},
 	}
 	return g
 }
@@ -171,8 +171,8 @@ func TestWarmEvictor_aDeadOrRefusingHolderYieldsToTheNextOldest(t *testing.T) {
 				return queue.WarmReply{Outcome: queue.WarmParked}, nil
 			}
 			g.ev.pass(context.Background())
-			if got := g.parkedRuns(); len(got) != 2 || got[1] != "run-b-live" || g.ev.pending[""] != "run-b-live" {
-				t.Fatalf("asked %v, pending %q — want the live hold parked behind the dead one", got, g.ev.pending[""])
+			if got := g.parkedRuns(); len(got) != 2 || got[1] != "run-b-live" || g.ev.pending[""].runID != "run-b-live" {
+				t.Fatalf("asked %v, pending %q — want the live hold parked behind the dead one", got, g.ev.pending[""].runID)
 			}
 		})
 	}
@@ -200,5 +200,29 @@ func TestWarmEvictor_waitsForTheEvictedRunsLeaseBeforeTheNext(t *testing.T) {
 	g.ev.pass(ctx)
 	if got := g.parkedRuns(); len(got) != 2 || got[1] != "run-b-young" {
 		t.Fatalf("parked %v, want the next once the lease is free and the launch still waits", got)
+	}
+}
+
+// The evicted run, answered and resumed, holds its lease again in its NEXT
+// delivery — and may even be held warm again under a new hold. Neither keeps
+// the pool's other holds from eviction past warmEvictLandBound.
+func TestWarmEvictor_anEvictedRunsNextDeliveryDoesNotJamThePool(t *testing.T) {
+	g := newEvictorRig(t)
+	old := g.now.Add(-10 * time.Minute)
+	g.hold("run-a-old", "", old)
+	g.hold("run-b-young", "", g.now.Add(-time.Minute))
+	g.backlog[""] = 1
+	g.ev.locked = func(_ context.Context, runID string) (bool, error) { return runID == "run-a-old", nil }
+	ctx := context.Background()
+	g.ev.pass(ctx)
+	g.release("run-a-old", old)
+	g.ev.pass(ctx)
+	if got := g.parkedRuns(); len(got) != 1 {
+		t.Fatalf("parked %v within the landing bound", got)
+	}
+	g.now = g.now.Add(warmEvictLandBound + time.Second)
+	g.ev.pass(ctx)
+	if got := g.parkedRuns(); len(got) != 2 || got[1] != "run-b-young" {
+		t.Fatalf("parked %v, want the pool's next hold once the bound passed", got)
 	}
 }

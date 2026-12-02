@@ -31,6 +31,18 @@ const warmEvictInterval = 5 * time.Second
 // warmEvictParkTimeout bounds the wait for a holder's park reply.
 const warmEvictParkTimeout = 10 * time.Second
 
+// warmEvictLandBound bounds how long an eviction counts as landing once its
+// hold is gone: the run's lease may be held again by its NEXT delivery (an
+// answer resumed it), which no wait would see end.
+const warmEvictLandBound = 2 * time.Minute
+
+// warmEviction is the hold a pool's last eviction parked.
+type warmEviction struct {
+	runID string
+	since time.Time
+	at    time.Time
+}
+
 // warmSender is the queue's warm subject (implemented by natsq.Conn).
 type warmSender interface {
 	WarmRun(ctx context.Context, runID string, cmd queue.WarmCommand, admitted store.LeaseIdentity, timeout time.Duration) (queue.WarmReply, error)
@@ -99,7 +111,7 @@ func (s *Server) newWarmEvictor() *warmEvictor {
 		locked:  s.queue.IsRunLocked,
 		infof:   s.infof,
 		warnf:   s.warnf,
-		pending: map[string]string{},
+		pending: map[string]warmEviction{},
 	}
 }
 
@@ -134,9 +146,9 @@ type warmEvictor struct {
 	locked func(ctx context.Context, runID string) (bool, error)
 	infof  func(format string, args ...any)
 	warnf  func(format string, args ...any)
-	// pending is, per pool, the run this net parked last: no second
-	// eviction in the pool while that hold still reads live.
-	pending map[string]string
+	// pending is, per pool, the hold this net parked last: no second
+	// eviction in the pool while it lands.
+	pending map[string]warmEviction
 }
 
 // pass parks the oldest live hold of each pool whose queue has a backlog. Its
@@ -157,9 +169,9 @@ func (e *warmEvictor) pass(ctx context.Context) lease.PassVerdict {
 		if last, ok := e.pending[pool]; ok {
 			// One eviction at a time: the last one is landing while its
 			// hold reads live, and while its runner still holds the run's
-			// lease — its post-engine steps, then the fetch that takes
-			// the waiting delivery.
-			if heldStill(holds, last) || e.stillLocked(ctx, last) {
+			// lease — its post-engine steps, then the fetch that takes the
+			// waiting delivery — within warmEvictLandBound.
+			if heldStill(holds, last) || (e.stillLocked(ctx, last.runID) && e.now().Before(last.at.Add(warmEvictLandBound))) {
 				continue
 			}
 			delete(e.pending, pool)
@@ -187,7 +199,7 @@ func (e *warmEvictor) pass(ctx context.Context) lease.PassVerdict {
 			if err != nil {
 				e.warnf("warm evictor: park run %s (pool %q): %v — counted as parking", h.RunID, pool, err)
 			}
-			e.pending[pool] = h.RunID
+			e.pending[pool] = warmEviction{runID: h.RunID, since: h.Hold.Since, at: e.now()}
 			e.infof("warm evictor: pool %q has %d waiting deliver(ies) — parked run %s, held warm since %s", pool, waiting, h.RunID, h.Hold.Since.Format(time.RFC3339))
 			break
 		}
@@ -203,9 +215,11 @@ func (e *warmEvictor) stillLocked(ctx context.Context, runID string) bool {
 	return err == nil && locked
 }
 
-func heldStill(holds []store.WarmHoldRef, runID string) bool {
+// heldStill reports whether the evicted hold itself — not a later hold of the
+// same run — still reads live.
+func heldStill(holds []store.WarmHoldRef, last warmEviction) bool {
 	for _, h := range holds {
-		if h.RunID == runID {
+		if h.RunID == last.runID && h.Hold.Since.Equal(last.since) {
 			return true
 		}
 	}

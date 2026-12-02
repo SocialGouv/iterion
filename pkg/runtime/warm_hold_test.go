@@ -369,6 +369,9 @@ func TestWarmPause_aHolderThatDiesLeavesALossTheColdResumeNames(t *testing.T) {
 	if err := ValidateResumeScratch(ctx, f.s, r, scratchWorkflow(), false); err != nil {
 		t.Fatalf("the surface refused an answer to a run held warm: %v", err)
 	}
+	if err := ResumeScratchRefusal(ctx, f.s, r, scratchWorkflow(), false); err != nil {
+		t.Fatalf("the surface's forced-resume check called a held scratch lost: %v", err)
+	}
 	err := f.engine(scratchWorkflow()).Resume(ctx, runID, map[string]any{"ok": true})
 	if !isScratchRefusal(err) {
 		t.Fatalf("cold resume after the holder died: %v, want the scratch's loss refused by name", err)
@@ -408,5 +411,34 @@ func TestWarmPause_anUploadWithTheAnswerResumesCold(t *testing.T) {
 	}
 	if after := mustLoadRun(t, f.s, runID); after.Status != store.RunStatusPausedWaitingHuman || after.CASVersion != r.CASVersion || cont.UnadoptedSandbox() != held {
 		t.Fatalf("a refused continuation wrote or adopted: %s at %d", after.Status, after.CASVersion)
+	}
+}
+
+// A deliverable a node published before the pause — an attachment for the
+// gate to show — is where an uninterrupted run would have it: it never sends
+// the answer down the cold path. Only an attachment created after the hold
+// (an upload with the answer) does.
+func TestWarmPause_aDeliverableBeforeTheGateKeepsTheContinuationWarm(t *testing.T) {
+	f := newWarmFixture(t)
+	ctx := context.Background()
+	const runID = "run-warm-deliverable"
+	s := noRootStore{f.s}
+	f.x.on("measure", func(map[string]any) (map[string]any, error) {
+		return map[string]any{}, f.s.WriteAttachment(ctx, runID, store.AttachmentRecord{Name: "report", OriginalFilename: "r.txt", MIME: "text/plain"}, strings.NewReader("r"))
+	})
+	f.x.on("report", func(map[string]any) (map[string]any, error) { return map[string]any{}, nil })
+	holder := &recordingHolder{take: true}
+	eng := func(opts ...EngineOption) *Engine {
+		base := []EngineOption{WithLogger(iterlog.Nop()), WithWorkDir(f.work), WithSandboxDrivers(map[string]sandbox.DriverConstructor{
+			"docker": func() (sandbox.Driver, error) { return f.d, nil },
+		})}
+		return New(scratchWorkflow(), s, f.x, append(base, opts...)...)
+	}
+	if err := eng(WithWarmHolder(holder)).Run(ctx, runID, nil); !errors.Is(err, ErrRunPaused) {
+		t.Fatalf("Run: %v", err)
+	}
+	r := mustLoadRun(t, f.s, runID)
+	if err := eng(WithAdoptedSandbox(holder.last(t)), WithInPlaceResume(InPlaceResume{ExpectedCASVersion: r.CASVersion})).Resume(ctx, runID, map[string]any{"ok": true}); err != nil {
+		t.Fatalf("continuation after a deliverable: %v, want it in place", err)
 	}
 }

@@ -195,8 +195,10 @@ func TestSubmitResume_onlyAPlainAnswerToAHeldRunGoesWarm(t *testing.T) {
 				return queue.WarmReply{Outcome: queue.WarmContinued}, nil
 			}
 			_ = g.resume(t, c.spec)
-			if kinds := g.fake.kinds(); len(kinds) != 0 {
-				t.Fatalf("sent %v, want nothing on the warm subject", kinds)
+			for _, k := range g.fake.kinds() {
+				if k == queue.WarmAnswer {
+					t.Fatalf("sent %v: the answer went warm", g.fake.kinds())
+				}
 			}
 		})
 	}
@@ -238,22 +240,49 @@ func TestParkWarmHold(t *testing.T) {
 	})
 }
 
-// The holder claimed the run and its reply was lost: the run left its pause
-// at the answer's revision, so the answer was applied — reported as such,
-// never as a failure of the cold path.
-func TestSubmitResume_aLostReplyAfterTheClaimIsAContinuation(t *testing.T) {
-	g := newWarmPublisherRig(t, true)
-	g.fake.answer = func(queue.WarmCommand) (queue.WarmReply, error) {
-		if err := g.st.UpdateRunStatus(g.ctx, g.runID, store.RunStatusRunning, ""); err != nil {
-			t.Error(err)
-		}
-		return queue.WarmReply{}, natsq.ErrWarmTimeout
-	}
-	if err := g.resume(t, runview.ResumeSpec{}); err != nil {
-		t.Fatalf("SubmitResume: %v, want the continuation reported", err)
-	}
-	if len(g.published) != 0 {
-		t.Fatalf("published %d cold resume(s) for a run that continued", len(g.published))
+// A lost reply is attributed by the answer's receipt, which the holder's
+// continuation stamps on its run_resumed. Found, the answer was applied —
+// even when the run already paused again at the next gate, where a cold
+// resume would land it a second time. Not found while the run moved: the
+// outcome is unknown, said so, and nothing is published.
+func TestSubmitResume_aLostReplyIsAttributedByItsReceipt(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		stamp   bool // the continuation stamps this answer's receipt
+		repause bool // the run paused again at the next gate
+		wantErr bool
+	}{
+		{"continued and paused again", true, true, false},
+		{"continued", true, false, false},
+		{"another claim moved the run", false, false, true},
+		{"another claim moved the run, paused again", false, true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g := newWarmPublisherRig(t, true)
+			g.fake.answer = func(cmd queue.WarmCommand) (queue.WarmReply, error) {
+				if err := g.st.UpdateRunStatus(g.ctx, g.runID, store.RunStatusRunning, ""); err != nil {
+					t.Error(err)
+				}
+				if c.stamp {
+					if _, err := g.st.AppendEvent(g.ctx, g.runID, store.Event{Type: store.EventRunResumed, Data: map[string]any{"in_place": true, "receipt_id": cmd.ReceiptID}}); err != nil {
+						t.Error(err)
+					}
+				}
+				if c.repause {
+					if err := g.st.PauseRun(g.ctx, g.runID, &store.Checkpoint{NodeID: "gate2", InteractionID: "i-2"}); err != nil {
+						t.Error(err)
+					}
+				}
+				return queue.WarmReply{}, natsq.ErrWarmTimeout
+			}
+			err := g.resume(t, runview.ResumeSpec{})
+			if (err != nil) != c.wantErr {
+				t.Fatalf("SubmitResume: %v, want error=%v", err, c.wantErr)
+			}
+			if len(g.published) != 0 {
+				t.Fatalf("published %d cold resume(s): the answer would be applied twice", len(g.published))
+			}
+		})
 	}
 }
 

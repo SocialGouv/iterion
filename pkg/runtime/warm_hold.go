@@ -37,6 +37,10 @@ type HeldSandbox struct {
 	pausedAt      time.Time
 	active        *activeSandbox
 	closers       sandboxClosers
+	// attachmentsAtHold are the run's attachments when its pause was held,
+	// on a store without a root: one created since — a file uploaded with
+	// the answer — never reached the held sandbox.
+	attachmentsAtHold map[string]bool
 }
 
 // RunID is the run the sandbox belongs to.
@@ -80,8 +84,9 @@ type InPlaceResume struct {
 	// PausedAt is when the pause the run continues from was persisted.
 	PausedAt time.Time
 	// OnAdopted, when set, is called once the engine adopted the held
-	// sandbox: the run is claimed and its answers recorded by then, on
-	// every resume order — the moment a continuation is a fact.
+	// sandbox: the run is claimed by then, and a plain gate's answers are
+	// recorded on every resume order (a review gate records its turn after,
+	// as its cold resume does) — the moment a continuation is a fact.
 	OnAdopted func()
 }
 
@@ -145,10 +150,19 @@ func (e *Engine) offerWarmHold(ctx context.Context, runID string, active *active
 	if p == nil || e.warmHolder == nil || p.runID != runID {
 		return false
 	}
-	if !e.warmHolder.HoldSandbox(&HeldSandbox{
+	h := &HeldSandbox{
 		runID: runID, nodeID: p.nodeID, interactionID: p.interactionID, pausedAt: p.at,
 		active: active, closers: c,
-	}) {
+	}
+	if e.store != nil && e.store.Root() == "" {
+		if list, err := e.store.ListAttachments(ctx, runID); err == nil {
+			h.attachmentsAtHold = make(map[string]bool, len(list))
+			for _, rec := range list {
+				h.attachmentsAtHold[rec.Name] = true
+			}
+		}
+	}
+	if !e.warmHolder.HoldSandbox(h) {
 		return false
 	}
 	// A held pod's scratch lives only in it, unbanked: recorded as such, so
@@ -157,7 +171,9 @@ func (e *Engine) offerWarmHold(ctx context.Context, runID string, active *active
 	// continuation's own teardown, records over it; an in-place resume never
 	// reads it.
 	if active != nil && active.run != nil && active.scratchHostDir == "" {
-		if err := e.emitRecord(ctx, runID, store.EventSandboxScratchBanked, map[string]any{
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), e.recordWriteBudget())
+		defer cancel()
+		if err := e.emitRecord(rctx, runID, store.EventSandboxScratchBanked, map[string]any{
 			"banked": false, "held": true,
 			"reason": fmt.Sprintf("held warm at %q: no teardown banked the scratch before its sandbox was lost", p.nodeID),
 		}); err != nil && e.logger != nil {
@@ -202,7 +218,7 @@ func (e *Engine) inPlaceRefusal(r *store.Run) error {
 }
 
 // inPlaceAttachmentRefusal refuses a warm continuation whose run received an
-// attachment its held sandbox never did — a file uploaded with the answer. A
+// attachment after its pause was held — a file uploaded with the answer. A
 // store without a root fetches the run's attachments into the sandbox at its
 // start, so the held one cannot open it; the cold resume starts a sandbox
 // that fetches it. A store with a root binds its live attachments directory,
@@ -219,6 +235,11 @@ func (e *Engine) inPlaceAttachmentRefusal(ctx context.Context, runID string) err
 	for _, rec := range list {
 		file := attachmentFilename(rec)
 		if store.SanitizePathComponent("attachment name", rec.Name) != nil || store.SanitizePathComponent("attachment filename", file) != nil {
+			continue
+		}
+		// One a node published before the pause (a deliverable for the
+		// gate to show) is where an uninterrupted run would have it.
+		if h.attachmentsAtHold[rec.Name] {
 			continue
 		}
 		if dir := h.closers.attachmentsLocalDir; dir != "" {

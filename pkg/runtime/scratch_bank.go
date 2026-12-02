@@ -766,7 +766,8 @@ func ResumeScratchRefusal(ctx context.Context, st store.RunStore, r *store.Run, 
 		return nil
 	}
 	p, err := readScratchPark(ctx, st, wf, r.ID)
-	if err != nil {
+	if err != nil || p.held {
+		// A held scratch may still be live in its pod (ValidateResumeScratch).
 		return err
 	}
 	cause := p.refusal()
