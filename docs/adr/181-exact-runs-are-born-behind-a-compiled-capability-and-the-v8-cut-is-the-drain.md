@@ -367,7 +367,7 @@ under a named code mutation and runs the D9 lane, tagged and untagged.
 | P15a | Store genesis + ledger-state birth behaviour (D2 table) | P3, P15 |
 | P16 | Mongo `v=2` on Exact documents: defence in depth against pre-P15 Mongo binaries | P4 |
 | PW | **Windows:** PID lock that does not pin its path, atomic no-replace publication, native `windows-latest` lane (plan L8-03). Coordinates with #3075/#3083 | — |
-| P17 | **Flip** (breaking, in the hold): delete the tag; P17 mints the token; `RunFormatVersion = 2`; legacy creators refuse; the producer emits schema 36 (P11b) together with the L6-04 reseed | all of the above, R2 |
+| P17 | **Flip** (breaking, in the hold): delete the tag; P17 mints the token; `RunFormatVersion = 2`; legacy creators refuse; the producer emits schema 36 (P11b) together with the L6-04 reseed | all of the above (P1–P16, P15a, PW); lands in the hold before R1 and R2, which rehearse it. The cut, not P17, is gated on R2 |
 
 ## Consequences
 
@@ -421,9 +421,10 @@ The orchestrator made these calls and stated them:
   - **F9:** strict lineage (D5b).
 - **Deferred follow-ups:** a decidability probe for uncertain commits, using the once-minted `BirthID` (F6); it gets its own ticket.
 
-## Pull-request review disposition (Revi, two rounds on #3983 — 4 medium, 3 distinct)
+## Pull-request review disposition (Revi, three rounds on #3983 — 5 medium, 4 distinct)
 
 - **Adopted:**
   - **R24d164 / Re9325e:** before P17 no tagged build reached an Exact birth, so the lane would have qualified P3–P15a against Legacy births only. Added the test-only grant (D1), its "drop the grant" mutation (D9) and the corrected consequence; a built binary first reaches the path at P17, covered by R1 and R2.
+  - **R78a42b** (third round): the series table made P17 depend on R2, so R1 and R2 would have rehearsed digests without the token. P17 now lands in the hold before R1 and R2, which rehearse it, and the cut is gated on R2 (the suggested row).
   - **R932f2b:** a window stopped between census and apply had no way back. Added `migrate epoch --abort` for a censused or applying `exact-births` step whose apply wrote nothing (D6, P15), with the dump restore for earlier steps.
   - **Re2ded1:** D10 claimed that every v7 binary is fenced. It now says that only binaries built from P15 on are, and that pre-P15 digests are kept out by the rotated credentials alone.
