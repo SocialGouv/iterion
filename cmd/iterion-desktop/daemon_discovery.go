@@ -4,12 +4,14 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -55,15 +57,16 @@ func daemonInfoPath(projectDir string) string {
 // writeDaemonInfo atomically updates the per-project daemon.json. Called
 // by the daemon on startup; the partner removeDaemonInfo runs on signal
 // shutdown so a freshly-killed daemon doesn't leave a stale pointer.
-// Failures are silent — the daemon serves regardless, the only impact
-// is the GUI can't find it via the registry (it would have to scan).
-func writeDaemonInfo(projectDir, url string) {
+// The registry is the only way the GUI finds a daemon: one it cannot find
+// still holds the project's lock, so every open of the project spawns a
+// daemon that dies on that lock. The caller treats an error as fatal.
+func writeDaemonInfo(projectDir, url string) error {
 	target := daemonInfoPath(projectDir)
 	if target == "" {
-		return
+		return fmt.Errorf("daemon registry: no data directory resolved for %s", projectDir)
 	}
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-		return
+		return fmt.Errorf("daemon registry: %w", err)
 	}
 	info := daemonInfo{
 		URL:        url,
@@ -73,13 +76,25 @@ func writeDaemonInfo(projectDir, url string) {
 	}
 	payload, err := json.MarshalIndent(info, "", "  ")
 	if err != nil {
-		return
+		return fmt.Errorf("daemon registry: %w", err)
 	}
 	tmp := target + ".tmp"
 	if err := os.WriteFile(tmp, payload, 0o600); err != nil {
-		return
+		return fmt.Errorf("daemon registry: %w", err)
 	}
-	_ = os.Rename(tmp, target)
+	// The GUI polls this file while it waits for the daemon, and on
+	// Windows a rename over a file another process holds open (a reader,
+	// an antivirus scan) fails for as long as it is held: retry for up to
+	// 2s before calling it fatal.
+	var renameErr error
+	for attempt := 0; attempt < 40; attempt++ {
+		if renameErr = os.Rename(tmp, target); renameErr == nil {
+			return nil
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	_ = os.Remove(tmp)
+	return fmt.Errorf("daemon registry: %w", renameErr)
 }
 
 // removeDaemonInfo clears the per-project daemon.json on shutdown.
@@ -151,19 +166,15 @@ func listLiveDaemons() []daemonInfo {
 	return out
 }
 
-// daemonAlive combines a pid-liveness probe (signal 0) with a TCP dial
-// against the daemon's port. Both must succeed: pid alone allows a
-// crashed daemon to look alive, port alone could let us attach to a
-// totally unrelated process that grabbed the same port after a crash.
+// daemonAlive combines a pid-liveness probe (processAlive, per platform)
+// with a TCP dial against the daemon's port. Both must succeed: pid alone
+// allows a crashed daemon to look alive, port alone could let us attach
+// to a totally unrelated process that grabbed the same port after a crash.
 func daemonAlive(pid int, url string) bool {
 	if pid <= 0 || url == "" {
 		return false
 	}
-	proc, err := os.FindProcess(pid)
-	if err != nil {
-		return false
-	}
-	if err := proc.Signal(syscall.Signal(0)); err != nil {
+	if !processAlive(pid) {
 		return false
 	}
 	hostPort := strings.TrimRight(
@@ -176,6 +187,40 @@ func daemonAlive(pid int, url string) bool {
 	}
 	_ = conn.Close()
 	return true
+}
+
+// stopRegisteredDaemon asks the daemon a registry entry names to stop,
+// and only while the entry still describes a live daemon (daemonAlive,
+// checked right before the stop). A dead daemon leaves its entry behind,
+// and its pid may since belong to an unrelated process — another
+// project's daemon on Windows, any process on Unix — which a stop by pid
+// alone would reach.
+func stopRegisteredDaemon(info daemonInfo) error {
+	if !daemonAlive(info.PID, info.URL) {
+		return fmt.Errorf("no live daemon at pid=%d url=%s: %w, nothing stopped", info.PID, info.URL, errStaleRegistryEntry)
+	}
+	return requestDaemonStop(info.PID)
+}
+
+// requestDaemonStop is stopDaemonProcess; a variable so tests can stand in
+// a stop request the daemon refuses.
+var requestDaemonStop = stopDaemonProcess
+
+// errStaleRegistryEntry marks a registry entry that names no live daemon.
+// Any other stopRegisteredDaemon error comes from a live daemon that the
+// stop request did not reach.
+var errStaleRegistryEntry = errors.New("its registry entry is stale")
+
+// sameProjectDir reports whether a registry entry's recorded project is
+// the given one. encodeProjectDirKey maps distinct directories to one key
+// ("/a/b" and "/a-b"), so one registry file can hold another project's
+// entry. Windows paths compare case-insensitively.
+func sameProjectDir(recorded, projectDir string) bool {
+	a, b := filepath.Clean(recorded), filepath.Clean(projectDir)
+	if goruntime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
 }
 
 // activeRunsOnDaemon probes a daemon's HTTP surface for in-flight runs

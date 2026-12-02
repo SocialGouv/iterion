@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
@@ -223,8 +222,8 @@ func (a *App) onBeforeClose(ctx context.Context) bool {
 		return false
 	}
 
-	// Silent auto-stop path: if no daemon holds an in-flight run, SIGTERM
-	// them all and let the GUI exit without prompting. Probe failure (-1)
+	// Silent auto-stop path: if no daemon holds an in-flight run, ask
+	// them all to stop and let the GUI exit without prompting. Probe failure (-1)
 	// falls through to the dialog — we don't want to kill a daemon whose
 	// HTTP surface is wedged but might still be processing work.
 	if totalActiveRunsAcrossDaemons(daemons) == 0 {
@@ -275,19 +274,18 @@ func (a *App) onBeforeClose(ctx context.Context) bool {
 	return false
 }
 
-// stopAllDaemons sends SIGTERM to every daemon in the list, best-effort.
-// Each daemon's own signal handler tears down the server + clears the
-// discovery file. We don't wait for shutdown to complete; the dialog
-// flow needs to be responsive and the daemon's drain timeout already
-// bounds shutdown time.
+// stopAllDaemons asks every daemon in the list to stop, best-effort
+// (stopRegisteredDaemon: SIGTERM, or the stop event on Windows). Each
+// daemon clears its discovery file, then drains its server. We don't
+// wait for shutdown to complete; the dialog flow needs to be responsive
+// and the daemon's drain budget already bounds shutdown time.
 func stopAllDaemons(daemons []daemonInfo) {
 	for _, d := range daemons {
-		proc, err := os.FindProcess(d.PID)
-		if err != nil {
+		if err := stopRegisteredDaemon(d); err != nil {
+			log.Printf("desktop: stop daemon pid=%d project=%s: %v", d.PID, d.ProjectDir, err)
 			continue
 		}
-		_ = proc.Signal(syscall.SIGTERM)
-		log.Printf("desktop: sent SIGTERM to daemon pid=%d project=%s", d.PID, d.ProjectDir)
+		log.Printf("desktop: asked daemon pid=%d project=%s to stop", d.PID, d.ProjectDir)
 	}
 }
 
