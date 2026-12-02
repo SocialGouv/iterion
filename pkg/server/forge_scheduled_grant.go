@@ -20,7 +20,8 @@ import (
 //
 //   - actions at write: publishCapDispatchWorkflow;
 //   - security_alerts at read or above: publishCapSecurityAlertsRead;
-//   - security_alerts at write or above: publishCapSecurityAlertsDismiss too.
+//   - security_alerts at write or above: publishCapSecurityAlertsDismiss too;
+//   - forge.review_bots non-empty: publishCapReviewLaunch.
 //
 // The merge-gate scopes (approvals, merge, reviewers) mint nothing here: a
 // schedule names no pull request to cast them on. A nil manifest mints none.
@@ -35,6 +36,9 @@ func scheduledGrantCapabilities(m *bundle.Manifest) []string {
 			caps = append(caps, publishCapSecurityAlertsRead)
 		case "write", "admin":
 			caps = append(caps, publishCapSecurityAlertsRead, publishCapSecurityAlertsDismiss)
+		}
+		if len(m.Forge.ReviewBots) > 0 {
+			caps = append(caps, publishCapReviewLaunch)
 		}
 	}
 	slices.Sort(caps)
@@ -89,7 +93,7 @@ func (s *Server) scheduledRunGrant(ctx context.Context, sb cloudsched.ScheduledB
 				Reason: fmt.Sprintf("schedule %s (%s) declares the %s scope but pins no repo integration: alerts are read and dismissed for the integration's repository only",
 					sb.ID, sb.BotID, bundle.ForgeScopeSecurityAlerts)}
 		}
-		s.logWarn("forge dispatch: schedule %s (%s) declares the workflow-dispatch capability but pins no repo integration — no grant minted, the run cannot dispatch", sb.ID, sb.BotID)
+		s.logWarn("forge grant: schedule %s (%s) declares %v but pins no repo integration — no grant minted, the run can neither dispatch nor launch a review", sb.ID, sb.BotID, caps)
 		return vars, "", nil
 	}
 	workflow := strings.TrimSpace(vars[dispatchWorkflowVar])
@@ -145,6 +149,10 @@ func (s *Server) scheduledRunGrant(ctx context.Context, sb cloudsched.ScheduledB
 	if out == nil {
 		out = map[string]string{}
 	}
+	var reviewBots []string
+	if slices.Contains(caps, publishCapReviewLaunch) {
+		reviewBots = slices.Clone(m.Forge.ReviewBots)
+	}
 	return s.registerRunGrant(ForgePublishGrant{
 		TeamID: sb.TenantID, Bot: strings.TrimSpace(sb.BotID), ConnectionID: conn.ID, Repo: integ.RepoFullName,
 		Capabilities:      caps,
@@ -152,6 +160,7 @@ func (s *Server) scheduledRunGrant(ctx context.Context, sb cloudsched.ScheduledB
 		NoPullRequest:     true,
 		ScheduleID:        sb.ID,
 		RepoIntegrationID: sb.RepoIntegrationID,
+		ReviewBots:        reviewBots,
 	}, hostOfURL(conn.BaseURL()), out, base)
 }
 

@@ -418,6 +418,7 @@ One row per page under `docs/`, ADRs included. An ADR's **status** is the column
 | [`docs/forge-conversations.md`](../forge-conversations.md) | Forge conversations — replying to the bot (forge threads → run → in-thread reply) | How an authorized forge user "talks back" to a bot (reply to its review, | — |
 | [`docs/forge-integrations.md`](../forge-integrations.md) | Forge integrations (connect a repo, auto-provision) | bot (e.g. | — |
 | [`docs/forge-permissions.md`](../forge-permissions.md) | Forge permissions & identity — who a bot acts as | This is the model people most often get wrong: **the iterion user who launches | — |
+| [`docs/forge-review-launch.md`](../forge-review-launch.md) | Forge review launch — a scheduled run hands its pull request to a reviewing bot | A bot that opens pull requests on a schedule (the posture bot of ADR-177, | — |
 | [`docs/forge-security-alerts.md`](../forge-security-alerts.md) | Forge security alerts — read and dismiss a repository's alerts through the server | A bot that judges a repository's security posture (ADR-177; the posture bot | — |
 | [`docs/forge-security-read.md`](../forge-security-read.md) | Forge security-read — org-wide Dependabot alerts for bots | The security-read flow gives a bot read access to a GitHub org's | — |
 | [`docs/getting-started.md`](../getting-started.md) | Get started with Iterion Cloud in one prompt | Paste one prompt into your AI coding agent and it installs Iterion, connects it to iterion.cloud, checks the connection, then offers to… | — |

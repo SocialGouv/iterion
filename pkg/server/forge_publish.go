@@ -113,7 +113,8 @@ type ForgePublishGrant struct {
 	// {publishCapApprove, publishCapMerge, publishCapReviewers} (the verdict
 	// block). A repo-bound schedule's grant carries a subset of
 	// {publishCapDispatchWorkflow, publishCapSecurityAlertsRead,
-	// publishCapSecurityAlertsDismiss} (scheduledGrantCapabilities), and no
+	// publishCapSecurityAlertsDismiss, publishCapReviewLaunch}
+	// (scheduledGrantCapabilities), and no
 	// other lane mints those. Minted at launch from the manifest of the
 	// bundle the launch runs (forge.token_scopes, the matching scope at its
 	// level). The operator pin forge_publish_mutations != true strips every
@@ -164,6 +165,13 @@ type ForgePublishGrant struct {
 	// fork presenting the grant cannot exceed the cap the schedule row sets,
 	// and an alert is never dismissed twice through one grant.
 	AlertDismissals []grantAlertDismissal `json:"alert_dismissals,omitempty"`
+	// ReviewBots are the bots a grant carrying publishCapReviewLaunch may
+	// launch, copied from the manifest's forge.review_bots at the tick.
+	// ReviewLaunches records every launch claimed with the grant, before the
+	// launch is attempted (claimReviewLaunch): a (pull request, head, bot)
+	// is launched once per grant, and the schedule row's cap bounds them all.
+	ReviewBots     []string            `json:"review_bots,omitempty"`
+	ReviewLaunches []grantReviewLaunch `json:"review_launches,omitempty"`
 	// Shared marks a grant a second run publishes with — a launch that pinned
 	// the token, a fork (shareGrant) — so no one run's verdict or end may cut
 	// it back to the post-run grace (the end of a gating run that names its
@@ -582,6 +590,10 @@ const (
 	// alerts under the server's dismissal policy, minted from the
 	// security_alerts scope at write.
 	publishCapSecurityAlertsDismiss = "security_alerts_dismiss"
+	// publishCapReviewLaunch asks the server to launch one of the grant's
+	// review bots on a pull request the run opened (forge_review_launch.go),
+	// minted from the manifest's forge.review_bots.
+	publishCapReviewLaunch = "review_launch"
 )
 
 // mutatingCapability reports whether a grant capability changes something on
@@ -1617,6 +1629,7 @@ const (
 	forgePublishVarDispatch  = store.ForgeDispatchURLVar
 	forgePublishVarAlerts    = store.ForgeSecurityAlertsURLVar
 	forgePublishVarDismiss   = store.ForgeDismissAlertsURLVar
+	forgePublishVarReview    = store.ForgeReviewLaunchURLVar
 )
 
 // injectForgePublishVars mints a per-run forge-publish grant and injects the
@@ -1843,6 +1856,7 @@ func (s *Server) registerRunGrant(g ForgePublishGrant, host string, vars map[str
 		{publishCapDispatchWorkflow, forgePublishVarDispatch, forgeDispatchWorkflowPath},
 		{publishCapSecurityAlertsRead, forgePublishVarAlerts, forgeSecurityAlertsPath},
 		{publishCapSecurityAlertsDismiss, forgePublishVarDismiss, forgeDismissAlertsPath},
+		{publishCapReviewLaunch, forgePublishVarReview, forgeLaunchReviewPath},
 	} {
 		if slices.Contains(g.Capabilities, ep.capability) {
 			vars[ep.name] = base + ep.path

@@ -191,6 +191,7 @@ never holds it:
 | `actions` | `dispatch_workflow` | dispatch one workflow of the grant's repository (`POST /api/v1/forge/dispatch-workflow`) |
 | `security_alerts` at `read` | `security_alerts_read` | read the grant repository's code-scanning and Dependabot alerts and its scanning analyses (`POST /api/v1/forge/security-alerts`) |
 | `security_alerts` at `write` | `security_alerts_read` + `security_alerts_dismiss` | also dismiss an alert, under the server's policy and the schedule row's `security_alerts_mode` pin (`POST /api/v1/forge/dismiss-alerts`) |
+| `review_bots: [<slug>…]` (not a scope: a list beside `token_scopes`) | `review_launch` | launch a listed bot on a pull request the run opened (`POST /api/v1/forge/launch-review`, [forge-review-launch.md](forge-review-launch.md)) |
 
 (`statuses` is what makes a bot a required check; it mints no capability.)
 The four merge-gate and dispatch scopes mint at `write` (or `admin`).

@@ -111,6 +111,7 @@ func TestInjectForgePublishVars_RefusesAnUntrustedLaunch(t *testing.T) {
 			forgePublishVarDispatch: forgeDispatchWorkflowPath,
 			forgePublishVarAlerts:   forgeSecurityAlertsPath,
 			forgePublishVarDismiss:  forgeDismissAlertsPath,
+			forgePublishVarReview:   forgeLaunchReviewPath,
 		}
 		for k := range scheduleOnly {
 			if _, ok := minted[k]; ok {
