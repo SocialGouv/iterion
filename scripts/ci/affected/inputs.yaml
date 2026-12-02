@@ -273,8 +273,8 @@ packages:
     module: true
     why: "theModule (modtypes.Load) runs go list -export over the whole module; salvage_optins runs git ls-files '*.go' and stats nested go.mod files"
   pkg/dsl/unparse:
-    reads: ["bots/**", "examples/**", "e2e/testdata/**", "pkg/dsl/ast/ast.go", "pkg/dsl/ast/contract.go"]
-    why: "lossless and transport tests walk the dsltest corpus; roundtrip globs examples/*.bot; the sweep parses ../ast/ast.go and contract.go"
+    reads: ["bots/**", "examples/**", "e2e/testdata/**", "pkg/dsl/ast/ast.go", "pkg/dsl/ast/contract.go", "pkg/dsl/parser/*.go"]
+    why: "lossless and transport tests walk the dsltest corpus; roundtrip globs examples/*.bot; the sweep parses ../ast/ast.go and contract.go; the name round-trip test scans the parser's sources for every name-shaped word"
   pkg/dsl/workflowfile:
     reads: ["**/*.yaml", "**/*.yml"]
     why: "the YAML bound tests walk the whole repo for .yaml/.yml files"
