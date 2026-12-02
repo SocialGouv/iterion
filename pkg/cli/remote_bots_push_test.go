@@ -169,3 +169,63 @@ func TestRemoteBotsPush_RefusesAnInvalidSlug(t *testing.T) {
 		t.Fatalf("push of an invalid slug = %v, want a refusal naming --slug", err)
 	}
 }
+
+// A pushed directory never follows a symlink: a link to a file outside the
+// bundle, or to the pushing process's environment, is refused by name and
+// nothing is sent.
+func TestRemoteBotsPush_RefusesASymlinkInTheBundle(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "secret.txt")
+	if err := os.WriteFile(outside, []byte("TOKEN=leaked\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, target := range map[string]string{"a file outside": outside, "/proc/self/environ": "/proc/self/environ"} {
+		t.Run(name, func(t *testing.T) {
+			d := &botStoreDouble{stored: map[string]bool{}}
+			c := newPushTestClient(t, d)
+			dir := writeBundleDir(t, "linked-bot", map[string]string{"main.bot": pushTestMain})
+			if err := os.Symlink(target, filepath.Join(dir, "notes.md")); err != nil {
+				t.Skipf("symlink unavailable: %v", err)
+			}
+			err := RemoteBotsPush(context.Background(), c, &Printer{W: io.Discard}, dir, RemoteBotsPushOptions{Team: "t1"})
+			if err == nil || !strings.Contains(err.Error(), "notes.md is a symlink") {
+				t.Fatalf("push = %v, want the symlink refused by name", err)
+			}
+			if len(d.puts) != 0 {
+				t.Fatalf("the refused push sent %d PUTs", len(d.puts))
+			}
+		})
+	}
+}
+
+// A .botz expanding past what one bot source holds stops at the store's cap
+// while it extracts, before it fills the disk.
+func TestRemoteBotsPush_ABotzBombStopsAtTheStoreCap(t *testing.T) {
+	d := &botStoreDouble{stored: map[string]bool{}}
+	c := newPushTestClient(t, d)
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	f, err := zw.Create("prompts/bomb.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunk := make([]byte, 1<<20)
+	for i := 0; i < 64; i++ {
+		if _, err := f.Write(chunk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "bomb.botz")
+	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err = RemoteBotsPush(context.Background(), c, &Printer{W: io.Discard}, path, RemoteBotsPushOptions{Team: "t1"})
+	if err == nil || !strings.Contains(err.Error(), "total size exceeds limit (6291456 bytes)") {
+		t.Fatalf("push of a 64 MiB bomb = %v, want the store cap's refusal while extracting", err)
+	}
+	if len(d.puts) != 0 {
+		t.Fatalf("the refused push sent %d PUTs", len(d.puts))
+	}
+}

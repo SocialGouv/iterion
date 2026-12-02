@@ -6,15 +6,18 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/SocialGouv/iterion/pkg/auth"
 	"github.com/SocialGouv/iterion/pkg/botsource"
+	"github.com/SocialGouv/iterion/pkg/bundle"
 	"github.com/SocialGouv/iterion/pkg/store"
 )
 
@@ -342,5 +345,152 @@ func TestBotSourceImport_TakesExactlyOneOfAnArchiveOrAFolder(t *testing.T) {
 	neither := importFolder(t, s, editor, "neither", nil, nil)
 	if neither.Code != http.StatusBadRequest {
 		t.Fatalf("an empty upload = %d: %s, want 400", neither.Code, neither.Body.String())
+	}
+}
+
+// importBotFields posts archive to the import route of slug with extra form
+// fields.
+func importBotFields(t *testing.T, s *Server, id auth.Identity, slug string, archive []byte, fields map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	part, err := mw.CreateFormFile("file", slug+".botz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write(archive); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range fields {
+		if err := mw.WriteField(k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("POST", "/api/teams/t1/bot-sources/"+slug+"/import", &body).WithContext(auth.WithIdentity(context.Background(), id))
+	r.Header.Set("Content-Type", mw.FormDataContentType())
+	r.SetPathValue("id", "t1")
+	r.SetPathValue("slug", slug)
+	w := httptest.NewRecorder()
+	s.handleImportBotSource(w, r)
+	return w
+}
+
+// A small archive expanding to 250 MiB is stopped by the store's own cap
+// while it extracts, not by the loader's global one after landing on disk.
+func TestBotSourceImport_AZipBombStopsAtTheStoreCap(t *testing.T) {
+	s, editor, _ := newBotSourceTestServer(t)
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	f, err := zw.Create("prompts/bomb.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunk := make([]byte, 1<<20)
+	for i := 0; i < 250; i++ {
+		if _, err := f.Write(chunk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if buf.Len() > 512<<10 {
+		t.Fatalf("the bomb is %d bytes, want a small archive", buf.Len())
+	}
+	w := importBot(t, s, editor, "bomb", buf.Bytes(), false)
+	want := fmt.Sprintf("total size exceeds limit (%d bytes)", botsource.MaxBundleBytes)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) {
+		t.Fatalf("a 250 MiB zip bomb = %d: %s, want 400 naming %q", w.Code, w.Body.String(), want)
+	}
+}
+
+func TestBotSourceImport_AnArchivePathPastTheBoundsIsRefused(t *testing.T) {
+	s, editor, _ := newBotSourceTestServer(t)
+	archive := zipArchive(t, map[string][]byte{
+		botsource.MainBotFile: []byte(testBotMain),
+		strings.Repeat("d/", bundle.MaxPathSegments) + "x.md": []byte("deep\n"),
+	})
+	w := importBot(t, s, editor, "deeparchive", archive, false)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "MaxPathSegments") {
+		t.Fatalf("a 17-segment archive entry = %d: %s, want 400 naming MaxPathSegments", w.Code, w.Body.String())
+	}
+}
+
+// A folder upload is weighed before anything is written: its part count,
+// its bytes and each path's bounds.
+func TestBotSourceImport_AFolderPastTheStoreCapsIsRefusedBeforeWriting(t *testing.T) {
+	many := []folderPart{{botsource.MainBotFile, []byte(testBotMain)}}
+	for i := 0; i < botsource.MaxBundleFiles; i++ {
+		many = append(many, folderPart{fmt.Sprintf("prompts/p%03d.md", i), []byte("x\n")})
+	}
+	half := bytes.Repeat([]byte("a"), botsource.MaxBundleBytes/2+1)
+	cases := map[string]struct {
+		parts []folderPart
+		want  string
+	}{
+		"513 files": {many, "invalid bot upload: the folder upload has 513 files"},
+		"6 MiB":     {[]folderPart{{botsource.MainBotFile, []byte(testBotMain)}, {"prompts/a.md", half}, {"prompts/b.md", half}}, "invalid bot upload: the folder upload is over the"},
+		"17 segments": {[]folderPart{
+			{botsource.MainBotFile, []byte(testBotMain)},
+			{strings.Repeat("d/", bundle.MaxPathSegments) + "x.md", []byte("deep\n")},
+		}, "invalid bot upload: file path of 17 segments"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			s, editor, _ := newBotSourceTestServer(t)
+			w := importFolder(t, s, editor, "bigfolder", tc.parts, nil)
+			if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), tc.want) {
+				t.Fatalf("folder upload = %d: %s, want 400 with %q", w.Code, w.Body.String(), tc.want)
+			}
+		})
+	}
+}
+
+// A replace sent with the version and id the caller read is refused when the
+// stored row has moved on, or is gone: the confirm dialog's decision is not
+// carried over a teammate's write.
+func TestBotSourceImport_AReplaceHonoursTheVersionAndIDItRead(t *testing.T) {
+	s, editor, _ := newBotSourceTestServer(t)
+	first := zipArchive(t, map[string][]byte{botsource.MainBotFile: []byte(testBotMain)})
+	if w := importBot(t, s, editor, "pinned", first, false); w.Code != http.StatusOK {
+		t.Fatalf("first import = %d: %s", w.Code, w.Body.String())
+	}
+	read, _ := storedBot(t, s, "pinned")
+	teammate := zipArchive(t, map[string][]byte{botsource.MainBotFile: []byte(testBotMain), "prompts/mate.md": []byte("# mate\n")})
+	if w := importBot(t, s, editor, "pinned", teammate, true); w.Code != http.StatusOK {
+		t.Fatalf("teammate's replace = %d: %s", w.Code, w.Body.String())
+	}
+	mine := zipArchive(t, map[string][]byte{botsource.MainBotFile: []byte(testBotMain), "prompts/mine.md": []byte("# mine\n")})
+
+	stale := importBotFields(t, s, editor, "pinned", mine, map[string]string{"replace": "true", "version": strconv.Itoa(read.Version), "id": read.ID})
+	if stale.Code != http.StatusConflict {
+		t.Fatalf("a replace pinned to v%d over v%d = %d: %s, want 409", read.Version, read.Version+1, stale.Code, stale.Body.String())
+	}
+	otherID := importBotFields(t, s, editor, "pinned", mine, map[string]string{"replace": "true", "version": strconv.Itoa(read.Version + 1), "id": "another-row"})
+	if otherID.Code != http.StatusConflict {
+		t.Fatalf("a replace pinned to another row's id = %d: %s, want 409", otherID.Code, otherID.Body.String())
+	}
+	if bs, _ := storedBot(t, s, "pinned"); bs.Files["prompts/mate.md"] == "" || bs.Files["prompts/mine.md"] != "" {
+		t.Fatalf("a refused replace wrote over the teammate's edit: %v", bs.Files)
+	}
+	current, _ := storedBot(t, s, "pinned")
+	ok := importBotFields(t, s, editor, "pinned", mine, map[string]string{"replace": "true", "version": strconv.Itoa(current.Version), "id": current.ID})
+	if ok.Code != http.StatusOK {
+		t.Fatalf("a replace pinned to the current row = %d: %s, want 200", ok.Code, ok.Body.String())
+	}
+
+	gone := importBotFields(t, s, editor, "never-stored", mine, map[string]string{"replace": "true", "version": "3", "id": "b1"})
+	if gone.Code != http.StatusConflict {
+		t.Fatalf("a replace pinned to a row that is gone = %d: %s, want 409", gone.Code, gone.Body.String())
+	}
+	if _, ok := storedBot(t, s, "never-stored"); ok {
+		t.Fatal("a replace pinned to a row that is gone created one")
+	}
+	bad := importBotFields(t, s, editor, "pinned", mine, map[string]string{"replace": "true", "version": "v3"})
+	if bad.Code != http.StatusBadRequest {
+		t.Fatalf("a non-numeric version = %d: %s, want 400", bad.Code, bad.Body.String())
 	}
 }

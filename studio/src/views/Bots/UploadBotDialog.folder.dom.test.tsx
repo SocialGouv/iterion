@@ -89,6 +89,6 @@ describe("UploadBotDialog — a folder", () => {
     expect(importMock).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole("button", { name: "Replace" }));
     await waitFor(() => expect(importMock).toHaveBeenCalledTimes(1));
-    expect(importMock.mock.calls[0]?.[3]).toEqual({ replace: true });
+    expect(importMock.mock.calls[0]?.[3]).toEqual({ replace: true, version: 3, id: "b1" });
   });
 });

@@ -24,19 +24,66 @@ const defaultMaxBundleBytes = 256 * 1024 * 1024 // 256 MiB
 // archives that try to exhaust inode limits via many tiny files.
 const defaultMaxBundleEntries = 10000
 
+// MaxPathSegments and MaxPathBytes bound every bundle path: an archive
+// entry's name before anything is created for it, and a key of a stored
+// bundle (pkg/botsource). The catalog's deepest path has 4 directory levels
+// and 65 bytes. These two constants are the place to raise the bound.
+const (
+	MaxPathSegments = 16
+	MaxPathBytes    = 512
+)
+
+// CheckPathBounds refuses a slash-separated bundle path with more than
+// MaxPathSegments segments or more than MaxPathBytes bytes. A trailing
+// slash (a ZIP directory entry) is not a segment.
+func CheckPathBounds(name string) error {
+	if len(name) > MaxPathBytes {
+		return fmt.Errorf("path of %d bytes is over the %d-byte limit (MaxPathBytes): %.64q…", len(name), MaxPathBytes, name)
+	}
+	if n := strings.Count(strings.TrimRight(name, "/"), "/") + 1; n > MaxPathSegments {
+		return fmt.Errorf("path of %d segments is over the %d-segment limit (MaxPathSegments): %q", n, MaxPathSegments, name)
+	}
+	return nil
+}
+
+// ExtractLimits bounds one archive extraction. Every field must be positive.
+type ExtractLimits struct {
+	// MaxBytes caps the sum of the bytes written, over every file.
+	MaxBytes int64
+	// MaxFiles caps the files written.
+	MaxFiles int
+	// MaxEntries caps the archive entries read: files, directories and the
+	// drafts left out alike.
+	MaxEntries int
+}
+
+// DefaultExtractLimits are the caps Open and ExtractArchive apply:
+// ITERION_BUNDLE_MAX_BYTES and ITERION_BUNDLE_MAX_ENTRIES (which bounds
+// files and entries alike), else 256 MiB and 10000 entries.
+func DefaultExtractLimits() ExtractLimits {
+	entries := envInt("ITERION_BUNDLE_MAX_ENTRIES", defaultMaxBundleEntries)
+	return ExtractLimits{
+		MaxBytes:   envInt64("ITERION_BUNDLE_MAX_BYTES", defaultMaxBundleBytes),
+		MaxFiles:   entries,
+		MaxEntries: entries,
+	}
+}
+
 // extractLimits captures the resolved caps and destination for one
 // extraction, plus the running counters shared across entries.
 type extractLimits struct {
-	maxBytes   int64
-	maxEntries int
-	absDest    string
+	ExtractLimits
+	absDest string
 
 	totalBytes int64
 	entries    int
 	written    int
 }
 
-func newExtractLimits(dest string) (*extractLimits, error) {
+func newExtractLimits(dest string, limits ExtractLimits) (*extractLimits, error) {
+	if limits.MaxBytes <= 0 || limits.MaxFiles <= 0 || limits.MaxEntries <= 0 {
+		return nil, fmt.Errorf("bundle: extraction limits must be positive (got %+v)", limits)
+	}
 	absDest, err := filepath.Abs(dest)
 	if err != nil {
 		return nil, fmt.Errorf("bundle: resolve dest %s: %w", dest, err)
@@ -44,11 +91,7 @@ func newExtractLimits(dest string) (*extractLimits, error) {
 	if err := os.MkdirAll(absDest, 0o700); err != nil {
 		return nil, fmt.Errorf("bundle: mkdir %s: %w", absDest, err)
 	}
-	return &extractLimits{
-		maxBytes:   envInt64("ITERION_BUNDLE_MAX_BYTES", defaultMaxBundleBytes),
-		maxEntries: envInt("ITERION_BUNDLE_MAX_ENTRIES", defaultMaxBundleEntries),
-		absDest:    absDest,
-	}, nil
+	return &extractLimits{ExtractLimits: limits, absDest: absDest}, nil
 }
 
 // extractTarGz extracts a gzip-decompressed tar stream into dest. The
@@ -63,8 +106,8 @@ func newExtractLimits(dest string) (*extractLimits, error) {
 //   - enforces total bytes and entry count caps.
 //
 // Returns the number of regular files written.
-func extractTarGz(r io.Reader, dest string) (int, error) {
-	lim, err := newExtractLimits(dest)
+func extractTarGz(r io.Reader, dest string, limits ExtractLimits) (int, error) {
+	lim, err := newExtractLimits(dest, limits)
 	if err != nil {
 		return 0, err
 	}
@@ -106,8 +149,8 @@ func extractTarGz(r io.Reader, dest string) (int, error) {
 // ReaderAt + size) into dest. This is the current `.botz` format. It
 // applies the same path-traversal / size / symlink / cap guards as
 // extractTarGz. Returns the number of regular files written.
-func extractZip(zr *zip.Reader, dest string) (int, error) {
-	lim, err := newExtractLimits(dest)
+func extractZip(zr *zip.Reader, dest string, limits ExtractLimits) (int, error) {
+	lim, err := newExtractLimits(dest, limits)
 	if err != nil {
 		return 0, err
 	}
@@ -163,8 +206,8 @@ func extractZip(zr *zip.Reader, dest string) (int, error) {
 
 func (lim *extractLimits) countEntry() error {
 	lim.entries++
-	if lim.entries > lim.maxEntries {
-		return fmt.Errorf("bundle: too many entries (>%d)", lim.maxEntries)
+	if lim.entries > lim.MaxEntries {
+		return fmt.Errorf("bundle: too many entries (>%d)", lim.MaxEntries)
 	}
 	return nil
 }
@@ -174,13 +217,16 @@ func (lim *extractLimits) countEntry() error {
 // actual bytes copied are bounded by the remaining budget so a lying
 // header cannot exhaust disk.
 func (lim *extractLimits) writeFile(name string, mode os.FileMode, declaredSize int64, src io.Reader) error {
+	if lim.written >= lim.MaxFiles {
+		return fmt.Errorf("bundle: too many files (>%d)", lim.MaxFiles)
+	}
 	target, err := safeJoin(lim.absDest, name)
 	if err != nil {
 		return err
 	}
-	remaining := lim.maxBytes - lim.totalBytes
+	remaining := lim.MaxBytes - lim.totalBytes
 	if declaredSize > remaining {
-		return fmt.Errorf("bundle: total size exceeds limit (%d bytes)", lim.maxBytes)
+		return fmt.Errorf("bundle: total size exceeds limit (%d bytes)", lim.MaxBytes)
 	}
 	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 		return fmt.Errorf("bundle: mkdir parent %s: %w", filepath.Dir(target), err)
@@ -207,7 +253,7 @@ func (lim *extractLimits) writeFile(name string, mode os.FileMode, declaredSize 
 		return fmt.Errorf("bundle: close %s: %w", target, closeErr)
 	}
 	if n > remaining {
-		return fmt.Errorf("bundle: total size exceeds limit (%d bytes)", lim.maxBytes)
+		return fmt.Errorf("bundle: total size exceeds limit (%d bytes)", lim.MaxBytes)
 	}
 	lim.totalBytes += n
 	lim.written++
@@ -215,9 +261,13 @@ func (lim *extractLimits) writeFile(name string, mode os.FileMode, declaredSize 
 }
 
 // guardName checks an archive entry name for the simple bans (absolute
-// paths, "..", non-portable separators) before any filesystem operation.
+// paths, "..", non-portable separators) and the path bounds
+// (CheckPathBounds) before any filesystem operation.
 func guardName(name string) error {
 	if err := safepath.GuardName(name); err != nil {
+		return fmt.Errorf("bundle: %w", err)
+	}
+	if err := CheckPathBounds(name); err != nil {
 		return fmt.Errorf("bundle: %w", err)
 	}
 	return nil

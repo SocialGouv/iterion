@@ -82,15 +82,18 @@ export default function UploadBotDialog({
   const upload = async () => {
     if (!source || !SLUG_RE.test(slug)) return;
     // Whether the id exists is read again now: the list shown may predate
-    // another member's upload.
-    let replace: boolean;
+    // another member's upload. The row read here is the one the operator
+    // confirms replacing: its version and id go with the upload, so a write
+    // landing while the dialog is open makes the replace a conflict.
+    let existing: { id: string; version: number } | undefined;
     try {
       const fresh = await listBotSources(teamID);
-      replace = fresh.some((s) => s.slug === slug);
+      existing = fresh.find((s) => s.slug === slug);
     } catch (e) {
       setError(errorMessage(e));
       return;
     }
+    const replace = existing !== undefined;
     if (replace) {
       const ok = await confirm({
         title: `Replace ${slug}?`,
@@ -109,7 +112,7 @@ export default function UploadBotDialog({
         source.kind === "botz"
           ? { kind: "archive", file: source.file }
           : { kind: "folder", entries: source.entries },
-        { replace },
+        existing ? { replace, version: existing.version, id: existing.id } : { replace },
       );
       const warnings = res.warnings ?? [];
       addToast(

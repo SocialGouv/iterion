@@ -59,6 +59,17 @@ const (
 	MaxBundleFiles = 512
 )
 
+// ArchiveLimits bound the extraction of an archive bound for the store
+// (bundle.ExtractArchiveAt): MaxBundleBytes written, MaxBundleFiles files,
+// and four entries per file for the directory entries and drafts an archive
+// also carries — so an archive that expands past what the store accepts
+// stops before it fills a disk.
+var ArchiveLimits = bundle.ExtractLimits{
+	MaxBytes:   MaxBundleBytes,
+	MaxFiles:   MaxBundleFiles,
+	MaxEntries: 4 * MaxBundleFiles,
+}
+
 // BotSource is a team-authored bot bundle held as a file map.
 type BotSource struct {
 	ID       string `bson:"_id" json:"id"`
@@ -222,12 +233,17 @@ func ValidSlug(slug string) error {
 }
 
 // safeBundlePath rejects any file key that could escape the bundle directory
-// when materialized to disk — the anti-traversal boundary. Content is untrusted
-// operator input that becomes files in a run workspace, so a "../" or absolute
-// key must never persist.
+// when materialized to disk — the anti-traversal boundary — or that names a
+// file no bundle may hold. Content is untrusted operator input that becomes
+// files in a run workspace, so a "../" or absolute key must never persist;
+// Validate and Materialize both ask it, so a row stored before a rule is
+// refused at launch too.
 func safeBundlePath(key string) error {
 	if key == "" {
 		return fmt.Errorf("botsource: empty file path")
+	}
+	if err := bundle.CheckPathBounds(key); err != nil {
+		return fmt.Errorf("botsource: file %w", err)
 	}
 	if strings.HasPrefix(key, "/") {
 		return fmt.Errorf("botsource: file path %q must be relative", key)
@@ -242,10 +258,20 @@ func safeBundlePath(key string) error {
 	if cleaned == ".." || strings.HasPrefix(cleaned, "../") {
 		return fmt.Errorf("botsource: file path %q escapes the bundle", key)
 	}
-	// A .git/ tree in a materialized bundle would shadow the run worktree's git
-	// state — never let one persist.
-	if cleaned == ".git" || strings.HasPrefix(cleaned, ".git/") {
-		return fmt.Errorf("botsource: file path %q is not allowed", key)
+	for _, seg := range strings.Split(cleaned, "/") {
+		// A .git tree in a materialized bundle would shadow the run
+		// worktree's git state, or plant hooks and config in a nested
+		// repository; case-insensitive filesystems read .GIT as .git.
+		if strings.EqualFold(seg, ".git") {
+			return fmt.Errorf("botsource: file path %q is not allowed (a .git segment)", key)
+		}
+	}
+	for _, r := range key {
+		// Control characters and bidi overrides make a listed name read
+		// as another one.
+		if r < 0x20 || r == 0x7f || (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) {
+			return fmt.Errorf("botsource: file path %q holds a control or bidi-override character (U+%04X)", key, r)
+		}
 	}
 	return nil
 }

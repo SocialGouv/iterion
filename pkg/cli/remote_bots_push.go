@@ -100,13 +100,19 @@ func readBundleSource(src string) (map[string]string, []string, error) {
 	return files, botsource.ExecutableFiles(dir), nil
 }
 
+// extractBotz extracts the archive at path under the store's caps
+// (botsource.ArchiveLimits): what is pushed has to fit one bot source.
 func extractBotz(path, dest string) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("open %s: %w", path, err)
 	}
 	defer f.Close()
-	if _, err := bundle.ExtractArchive(f, dest); err != nil {
+	info, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("stat %s: %w", path, err)
+	}
+	if _, err := bundle.ExtractArchiveAt(f, info.Size(), dest, botsource.ArchiveLimits); err != nil {
 		return fmt.Errorf("extract %s: %w", path, err)
 	}
 	return nil

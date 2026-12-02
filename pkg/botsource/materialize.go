@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -53,12 +54,19 @@ func Materialize(dir string, files map[string]string) error {
 // persisted row still carries is neither materialised nor read back: it
 // walks a bundle directory into the path→content map the store persists. One definition of "what a
 // bundle dir contains" shared by the CLI push and the server-side
-// fork-from-catalog, so the two cannot drift: skips .git/, Go test files
-// and author documents (skipBundleEntry), refuses non-UTF-8 content
+// fork-from-catalog and import, so they cannot drift: skips .git/, Go test
+// files and author documents (skipBundleEntry), refuses non-UTF-8 content
 // explicitly (the store carries JSON text — a binary file would be
 // corrupted, not stored).
+//
+// It never follows a symlink: a link, to a file or a directory, is refused
+// by name, and so is any other entry that is not a regular file. It reads no
+// more than the store accepts: each file's size is read from its directory
+// entry before its content, and a running total of paths and contents past
+// MaxBundleBytes, or a file past MaxBundleFiles, stops the walk.
 func ReadBundleDir(dir string) (map[string]string, error) {
 	files := map[string]string{}
+	total := 0
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, werr error) error {
 		if werr != nil {
 			return werr
@@ -74,13 +82,28 @@ func ReadBundleDir(dir string) (map[string]string, error) {
 		if rerr != nil {
 			return rerr
 		}
-		b, berr := os.ReadFile(p)
+		if err := regularBundleEntry(rel, d); err != nil {
+			return err
+		}
+		if len(files) >= MaxBundleFiles {
+			return fmt.Errorf("botsource: the bundle has more than %d files, over the %d-file limit", MaxBundleFiles, MaxBundleFiles)
+		}
+		info, ierr := d.Info()
+		if ierr != nil {
+			return ierr
+		}
+		remaining := MaxBundleBytes - total - len(rel)
+		if info.Size() > int64(remaining) {
+			return fmt.Errorf("botsource: the bundle is over the %d-byte limit at %s", MaxBundleBytes, rel)
+		}
+		b, berr := readAtMost(p, remaining)
 		if berr != nil {
-			return berr
+			return fmt.Errorf("botsource: %s: %w", rel, berr)
 		}
 		if !utf8.Valid(b) {
 			return fmt.Errorf("botsource: %s is not UTF-8 text — binary files cannot be stored in a bot source, which holds text only", rel)
 		}
+		total += len(rel) + len(b)
 		files[filepath.ToSlash(rel)] = string(b)
 		return nil
 	})
@@ -90,12 +113,45 @@ func ReadBundleDir(dir string) (map[string]string, error) {
 	return files, nil
 }
 
+// regularBundleEntry refuses a walked entry that is not a regular file: a
+// symlink (whatever it points at) or a device, socket or pipe. d.Type()
+// comes from the directory listing, so a link is seen as a link, never as
+// its target.
+func regularBundleEntry(rel string, d fs.DirEntry) error {
+	switch t := d.Type(); {
+	case t&fs.ModeSymlink != 0:
+		return fmt.Errorf("botsource: %s is a symlink — a bundle holds regular files only, and a link is never followed", rel)
+	case !t.IsRegular():
+		return fmt.Errorf("botsource: %s is not a regular file (%s) — a bundle holds regular files only", rel, t.Type())
+	}
+	return nil
+}
+
+// readAtMost reads the file at p, refusing it when it holds more than limit
+// bytes — a file grown since its size was read included.
+func readAtMost(p string, limit int) ([]byte, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > limit {
+		return nil, fmt.Errorf("over the %d-byte bundle limit", MaxBundleBytes)
+	}
+	return b, nil
+}
+
 // ExecutableFiles lists the bundle-relative paths (same walk + skip rules
 // as ReadBundleDir: skipBundleEntry) whose mode carries an execute bit. The
 // path→content map drops file modes — Materialize writes everything 0o644 —
 // so a bundle shipping an executable helper round-trips with the +x bit gone
 // and a tool node invoking it fails on permission denied. Push surfaces warn
-// from this list instead of failing silently at run time.
+// from this list instead of failing silently at run time. A symlink is not
+// listed: its mode is the link's, and ReadBundleDir refuses it.
 func ExecutableFiles(dir string) []string {
 	var out []string
 	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, werr error) error {
@@ -106,7 +162,7 @@ func ExecutableFiles(dir string) []string {
 		if skipDir {
 			return filepath.SkipDir
 		}
-		if skipFile || d.IsDir() {
+		if skipFile || d.IsDir() || !d.Type().IsRegular() {
 			return nil
 		}
 		info, ierr := d.Info()

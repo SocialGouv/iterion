@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -188,87 +189,75 @@ func Open(path, cacheRoot string) (*Bundle, func() error, error) {
 }
 
 // ExtractArchive extracts a `.botz` stream from r into dest, applying the
-// same path-traversal / size / symlink guards as Open. The container
-// format (ZIP or legacy tar.gz) is auto-detected from the leading magic
-// bytes. dest must be a directory the caller exclusively owns (it is
-// created if missing). Returns the number of regular files written.
+// same path-traversal / size / symlink guards and the same caps as Open
+// (DefaultExtractLimits). The container format (ZIP or legacy tar.gz) is
+// auto-detected from the leading magic bytes. dest must be a directory the
+// caller exclusively owns (it is created if missing). Returns the number of
+// regular files written.
 //
 // archive/zip needs a ReaderAt + size and cannot stream a pipe, so the
-// stream is read fully into memory first. Bundles are small (capped at
-// ITERION_BUNDLE_MAX_BYTES uncompressed; the compressed upload is smaller
-// still), so this is acceptable for the .botz-upload path this serves.
+// stream is read fully into memory first; a caller holding a ReaderAt
+// (a file, a multipart part) calls ExtractArchiveAt and reads nothing whole.
 //
 // Unlike Open it does NOT cache, content-hash, or validate the bundle
 // structure — callers that need a validated Bundle follow with
-// OpenDir(dest). This is the in-memory entry point behind .botz uploads,
-// where the bytes arrive over HTTP rather than from a file on disk.
+// OpenDir(dest).
 func ExtractArchive(r io.Reader, dest string) (int, error) {
 	data, err := io.ReadAll(r)
 	if err != nil {
 		return 0, fmt.Errorf("bundle: read archive: %w", err)
 	}
-	return extractArchiveBytes(data, dest)
+	return ExtractArchiveAt(bytes.NewReader(data), int64(len(data)), dest, DefaultExtractLimits())
 }
 
-// extractArchiveFile auto-detects the container format of the bundle at
-// path and extracts it into dest. ZIP uses zip.OpenReader (a ReaderAt
-// straight off the file); tar.gz streams through gzip → tar.
+// ExtractArchiveAt extracts the `.botz` archive of size bytes read through
+// ra into dest under limits: the bytes and files written and the entries
+// read are counted as the extraction streams, and the first one past its cap
+// stops it with an error, so a highly compressed archive never lands more
+// than limits.MaxBytes on disk. Guards and format detection are
+// ExtractArchive's.
+func ExtractArchiveAt(ra io.ReaderAt, size int64, dest string, limits ExtractLimits) (int, error) {
+	var magic [4]byte
+	n, err := ra.ReadAt(magic[:], 0)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return 0, fmt.Errorf("bundle: read archive header: %w", err)
+	}
+	head := magic[:n]
+	switch {
+	case hasPrefix(head, zipMagic):
+		zr, err := zip.NewReader(ra, size)
+		if err != nil {
+			return 0, fmt.Errorf("bundle: open zip: %w", err)
+		}
+		return extractZip(zr, dest, limits)
+	case hasPrefix(head, gzipMagic):
+		gz, err := gzip.NewReader(io.NewSectionReader(ra, 0, size))
+		if err != nil {
+			return 0, fmt.Errorf("bundle: gzip: %w", err)
+		}
+		defer gz.Close()
+		return extractTarGz(gz, dest, limits)
+	default:
+		return 0, fmt.Errorf("bundle: unrecognised archive format (expected zip or gzip)")
+	}
+}
+
+// extractArchiveFile extracts the bundle archive at path into dest under
+// DefaultExtractLimits.
 func extractArchiveFile(path, dest string) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("bundle: open %s: %w", path, err)
 	}
 	defer f.Close()
-
-	var magic [4]byte
-	n, _ := io.ReadFull(f, magic[:])
-	head := magic[:n]
-
-	switch {
-	case hasPrefix(head, zipMagic):
-		zr, err := zip.OpenReader(path)
-		if err != nil {
-			return fmt.Errorf("bundle: open zip %s: %w", path, err)
-		}
-		defer zr.Close()
-		_, err = extractZip(&zr.Reader, dest)
-		return err
-	case hasPrefix(head, gzipMagic):
-		if _, err := f.Seek(0, io.SeekStart); err != nil {
-			return fmt.Errorf("bundle: seek %s: %w", path, err)
-		}
-		gz, err := gzip.NewReader(f)
-		if err != nil {
-			return fmt.Errorf("bundle: gzip %s: %w", path, err)
-		}
-		defer gz.Close()
-		_, err = extractTarGz(gz, dest)
-		return err
-	default:
-		return fmt.Errorf("bundle: unrecognised archive format for %s (expected zip or gzip)", path)
+	info, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("bundle: stat %s: %w", path, err)
 	}
-}
-
-// extractArchiveBytes auto-detects the container format of the in-memory
-// bundle bytes and extracts them into dest.
-func extractArchiveBytes(data []byte, dest string) (int, error) {
-	switch {
-	case hasPrefix(data, zipMagic):
-		zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-		if err != nil {
-			return 0, fmt.Errorf("bundle: open zip: %w", err)
-		}
-		return extractZip(zr, dest)
-	case hasPrefix(data, gzipMagic):
-		gz, err := gzip.NewReader(bytes.NewReader(data))
-		if err != nil {
-			return 0, fmt.Errorf("bundle: gzip: %w", err)
-		}
-		defer gz.Close()
-		return extractTarGz(gz, dest)
-	default:
-		return 0, fmt.Errorf("bundle: unrecognised archive format (expected zip or gzip)")
+	if _, err := ExtractArchiveAt(f, info.Size(), dest, DefaultExtractLimits()); err != nil {
+		return fmt.Errorf("%w (%s)", err, path)
 	}
+	return nil
 }
 
 // OpenDir resolves an already-extracted bundle directory. Used by dev

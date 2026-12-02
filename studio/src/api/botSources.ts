@@ -84,13 +84,15 @@ export type BotSourceUpload =
 
 // importBotSource uploads a bundle into the team store under `slug`, through
 // the same compile the editor's writes pass. An existing slug is refused
-// (409) unless `replace` is set. The browser types the multipart body itself
-// (apiRequest leaves FormData's Content-Type alone).
+// (409) unless `replace` is set. `version` and `id` are the stored row the
+// caller read before deciding to replace it: a row at another version or
+// identity, or none, is a 409 rather than overwritten. The browser types the
+// multipart body itself (apiRequest leaves FormData's Content-Type alone).
 export function importBotSource(
   teamID: string,
   slug: string,
   upload: BotSourceUpload,
-  opts: { replace?: boolean } = {},
+  opts: { replace?: boolean; version?: number; id?: string } = {},
 ): Promise<BotSourceView> {
   const form = new FormData();
   if (upload.kind === "archive") {
@@ -99,6 +101,8 @@ export function importBotSource(
     for (const e of upload.entries) form.append("files", e.file, e.path);
   }
   if (opts.replace) form.append("replace", "true");
+  if (opts.version !== undefined) form.append("version", String(opts.version));
+  if (opts.id !== undefined) form.append("id", opts.id);
   return apiRequest<BotSourceView>(`${base(teamID)}/${encodeURIComponent(slug)}/import`, {
     method: "POST",
     body: form,

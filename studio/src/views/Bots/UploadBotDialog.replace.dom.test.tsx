@@ -53,6 +53,8 @@ describe("UploadBotDialog — an existing bot id", () => {
     await waitFor(() =>
       expect(importMock).toHaveBeenCalledWith("t1", "triage-bot", { kind: "archive", file: expect.any(File) }, {
         replace: true,
+        version: 3,
+        id: "b1",
       }),
     );
   });
@@ -101,15 +103,16 @@ describe("UploadBotDialog — Replace from the bot page", () => {
     );
   }
 
-  async function replaceThrough(target: string) {
+  async function replaceThrough(target: string, id: string) {
     fireEvent.change(fileInput(), { target: { files: [new File(["zip"], "whatever.botz")] } });
     const upload = await screen.findByRole("button", { name: "Upload" });
     await waitFor(() => expect(upload.hasAttribute("disabled")).toBe(false));
     fireEvent.click(upload);
     fireEvent.click(await screen.findByRole("button", { name: "Replace" }));
     await waitFor(() => expect(importMock).toHaveBeenCalled());
-    expect(importMock.mock.calls.at(-1)?.slice(0, 2)).toEqual(["t1", target]);
-    expect(importMock.mock.calls.at(-1)?.[3]).toEqual({ replace: true });
+    const lastCall = importMock.mock.calls[importMock.mock.calls.length - 1];
+    expect(lastCall?.slice(0, 2)).toEqual(["t1", target]);
+    expect(lastCall?.[3]).toEqual({ replace: true, version: 1, id });
   }
 
   it("replaces the bot it was opened for, first time and after another bot's replace", async () => {
@@ -129,12 +132,12 @@ describe("UploadBotDialog — Replace from the bot page", () => {
     const { rerender } = render(tree(null));
     rerender(tree("bot-a"));
     screen.getByText("Replace bot-a");
-    await replaceThrough("bot-a");
+    await replaceThrough("bot-a", "a");
 
     rerender(tree(null));
     rerender(tree("bot-b"));
     screen.getByText("Replace bot-b");
     expect((screen.getByLabelText("Bot id") as HTMLInputElement).value).toBe("bot-b");
-    await replaceThrough("bot-b");
+    await replaceThrough("bot-b", "b");
   });
 });
