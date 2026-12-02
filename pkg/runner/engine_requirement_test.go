@@ -182,6 +182,9 @@ func TestGuardEngineRequirement_RefusesAFlooredBundleOnAnUnorderableBuild(t *tes
 					if ev.Data["runner_version"] != build || ev.Data["required"] != ">= 3.112.14" || ev.Data["build_orderable"] != false {
 						t.Fatalf("run_failed must name the build, the requirement and that the build is unorderable: %v", ev.Data)
 					}
+					if hint, _ := ev.Data["hint"].(string); !strings.Contains(hint, AllowUnorderedBuildEnv) {
+						t.Fatalf("run_failed hint = %q, want the escape hatch named", hint)
+					}
 				}
 			}
 			if !found {
@@ -277,6 +280,54 @@ func TestAllowUnorderedBuildEnvIsOperatorGrade(t *testing.T) {
 
 // A nil bundle (a loose .bot, an unresolvable bot id) has no manifest and no
 // requirement — the guard must not invent one.
+// A refused RESUME on an unorderable build is not a terminal failure: the
+// guard leaves it queued for the release, which puts the run back where it
+// came from with the unorderable cause in its error (and, back to
+// failed_resumable, the BOT_REQUIRES_NEWER_ENGINE code), as it does for a
+// build below the floor.
+func TestGuardEngineRequirement_UnorderableBuildReleasesARefusedResume(t *testing.T) {
+	for _, from := range []store.RunStatus{store.RunStatusFailedResumable, store.RunStatusPausedWaitingHuman} {
+		t.Run(string(from), func(t *testing.T) {
+			pinEngineBuild(t, "v8.0.0-rc.1+abc123def456")
+			t.Setenv(AllowUnorderedBuildEnv, "")
+			ctx := store.WithIdentity(context.Background(), "team-1", "u1")
+			st, msg := queuedResume(t, from, from)
+			msg.BotID = "needy"
+			r := &Runner{cfg: Config{Store: st, Logger: iterlog.Nop()}}
+
+			err := r.guardEngineRequirement(ctx, msg, bundleRequiring(t, ">= 3.112.14"))
+			if !errors.Is(err, ErrEngineBuildUnorderable) {
+				t.Fatalf("guard err = %v, want ErrEngineBuildUnorderable", err)
+			}
+			if run, _ := st.LoadRun(ctx, msg.RunID); run.Status != store.RunStatusQueued {
+				t.Fatalf("the guard moved a resume to %s before the release", run.Status)
+			}
+			if n := runFailedEvents(t, st, msg.RunID); n != 0 {
+				t.Fatalf("the guard announced %d failure(s) for a resume left to the release", n)
+			}
+			if got := r.releaseRefusedResume(msg, err, iterlog.Nop()); got != from {
+				t.Fatalf("released to %q, want %q", got, from)
+			}
+			run, _ := st.LoadRun(ctx, msg.RunID)
+			if !strings.Contains(run.Error, "no orderable version") {
+				t.Fatalf("released run error = %q, want the unorderable build named", run.Error)
+			}
+			if from == store.RunStatusFailedResumable && run.FailureCode != store.FailureBotRequiresNewerEngine {
+				t.Fatalf("released failure code = %q, want BOT_REQUIRES_NEWER_ENGINE", run.FailureCode)
+			}
+			r.recordDeliveryEnd(msg, err, classifyExecResult(err, msg.RunID).finalStatus, from)
+			evs, _ := st.LoadEvents(ctx, msg.RunID)
+			var skipped bool
+			for _, ev := range evs {
+				skipped = skipped || (ev.Type == store.EventRunRetrySkipped && ev.Data["code"] == string(store.FailureBotRequiresNewerEngine) && ev.Data["status"] == string(from))
+			}
+			if !skipped {
+				t.Fatalf("no run_retry_skipped {code: BOT_REQUIRES_NEWER_ENGINE, status: %s} on the released resume: %v", from, evs)
+			}
+		})
+	}
+}
+
 func TestGuardEngineRequirement_NoBundleIsNoRequirement(t *testing.T) {
 	pinEngineBuild(t, "v3.112.7")
 	st := requirementRun(t, "run-none")

@@ -33,9 +33,10 @@ var engineBuild = appinfo.FullVersion
 // requirement this build cannot ORDER (a `dev` build, a fork's naming scheme)
 // warns and passes: refusing would stop every developer build, and passing in
 // silence would make the declaration a decoration. That is the local lane's
-// answer only — the cloud runner refuses the same pair before this gate
-// (pkg/runner, ErrEngineBuildUnorderable), since a fleet on a prerelease or
-// dev image would otherwise run with every floor disabled.
+// answer — the cloud runner refuses the same pair for a run's own bundle
+// before this gate (pkg/runner, ErrEngineBuildUnorderable), since a fleet on a
+// prerelease or dev image would otherwise run with every floor disabled; a
+// subbot child the runner opens from another bundle meets only this gate.
 func (e *Engine) refuseBundleRequiringNewerEngine() error {
 	if e.bundle == nil || e.bundle.Manifest == nil {
 		return nil

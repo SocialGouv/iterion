@@ -396,7 +396,7 @@ Four surfaces honour it, all through the same predicate
 | `iterion validate` | **C250** (error) when unmet, **C251** (warning) when this build carries no orderable version |
 | `iterion remote admin bots push` (and any bot-source write) | **409** naming the floor and where it came from; `--force` pushes anyway and the response carries the overridden requirement as a warning |
 | `iterion run` / `resume`, studio, dispatcher, subbot children | refused before a worktree or sandbox is created; run ends `failed` with `BOT_REQUIRES_NEWER_ENGINE` |
-| cloud runner | refused before the first node; run ends `failed` (never `failed_resumable`) with `BOT_REQUIRES_NEWER_ENGINE`, the delivery is **acked** so no redelivery repeats the same arithmetic. A runner whose build carries no orderable version is refused the same way (`build_orderable: false` on the `run_failed` event) |
+| cloud runner | refused before the first node, the delivery **acked** so no redelivery repeats the same arithmetic. A launch ends `failed` (never `failed_resumable`) with `BOT_REQUIRES_NEWER_ENGINE`; a runner whose build carries no orderable version is refused the same way, with `build_orderable: false` and the escape hatch named on the `run_failed` event. A refused resume emits no `run_failed`: it is released back to the state it came from (`failed_resumable` with `BOT_REQUIRES_NEWER_ENGINE`, `paused_waiting_human` with its pending question) with the cause in the run's error, and a `run_retry_skipped` event whose hint says to bump the runner image |
 
 **An unorderable build on each lane.** The local surfaces warn — C251 at
 `iterion validate`, a log line at `iterion run` / `resume`, the studio and the
