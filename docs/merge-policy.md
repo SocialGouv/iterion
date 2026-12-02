@@ -1069,7 +1069,11 @@ The evidence is read again, always on the gated head, before the train
 pushes its resolution onto a branch and right before each merge: evidence
 that no longer holds stops the landing there — the record gone with no Revi
 green, or Revi no longer green with no record. A Revi failure does not stop a
-pull request whose description still records a loop.
+pull request whose description still records a loop. The pull request itself
+is read again at both points — open, not a draft, on main, at the head the
+landing expects, auto-merge off — so the train never writes a branch for a
+pull request that no longer lands. A push of the resolution that git reports
+failed is read back: a branch that carries it is recorded as updated.
 `-override-review "<reason>"`, given once, lands it anyway and writes
 `review: OVERRIDE (<reason>)` into its `Landing-Train:` line and the comment
 on the pull request; a recorded loop writes its rounds and model there. A Revi finding
