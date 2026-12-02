@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -56,65 +55,27 @@ func RemoteAdminBotsPush(ctx context.Context, c *RemoteClient, p *Printer, dir, 
 	if err := botsource.ValidSlug(slug); err != nil {
 		return fmt.Errorf("%w (pass --slug to name the override explicitly)", err)
 	}
-	files, err := botsource.ReadBundleDir(dir)
+	files, err := botsource.ReadBundleDir(dir, botsource.StoreReadLimits)
 	if err != nil {
 		return err
 	}
 	if strings.TrimSpace(files[botsource.MainBotFile]) == "" {
 		return fmt.Errorf("bundle dir %q has no %s", dir, botsource.MainBotFile)
 	}
-	for _, p := range botsource.ExecutableFiles(dir) {
-		fmt.Fprintf(os.Stderr, "warning: %s is executable — the override drops file modes (materialized 0644), so a step invoking it directly will fail; call it through its interpreter instead\n", p)
-	}
-	// The digest rule: what the write replaces, it carries the digests a
-	// whole read issued — this push's own fetch of the stored bundle (its
-	// id, its version, each file's digest). A bot deleted and re-created
-	// since the operator's local tree was made is not overwritten: the id
-	// names the bot, and a mismatch is a 409 saying so. A bot that is not
-	// there is a creation, decided on its absence.
-	payload := map[string]any{"files": files}
-	if allowFold {
-		payload["allow_fold"] = true
-	}
-	var stored struct {
-		ID         string            `json:"id"`
-		Version    int               `json:"version"`
-		FileSHA256 map[string]string `json:"file_sha256"`
-	}
-	if _, err := c.Call(ctx, "GET", "/api/admin/bots/"+slug, nil, &stored); err == nil {
-		digests := make(map[string]string, len(stored.FileSHA256))
-		for path, digest := range stored.FileSHA256 {
-			digests[path] = digest
-		}
-		payload["id"] = stored.ID
-		payload["version"] = stored.Version
-		payload["stored_sha256"] = digests
-	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return err
-	}
-	path := "/api/admin/bots/" + slug
+	query := ""
 	if force {
-		path += "?force=1"
+		query = "?force=1"
 	}
-	raw, err := c.Call(ctx, "PUT", path, json.RawMessage(body), nil)
+	// A platform push overwrites the override it finds: replace is the
+	// command's meaning, and the digest rule still pins the write to the
+	// bundle this push read.
+	res, err := pushBundle(ctx, c, "/api/admin/bots/"+slug, slug, files, botsource.ExecutableFiles(dir), true, allowFold, query)
 	if err != nil {
 		return err
 	}
-	// Surface warnings prominently on stderr; the JSON result stays on stdout.
-	var resp struct {
-		Version  int      `json:"version"`
-		Warnings []string `json:"warnings"`
-	}
-	if jerr := json.Unmarshal(raw, &resp); jerr == nil {
-		for _, w := range resp.Warnings {
-			fmt.Fprintln(os.Stderr, "WARNING: "+w)
-		}
-		fmt.Fprintf(os.Stderr, "pushed %q (%d files) as platform override v%d — next launch runs it; `admin bots rm %s` reverts to the baked catalog\n",
-			slug, len(files), resp.Version, slug)
-	}
-	PrintRemoteJSON(p, raw)
+	fmt.Fprintf(os.Stderr, "pushed %q (%d files) as platform override v%d — next launch runs it; `admin bots rm %s` reverts to the baked catalog\n",
+		slug, len(files), res.version, slug)
+	PrintRemoteJSON(p, res.raw)
 	return nil
 }
 
@@ -133,8 +94,9 @@ func RemoteAdminBotsPull(ctx context.Context, c *RemoteClient, p *Printer, slug,
 	if _, err := os.Stat(outDir); err == nil {
 		return fmt.Errorf("output dir %q already exists — pass --out to choose another", outDir)
 	}
-	// Same validated, all-or-nothing write path the engine uses.
-	if err := botsource.Materialize(outDir, resp.Files); err != nil {
+	// Same validated, all-or-nothing write path the engine uses for a
+	// stored row.
+	if err := botsource.MaterializeStored(outDir, resp.Files); err != nil {
 		return err
 	}
 	p.Line("pulled %q: %d files → %s", slug, len(resp.Files), outDir)

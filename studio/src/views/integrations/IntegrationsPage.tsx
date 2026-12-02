@@ -1,4 +1,4 @@
-import { useLocation, useSearch } from "wouter";
+import { Redirect, useLocation, useSearch } from "wouter";
 
 import { Tabs } from "@/components/ui/Tabs";
 import { InlineBanner } from "@/components/ui/InlineBanner";
@@ -15,6 +15,7 @@ import BindingsTab from "@/views/teams/tabs/BindingsTab";
 import ModelProvidersTab from "./ModelProvidersTab";
 import ProjectBoardTab from "./ProjectBoardTab";
 import ConnectionsTab from "./ConnectionsTab";
+import { integrationsBotRedirect } from "@/views/addToRepo/model";
 
 // FORGES_LABEL is the user-facing name of the forge-connection tab. The
 // internal id stays `forges` so deep links keep working; the label
@@ -30,12 +31,10 @@ type Tab = "forges" | "connectors" | "webhooks" | "secrets" | "bindings" | "prov
 
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: "forges", label: FORGES_LABEL },
-  // The connectors tab is worded in French, as the source catalogue and the
-  // plug wizard that send the operator to it are.
-  { id: "connectors", label: "Connecteurs" },
+  { id: "connectors", label: "Connectors" },
   { id: "webhooks", label: "Webhooks" },
   { id: "secrets", label: "Secrets" },
-  { id: "bindings", label: "Bot bindings" },
+  { id: "bindings", label: "Bot secrets" },
   { id: "providers", label: "Model providers" },
   { id: "project-board", label: "Project board" },
 ];
@@ -55,8 +54,7 @@ export default function IntegrationsPage() {
   const [, navigate] = useLocation();
 
   // tab is derived straight from ?tab= (the URL is the source of truth), so a
-  // deep link (e.g. the catalog's "Connect to a repo" → ?tab=forges&bot=…)
-  // selects the right tab with no state to keep in sync. selectTab just
+  // deep link selects the right tab with no state to keep in sync. selectTab just
   // rewrites the URL; the re-render picks up the new tab.
   const tabParam = new URLSearchParams(search).get("tab");
   const tab: Tab = TABS.some((x) => x.id === tabParam) ? (tabParam as Tab) : "forges";
@@ -70,6 +68,11 @@ export default function IntegrationsPage() {
       <span className="text-xs text-fg-muted">{activeTeam.team_name}</span>
     ) : null,
   });
+
+  // A bot is added to repositories from its own page: the old "connect this
+  // bot to a repo" link (?bot=) opens that flow there.
+  const botRedirect = integrationsBotRedirect(search);
+  if (botRedirect) return <Redirect to={botRedirect} replace />;
 
   if (serverInfo && !isCloud) {
     return (

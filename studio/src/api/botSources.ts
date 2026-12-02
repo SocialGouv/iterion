@@ -67,6 +67,48 @@ export function putBotSource(
   });
 }
 
+// BotSourceView is what a bundle write answers (PUT and import): the stored
+// bundle plus the warnings the write raised (a slug that differs from the
+// manifest name, …).
+export interface BotSourceView extends BotSourceFull {
+  warnings?: string[];
+}
+
+// What importBotSource sends: a .botz archive (zip or tar.gz) as the `file`
+// part, or a folder as one `files` part per file, named by its path under the
+// folder. Contents go as raw bytes: the server's bundle reader decides what a
+// bundle contains and refuses a non-UTF-8 file by name.
+export type BotSourceUpload =
+  | { kind: "archive"; file: File }
+  | { kind: "folder"; entries: Array<{ path: string; file: File }> };
+
+// importBotSource uploads a bundle into the team store under `slug`, through
+// the same compile the editor's writes pass. An existing slug is refused
+// (409) unless `replace` is set. `version` and `id` are the stored row the
+// caller read before deciding to replace it: a row at another version or
+// identity, or none, is a 409 rather than overwritten. The browser types the
+// multipart body itself (apiRequest leaves FormData's Content-Type alone).
+export function importBotSource(
+  teamID: string,
+  slug: string,
+  upload: BotSourceUpload,
+  opts: { replace?: boolean; version?: number; id?: string } = {},
+): Promise<BotSourceView> {
+  const form = new FormData();
+  if (upload.kind === "archive") {
+    form.append("file", upload.file);
+  } else {
+    for (const e of upload.entries) form.append("files", e.file, e.path);
+  }
+  if (opts.replace) form.append("replace", "true");
+  if (opts.version !== undefined) form.append("version", String(opts.version));
+  if (opts.id !== undefined) form.append("id", opts.id);
+  return apiRequest<BotSourceView>(`${base(teamID)}/${encodeURIComponent(slug)}/import`, {
+    method: "POST",
+    body: form,
+  });
+}
+
 // forkBotSource copies a read-only baked catalog bot into the team store under a
 // new slug, so it becomes editable.
 export function forkBotSource(

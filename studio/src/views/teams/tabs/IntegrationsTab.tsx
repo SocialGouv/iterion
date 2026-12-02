@@ -1,8 +1,7 @@
 import { errorMessage } from "@/lib/errorHints";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useSearch } from "wouter";
-import { CheckIcon } from "@radix-ui/react-icons";
 import { ChevronRight } from "lucide-react";
 
 import { FeatureUnavailableError } from "@/api/client";
@@ -13,7 +12,6 @@ import {
 } from "@/api/forgeConnections";
 import { listTeamProvisionApprovals } from "@/api/orgGovernance";
 import { InlineBanner } from "@/components/ui/InlineBanner";
-import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { useConfirm } from "@/hooks/useConfirm";
@@ -91,10 +89,7 @@ export default function IntegrationsTab({
     () => (allBots ?? []).filter(isRepoCapable),
     [allBots],
   );
-  // ?bot=<name> (set by the catalog's "Connect to a repo" affordance) pre-checks
-  // that bot in the enable dialog and auto-opens it when there's one connection.
   const search = useSearch();
-  const preselectBot = new URLSearchParams(search).get("bot") ?? undefined;
   const [, navigate] = useLocation();
 
   // "Manual setup (advanced)" folds the legacy Connect-a-forge form + the
@@ -179,12 +174,6 @@ export default function IntegrationsTab({
           {botsWarning}
         </InlineBanner>
       )}
-
-      <WiringGuide
-        forgeConnected={connections.length > 0}
-        repoEnabled={integrations.length > 0}
-        canManage={canManage}
-      />
 
       {pendingApprovals.length > 0 && (
         <InlineBanner tone="warning" layout="inline">
@@ -294,8 +283,6 @@ export default function IntegrationsTab({
                 onChanged={reload}
                 onError={setActionErr}
                 confirm={confirm}
-                preselectBot={preselectBot}
-                autoOpenEnable={!!preselectBot && connections.length === 1}
                 logoUploadURL={
                   c.kind === "github_app"
                     ? oauthApps.find((a) => a.id === c.oauth_app_id)?.logo_upload_url
@@ -351,149 +338,5 @@ export default function IntegrationsTab({
         )}
       </div>
     </div>
-  );
-}
-
-// WiringGuide is the sober "how it fits together" overview + status checklist
-// at the top of the forges tab. It guides the operator through the connect
-// pipeline (forge → repo+bot → webhook+token auto-wired) and collapses to a
-// single line once a forge is connected and a repo is enabled, so it stays
-// out of the way for established teams.
-function WiringGuide({
-  forgeConnected,
-  repoEnabled,
-  canManage,
-}: {
-  forgeConnected: boolean;
-  repoEnabled: boolean;
-  canManage: boolean;
-}) {
-  const [, navigate] = useLocation();
-  const wired = forgeConnected && repoEnabled;
-  // Default state follows `wired` (collapsed once a forge + repo are wired),
-  // but a manual expand/collapse wins. Tracking an override rather than seeding
-  // useState(!wired) matters because the forge data loads async: at first
-  // render `wired` is always false, so a plain initial state would never
-  // collapse for an already-wired team once its data arrives.
-  const [override, setOverride] = useState<boolean | null>(null);
-  const open = override ?? !wired;
-
-  if (wired && !open) {
-    return (
-      <div className="flex items-center justify-between gap-2 bg-surface-1 border border-border-subtle rounded px-4 py-2">
-        <span className="inline-flex items-center gap-2 text-xs text-fg-muted">
-          <Badge variant="success" leadingIcon={<CheckIcon className="w-3 h-3" />}>
-            Wired
-          </Badge>
-          Forge connected and a repo is enabled — webhooks and tokens are managed for you.
-        </span>
-        <button
-          type="button"
-          onClick={() => setOverride(true)}
-          className="text-caption text-fg-subtle hover:text-fg-default shrink-0"
-        >
-          How it works
-        </button>
-      </div>
-    );
-  }
-
-  return (
-    <div className="bg-surface-1 border border-border-subtle rounded p-4 space-y-3">
-      <div className="flex items-start justify-between gap-2">
-        <div>
-          <h3 className="font-medium">How integrations fit together</h3>
-          <p className="text-xs text-fg-muted">
-            Connect a forge, enable a bot on a repo — iterion wires the rest.
-          </p>
-        </div>
-        {wired && (
-          <button
-            type="button"
-            onClick={() => setOverride(false)}
-            className="text-caption text-fg-subtle hover:text-fg-default shrink-0"
-          >
-            Hide
-          </button>
-        )}
-      </div>
-      <ol className="space-y-2">
-        <GuideStep
-          n={1}
-          done={forgeConnected}
-          label="Connect a forge"
-          hint="GitLab, GitHub or Forgejo — once per account. The guided flow connects it and enables a repo in one pass."
-          action={
-            !forgeConnected && canManage ? (
-              <button
-                type="button"
-                onClick={() => navigate("/integrations/connect")}
-                className="text-accent-text hover:underline"
-              >
-                Connect →
-              </button>
-            ) : undefined
-          }
-        />
-        <GuideStep
-          n={2}
-          done={repoEnabled}
-          label="Enable a bot on a repo"
-          hint={
-            forgeConnected
-              ? "Use “Enable a repo” on a connected forge below."
-              : "Available once a forge is connected."
-          }
-        />
-        <GuideStep
-          n={3}
-          // Informational step: the webhook + token are provisioned as part of
-          // enabling a repo, so it tracks step 2 rather than a state of its own.
-          done={repoEnabled}
-          label="Webhook + token"
-          hint="Created automatically on the forge — nothing to do."
-        />
-      </ol>
-      <p className="text-caption text-fg-subtle">
-        Need to give a bot a credential? Add it under <strong>Secrets</strong>, then map it in{" "}
-        <strong>Bot bindings</strong>.
-      </p>
-    </div>
-  );
-}
-
-function GuideStep({
-  n,
-  done,
-  label,
-  hint,
-  action,
-}: {
-  n: number;
-  done: boolean;
-  label: string;
-  hint: string;
-  action?: ReactNode;
-}) {
-  return (
-    <li className="flex items-start gap-2.5">
-      <span
-        className={`mt-0.5 inline-flex items-center justify-center w-4 h-4 rounded-full border text-caption shrink-0 ${
-          done
-            ? "bg-success-soft text-success-fg border-success/40"
-            : "bg-surface-2 text-fg-muted border-border-default"
-        }`}
-        aria-hidden
-      >
-        {done ? <CheckIcon className="w-3 h-3" /> : n}
-      </span>
-      <div className="min-w-0">
-        <div className="text-sm text-fg-default">
-          {label}
-          {action && <span className="ml-2 text-xs">{action}</span>}
-        </div>
-        <div className="text-caption text-fg-subtle">{hint}</div>
-      </div>
-    </li>
   );
 }

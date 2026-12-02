@@ -18,11 +18,11 @@ func TestRequiredSecretNames(t *testing.T) {
 		"optional_x":  {As: "file", Optional: true},      // optional → excluded
 		"inline_v":    {As: "env", Value: "literal-val"}, // inline value → excluded
 	}}
-	got := requiredSecretNames(wf)
+	got := wf.RequiredSecretNames()
 	if len(got) != 1 || got[0] != "forge_token" {
-		t.Fatalf("requiredSecretNames = %v, want [forge_token]", got)
+		t.Fatalf("RequiredSecretNames = %v, want [forge_token]", got)
 	}
-	if requiredSecretNames(nil) != nil {
+	if (*ir.Workflow)(nil).RequiredSecretNames() != nil {
 		t.Fatal("nil workflow should return nil")
 	}
 }

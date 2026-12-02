@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -183,6 +184,11 @@ func TestCredentialPreview_AnswersTheLaunchsUnfundedSentence_LLMFallbackNone(t *
 		want := "The live launch refuses: " + launchErr.Error()
 		if got := previewWarning(v, want); got == "" {
 			t.Fatalf("the preview does not answer the launch's own sentence.\n want: %s\n got warnings: %v", want, v.Warnings)
+		}
+		// The verdict travels as a fact beside its sentence: a reader that
+		// acts on it never parses the warning.
+		if v.Refusal == nil || v.Refusal.Reason != launchErr.Error() || v.Refusal.Conditional {
+			t.Errorf("the preview's refusal = %+v, want the launch's own error, definitive", v.Refusal)
 		}
 		// The two facts an operator acts on, asserted on the preview itself:
 		// which provider to provision, and which node spends it.
@@ -624,6 +630,9 @@ func TestCredentialPreview_TheRefusalRetiresTheRunnerEnvironmentLine(t *testing.
 		if w := previewWarning(v, "The live launch refuses"); w != "" {
 			t.Fatalf("premise lost: a refusal is mirrored where the launch starts: %q", w)
 		}
+		if v.Refusal != nil {
+			t.Errorf("the preview carries a refusal %+v where the launch starts", v.Refusal)
+		}
 		if previewWarning(v, envLine) == "" {
 			t.Errorf("the environment line is gone where the env question is real: %v", v.Warnings)
 		}
@@ -683,6 +692,9 @@ func TestCredentialPreview_AFailedTierReadQualifiesTheMirror(t *testing.T) {
 		if got == "" {
 			t.Fatalf("the mirror does not say what it could not see.\n want prefix: %s\n got warnings: %v", qualified, v.Warnings)
 		}
+		if v.Refusal == nil || !v.Refusal.Conditional {
+			t.Errorf("the preview's refusal = %+v, want it marked conditional on the unreadable tier", v.Refusal)
+		}
 		// Still the producer's own sentence after the qualifier: the facts an
 		// operator acts on if the tier really holds nothing.
 		for _, fact := range []string{"anthropic (named by draft)", "openai (named by verify)"} {
@@ -721,4 +733,137 @@ func TestCredentialPreview_AFailedTierReadQualifiesTheMirror(t *testing.T) {
 			t.Errorf("the qualified mirror lost the launch's own sentence: %q", got)
 		}
 	})
+}
+
+// The preview's Unfunded is the set the launch's unfunded decision judges:
+// the providers an armed posture refuses are exactly the preview's Unfunded,
+// and with no posture armed — the launch then starts — the preview still
+// names the provider nothing funds, for a reader that must not call the run
+// funded.
+func TestCredentialPreview_UnfundedIsTheLaunchsUnfundedSet(t *testing.T) {
+	t.Run("sovereign: one provider refused, the same one unfunded", func(t *testing.T) {
+		p, _ := llmFallbackPublisher(t, map[string]string{"team1": "none"})
+		seedKeyFP(t, p.apiKeys, p.sealer, "team1", secrets.ProviderAnthropic, "sk-ant-team", "fp-ant-team")
+		v, err := p.PreviewCredentials(context.Background(), previewSpec("team1", "owner1"), compileTestSource(t, mixedAttributableBot))
+		if err != nil {
+			t.Fatalf("PreviewCredentials: %v", err)
+		}
+		var unfunded *UnfundedProvidersError
+		if launchErr := resolvePolicy(t, p, mixedAttributableBot); !errors.As(launchErr, &unfunded) {
+			t.Fatalf("resolveAndSealCredentials = %v, want an *UnfundedProvidersError", launchErr)
+		}
+		if !slices.Equal(v.Unfunded, unfunded.Providers) || len(v.Unfunded) == 0 {
+			t.Errorf("preview unfunded = %v, launch refused %v: want the same set", v.Unfunded, unfunded.Providers)
+		}
+	})
+	t.Run("knob: nothing funded, every provider refused and unfunded", func(t *testing.T) {
+		p, _ := llmFallbackPublisher(t, nil)
+		p.requireLLMCredential = true
+		v, err := p.PreviewCredentials(context.Background(), previewSpec("team1", "owner1"), compileTestSource(t, mixedAttributableBot))
+		if err != nil {
+			t.Fatalf("PreviewCredentials: %v", err)
+		}
+		var unfunded *UnfundedProvidersError
+		if launchErr := resolvePolicy(t, p, mixedAttributableBot); !errors.As(launchErr, &unfunded) {
+			t.Fatalf("resolveAndSealCredentials = %v, want the knob's *UnfundedProvidersError", launchErr)
+		}
+		if !slices.Equal(v.Unfunded, unfunded.Providers) || len(v.Unfunded) < 2 {
+			t.Errorf("preview unfunded = %v, launch refused %v: want the same set", v.Unfunded, unfunded.Providers)
+		}
+		// Nothing is funded, so the attributed set is the refused one.
+		if !slices.Equal(v.Providers, unfunded.Providers) {
+			t.Errorf("preview providers = %v, want the launch's attributed set %v", v.Providers, unfunded.Providers)
+		}
+	})
+	t.Run("no posture armed: the launch starts and the preview names openai", func(t *testing.T) {
+		p, _ := llmFallbackPublisher(t, nil)
+		seedKeyFP(t, p.apiKeys, p.sealer, "team1", secrets.ProviderAnthropic, "sk-ant-team", "fp-ant-team")
+		v, err := p.PreviewCredentials(context.Background(), previewSpec("team1", "owner1"), compileTestSource(t, mixedAttributableBot))
+		if err != nil {
+			t.Fatalf("PreviewCredentials: %v", err)
+		}
+		if err := resolvePolicy(t, p, mixedAttributableBot); err != nil {
+			t.Fatalf("resolveAndSealCredentials = %v, want nil with no posture armed", err)
+		}
+		if v.Refusal != nil || !slices.Equal(v.Unfunded, []string{"openai"}) {
+			t.Errorf("preview refusal %+v unfunded %v, want no refusal and [openai]", v.Refusal, v.Unfunded)
+		}
+	})
+	t.Run("the forfait funds the only provider: nothing unfunded", func(t *testing.T) {
+		p, _ := llmFallbackPublisher(t, map[string]string{"team1": "none"})
+		seedOAuth(t, p.oauthForfait, p.sealer, "owner1", "sk-forfait-team")
+		v, err := p.PreviewCredentials(context.Background(), previewSpec("team1", "owner1"), compileTestSource(t, anthropicPinnedBot))
+		if err != nil {
+			t.Fatalf("PreviewCredentials: %v", err)
+		}
+		if len(v.Unfunded) != 0 {
+			t.Errorf("preview unfunded = %v, want none", v.Unfunded)
+		}
+	})
+}
+
+// Each selected candidate is stamped with the provider it funds in the
+// launch's own reading, so the stamps of a preview add up to exactly the
+// funded set of the bundle the launch seals (bundleFunding): a forfait funds
+// the provider its kind serves, never a provider named after its kind.
+func TestCredentialPreview_StampedFundsProvidersAreTheLaunchsFundedSet(t *testing.T) {
+	cases := []struct {
+		name string
+		seed func(t *testing.T, p *Publisher)
+		bot  string
+		want []string
+	}{{
+		name: "a forfait alone",
+		seed: func(t *testing.T, p *Publisher) { seedOAuth(t, p.oauthForfait, p.sealer, "owner1", "sk-forfait-team") },
+		bot:  anthropicPinnedBot,
+		want: []string{"anthropic"},
+	}, {
+		name: "a forfait beside a key for another provider",
+		seed: func(t *testing.T, p *Publisher) {
+			seedOAuth(t, p.oauthForfait, p.sealer, "owner1", "sk-forfait-team")
+			seedKeyFP(t, p.apiKeys, p.sealer, "team1", secrets.ProviderOpenAI, "sk-oai-team", "fp-oai-team")
+		},
+		bot:  twoRoutesBot,
+		want: []string{"anthropic", "openai"},
+	}}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p, _ := llmFallbackPublisher(t, nil)
+			tc.seed(t, p)
+			v, err := p.PreviewCredentials(context.Background(), previewSpec("team1", "owner1"), compileTestSource(t, tc.bot))
+			if err != nil {
+				t.Fatalf("PreviewCredentials: %v", err)
+			}
+			stamped := map[string]bool{}
+			for _, c := range v.Candidates {
+				if c.Selected {
+					stamped[c.FundsProvider] = true
+				}
+			}
+
+			wf := compileTestSource(t, tc.bot)
+			ctx := store.WithTenant(context.Background(), "team1")
+			creds, err := p.resolveAndSealCredentials(ctx, "run-stamp", "", "team1", "owner1", "", "", wf, nil, nil, model.RouteView{Workflow: wf}, nil, store.RunTrustDefault, nil, nil, nil, boundaryDerived)
+			if err != nil {
+				t.Fatalf("resolveAndSealCredentials: %v", err)
+			}
+			rec, err := p.runSecrets.Get(ctx, creds.secretsRef)
+			if err != nil {
+				t.Fatalf("RunSecrets.Get: %v", err)
+			}
+			bundle, err := secrets.OpenRunBundle(mustDEKSealer(t, creds.dek), rec.TenantID, "", "run-stamp", rec.KeyID, rec.SealedBundle)
+			if err != nil {
+				t.Fatalf("OpenRunBundle: %v", err)
+			}
+			launch := bundleFunding(bundle, unfundedPosture{})
+			if !reflect.DeepEqual(stamped, launch) {
+				t.Errorf("stamped funds_provider set = %v, the launch's funded set = %v", stamped, launch)
+			}
+			for _, prov := range tc.want {
+				if !stamped[prov] {
+					t.Errorf("stamped = %v, want %q funded", stamped, prov)
+				}
+			}
+		})
+	}
 }

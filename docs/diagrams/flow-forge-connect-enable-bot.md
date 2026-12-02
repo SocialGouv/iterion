@@ -12,6 +12,10 @@ The App path is drawn because it is the only one that calls out twice before per
 
 The sequence is drawn on the feature page: [forge-integrations.md § What it does](../forge-integrations.md#what-it-does).
 
+## Where the studio starts it
+
+The enable request leaves the studio from one of three surfaces, all over the same rules (`useRepoEnablePlan`): the add-to-repo drawer of a bot page (bot-first, several repositories) or of a repository page (repo-first, several bots), and the connection card's or the connect wizard's panel (`RepoBotsSettings`). Each sends one `POST /teams/{id}/forge/repo-bots` per repository, with the schedule crons, the posture pin and the label filter the operator saw.
+
 ## Enable — one request, a fixed write order
 
 `Provision` is the one-action enable. It takes a per-repo lease, reserves a durable immutable webhook identity, writes the versioned config, attempts the remote hook, then activates the integration through CAS. A failed or uncertain attempt retains its retry identity; only a confirmed refusal can restore settings through their exact version. Legacy secret migration uses a distinct candidate URL while the old epoch remains active. Same bots, events and URL short-circuit only when no attempt is pending. See [ADR-138](../adr/138-forge-provisioning-immutable-identities.md) for the concurrency guarantee and reconciler boundary.

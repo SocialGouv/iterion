@@ -242,17 +242,30 @@ func attributedRoutes(view model.RouteView) routeAttribution {
 func fundedProviderSet(apiSlots []secrets.Provider, oauthKinds []string, posture unfundedPosture) map[string]bool {
 	funded := make(map[string]bool, len(apiSlots)+len(oauthKinds))
 	for _, prov := range apiSlots {
-		funded[strings.ToLower(string(prov))] = true
-	}
-	if posture.Untrusted {
-		return funded
+		funded[fundsProvider(false, string(prov), posture)] = true
 	}
 	for _, kind := range oauthKinds {
-		if prov := providerOfOAuthKind(kind); prov != "" {
+		if prov := fundsProvider(true, kind, posture); prov != "" {
 			funded[prov] = true
 		}
 	}
 	return funded
+}
+
+// fundsProvider is the provider ONE credential funds in fundedProviderSet's
+// reading: an API key slot its own provider, lowercased; an OAuth kind the
+// provider its forfait serves, and nothing under the untrusted posture. The
+// credential preview stamps it on each selected candidate
+// (CredentialPreviewCandidate.FundsProvider), so a reader of the preview
+// never maps a candidate to a provider a second time.
+func fundsProvider(oauth bool, ref string, posture unfundedPosture) string {
+	if !oauth {
+		return strings.ToLower(ref)
+	}
+	if posture.Untrusted {
+		return ""
+	}
+	return providerOfOAuthKind(ref)
 }
 
 // bundleFunding is fundedProviderSet on a SEALED bundle: the launch's own

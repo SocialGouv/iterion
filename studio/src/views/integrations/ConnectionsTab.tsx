@@ -26,7 +26,7 @@ import {
   type ConnectorConnection,
 } from "@/api/connections";
 import { listTeamSources } from "@/api/sources";
-import { sanitizeReturnTo } from "./wizard/bindModel";
+import { sanitizeReturnTo } from "@/views/addToRepo/model";
 
 const STATUS_VARIANT: Record<string, "success" | "warning" | "neutral" | "danger"> = {
   active: "success",

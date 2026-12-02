@@ -38,7 +38,8 @@ import { mergeGateEnabled } from "@/lib/mergeGate";
 import { useBotsStore } from "@/store/bots";
 import { useServerInfoStore } from "@/store/serverInfo";
 import BotLaunchLink from "@/views/Bots/BotLaunchLink";
-import { bindBotPath } from "@/views/integrations/wizard/bindModel";
+import AddToRepoDrawer from "@/views/addToRepo/AddToRepoDrawer";
+import { addQueryString } from "@/views/addToRepo/model";
 import { formatNextFire } from "@/views/Triggers/scheduleModel";
 import TriggerList from "@/views/Triggers/TriggerList";
 import LaunchVarsRefusalBanner from "@/views/RepoDetail/LaunchVarsRefusalBanner";
@@ -88,7 +89,7 @@ export default function RepoDetailView() {
       <div className="p-6">
         <EmptyState
           title="No connected repositories"
-          message="Connected repositories are a cloud feature — sign in to a cloud team to bind bots to a repo."
+          message="Connected repositories are a cloud feature — sign in to a cloud team to add bots to a repo."
         />
       </div>
     );
@@ -218,12 +219,12 @@ function RepoDetail({ repo, teamID }: { repo: ForgeTeamRepo; teamID: string }) {
     if (!integration) return;
     const remaining = integration.bot_ids.filter((b) => b !== botId);
     const ok = await confirm({
-      title: `Unbind ${botLabelFor(botId)}?`,
+      title: `Remove ${botLabelFor(botId)} from this repository?`,
       message:
         remaining.length > 0
-          ? `${botLabelFor(botId)} stops reacting to ${repo.repo_full_name}. The ${remaining.length === 1 ? "other bot stays" : `${remaining.length} other bots stay`} bound.`
+          ? `${botLabelFor(botId)} stops reacting to ${repo.repo_full_name}. The ${remaining.length === 1 ? "other bot stays" : `${remaining.length} other bots stay`}.`
           : `${botLabelFor(botId)} is the last bot on ${repo.repo_full_name} — this also removes the iterion webhook from the repository.`,
-      confirmLabel: "Unbind",
+      confirmLabel: "Remove",
       confirmVariant: "danger",
     });
     if (!ok) return;
@@ -333,325 +334,327 @@ function RepoDetail({ repo, teamID }: { repo: ForgeTeamRepo; teamID: string }) {
   const status = connectionStatusMeta(repo.connection_status);
   const events = integration?.events_normalized ?? [];
   const scheduleManageHref = `/triggers?tab=schedules&repo=${encodeURIComponent(repo.repo_full_name)}`;
-  const bindHref = bindBotPath({
-    repoKey: forgeTeamRepoKey(repo),
-    returnTo: repoDetailPath(repo),
-  });
+  const addHref = `${repoDetailPath(repo)}?${addQueryString("", {})}`;
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4">
-      <header>
-        <div className="flex flex-wrap items-center gap-2">
-          <h1 className="font-mono text-base font-semibold text-fg-default">
-            {repo.repo_full_name}
-          </h1>
-          <Badge variant="neutral" size="sm">
-            {repo.provider} · {wording.noun}s
-          </Badge>
-          {status && (
-            <InlineBanner tone={status.tone} layout="inline">
-              {status.label}
-            </InlineBanner>
-          )}
-        </div>
-        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-muted">
-          <span>{repoSummary(repo.bot_ids.length, repoSchedules.length)}</span>
-          {repo.web_url && (
-            <a
-              href={repo.web_url}
-              target="_blank"
-              rel="noreferrer"
-              className="text-accent-text hover:underline"
-            >
-              Open on {repo.provider} ↗
-            </a>
-          )}
-        </div>
-      </header>
-
-      {err && (
-        <InlineBanner tone="danger" title="Couldn't load some repo data">
-          {err}
-        </InlineBanner>
-      )}
-      {action.error && (
-        <InlineBanner tone="danger" title="Action failed">
-          {action.error}
-        </InlineBanner>
-      )}
-      {refusal && (
-        <LaunchVarsRefusalBanner
-          refusal={refusal.refusal}
-          pins={integration?.launch_vars ?? {}}
-          busy={refusal.busy}
-          onEcho={() => {
-            const pins = integration?.launch_vars ?? {};
-            const echoed = { ...refusal.vars };
-            for (const k of refusal.refusal.keys) {
-              if (pins[k] !== undefined) echoed[k] = pins[k];
-            }
-            void refusal.send(echoed);
-          }}
-          onReplace={() => void refusal.send(refusal.vars, true)}
-          onRetry={() => void refusal.send(refusal.vars)}
-          onDismiss={() => setRefusal(null)}
-        />
-      )}
-
-      {/* Bound bots */}
-      <Card flush>
-        <header className="flex items-center justify-between border-b border-border-subtle px-4 py-2.5">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
-            Bound bots
-          </h2>
-          <Link href={bindHref}>
-            <Button variant="primary" size="sm">
-              Bind a bot
-            </Button>
-          </Link>
+    // <main> clips (each view owns its scroll): the page scrolls itself.
+    <div className="h-full overflow-y-auto">
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4">
+        <header>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="font-mono text-base font-semibold text-fg-default">
+              {repo.repo_full_name}
+            </h1>
+            <Badge variant="neutral" size="sm">
+              {repo.provider} · {wording.noun}s
+            </Badge>
+            {status && (
+              <InlineBanner tone={status.tone} layout="inline">
+                {status.label}
+              </InlineBanner>
+            )}
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-muted">
+            <span>{repoSummary(repo.bot_ids.length, repoSchedules.length)}</span>
+            {repo.web_url && (
+              <a
+                href={repo.web_url}
+                target="_blank"
+                rel="noreferrer"
+                className="text-accent-text hover:underline"
+              >
+                Open on {repo.provider} ↗
+              </a>
+            )}
+          </div>
         </header>
-        {events.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 border-b border-border-subtle px-4 py-2 text-caption text-fg-muted">
-            <span>Webhook events:</span>
-            {events.map((e) => (
-              <Badge key={e} variant="neutral" size="sm">
-                {e}
-              </Badge>
-            ))}
-          </div>
+
+        {err && (
+          <InlineBanner tone="danger" title="Couldn't load some repo data">
+            {err}
+          </InlineBanner>
         )}
-        {repo.bot_ids.length === 0 ? (
-          <EmptyState
-            message={
-              <>
-                No bot is bound to this repository yet. Bind one so a{" "}
-                {wording.long} or an issue can put it to work.
-              </>
-            }
+        {action.error && (
+          <InlineBanner tone="danger" title="Action failed">
+            {action.error}
+          </InlineBanner>
+        )}
+        {refusal && (
+          <LaunchVarsRefusalBanner
+            refusal={refusal.refusal}
+            pins={integration?.launch_vars ?? {}}
+            busy={refusal.busy}
+            onEcho={() => {
+              const pins = integration?.launch_vars ?? {};
+              const echoed = { ...refusal.vars };
+              for (const k of refusal.refusal.keys) {
+                if (pins[k] !== undefined) echoed[k] = pins[k];
+              }
+              void refusal.send(echoed);
+            }}
+            onReplace={() => void refusal.send(refusal.vars, true)}
+            onRetry={() => void refusal.send(refusal.vars)}
+            onDismiss={() => setRefusal(null)}
           />
-        ) : (
-          <ul className="divide-y divide-border-subtle">
-            {repo.bot_ids.map((id) => {
-              const entry = botEntryFor(id);
-              return (
-                <li
-                  key={id}
-                  className="flex flex-wrap items-center gap-3 px-4 py-2.5"
-                >
-                  <BotIdentity
-                    bot={entry ?? { name: id }}
-                    clampDescription
-                    className="min-w-0 flex-1"
-                  />
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <BotLaunchLink entry={entry} size="sm" />
-                    <Link href={`/bots/${encodeURIComponent(id)}`}>
-                      <Button variant="ghost" size="sm">
-                        Open bot
-                      </Button>
-                    </Link>
-                    {canManage && integration && (
-                      <Button
-                        variant="danger"
-                        size="sm"
-                        onClick={() => void unbind(id)}
-                        disabled={action.busy}
-                      >
-                        Unbind
-                      </Button>
-                    )}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
         )}
-      </Card>
 
-      {/* Review tier (review-pr only) */}
-      {repo.bot_ids.includes("review-pr") && (
+        <AddToRepoDrawer mode="repo-first" teamID={teamID} repoKey={forgeTeamRepoKey(repo)} />
+
+        {/* Bots */}
         <Card flush>
           <header className="flex items-center justify-between border-b border-border-subtle px-4 py-2.5">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
-              Review tier
+              Bots
             </h2>
+            <Link href={addHref}>
+              <Button variant="primary" size="sm">
+                Add bots
+              </Button>
+            </Link>
           </header>
-          <div className="flex flex-wrap items-center gap-3 px-4 py-2.5">
-            <label htmlFor="review-tier-select" className="sr-only">
-              Review tier
-            </label>
-            <Select
-              id="review-tier-select"
-              value={reviewTier}
-              onChange={(e) => void setReviewTier(e.target.value)}
-              disabled={!canManage || reviewTierBusy}
-              className="max-w-xs"
-            >
-              <option value="glance">glance — frugal, cheaper model, no board</option>
-              <option value="guard">guard — default posture</option>
-              <option value="audit">audit — dual cross-family, low floor</option>
-            </Select>
-            <span className="text-caption text-fg-muted">
-              Pinned on this repo&apos;s integration — survives re-provisioning.
-            </span>
-          </div>
+          {events.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-border-subtle px-4 py-2 text-caption text-fg-muted">
+              <span>Webhook events:</span>
+              {events.map((e) => (
+                <Badge key={e} variant="neutral" size="sm">
+                  {e}
+                </Badge>
+              ))}
+            </div>
+          )}
+          {repo.bot_ids.length === 0 ? (
+            <EmptyState
+              message={
+                <>
+                  No bot works on this repository yet. Add one so a{" "}
+                  {wording.long} or an issue can put it to work.
+                </>
+              }
+            />
+          ) : (
+            <ul className="divide-y divide-border-subtle">
+              {repo.bot_ids.map((id) => {
+                const entry = botEntryFor(id);
+                return (
+                  <li
+                    key={id}
+                    className="flex flex-wrap items-center gap-3 px-4 py-2.5"
+                  >
+                    <BotIdentity
+                      bot={entry ?? { name: id }}
+                      clampDescription
+                      className="min-w-0 flex-1"
+                    />
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <BotLaunchLink entry={entry} size="sm" />
+                      <Link href={`/bots/${encodeURIComponent(id)}`}>
+                        <Button variant="ghost" size="sm">
+                          Open bot
+                        </Button>
+                      </Link>
+                      {canManage && integration && (
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          onClick={() => void unbind(id)}
+                          disabled={action.busy}
+                        >
+                          Remove
+                        </Button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </Card>
-      )}
 
-      {/* Merge gate (a bot here posts the status, or the posture is pinned).
-          The integration carries the posture: without it in hand the card
-          would state one it cannot read. */}
-      {integration != null && (repo.gates_merges === true || gatePinned) && (
-        <Card flush>
-          <header className="flex items-center justify-between border-b border-border-subtle px-4 py-2.5">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
-              Merge gate
-            </h2>
-          </header>
-          <div className="flex flex-wrap items-center gap-3 px-4 py-2.5">
-            <label htmlFor="merge-gate-select" className="sr-only">
-              Merge gate
-            </label>
-            <Select
-              id="merge-gate-select"
-              value={gateOn ? "on" : "off"}
-              onChange={(e) => void setMergeGate(e.target.value)}
-              disabled={!canManage || gateBusy}
-              className="max-w-xs"
-            >
-              <option value="on">Gate merges — the bots post a merge-gate status</option>
-              <option value="off">Advisory only — no merge-gate status</option>
-            </Select>
-            <div className="text-caption text-fg-muted">
-              <div>Pinned on this repo&apos;s integration — survives re-provisioning.</div>
-              <div>
-                Turning the gate off also stops forcing a re-review on every push, for every
-                bot on this repo.
+        {/* Review tier (review-pr only) */}
+        {repo.bot_ids.includes("review-pr") && (
+          <Card flush>
+            <header className="flex items-center justify-between border-b border-border-subtle px-4 py-2.5">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
+                Review tier
+              </h2>
+            </header>
+            <div className="flex flex-wrap items-center gap-3 px-4 py-2.5">
+              <label htmlFor="review-tier-select" className="sr-only">
+                Review tier
+              </label>
+              <Select
+                id="review-tier-select"
+                value={reviewTier}
+                onChange={(e) => void setReviewTier(e.target.value)}
+                disabled={!canManage || reviewTierBusy}
+                className="max-w-xs"
+              >
+                <option value="glance">glance — frugal, cheaper model, no board</option>
+                <option value="guard">guard — default posture</option>
+                <option value="audit">audit — dual cross-family, low floor</option>
+              </Select>
+              <span className="text-caption text-fg-muted">
+                Pinned on this repo&apos;s integration — survives re-provisioning.
+              </span>
+            </div>
+          </Card>
+        )}
+
+        {/* Merge gate (a bot here posts the status, or the posture is pinned).
+            The integration carries the posture: without it in hand the card
+            would state one it cannot read. */}
+        {integration != null && (repo.gates_merges === true || gatePinned) && (
+          <Card flush>
+            <header className="flex items-center justify-between border-b border-border-subtle px-4 py-2.5">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
+                Merge gate
+              </h2>
+            </header>
+            <div className="flex flex-wrap items-center gap-3 px-4 py-2.5">
+              <label htmlFor="merge-gate-select" className="sr-only">
+                Merge gate
+              </label>
+              <Select
+                id="merge-gate-select"
+                value={gateOn ? "on" : "off"}
+                onChange={(e) => void setMergeGate(e.target.value)}
+                disabled={!canManage || gateBusy}
+                className="max-w-xs"
+              >
+                <option value="on">Gate merges — the bots post a merge-gate status</option>
+                <option value="off">Advisory only — no merge-gate status</option>
+              </Select>
+              <div className="text-caption text-fg-muted">
+                <div>Pinned on this repo&apos;s integration — survives re-provisioning.</div>
+                <div>
+                  Turning the gate off also stops forcing a re-review on every push, for every
+                  bot on this repo.
+                </div>
               </div>
             </div>
-          </div>
-        </Card>
-      )}
+          </Card>
+        )}
 
-      {/* Routing policy (ADR-129): the repo's binding-level routing block,
-          edited through the same shared strict-JSON editor as the org and
-          team levels. Present only when the repo is integrated. */}
-      {integration != null && (
-        <RepoRoutingSection
-          teamID={teamID}
-          integration={integration}
-          canManage={canManage}
-          onSaved={reload}
-        />
-      )}
+        {/* Routing policy (ADR-129): the repo's binding-level routing block,
+            edited through the same shared strict-JSON editor as the org and
+            team levels. Present only when the repo is integrated. */}
+        {integration != null && (
+          <RepoRoutingSection
+            teamID={teamID}
+            integration={integration}
+            canManage={canManage}
+            onSaved={reload}
+          />
+        )}
 
-      {/* Schedules */}
-      <Card flush>
-        <header className="flex items-center justify-between border-b border-border-subtle px-4 py-2.5">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
-            Schedules
-          </h2>
-          <Link
-            href={scheduleManageHref}
-            className="text-micro text-accent-text hover:underline"
-          >
-            Manage
-          </Link>
-        </header>
-        {schedules === null ? (
-          <div className="flex items-center gap-2 px-4 py-3 text-sm text-fg-muted">
-            <Spinner /> Loading schedules…
-          </div>
-        ) : repoSchedules.length === 0 ? (
-          <EmptyState
-            message={
-              <>
-                No schedule targets this repository.{" "}
-                <Link
-                  href={scheduleManageHref}
-                  className="text-accent-text hover:underline"
+        {/* Schedules */}
+        <Card flush>
+          <header className="flex items-center justify-between border-b border-border-subtle px-4 py-2.5">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
+              Schedules
+            </h2>
+            <Link
+              href={scheduleManageHref}
+              className="text-micro text-accent-text hover:underline"
+            >
+              Manage
+            </Link>
+          </header>
+          {schedules === null ? (
+            <div className="flex items-center gap-2 px-4 py-3 text-sm text-fg-muted">
+              <Spinner /> Loading schedules…
+            </div>
+          ) : repoSchedules.length === 0 ? (
+            <EmptyState
+              message={
+                <>
+                  No schedule targets this repository.{" "}
+                  <Link
+                    href={scheduleManageHref}
+                    className="text-accent-text hover:underline"
+                  >
+                    Create one
+                  </Link>{" "}
+                  to run a bot on a cron.
+                </>
+              }
+            />
+          ) : (
+            <ul className="divide-y divide-border-subtle">
+              {repoSchedules.map((s) => (
+                <li
+                  key={s.id}
+                  className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-sm"
                 >
-                  Create one
-                </Link>{" "}
-                to run a bot on a cron.
-              </>
-            }
-          />
-        ) : (
-          <ul className="divide-y divide-border-subtle">
-            {repoSchedules.map((s) => (
-              <li
-                key={s.id}
-                className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-sm"
-              >
-                <span className="font-medium text-fg-default">
-                  {botLabelFor(s.bot_id)}
-                </span>
-                <span className="font-mono text-caption text-fg-muted">
-                  {s.cron}
-                </span>
-                {humanizeCron(s.cron) && (
-                  <span className="text-caption text-fg-muted">
-                    {humanizeCron(s.cron)}
+                  <span className="font-medium text-fg-default">
+                    {botLabelFor(s.bot_id)}
                   </span>
-                )}
-                <span className="ml-auto text-caption text-fg-subtle">
-                  {s.disabled ? (
-                    <Badge variant="neutral" size="sm">
-                      paused
-                    </Badge>
-                  ) : (
-                    `next ${formatNextFire(s.next_fire_at)}`
+                  <span className="font-mono text-caption text-fg-muted">
+                    {s.cron}
+                  </span>
+                  {humanizeCron(s.cron) && (
+                    <span className="text-caption text-fg-muted">
+                      {humanizeCron(s.cron)}
+                    </span>
                   )}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
+                  <span className="ml-auto text-caption text-fg-subtle">
+                    {s.disabled ? (
+                      <Badge variant="neutral" size="sm">
+                        paused
+                      </Badge>
+                    ) : (
+                      `next ${formatNextFire(s.next_fire_at)}`
+                    )}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
 
-      {/* Automations */}
-      <Card flush>
-        <header className="flex items-center justify-between border-b border-border-subtle px-4 py-2.5">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
-            Automations
-          </h2>
-          <Link
-            href="/triggers"
-            className="text-micro text-accent-text hover:underline"
-          >
-            All automations
-          </Link>
-        </header>
-        {triggersUnavailable ? (
-          <div className="px-4 py-3 text-xs text-fg-muted">
-            Event triggers aren't enabled on this server — this repo is
-            automated via forge webhooks and schedules.
-          </div>
-        ) : subs === null ? (
-          <div className="flex items-center gap-2 px-4 py-3 text-sm text-fg-muted">
-            <Spinner /> Loading triggers…
-          </div>
-        ) : repoTriggers.length === 0 ? (
-          <EmptyState
-            message={
-              <>
-                No repo-scoped trigger yet.{" "}
-                <Link href="/triggers" className="text-accent-text hover:underline">
-                  Create one
-                </Link>{" "}
-                to launch a bot on an event.
-              </>
-            }
-          />
-        ) : (
-          <div className="p-3">
-            <TriggerList subs={repoTriggers} onChanged={() => void reload()} />
-          </div>
-        )}
-      </Card>
+        {/* Automations */}
+        <Card flush>
+          <header className="flex items-center justify-between border-b border-border-subtle px-4 py-2.5">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
+              Automations
+            </h2>
+            <Link
+              href="/triggers"
+              className="text-micro text-accent-text hover:underline"
+            >
+              All automations
+            </Link>
+          </header>
+          {triggersUnavailable ? (
+            <div className="px-4 py-3 text-xs text-fg-muted">
+              Event triggers aren't enabled on this server — this repo is
+              automated via forge webhooks and schedules.
+            </div>
+          ) : subs === null ? (
+            <div className="flex items-center gap-2 px-4 py-3 text-sm text-fg-muted">
+              <Spinner /> Loading triggers…
+            </div>
+          ) : repoTriggers.length === 0 ? (
+            <EmptyState
+              message={
+                <>
+                  No repo-scoped trigger yet.{" "}
+                  <Link href="/triggers" className="text-accent-text hover:underline">
+                    Create one
+                  </Link>{" "}
+                  to launch a bot on an event.
+                </>
+              }
+            />
+          ) : (
+            <div className="p-3">
+              <TriggerList subs={repoTriggers} onChanged={() => void reload()} />
+            </div>
+          )}
+        </Card>
 
-      {dialog}
+        {dialog}
+      </div>
     </div>
   );
 }

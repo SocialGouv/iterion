@@ -99,6 +99,13 @@ type CredentialPreviewCandidate struct {
 	Reason    string `json:"reason,omitempty"`
 	Selection string `json:"selection"`
 	Selected  bool   `json:"selected"`
+	// FundsProvider is the provider a SELECTED candidate funds, as the
+	// launch reads it (cloudpublisher fundedProviderSet): an API key funds
+	// its own provider, an OAuth forfait the provider its kind serves
+	// (claude_code funds anthropic), and a forfait under the untrusted
+	// posture funds nothing. Empty on a candidate that is not selected or
+	// funds nothing.
+	FundsProvider string `json:"funds_provider,omitempty"`
 	// RouteOnly marks a selected key sealed for the routes that NAME its
 	// provider and nothing else (secrets.RunBundle.PinnedAPIKeys): it does
 	// not fill its wire for the run's other nodes.
@@ -138,6 +145,30 @@ type CredentialPreview struct {
 	Candidates []CredentialPreviewCandidate `json:"candidates"`
 	Pool       CredentialPreviewPool        `json:"pool"`
 	Warnings   []string                     `json:"warnings"`
+	// Refusal is set when the live launch would refuse for want of funding:
+	// the same verdict the launch gate returns, carried as a fact rather
+	// than left to be read back from a warning's text.
+	Refusal *CredentialPreviewRefusal `json:"refusal,omitempty"`
+	// Unfunded lists the providers the launch attributes to the run's model
+	// routes that no predicted credential funds — the set the live launch's
+	// unfunded decision judges. A launch that does not refuse runs them on
+	// the runner's environment, if it holds a credential for them. Empty for
+	// a run funded by the runner's gateway (env_funded), which acquires
+	// nothing by design.
+	Unfunded []string `json:"unfunded,omitempty"`
+	// Providers lists the providers the launch attributes to the run's model
+	// routes, lowercased and sorted: the providers a selected candidate must
+	// serve to fund this run. Empty when no route names one the walk can
+	// attribute.
+	Providers []string `json:"providers,omitempty"`
+}
+
+// CredentialPreviewRefusal is the funding refusal a launch would meet.
+// Conditional: a tier whose metadata could not be read may still fund the
+// routes named, so the refusal holds only if it does not.
+type CredentialPreviewRefusal struct {
+	Reason      string `json:"reason"`
+	Conditional bool   `json:"conditional"`
 }
 
 // CredentialPreviewSpec is internal and accepts only a server-authorized source.

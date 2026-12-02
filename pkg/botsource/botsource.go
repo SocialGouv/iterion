@@ -59,6 +59,31 @@ const (
 	MaxBundleFiles = 512
 )
 
+// MaxArchiveSkippedBytes caps what a store-bound tar.gz extraction inflates
+// beyond the files it writes (ExtractLimits.MaxSkippedBytes): a skipped tree
+// such as node_modules is read through, never written, and every header with
+// its long-name records is charged what it inflates.
+const MaxArchiveSkippedBytes = 256 << 20 // 256 MiB
+
+// ArchiveLimits bound the extraction of an archive bound for the store
+// (bundle.ExtractArchiveAt): MaxBundleBytes written, MaxBundleFiles files,
+// four entries per file for the directory entries and drafts an archive
+// also carries, and the store's path bounds — so an archive that expands
+// past what the store accepts stops before it fills a disk. The entries
+// ReadBundleDir would not read back (SkipArchivePath: node_modules, .git,
+// .devbox, .iterion, __pycache__, Go tests, drafts, OS litter) are neither
+// written nor counted; a tar.gz stops once it inflates more than
+// MaxArchiveSkippedBytes beyond the files it writes.
+var ArchiveLimits = bundle.ExtractLimits{
+	MaxBytes:        MaxBundleBytes,
+	MaxFiles:        MaxBundleFiles,
+	MaxEntries:      4 * MaxBundleFiles,
+	MaxPathSegments: bundle.MaxPathSegments,
+	MaxPathBytes:    bundle.MaxPathBytes,
+	Skip:            SkipArchivePath,
+	MaxSkippedBytes: MaxArchiveSkippedBytes,
+}
+
 // BotSource is a team-authored bot bundle held as a file map.
 type BotSource struct {
 	ID       string `bson:"_id" json:"id"`
@@ -168,6 +193,9 @@ func (s *BotSource) Validate() error {
 	}
 	total := 0
 	for key, content := range s.Files {
+		if err := storePathBounds(key); err != nil {
+			return err
+		}
 		if err := safeBundlePath(key); err != nil {
 			return err
 		}
@@ -221,10 +249,23 @@ func ValidSlug(slug string) error {
 	return nil
 }
 
+// storePathBounds refuses a key past the store's path bounds
+// (bundle.CheckPathBounds). They bind stored rows only: Validate on every
+// write, MaterializeStored when a stored row is materialized. A local bundle
+// or a run's source snapshot keeps safeBundlePath's rules alone.
+func storePathBounds(key string) error {
+	if err := bundle.CheckPathBounds(key); err != nil {
+		return fmt.Errorf("botsource: file %w", err)
+	}
+	return nil
+}
+
 // safeBundlePath rejects any file key that could escape the bundle directory
-// when materialized to disk — the anti-traversal boundary. Content is untrusted
-// operator input that becomes files in a run workspace, so a "../" or absolute
-// key must never persist.
+// when materialized to disk — the anti-traversal boundary — or that names a
+// file no bundle may hold. Content is untrusted operator input that becomes
+// files in a run workspace, so a "../" or absolute key must never persist;
+// Validate and Materialize both ask it, so a row stored before a rule is
+// refused at launch too.
 func safeBundlePath(key string) error {
 	if key == "" {
 		return fmt.Errorf("botsource: empty file path")
@@ -242,10 +283,20 @@ func safeBundlePath(key string) error {
 	if cleaned == ".." || strings.HasPrefix(cleaned, "../") {
 		return fmt.Errorf("botsource: file path %q escapes the bundle", key)
 	}
-	// A .git/ tree in a materialized bundle would shadow the run worktree's git
-	// state — never let one persist.
-	if cleaned == ".git" || strings.HasPrefix(cleaned, ".git/") {
-		return fmt.Errorf("botsource: file path %q is not allowed", key)
+	for _, seg := range strings.Split(cleaned, "/") {
+		// A .git tree in a materialized bundle would shadow the run
+		// worktree's git state, or plant hooks and config in a nested
+		// repository; case-insensitive filesystems read .GIT as .git.
+		if strings.EqualFold(seg, ".git") {
+			return fmt.Errorf("botsource: file path %q is not allowed (a .git segment)", key)
+		}
+	}
+	for _, r := range key {
+		// Control characters and bidi overrides make a listed name read
+		// as another one.
+		if r < 0x20 || r == 0x7f || (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) {
+			return fmt.Errorf("botsource: file path %q holds a control or bidi-override character (U+%04X)", key, r)
+		}
 	}
 	return nil
 }

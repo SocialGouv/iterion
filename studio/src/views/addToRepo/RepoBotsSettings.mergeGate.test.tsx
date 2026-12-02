@@ -30,7 +30,7 @@ import {
   previewForgeEnable,
 } from "@/api/forgeConnections";
 
-import { EnableRepoPanel } from "../integrations/EnableRepoPanel";
+import { RepoBotsSettings } from "./RepoBotsSettings";
 
 const reposMock = vi.mocked(listForgeRepos);
 const previewMock = vi.mocked(previewForgeEnable);
@@ -92,7 +92,7 @@ const newClient = () =>
 function panelIn(client: QueryClient, onDone = vi.fn()) {
   return (
     <QueryClientProvider client={client}>
-      <EnableRepoPanel
+      <RepoBotsSettings
         teamID="t1"
         conn={conn}
         repoBots={[reviewBot]}
@@ -143,7 +143,7 @@ afterEach(cleanup);
 // chooses the posture here, at provisioning time — and only here, because a
 // re-enable of an already-integrated repo must not restate the pins the repo
 // page owns.
-describe("EnableRepoPanel — the merge-gate posture", () => {
+describe("RepoBotsSettings — the merge-gate posture", () => {
   it("offers the two postures for a repo this connection does not carry yet", async () => {
     renderPanel();
     await selectRepoAndBot();
@@ -233,7 +233,7 @@ describe("EnableRepoPanel — the merge-gate posture", () => {
     const client = newClient();
     const panel = (c: ForgeConnection) => (
       <QueryClientProvider client={client}>
-        <EnableRepoPanel
+        <RepoBotsSettings
           teamID="t1"
           conn={c}
           repoBots={[reviewBot]}
@@ -260,14 +260,14 @@ describe("EnableRepoPanel — the merge-gate posture", () => {
 // The posture travels only while the operator can see it, and only once the
 // panel knows whether the repo is already integrated — which it knows from
 // its own read of the team's integrations, on every surface that mounts it.
-describe("EnableRepoPanel — when the posture is a choice at all", () => {
+describe("RepoBotsSettings — when the posture is a choice at all", () => {
   it("does not send an Advisory only the operator no longer sees", async () => {
     previewMock.mockImplementation(async (_team, _conn, _repo, bots) =>
       preview({ gates_merges: bots.includes("review-pr") }),
     );
     render(
       <QueryClientProvider client={newClient()}>
-        <EnableRepoPanel
+        <RepoBotsSettings
           teamID="t1"
           conn={conn}
           repoBots={[reviewBot, converseBot]}
@@ -352,10 +352,10 @@ describe("EnableRepoPanel — when the posture is a choice at all", () => {
 // has seen succeed, never from whatever sits in the shared integrations cache
 // — the Integrations tab's older snapshot, which react-query also keeps next
 // to the error of a refetch that failed.
-describe("EnableRepoPanel — the integrations a posture may be read from", () => {
+describe("RepoBotsSettings — the integrations a posture may be read from", () => {
   const panelReadingItself = (client: QueryClient) => (
     <QueryClientProvider client={client}>
-      <EnableRepoPanel
+      <RepoBotsSettings
         teamID="t1"
         conn={conn}
         repoBots={[reviewBot]}
@@ -461,7 +461,7 @@ describe("EnableRepoPanel — the integrations a posture may be read from", () =
 // A preview that never landed, or landed as an error, is not an answer about
 // this selection: Enable registers a hook at the address it carries, so the
 // panel neither provisions nor stays mute about why it will not.
-describe("EnableRepoPanel — a preview the panel does not have", () => {
+describe("RepoBotsSettings — a preview the panel does not have", () => {
   it("refuses Enable while the FIRST preview is in flight, then provisions once it lands", async () => {
     let release!: (p: ForgeEnablePreview) => void;
     previewMock.mockImplementation(
@@ -502,7 +502,7 @@ describe("EnableRepoPanel — a preview the panel does not have", () => {
 
 // The posture is a statement about ONE repo: the panel's select is also how
 // the operator moves to the next one.
-describe("EnableRepoPanel — the posture belongs to the repo it was picked for", () => {
+describe("RepoBotsSettings — the posture belongs to the repo it was picked for", () => {
   it("starts the next repository on the default posture", async () => {
     reposMock.mockResolvedValue([
       { full_name: "org/api", can_admin: true } as ForgeRepo,
@@ -532,12 +532,12 @@ describe("EnableRepoPanel — the posture belongs to the repo it was picked for"
 // loads: it describes the previous selection, or the previous pin. Nothing
 // that commits may be read from it — not the announced address, not the
 // posture, not Enable.
-describe("EnableRepoPanel — a kept preview commits to nothing", () => {
+describe("RepoBotsSettings — a kept preview commits to nothing", () => {
   it("names no address, and refuses Enable, while the new pin's preview is in flight", async () => {
     const client = newClient();
     const panel = (c: ForgeConnection) => (
       <QueryClientProvider client={client}>
-        <EnableRepoPanel
+        <RepoBotsSettings
           teamID="t1"
           conn={c}
           repoBots={[reviewBot]}
@@ -577,7 +577,7 @@ describe("EnableRepoPanel — a kept preview commits to nothing", () => {
     );
     render(
       <QueryClientProvider client={newClient()}>
-        <EnableRepoPanel
+        <RepoBotsSettings
           teamID="t1"
           conn={conn}
           repoBots={[reviewBot, converseBot]}
@@ -625,12 +625,12 @@ describe("EnableRepoPanel — a kept preview commits to nothing", () => {
 // regains focus. While that read is in flight the posture cannot be decided,
 // and a click must not send the default posture in place of the one the
 // operator picked: Enable waits, says why, and the choice survives the read.
-describe("EnableRepoPanel — a re-read of the integrations", () => {
+describe("RepoBotsSettings — a re-read of the integrations", () => {
   it("holds Enable while the integrations are read again, and keeps the chosen posture", async () => {
     const client = newClient();
     render(
       <QueryClientProvider client={client}>
-        <EnableRepoPanel
+        <RepoBotsSettings
           teamID="t1"
           conn={conn}
           repoBots={[reviewBot]}

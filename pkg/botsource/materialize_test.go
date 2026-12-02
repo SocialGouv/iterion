@@ -98,7 +98,7 @@ func TestReadBundleDirExcludesNestedRuntimeStorageSymlink(t *testing.T) {
 	if err := os.Symlink(t.TempDir(), filepath.Join(nested, ".iterion")); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
-	files, err := ReadBundleDir(dir)
+	files, err := ReadBundleDir(dir, StoreReadLimits)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,5 +107,41 @@ func TestReadBundleDirExcludesNestedRuntimeStorageSymlink(t *testing.T) {
 	}
 	if paths := ExecutableFiles(dir); len(paths) != 0 {
 		t.Fatalf("runtime storage exposed as executable: %v", paths)
+	}
+}
+
+// A folder the desktop has shown carries .DS_Store (macOS) or Thumbs.db
+// (Windows): binary litter that is never a member of the bundle. Read as a
+// file, it would refuse the whole bundle as non-UTF-8.
+func TestReadBundleDirSkipsOperatingSystemLitter(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel string, content []byte) {
+		t.Helper()
+		path := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	binary := []byte{0x00, 0x00, 0x00, 0x01, 0x42, 0x75, 0x64, 0x31, 0xff, 0xfe}
+	write(MainBotFile, []byte("workflow main:\n  entry: done\n"))
+	write(".DS_Store", binary)
+	write("prompts/.DS_Store", binary)
+	write("prompts/Thumbs.db", binary)
+	write("prompts/p.md", []byte("# p\n"))
+
+	files, err := ReadBundleDir(dir, StoreReadLimits)
+	if err != nil {
+		t.Fatalf("ReadBundleDir = %v, want the litter skipped rather than refused", err)
+	}
+	for path := range files {
+		if strings.HasSuffix(path, ".DS_Store") || strings.HasSuffix(path, "Thumbs.db") {
+			t.Errorf("ReadBundleDir kept %s", path)
+		}
+	}
+	if files["prompts/p.md"] != "# p\n" || files[MainBotFile] == "" {
+		t.Errorf("ReadBundleDir = %v, want the bundle's own files", files)
 	}
 }

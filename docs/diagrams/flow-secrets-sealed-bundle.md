@@ -26,7 +26,7 @@ Reading notes:
 | 4 | server | Launch admitted, then the publisher resolves: the team's `llm_fallback` policy read fresh, empty `RunBundle` maps, `audienceBotID` folded for the BYOK audience only | `runs_launch.go`, `resolveAndSealCredentials`, `llmFallbackForTeam`, `botregistry.NormalizeName` |
 | 5 | server | Generic tier trust gate: an untrusted workspace resolves no workflow secret, because this tier is what writes a forge token into a tree the PR author wrote | `credentialTierGeneric` branch, `store.RunTrust.Trusted` |
 | 6 | store | Four-tier resolution per declared name; a binding-sourced value carries `IntersectHosts(secret lock, binding hosts)` | `ResolveGenericWithBindings`, `buildGenericResolution`, `IntersectHosts` |
-| 7 | server | Required-secret gate: every non-`optional` declared secret must hold a non-empty plaintext, before the run document is saved | `requiredSecretNamesForWorkflow`, `UnresolvedRequired`, `RequiredSecretsError` |
+| 7 | server | Required-secret gate: every non-`optional` declared secret must hold a non-empty plaintext, before the run document is saved | `ir.Workflow.RequiredSecretNames`, `UnresolvedRequired`, `RequiredSecretsError` |
 | 8 | server | Fill the bundle: plaintext, the narrowed host list, and the store **id** per name — ids only, so the runner can re-read mid-run | `RunBundle.GenericSecrets`, `GenericSecretHosts`, `GenericSecretRefs` |
 | 9 | server | Detached, tenant-scoped, 5 s: bump `last_used_at` on every secret the bundle drew on | `goSafeDetached`, `MongoGenericSecretStore.MarkUsed` |
 | 10 | server | Mint a fresh per-run DEK, seal the JSON bundle under the full-identity AAD, stamp `key_id` `dek` | `NewRunBundleDEK`, `NewAESGCMSealer`, `SealRunBundle` |

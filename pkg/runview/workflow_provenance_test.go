@@ -415,3 +415,22 @@ func TestAttemptAttachmentUsesEngineObserver(t *testing.T) {
 		t.Fatal("live engine observer never sees the child attachment")
 	}
 }
+
+// A run's source snapshot keeps the local bundle rules: a file past the
+// store's path bounds (17 segments, 610 bytes) is materialized, compiled and
+// marshalled, as it was before the store bounds existed.
+func TestSourceSnapshotKeepsTheLocalPathRules(t *testing.T) {
+	long := "docs/" + strings.Repeat("a", 200) + "/" + strings.Repeat("b", 200) + "/" + strings.Repeat("c", 200) + ".md"
+	for name, extra := range map[string]string{
+		"17 segments": strings.Repeat("d/", 16) + "notes.md",
+		"610 bytes":   long,
+	} {
+		source := &workflowfile.Snapshot{Main: "main.bot", Files: map[string]string{"main.bot": provenanceSource, extra: "notes\n"}}
+		if _, err := MarshalSourceSnapshot(source); err != nil {
+			t.Errorf("%s: MarshalSourceSnapshot = %v, want the snapshot marshalled", name, err)
+		}
+		if _, _, err := compileSourceSnapshot(source); err != nil {
+			t.Errorf("%s: compileSourceSnapshot = %v, want the snapshot compiled", name, err)
+		}
+	}
+}

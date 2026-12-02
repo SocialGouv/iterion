@@ -67,7 +67,13 @@ vi.mock("@/hooks/useActiveRepo", () => ({
 }));
 // The page's other cards read their own endpoints; this file is about the
 // actions row and the test pane.
-vi.mock("./AutomationsCard", () => ({ default: () => null }));
+vi.mock("./AutomationsCard", () => ({ default: () => <div data-testid="automations-card" /> }));
+// The cloud hub: the setup checklist and its drawers read their own
+// endpoints (setup/*.test.tsx); here only WHERE they render is asserted.
+vi.mock("./setup/SetupChecklist", () => ({ default: () => <div data-testid="setup-checklist" /> }));
+vi.mock("./setup/useBotSetup", () => ({ useBotSetup: () => ({ data: undefined }) }));
+vi.mock("@/views/addToRepo/AddToRepoDrawer", () => ({ default: () => null }));
+vi.mock("../UploadBotDialog", () => ({ default: () => null }));
 vi.mock("./ConfigSharesCard", () => ({ ConfigSharesCard: () => null }));
 vi.mock("./IdentityHeader", () => ({ default: () => null }));
 vi.mock("./MetadataCard", () => ({ default: () => null }));
@@ -391,5 +397,19 @@ describe("a bot's Test pane is that bot's, in that team", () => {
     await answer("run-team1");
     expect(toasts()).toEqual(["Run run-team1 started for the bot alpha."]);
     expect(paneButton().textContent).toBe("Test");
+  });
+});
+
+describe("the bot page is the hub in cloud, and unchanged locally", () => {
+  it("shows the setup checklist in place of the automations card in cloud", () => {
+    mount(cloudInfo, storedBot);
+    expect(screen.getByTestId("setup-checklist")).toBeTruthy();
+    expect(screen.queryByTestId("automations-card")).toBeNull();
+  });
+
+  it("keeps the automations card and no checklist locally", () => {
+    mount(localInfo, workspaceBot);
+    expect(screen.getByTestId("automations-card")).toBeTruthy();
+    expect(screen.queryByTestId("setup-checklist")).toBeNull();
   });
 });

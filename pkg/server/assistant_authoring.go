@@ -877,6 +877,12 @@ func (t *authoringTarget) validateCreateDestination(spec bundle.AuthoringEditabl
 	return nil
 }
 
+// localBundleReadLimits bound the assistant's read of a LOCAL bundle at the
+// local snapshot's caps (bundle.MaxSnapshotBytes, bundle.MaxSnapshotFiles):
+// a local bundle is compiled where it lives, never stored, so the store's
+// caps (botsource.StoreReadLimits) are not its bound.
+var localBundleReadLimits = botsource.ReadLimits{MaxBytes: bundle.MaxSnapshotBytes, MaxFiles: bundle.MaxSnapshotFiles}
+
 // validateChangedBots is the assistant's own compile gate. A CLOUD target
 // resolves its bundle's declared `dependencies.fragments` first, through the
 // same chokepoint the bot-source routes and the launch use: without it the
@@ -912,7 +918,7 @@ func (t *authoringTarget) validateChangedBots(ctx context.Context, previews []au
 		}
 		return nil
 	}
-	files, err := botsource.ReadBundleDir(t.bundleDir)
+	files, err := botsource.ReadBundleDir(t.bundleDir, localBundleReadLimits)
 	if err != nil {
 		return err
 	}

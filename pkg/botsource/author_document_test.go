@@ -35,7 +35,7 @@ func TestTheStoreNeverHoldsADraft(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	files, err := ReadBundleDir(dir)
+	files, err := ReadBundleDir(dir, StoreReadLimits)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestTheStoresWalkersAgreeOnWhatADraftIs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	files, err := ReadBundleDir(dir)
+	files, err := ReadBundleDir(dir, StoreReadLimits)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestMaterializeLeavesAnOldDraftKeyBehind(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "main.bot.yaml")); err == nil {
 		t.Fatal("a draft a persisted row carried was materialised")
 	}
-	back, err := ReadBundleDir(dir)
+	back, err := ReadBundleDir(dir, StoreReadLimits)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestAFileNamedIterionSkipsNoSibling(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	files, err := ReadBundleDir(dir)
+	files, err := ReadBundleDir(dir, StoreReadLimits)
 	if err != nil {
 		t.Fatal(err)
 	}

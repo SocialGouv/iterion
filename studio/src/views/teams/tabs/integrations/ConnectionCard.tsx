@@ -29,12 +29,12 @@ import { Input } from "@/components/ui/Input";
 import { useAsyncAction } from "@/hooks/useAsyncAction";
 import { formatDate } from "@/lib/format";
 import { storedLabelFilter } from "@/lib/labelFilter";
-import { bindBotPath } from "@/views/integrations/wizard/bindModel";
+import { addToRepoHref } from "@/views/addToRepo/model";
+import { RepoBotsSettings } from "@/views/addToRepo/RepoBotsSettings";
 import { repoDetailPath } from "@/views/RepoDetail/repoKey";
 
 import { connectionKindLabel, connectionStatusLabel } from "./connectionLabels";
 import { BRAND_LOGO_URL, type ConfirmFn, statusTone } from "./forgeShared";
-import { EnableRepoPanel } from "./EnableRepoPanel";
 import { WebhookBaseRow } from "./WebhookBaseRow";
 
 export function ConnectionCard({
@@ -46,8 +46,6 @@ export function ConnectionCard({
   onChanged,
   onError,
   confirm,
-  preselectBot,
-  autoOpenEnable,
   logoUploadURL,
 }: {
   teamID: string;
@@ -63,13 +61,11 @@ export function ConnectionCard({
   onChanged: () => void;
   onError: (m: string) => void;
   confirm: ConfirmFn;
-  preselectBot?: string;
-  autoOpenEnable?: boolean;
   /** github_app only: the App's settings page where its logo is uploaded
    *  by hand (GitHub has no API for it). */
   logoUploadURL?: string;
 }) {
-  const [enabling, setEnabling] = useState(!!autoOpenEnable);
+  const [enabling, setEnabling] = useState(false);
   // What this card can list. The count it states, and the repos it offers to
   // disable, are what it was handed; an unknown list states neither.
   const enabledRepos = integrations ?? [];
@@ -197,11 +193,10 @@ export function ConnectionCard({
 
       {canManage &&
         (enabling ? (
-          <EnableRepoPanel
+          <RepoBotsSettings
             teamID={teamID}
             conn={conn}
             repoBots={repoBots}
-            preselectBot={preselectBot}
             onDone={() => {
               setEnabling(false);
               onChanged();
@@ -560,7 +555,7 @@ function RepoRow({
   //
   // A sync changes no integration row, so this handler feeds the tab's banner
   // and never reaches onChanged — the only thing that clears it. So do
-  // EnableRepoPanel.loadRepos and OAuthAppsSection.install: clearing the
+  // RepoBotsSettings.loadRepos and OAuthAppsSection.install: clearing the
   // channel where the attempt STARTS is what keeps the banner about the
   // current state, at all three sites. Without it the refusal of a pass a
   // later one replaced stays on screen, over that pass's green counts.
@@ -623,13 +618,10 @@ function RepoRow({
         {canManage && (
           <span className="flex shrink-0 items-center gap-1.5">
             <Link
-              href={bindBotPath({
-                repoKey: forgeTeamRepoKey(integration),
-                returnTo: "/integrations",
-              })}
+              href={addToRepoHref({ repoKey: forgeTeamRepoKey(integration) })}
             >
-              <Button variant="ghost" size="sm" title="Bind another bot to this repo">
-                Bind bot…
+              <Button variant="ghost" size="sm" title="Add more bots to this repo">
+                Add bots…
               </Button>
             </Link>
             <Button variant="danger" size="sm" onClick={onDisable}>

@@ -154,6 +154,14 @@ func TestResolveGenericWithBindings_TierOrdering(t *testing.T) {
 	if string(got["gitlab_token"].Plaintext) != "user-val" || got["gitlab_token"].SourceScope != "user" {
 		t.Fatalf("user tier: %+v", got["gitlab_token"])
 	}
+
+	// (d) a webhook's override of the name beats the personal secret: the
+	// full order is override > user > binding > team.
+	pinned := mkGenericSecret(t, secStore, sealer, "team", "", "pinned_token", "override-val")
+	got, _ = ResolveGenericWithBindings(ctx, secStore, bindStore, "team", "alice", "review-pr", []string{"gitlab_token"}, map[string]string{"gitlab_token": pinned.ID}, sealer, nil)
+	if string(got["gitlab_token"].Plaintext) != "override-val" || got["gitlab_token"].SourceScope != "webhook-override" {
+		t.Fatalf("override tier: %+v", got["gitlab_token"])
+	}
 }
 
 func TestResolveGenericWithBindings_WebhookOverride(t *testing.T) {

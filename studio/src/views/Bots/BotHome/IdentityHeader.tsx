@@ -13,7 +13,17 @@ import { catalogToggleToast } from "@/lib/catalogStale";
 import { useBotsStore } from "@/store/bots";
 import { useUIStore } from "@/store/ui";
 
-export default function IdentityHeader({ entry }: { entry: BotEntryWithSchema }) {
+export default function IdentityHeader({
+  entry,
+  teamBot = false,
+  attentionCount = 0,
+}: {
+  entry: BotEntryWithSchema;
+  /** Cloud: a bot authored in the team's store. */
+  teamBot?: boolean;
+  /** Cloud: steps of the setup that need the operator (0 = no badge). */
+  attentionCount?: number;
+}) {
   const saveBot = useBotsStore((s) => s.saveBot);
   const setOverlay = useBotsStore((s) => s.setOverlay);
   const addToast = useUIStore((s) => s.addToast);
@@ -98,7 +108,19 @@ export default function IdentityHeader({ entry }: { entry: BotEntryWithSchema })
               />
             ) : undefined
           }
-          nameExtras={!entry.is_bundle && <Badge>single file</Badge>}
+          nameExtras={
+            (!entry.is_bundle || teamBot || attentionCount > 0) && (
+            <>
+              {!entry.is_bundle && <Badge>single file</Badge>}
+              {teamBot && <Badge variant="info">Team bot</Badge>}
+              {attentionCount > 0 && (
+                <a href="#setup" className="no-underline">
+                  <Badge variant="warning">Needs attention ({attentionCount})</Badge>
+                </a>
+              )}
+            </>
+            )
+          }
           meta={
             <div className="mt-1.5 flex flex-wrap gap-1">
               {entry.version && <Chip>v{entry.version}</Chip>}

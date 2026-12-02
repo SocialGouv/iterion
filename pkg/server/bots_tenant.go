@@ -125,7 +125,8 @@ func (s *Server) storedBotEntriesWithDiagnostics(ctx context.Context, tenantID s
 // materializeBotEntriesWithDiagnostics writes stored bundles to a temp tree
 // and runs the same botregistry discovery over them, so a stored bot's metadata
 // and vars schema are extracted without parallel schema code. Malformed rows
-// are skipped and returned through the diagnostics channel.
+// — a row MaterializeStored refuses included — are skipped and returned through the
+// diagnostics channel, each with its reason.
 func (s *Server) materializeBotEntriesWithDiagnostics(list []botsource.BotSource) ([]botregistry.EntryWithSchema, []botregistry.DiscoveryError) {
 	if len(list) == 0 {
 		return nil, nil
@@ -141,11 +142,16 @@ func (s *Server) materializeBotEntriesWithDiagnostics(list []botsource.BotSource
 		_ = os.RemoveAll(root)
 	}()
 
+	var unmaterialized []botregistry.DiscoveryError
 	for _, bs := range list {
-		if err := botsource.Materialize(filepath.Join(root, bs.Slug), bs.Files); err != nil {
-			// One broken bundle is skipped LOUDLY (Materialize removed its
-			// partial tree), never rendered half-materialized.
+		dir := filepath.Join(root, bs.Slug)
+		if err := botsource.MaterializeStored(dir, bs.Files); err != nil {
+			// One broken bundle is skipped LOUDLY (MaterializeStored wrote nothing or removed its
+			// partial tree), never rendered half-materialized: it is listed
+			// as a diagnostic carrying the reason, as a bundle discovery
+			// could not load is.
 			s.logger.Warn("bot source %s/%s: %v — omitted from listing", bs.TenantID, bs.Slug, err)
+			unmaterialized = append(unmaterialized, botregistry.DiscoveryError{Path: dir, Error: err.Error(), Kind: botregistry.DiscoveryErrorBundle})
 		}
 	}
 
@@ -153,6 +159,7 @@ func (s *Server) materializeBotEntriesWithDiagnostics(list []botsource.BotSource
 	if err != nil {
 		return nil, nil
 	}
+	diags = append(diags, unmaterialized...)
 	// A stored bot's identity is its SLUG (the store key), not the workflow name
 	// a loose main.bot would otherwise be discovered under. The slug is the dir
 	// directly under root — force it so list/get/launch key on the same name.

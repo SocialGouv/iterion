@@ -441,6 +441,7 @@ not enabled on this server`.
 | `DELETE` | `/api/teams/{id}/bot-sources/{slug}/files/{path...}` | bot editor | Delete one file (never `main.bot`) |
 | `DELETE` | `/api/teams/{id}/bot-sources/{slug}` | bot editor | Delete the bot |
 | `POST` | `/api/teams/{id}/bot-sources/{slug}/fork` | bot editor | Fork a baked catalog bot (`{from}`) into an editable copy |
+| `POST` | `/api/teams/{id}/bot-sources/{slug}/import` | bot editor | Import a `.botz` archive (multipart `file`) or a folder (multipart `files`, one part per file), plus `replace`, through the same write as the whole-bundle `PUT` |
 
 Every write validates the whole file map. A key ending in `.bot.yaml` — an
 author document, a draft of a `.bot`, never what launches — is refused with
@@ -513,9 +514,102 @@ refused as the display of a load not read whole (the match is Go's
 case-insensitive one, `Salvage` and unicode folds included); below the top
 level the word is a name like any other.
 
+### Archive import
+
+`POST /api/teams/{id}/bot-sources/{slug}/import` takes `multipart/form-data`
+with exactly one of two sources, both or neither being a `400` naming the
+fields:
+
+- `file`: one `.botz` archive (zip or tar.gz), extracted under the bundle
+  loader's guards (no traversal, no symlink, at most 16 segments and 512
+  bytes per path) and under the store's own caps, counted as it streams:
+  past 6 MiB written, 512 files or 2048 entries the extraction stops with a
+  `400` naming the cap, so a highly compressed archive never lands more than
+  the store accepts. The entries the reader below skips are neither written
+  nor counted, and a tar.gz stops once it inflates more than 256 MiB beyond
+  the files it writes, the skipped entries and every header with its
+  long-name records included: its stream never inflates past 6 + 256 MiB;
+- `files`: a folder, one part per file, each part's `filename` its path
+  relative to the folder's root, slash-separated (the browser's
+  `webkitRelativePath` without its first segment). A path that is absolute,
+  holds a backslash, a NUL, or an empty, `.` or `..` segment, or comes
+  twice, is a `400`. The parts the reader below skips are neither written nor
+  counted; of the others, one past the path bounds is a `400`, and so is a
+  folder of more than 512 of them or whose paths and contents sum past
+  6 MiB, all checked before the first is written. Each part is written byte
+  for byte, never decoded.
+
+`replace` is `"true"` to overwrite an existing team bot. `version` and `id`
+are optional: the stored row the caller read before deciding to replace it
+(the studio's upload dialog sends the ones it listed before asking). A stored
+row at another version or with another id, or no row at all, is a `409`, so a
+teammate's write made while the confirmation was open is never overwritten. A
+`version` that is not a positive integer is a `400`. The upload is capped at
+the server's upload size, at most 16 MiB. Both sources land in a private
+temporary directory, removed before the answer, and are read back by the one
+definition of a bundle directory the CLI push also uses
+(`botsource.ReadBundleDir`): `.git` and `.iterion` (a directory or a file,
+such as a submodule's `.git` file), `.devbox/`, `node_modules/`,
+`__pycache__/`, Go test files, author documents, `.DS_Store` and `Thumbs.db`
+are skipped, a symlink or any other non-regular file is a
+`400` naming it (never followed), and so is any other non-UTF-8 file. The files are then written through the whole-bundle `PUT`'s own path:
+`Validate` (which also refuses a path with a `.git` segment at any depth in
+any case, a control character or a Unicode bidi override), the compile, the
+fold check and the version pin. An existing slug
+without `replace=true` is `409 bot source "x" exists (vN); re-import with
+replace=true`; with it, the write is pinned to the version this request read,
+so a write landing in between is a `409` too. The slug comes from the path; a
+manifest whose `name` differs is imported under the slug, with a warning. The
+answer is the `PUT`'s (`botSourceView`).
+
 Source:
 [pkg/server/bot_sources_routes.go](../pkg/server/bot_sources_routes.go),
+[pkg/server/bot_sources_import.go](../pkg/server/bot_sources_import.go),
 store [pkg/botsource/](../pkg/botsource/botsource.go).
+
+## Bot setup
+
+A read model of what connecting a bot in a team still needs, the studio's
+Setup checklist and `iterion remote bots setup`. It is a view over the stores
+below, never a second source of truth, scoped to the team in the PATH (not the
+caller's active team). Access: any team member (`canViewTeam`).
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/teams/{id}/bots/{bot_id}/setup` | The bot's six steps (`BotSetup`) |
+| `GET` | `/api/teams/{id}/bots/setup-summary` | One chip per team bot and per bot the team wired (`BotSetupSummary`) |
+
+Each step carries `state` — `ok`, `attention`, `missing`, `unknown` or `n/a` —
+a `summary`, an `error` when unknown, and its typed facts. `overall` is the
+worst step (`n/a` = `ok` < `attention` < `unknown` < `missing`);
+`attention_count` counts the `attention`, `missing` and `unknown` steps.
+
+| Step | Read from | States |
+|---|---|---|
+| `source` | the team bot store, then the platform and baked catalog | `attention` on a schema error or invocation warnings |
+| `repositories` | repo integrations naming the bot, joined with the forge connections | `n/a` when the manifest needs no repository and none is wired; `missing` when it needs one; `attention` on a pending provision or a connection that is not active |
+| `triggers` | subscriptions, schedules and webhooks naming the bot, against the invocation kinds the manifest declares; only ENABLED wiring counts | `missing` when kinds are declared and nothing enabled is wired (repo integrations included); `attention` on a failing schedule, or disabled wiring beside enabled wiring (named) |
+| `secrets` | the compiled workflow's required and optional secrets, compared **by name** with the launch's own order (`secrets.ResolveGenericWithBindings`): a launch source's overrides — an enabled webhook naming the bot, an enabled trigger subscription of the bot, and the `forge_token` a launch on a repository the bot is enabled on pins (`forge.Orchestrator.ManagedSecretFor`) — then the caller's personal secrets, the bot's bindings to a team secret of this team, then the team's secrets | `missing` for a required name nothing resolves; `attention` for a binding whose secret is gone or is not a team secret of this team (listed in `dangling_bindings` with its id), a name only the caller's personal secret resolves, a name only a webhook's or a subscription's override resolves (bound for that source's launches alone, the webhook or subscription named in the summary), or an unbound optional secret. A `forge_token` a repository launch pins is bound (`repo_full_name` on the bound entry) and lowers nothing. A disabled webhook's or subscription's override binds nothing. No value is read |
+| `funding` | the caller's personal credential preview (`POST /credentials/preview`, `source.kind=personal`) and the daily spend cap; asked only when the workflow calls a model (`n/a` otherwise) | `missing` when the preview predicts the launch refuses (`refusal`); `attention` when a provider the bot calls has no selected credential (`unfunded`), when none is found at all, when a used credential is exhausted until it reopens, or on a reached cap. A selected credential speaks for the provider it funds, the preview's `funds_provider` (a `claude_code` forfait funds `anthropic`). Preview warnings are carried, not raised. It answers what *your* launch would spend |
+| `first_run` | the newest run of the bot in the last 30 days, matched by the bot's identity (the run's stamped bot id and tier, else its resolved bot id) — never by manifest name | `missing` with no run; `attention` when it failed or was cancelled |
+
+Each step reads in its own goroutine under a 5 s timeout. A store that fails
+makes that step `unknown` with its error (reported to error tracking) and
+leaves the others; a store this server does not wire makes it `n/a`, its
+summary saying why. Only an unresolvable bot fails the request: `404` when no
+tier knows it, `503` when a tier did not answer. No secret value, webhook
+secret or hook URL is ever answered.
+
+The summary reads each store once for the whole team (runs: the last 30 days,
+at most 500) and folds per bot. Secrets and funding would each need a compile
+per bot, so they are left out and listed in `partial`; `first_run` joins
+`partial` for a bot whose runs may lie past the 500 read. `configured` is true
+when the team wired anything for the bot: an integration, a subscription, a
+schedule, a webhook or a secret binding. A catalog bot the team wired nothing
+for has no entry.
+
+Source: [pkg/server/bot_setup_routes.go](../pkg/server/bot_setup_routes.go),
+types [pkg/botsetup/](../pkg/botsetup/setup.go).
 
 ## Forge integrations (connections, OAuth apps, repo-bots)
 

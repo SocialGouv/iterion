@@ -10,9 +10,11 @@ machine-read routing contract, orthogonal to the two pre-existing fields:
 | `triggers:` (`[]string`) | Free-form advisory labels for the catalog / Nexie. |
 | **`invocations:`** | **How the bot is triggered + execution mode.** |
 
-The studio Integrations picker offers every bot that declares an
-`invocations:` block (or a legacy `forge:` block); orchestrators that declare
-neither (Nexie, Deep Blue) stay out of the picker.
+The studio's add-to-repo flow (a bot page's **Add to repo**, a repository
+page's **Add bots**) offers every bot that declares an `invocations:` block
+(or a legacy `forge:` block); orchestrators that declare neither (Nexie,
+Deep Blue) stay out of the picker. A bot page's Setup checklist compares the
+kinds declared here with what is wired (step 3, Triggers).
 
 ## Schema
 

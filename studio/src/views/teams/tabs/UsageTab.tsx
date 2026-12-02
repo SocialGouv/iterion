@@ -110,7 +110,7 @@ export default function UsageTab({ orgID }: Props) {
       <section className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
         <CountCard title="API keys" n={usage.api_key_count} />
         <CountCard title="Team secrets" n={usage.generic_secret_count} />
-        <CountCard title="Bot bindings" n={usage.bot_binding_count} />
+        <CountCard title="Bot secrets" n={usage.bot_binding_count} />
         <CountCard title="Webhooks" n={usage.webhook_count} />
       </section>
     </div>

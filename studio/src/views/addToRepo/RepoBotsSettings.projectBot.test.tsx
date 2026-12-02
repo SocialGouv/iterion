@@ -24,7 +24,7 @@ import {
   previewForgeEnable,
 } from "@/api/forgeConnections";
 
-import { EnableRepoPanel } from "../integrations/EnableRepoPanel";
+import { RepoBotsSettings } from "./RepoBotsSettings";
 
 const reposMock = vi.mocked(listForgeRepos);
 const previewMock = vi.mocked(previewForgeEnable);
@@ -64,7 +64,7 @@ function renderPanel() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <EnableRepoPanel
+      <RepoBotsSettings
         teamID="t1"
         conn={conn}
         repoBots={[reviewBot]}
@@ -90,7 +90,7 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe("EnableRepoPanel — who a project-bot connection posts as", () => {
+describe("RepoBotsSettings — who a project-bot connection posts as", () => {
   it("announces the bot iterion will create, never the authorising person", async () => {
     previewMock.mockResolvedValue(
       preview({ handle: "", provider: "gitlab", base_url: "https://pic.example", project_bot: true }),

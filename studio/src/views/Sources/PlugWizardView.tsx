@@ -466,7 +466,7 @@ function StepAccount({
     return (
       <EmptyState
         title="Aucune connexion"
-        message={`Créez d'abord une connexion ${source.display_name} : l'onglet Connecteurs des Intégrations s'ouvre sur ce connecteur et vous ramène ici une fois la connexion créée.`}
+        message={`Créez d'abord une connexion ${source.display_name} : l'onglet Connectors des Intégrations s'ouvre sur ce connecteur et vous ramène ici une fois la connexion créée.`}
         action={
           <Link href={addConnectionHref}>
             <Button variant="secondary">Créer une connexion</Button>

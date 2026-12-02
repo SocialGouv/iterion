@@ -39,7 +39,7 @@ import {
   previewForgeEnable,
 } from "@/api/forgeConnections";
 
-import { EnableRepoPanel } from "../integrations/EnableRepoPanel";
+import { RepoBotsSettings } from "./RepoBotsSettings";
 
 const reposMock = vi.mocked(listForgeRepos);
 const previewMock = vi.mocked(previewForgeEnable);
@@ -97,7 +97,7 @@ const newClient = () => new QueryClient({ defaultOptions: { queries: { retry: fa
 function renderPanel(client: QueryClient = newClient()) {
   render(
     <QueryClientProvider client={client}>
-      <EnableRepoPanel
+      <RepoBotsSettings
         teamID="t1"
         conn={conn}
         repoBots={[implementBot]}
@@ -166,7 +166,7 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
-describe("EnableRepoPanel — the label filter of a repo enabled for the first time", () => {
+describe("RepoBotsSettings — the label filter of a repo enabled for the first time", () => {
   it("sends the labels the operator typed, trimmed, without duplicates or blanks", async () => {
     renderPanel();
     await selectRepoAndBot();
@@ -234,7 +234,7 @@ describe("EnableRepoPanel — the label filter of a repo enabled for the first t
   });
 });
 
-describe("EnableRepoPanel — a list of labels that arrives as one text", () => {
+describe("RepoBotsSettings — a list of labels that arrives as one text", () => {
   // The chip input reads a comma as a separator on the key only: a pasted
   // "bug, security" is committed as ONE chip. Stored as one label it matches
   // neither on the webhook side, so the field reads it as the list it is.
@@ -291,7 +291,7 @@ describe("EnableRepoPanel — a list of labels that arrives as one text", () => 
   });
 });
 
-describe("EnableRepoPanel — the label filter of a repo already enabled", () => {
+describe("RepoBotsSettings — the label filter of a repo already enabled", () => {
   beforeEach(() => {
     integrationsMock.mockResolvedValue([integration({ label_allowlist: ["securite", "bug"] })]);
   });
@@ -363,7 +363,7 @@ describe("EnableRepoPanel — the label filter of a repo already enabled", () =>
 // settled read of the team's integrations — the rule the merge-gate posture
 // follows in this panel. An edit the operator already made is another matter:
 // it stays on screen through later reads, and travels.
-describe("EnableRepoPanel — a label filter the panel cannot read", () => {
+describe("RepoBotsSettings — a label filter the panel cannot read", () => {
   const CHECKING = "Label filter: checking whether this repo already holds one…";
   const UNKNOWN = "Label filter: the one this repo may hold is unknown (API error 500: store down)";
 

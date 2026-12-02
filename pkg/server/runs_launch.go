@@ -39,6 +39,11 @@ const tracerName = "github.com/SocialGouv/iterion/pkg/server"
 // but never require clients to parse it.
 const workflowSourceChangedErrorCode = "workflow_source_changed"
 
+// repoLaunchSecretName is the workflow secret a launch on a repository —
+// repo-targeted from the API or the studio, or a repo-bound schedule's tick —
+// pins to the forge token forge.Orchestrator.ManagedSecretFor returns.
+const repoLaunchSecretName = "forge_token"
+
 const (
 	artifactContractIncompatibleErrorCode = "artifact_contract_incompatible"
 	artifactContractUnavailableErrorCode  = "artifact_contract_unavailable"
@@ -807,6 +812,7 @@ func (s *Server) handleLaunchRun(w http.ResponseWriter, r *http.Request) {
 
 	// Repo-targeted launch (the "Target repository" section): resolve the
 	// forge context on the request ctx (auth identity) BEFORE detaching.
+	// It pins the connection's forge token as repoLaunchSecretName.
 	var repoProjectPath string
 	var repoSecretOverrides map[string]string
 	if req.RepoURL != "" || req.ConnectionID != "" {
@@ -907,7 +913,7 @@ func (s *Server) handleLaunchRun(w http.ResponseWriter, r *http.Request) {
 			span.SetStatus(codes.Error, "managed secret")
 			return
 		}
-		repoSecretOverrides = map[string]string{"forge_token": secID}
+		repoSecretOverrides = map[string]string{repoLaunchSecretName: secID}
 		// Canonicalize to the .git clone URL: the runner clones with
 		// http.followRedirects=false (SSRF hardening), and GitLab 301s a
 		// bare repo path to its .git twin — which that git config turns

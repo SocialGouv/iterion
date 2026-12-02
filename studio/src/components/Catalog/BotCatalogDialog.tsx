@@ -17,6 +17,7 @@ import { useServerInfoStore } from "@/store/serverInfo";
 import { HiddenFileInput } from "@/components/shared/HiddenFileInput";
 import { useTabsStore } from "@/store/tabs";
 import { useUIStore } from "@/store/ui";
+import { addToRepoHref } from "@/views/addToRepo/model";
 
 // bundleMainRel returns the workspace-relative main.bot path the editor's
 // openFile expects, using the server-provided rel_path. Null when the bot
@@ -135,13 +136,12 @@ export function BotCatalogDialog({
     setLocation(`/editor?file=${encodeURIComponent(rel)}`);
   };
 
-  // onConnect jumps to the Integrations page's Forges tab to connect a forge +
-  // enable this bot on a repo. The ?bot= hint pre-checks it in the enable dialog
-  // (and auto-opens that dialog when there's a single connection).
+  // onConnect opens the bot's add-to-repo flow on its own page, where the
+  // repositories are picked and the bot's setup continues.
   const onConnect = (botName: string) => {
     if (!activeTeam) return;
     onOpenChange(false);
-    setLocation(`/integrations?tab=forges&bot=${encodeURIComponent(botName)}`);
+    setLocation(addToRepoHref({ bot: botName }));
   };
 
   const rows = useMemo(() => bots ?? [], [bots]);
@@ -344,10 +344,10 @@ export function BotCatalogDialog({
                     variant="primary"
                     size="sm"
                     onClick={() => onConnect(b.name)}
-                    title="Connect a GitLab/GitHub/Forgejo repo and enable this bot on it"
+                    title="Add this bot to a connected GitLab/GitHub/Forgejo repository"
                     className="shrink-0"
                   >
-                    Connect to a repo
+                    Add to repo
                   </Button>
                 )}
                 {canEdit && (

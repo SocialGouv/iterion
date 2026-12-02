@@ -866,6 +866,11 @@ type ListFilter struct {
 	// fine for hundreds of runs; wire an inverted index later if the
 	// store grows past low thousands.
 	Node string
+	// Match keeps only the runs it accepts. It is Go-only, never on the wire:
+	// a server-side reader states a predicate over the whole record (a bot's
+	// identity across BotID, BotSourceTenant and the bundle name) that no
+	// single field filter expresses.
+	Match func(*store.Run) bool
 }
 
 // ArtifactSummary is the lightweight shape returned by ListArtifacts —

@@ -14,7 +14,17 @@ Diagram: [Flow — connect a forge, enable a bot on a repository](diagrams/flow-
 
 ## What it does
 
-In the studio, **Integrations → Repositories** (`/integrations`):
+In the studio a bot is added to repositories from the bot itself: its page
+(`/bots/<name>`) carries the setup checklist, whose **Add to repo** opens
+the add-to-repo drawer — pick repositories, set each one's cron, merge gate
+and issue labels, review the dry run, Enable. A repository page's **Add
+bots** opens the same drawer with the repository fixed. A team with no forge
+yet is sent to **Connect GitHub/GitLab…** (`/integrations/connect`), which
+comes back to the drawer with the new repository selected. The old
+`/integrations/bind?bot=…&repo=…` links redirect to these flows.
+
+The forge account itself is plumbing, under **Integrations → Repositories**
+(`/integrations`):
 
 1. **Connect a forge** once — OAuth (when an OAuth app is configured) or
    paste a personal access token (the fallback, and the only path for

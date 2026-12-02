@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The connect wizard has ONE error slot (useConnectWizard: a step error wins,
-// a load failure shows when no step error does). EnableRepoPanel is shared
+// a load failure shows when no step error does). RepoBotsSettings is shared
 // with the Integrations tab and reports the EMPTY STRING into that slot at
 // the start of every repo-list load, which the slot has to read as "no
 // message" and let the load failure behind it through again. That is what

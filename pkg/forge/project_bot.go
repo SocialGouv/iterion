@@ -259,8 +259,36 @@ func (o *Orchestrator) ManagedSecretFor(ctx context.Context, conn *Connection, r
 		return "", fmt.Errorf("%w: %s on connection %s posts as a per-repository bot that is minted when the repository is enabled — enable it first", ErrRepoNotEnabled, repoFullName, conn.ID)
 	case err != nil:
 		return "", err
-	case ri.ProjectBot == nil || ri.ManagedSecretID == "":
+	}
+	secID, ok := ProjectBotSecretID(ri)
+	if !ok {
 		return "", fmt.Errorf("%w: %s on connection %s carries no minted bot — re-run the enable, which mints it", ErrRepoNotEnabled, repoFullName, conn.ID)
 	}
-	return ri.ManagedSecretID, nil
+	return secID, nil
+}
+
+// ProjectBotSecretID is the minted credential ManagedSecretFor pins for a
+// launch on ri's repository when its connection posts as per-repository bots:
+// ok is false when the enable minted no bot, and the launch is refused.
+func ProjectBotSecretID(ri RepoIntegration) (string, bool) {
+	if ri.ProjectBot == nil || ri.ManagedSecretID == "" {
+		return "", false
+	}
+	return ri.ManagedSecretID, true
+}
+
+// RepoLaunchSecretID is the secret ManagedSecretFor pins as the forge token
+// of a launch on ri's repository, read without minting: the repository's own
+// bot credential on a connection that posts as per-repository bots, the
+// connection's managed secret otherwise. ok is false when that launch is
+// refused (no minted bot, a watch-only connection) or when the connection's
+// managed secret is not minted yet — the enable mints it.
+func RepoLaunchSecretID(conn Connection, ri RepoIntegration) (string, bool) {
+	switch {
+	case conn.MintsProjectBots():
+		return ProjectBotSecretID(ri)
+	case conn.IsSecurityReadOnly() || conn.ManagedSecretID == "":
+		return "", false
+	}
+	return conn.ManagedSecretID, true
 }

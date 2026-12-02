@@ -47,7 +47,7 @@ export function OrgUsageStats({ usage }: { usage: OrgUsage | null }) {
       />
       <Stat title="API keys" value={String(usage?.api_key_count ?? "—")} />
       <Stat title="Secrets" value={String(usage?.generic_secret_count ?? "—")} />
-      <Stat title="Bindings" value={String(usage?.bot_binding_count ?? "—")} />
+      <Stat title="Bot secrets" value={String(usage?.bot_binding_count ?? "—")} />
       <Stat title="Webhooks" value={String(usage?.webhook_count ?? "—")} />
     </section>
   );

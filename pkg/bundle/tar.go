@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -24,19 +25,95 @@ const defaultMaxBundleBytes = 256 * 1024 * 1024 // 256 MiB
 // archives that try to exhaust inode limits via many tiny files.
 const defaultMaxBundleEntries = 10000
 
+// MaxPathSegments and MaxPathBytes bound every path bound for the bot
+// store: a key of a stored bundle (pkg/botsource) and an archive entry's
+// name in a store-bound extraction (ExtractLimits.MaxPathSegments), before
+// anything is created for it. A local bundle (Open, ExtractArchive, PackDir)
+// is not held to them. The catalog's deepest path has 4 directory levels and
+// 65 bytes. These two constants are the place to raise the bound.
+const (
+	MaxPathSegments = 16
+	MaxPathBytes    = 512
+)
+
+// CheckPathBounds refuses a slash-separated bundle path with more than
+// MaxPathSegments segments or more than MaxPathBytes bytes. A trailing
+// slash (a ZIP directory entry) is not a segment.
+func CheckPathBounds(name string) error {
+	return checkPathBounds(name, MaxPathSegments, MaxPathBytes)
+}
+
+func checkPathBounds(name string, maxSegments, maxBytes int) error {
+	if len(name) > maxBytes {
+		return fmt.Errorf("path of %d bytes is over the %d-byte limit (MaxPathBytes): %.64q…", len(name), maxBytes, name)
+	}
+	if n := strings.Count(strings.TrimRight(name, "/"), "/") + 1; n > maxSegments {
+		return fmt.Errorf("path of %d segments is over the %d-segment limit (MaxPathSegments): %q", n, maxSegments, name)
+	}
+	return nil
+}
+
+// ExtractLimits bounds one archive extraction. MaxBytes, MaxFiles and
+// MaxEntries must be positive; the other fields are optional, and their zero
+// value bounds nothing.
+type ExtractLimits struct {
+	// MaxBytes caps the sum of the bytes written, over every file.
+	MaxBytes int64
+	// MaxFiles caps the files written.
+	MaxFiles int
+	// MaxEntries caps the archive entries read: files, directories and the
+	// drafts left out alike — the entries Skip leaves out excepted.
+	MaxEntries int
+	// MaxPathSegments and MaxPathBytes bound each entry's name; zero leaves
+	// the bound off.
+	MaxPathSegments int
+	MaxPathBytes    int
+	// Skip leaves an entry out of the extraction before it is counted: it is
+	// neither written nor counted against MaxFiles, MaxEntries or the path
+	// bounds. Nil skips nothing.
+	Skip func(name string) bool
+	// MaxSkippedBytes caps what a tar.gz stream inflates beyond the file
+	// bodies it writes: the entries Skip and the draft rule leave out, and
+	// every header with its long-name and PAX records, as the decompressed
+	// stream yields them. The extraction stops once they pass it, and the
+	// stream never yields more than MaxBytes + MaxSkippedBytes. Zero leaves
+	// it unbounded. A zip archive reads no body it leaves out.
+	MaxSkippedBytes int64
+}
+
+// DefaultExtractLimits are the caps Open and ExtractArchive apply:
+// ITERION_BUNDLE_MAX_BYTES and ITERION_BUNDLE_MAX_ENTRIES (which bounds
+// files and entries alike), else 256 MiB and 10000 entries.
+func DefaultExtractLimits() ExtractLimits {
+	entries := envInt("ITERION_BUNDLE_MAX_ENTRIES", defaultMaxBundleEntries)
+	return ExtractLimits{
+		MaxBytes:   envInt64("ITERION_BUNDLE_MAX_BYTES", defaultMaxBundleBytes),
+		MaxFiles:   entries,
+		MaxEntries: entries,
+	}
+}
+
 // extractLimits captures the resolved caps and destination for one
 // extraction, plus the running counters shared across entries.
 type extractLimits struct {
-	maxBytes   int64
-	maxEntries int
-	absDest    string
+	ExtractLimits
+	absDest string
 
 	totalBytes int64
 	entries    int
 	written    int
+	// stream meters a tar stream's decompressed bytes when MaxSkippedBytes
+	// is set; nil otherwise.
+	stream *meteredReader
 }
 
-func newExtractLimits(dest string) (*extractLimits, error) {
+func newExtractLimits(dest string, limits ExtractLimits) (*extractLimits, error) {
+	if limits.MaxBytes <= 0 || limits.MaxFiles <= 0 || limits.MaxEntries <= 0 {
+		return nil, fmt.Errorf("bundle: extraction limits must be positive (got MaxBytes=%d MaxFiles=%d MaxEntries=%d)", limits.MaxBytes, limits.MaxFiles, limits.MaxEntries)
+	}
+	if limits.MaxPathSegments < 0 || limits.MaxPathBytes < 0 || limits.MaxSkippedBytes < 0 {
+		return nil, fmt.Errorf("bundle: optional extraction limits must not be negative (got MaxPathSegments=%d MaxPathBytes=%d MaxSkippedBytes=%d)", limits.MaxPathSegments, limits.MaxPathBytes, limits.MaxSkippedBytes)
+	}
 	absDest, err := filepath.Abs(dest)
 	if err != nil {
 		return nil, fmt.Errorf("bundle: resolve dest %s: %w", dest, err)
@@ -44,11 +121,7 @@ func newExtractLimits(dest string) (*extractLimits, error) {
 	if err := os.MkdirAll(absDest, 0o700); err != nil {
 		return nil, fmt.Errorf("bundle: mkdir %s: %w", absDest, err)
 	}
-	return &extractLimits{
-		maxBytes:   envInt64("ITERION_BUNDLE_MAX_BYTES", defaultMaxBundleBytes),
-		maxEntries: envInt("ITERION_BUNDLE_MAX_ENTRIES", defaultMaxBundleEntries),
-		absDest:    absDest,
-	}, nil
+	return &extractLimits{ExtractLimits: limits, absDest: absDest}, nil
 }
 
 // extractTarGz extracts a gzip-decompressed tar stream into dest. The
@@ -63,24 +136,54 @@ func newExtractLimits(dest string) (*extractLimits, error) {
 //   - enforces total bytes and entry count caps.
 //
 // Returns the number of regular files written.
-func extractTarGz(r io.Reader, dest string) (int, error) {
-	lim, err := newExtractLimits(dest)
+func extractTarGz(r io.Reader, dest string, limits ExtractLimits) (int, error) {
+	lim, err := newExtractLimits(dest, limits)
 	if err != nil {
 		return 0, err
+	}
+	if lim.MaxSkippedBytes > 0 {
+		// Bytes not written are bounded by MaxSkippedBytes, written ones by
+		// MaxBytes: the stream never yields more than both, whatever a
+		// header or a long-name record claims.
+		lim.stream = &meteredReader{r: r, limit: lim.MaxBytes + lim.MaxSkippedBytes}
+		r = lim.stream
 	}
 	tr := tar.NewReader(r)
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
+			// The last entry left out is charged here: Next discarded its
+			// body through the meter on the way to the end.
+			if err := lim.checkSkipped("the end of the archive"); err != nil {
+				return lim.written, err
+			}
 			break
+		}
+		if errors.Is(err, errStreamPastLimit) {
+			return lim.written, lim.skippedOverflow("the next entry")
 		}
 		if err != nil {
 			return lim.written, fmt.Errorf("bundle: read tar entry: %w", err)
 		}
-		if err := lim.countEntry(); err != nil {
+		// Next inflated this entry's headers, long-name and PAX records
+		// included, and the padding of the one before.
+		if err := lim.checkSkipped(hdr.Name); err != nil {
 			return lim.written, err
 		}
-		if err := guardName(hdr.Name); err != nil {
+		if err := safeName(hdr.Name); err != nil {
+			return lim.written, err
+		}
+		if lim.skips(hdr.Name) {
+			// Its body is never read here: Next discards the entry's
+			// physical bytes through the meter, and checkSkipped charges
+			// them at the next header. Reading it would expand a sparse
+			// entry's holes, which no meter sees.
+			continue
+		}
+		if err := lim.countEntry(hdr.Name); err != nil {
+			return lim.written, err
+		}
+		if err := lim.checkPathBounds(hdr.Name); err != nil {
 			return lim.written, err
 		}
 		switch hdr.Typeflag {
@@ -90,7 +193,9 @@ func extractTarGz(r io.Reader, dest string) (int, error) {
 			continue
 		case tar.TypeReg, tar.TypeRegA: //nolint:staticcheck // TypeRegA marks regular files in legacy tar archives we must still read
 			if IsDraftEntry(hdr.Name, false) {
-				continue // an author document never leaves an archive (see extractZip)
+				// An author document never leaves an archive (see
+				// extractZip); left out like a skipped entry, unread.
+				continue
 			}
 			if err := lim.writeFile(hdr.Name, fileMode(hdr.Mode), hdr.Size, tr); err != nil {
 				return lim.written, err
@@ -106,17 +211,23 @@ func extractTarGz(r io.Reader, dest string) (int, error) {
 // ReaderAt + size) into dest. This is the current `.botz` format. It
 // applies the same path-traversal / size / symlink / cap guards as
 // extractTarGz. Returns the number of regular files written.
-func extractZip(zr *zip.Reader, dest string) (int, error) {
-	lim, err := newExtractLimits(dest)
+func extractZip(zr *zip.Reader, dest string, limits ExtractLimits) (int, error) {
+	lim, err := newExtractLimits(dest, limits)
 	if err != nil {
 		return 0, err
 	}
 	for _, zf := range zr.File {
-		if err := lim.countEntry(); err != nil {
+		name := zf.Name
+		if err := safeName(name); err != nil {
 			return lim.written, err
 		}
-		name := zf.Name
-		if err := guardName(name); err != nil {
+		if lim.skips(name) {
+			continue // no body is read: a zip entry is opened only to be written
+		}
+		if err := lim.countEntry(name); err != nil {
+			return lim.written, err
+		}
+		if err := lim.checkPathBounds(name); err != nil {
 			return lim.written, err
 		}
 		mode := zf.Mode()
@@ -161,10 +272,68 @@ func extractZip(zr *zip.Reader, dest string) (int, error) {
 	return lim.written, nil
 }
 
-func (lim *extractLimits) countEntry() error {
+func (lim *extractLimits) countEntry(name string) error {
 	lim.entries++
-	if lim.entries > lim.maxEntries {
-		return fmt.Errorf("bundle: too many entries (>%d)", lim.maxEntries)
+	if lim.entries > lim.MaxEntries {
+		return fmt.Errorf("bundle: the archive has more than %d entries (MaxEntries), at %q", lim.MaxEntries, name)
+	}
+	return nil
+}
+
+// skips reports whether the extraction's Skip leaves name out.
+func (lim *extractLimits) skips(name string) bool {
+	return lim.Skip != nil && lim.Skip(name)
+}
+
+// errStreamPastLimit is a meteredReader's refusal to yield past its limit.
+var errStreamPastLimit = errors.New("bundle: decompressed stream past its limit")
+
+// meteredReader counts the bytes r yields and yields none past limit.
+type meteredReader struct {
+	r     io.Reader
+	n     int64
+	limit int64
+}
+
+func (m *meteredReader) Read(p []byte) (int, error) {
+	if m.n >= m.limit {
+		return 0, errStreamPastLimit
+	}
+	if rest := m.limit - m.n; int64(len(p)) > rest {
+		p = p[:rest]
+	}
+	n, err := m.r.Read(p)
+	m.n += int64(n)
+	return n, err
+}
+
+// checkSkipped refuses the extraction once the bytes the stream yielded
+// beyond the file bodies written pass MaxSkippedBytes.
+func (lim *extractLimits) checkSkipped(name string) error {
+	if lim.stream == nil || lim.stream.n-lim.totalBytes <= lim.MaxSkippedBytes {
+		return nil
+	}
+	return lim.skippedOverflow(fmt.Sprintf("%q", name))
+}
+
+func (lim *extractLimits) skippedOverflow(at string) error {
+	return fmt.Errorf("bundle: the archive inflates more than %d bytes beyond the files written — entries left out, headers and long names (MaxSkippedBytes), at %s", lim.MaxSkippedBytes, at)
+}
+
+// checkPathBounds applies the extraction's path bounds, when they are set.
+func (lim *extractLimits) checkPathBounds(name string) error {
+	maxSegments, maxBytes := lim.MaxPathSegments, lim.MaxPathBytes
+	if maxSegments == 0 && maxBytes == 0 {
+		return nil
+	}
+	if maxSegments == 0 {
+		maxSegments = math.MaxInt
+	}
+	if maxBytes == 0 {
+		maxBytes = math.MaxInt
+	}
+	if err := checkPathBounds(name, maxSegments, maxBytes); err != nil {
+		return fmt.Errorf("bundle: %w", err)
 	}
 	return nil
 }
@@ -174,13 +343,16 @@ func (lim *extractLimits) countEntry() error {
 // actual bytes copied are bounded by the remaining budget so a lying
 // header cannot exhaust disk.
 func (lim *extractLimits) writeFile(name string, mode os.FileMode, declaredSize int64, src io.Reader) error {
+	if lim.written >= lim.MaxFiles {
+		return fmt.Errorf("bundle: the archive has more than %d files to write (MaxFiles), at %q", lim.MaxFiles, name)
+	}
 	target, err := safeJoin(lim.absDest, name)
 	if err != nil {
 		return err
 	}
-	remaining := lim.maxBytes - lim.totalBytes
+	remaining := lim.MaxBytes - lim.totalBytes
 	if declaredSize > remaining {
-		return fmt.Errorf("bundle: total size exceeds limit (%d bytes)", lim.maxBytes)
+		return fmt.Errorf("bundle: the files written add up to more than %d bytes (MaxBytes), at %q", lim.MaxBytes, name)
 	}
 	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 		return fmt.Errorf("bundle: mkdir parent %s: %w", filepath.Dir(target), err)
@@ -200,6 +372,9 @@ func (lim *extractLimits) writeFile(name string, mode os.FileMode, declaredSize 
 	// about its size) is detected rather than silently truncated.
 	n, copyErr := io.CopyN(f, src, remaining+1)
 	closeErr := f.Close()
+	if errors.Is(copyErr, errStreamPastLimit) {
+		return lim.skippedOverflow(fmt.Sprintf("%q", name))
+	}
 	if copyErr != nil && !errors.Is(copyErr, io.EOF) {
 		return fmt.Errorf("bundle: write %s: %w", target, copyErr)
 	}
@@ -207,16 +382,17 @@ func (lim *extractLimits) writeFile(name string, mode os.FileMode, declaredSize 
 		return fmt.Errorf("bundle: close %s: %w", target, closeErr)
 	}
 	if n > remaining {
-		return fmt.Errorf("bundle: total size exceeds limit (%d bytes)", lim.maxBytes)
+		return fmt.Errorf("bundle: the files written add up to more than %d bytes (MaxBytes), at %q", lim.MaxBytes, name)
 	}
 	lim.totalBytes += n
 	lim.written++
 	return nil
 }
 
-// guardName checks an archive entry name for the simple bans (absolute
-// paths, "..", non-portable separators) before any filesystem operation.
-func guardName(name string) error {
+// safeName checks an archive entry name for the simple bans (absolute
+// paths, "..", non-portable separators) before any filesystem operation,
+// whether the entry is extracted or skipped.
+func safeName(name string) error {
 	if err := safepath.GuardName(name); err != nil {
 		return fmt.Errorf("bundle: %w", err)
 	}

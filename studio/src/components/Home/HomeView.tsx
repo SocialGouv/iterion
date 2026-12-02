@@ -1,3 +1,6 @@
+import { useQuery } from "@tanstack/react-query";
+
+import { botSetupSummaryKey, getBotSetupSummary } from "@/api/botSetup";
 import { useRuns } from "@/hooks/useRuns";
 import { useActiveRepo } from "@/hooks/useActiveRepo";
 import CostCapBanner from "@/components/shared/CostCapBanner";
@@ -11,8 +14,13 @@ import RunsPanel from "./RunsPanel";
 export default function HomeView() {
   // Repo-first scope: in cloud the Home runs list follows the active
   // repo (like /runs does); the hook is inert outside cloud mode.
-  const { activeRepo, overview, repos, enabled: repoScope, choose } =
+  const { activeRepo, overview, repos, enabled: repoScope, choose, teamID } =
     useActiveRepo();
+  const summaryQuery = useQuery({
+    queryKey: botSetupSummaryKey(teamID ?? ""),
+    queryFn: () => getBotSetupSummary(teamID ?? ""),
+    enabled: repoScope && !!teamID,
+  });
   const scopeRepoName =
     repoScope && !overview ? activeRepo?.repo_full_name ?? "" : "";
   const { runs, loading, error } = useRuns({ limit: 50, repo: scopeRepoName });
@@ -33,10 +41,14 @@ export default function HomeView() {
           first thing the operator sees when runs are paused on budget. */}
       <CostCapBanner />
       <div className="max-w-6xl mx-auto space-y-4">
-        {/* The cloud golden path: connect → enable → launch. Renders
+        {/* The cloud golden path: bot → its setup → first run. Renders
             only while a step is incomplete, above everything else so a
             fresh operator sees their next move first. */}
-        {repoScope && <GettingStartedCard repos={repos} runs={runs} />}
+        {repoScope && <GettingStartedCard
+            repos={repos}
+            runs={runs}
+            summary={summaryQuery.isSuccess ? summaryQuery.data : null}
+          />}
         {/* WhatsNextCard is the curated entry point — full-width above
             the grid so it reads as "start here" rather than as one
             option among many. */}

@@ -42,6 +42,7 @@ func (s *Server) registerBotSourceRoutes() {
 	s.mux.Handle("DELETE /api/teams/{id}/bot-sources/{slug}/files/{path...}", s.requireAuth(http.HandlerFunc(s.handleDeleteBotSourceFile)))
 	s.mux.Handle("DELETE /api/teams/{id}/bot-sources/{slug}", s.requireAuth(http.HandlerFunc(s.handleDeleteBotSource)))
 	s.mux.Handle("POST /api/teams/{id}/bot-sources/{slug}/fork", s.requireAuth(http.HandlerFunc(s.handleForkBotSource)))
+	s.mux.Handle("POST /api/teams/{id}/bot-sources/{slug}/import", s.requireAuth(http.HandlerFunc(s.handleImportBotSource)))
 }
 
 // botSourceView is what list/get returns. The metadata list omits Files so a
@@ -238,6 +239,15 @@ func (s *Server) putBotSourceFor(w http.ResponseWriter, r *http.Request, tenantI
 		s.httpErrorFor(w, r, http.StatusBadRequest, "invalid body: %v", err)
 		return
 	}
+	s.putBotSourceBundle(w, r, tenantID, userID, slug, req)
+}
+
+// putBotSourceBundle writes a whole bundle to the team bot store: Validate
+// (UTF-8, paths, size), the aggregate DSL read admission, the fold check, the
+// compile, the engine floor and the version pin. It is the one write path of
+// a whole bundle, shared by the JSON PUT and the archive import. notices are
+// the caller's own warnings, answered with the write's.
+func (s *Server) putBotSourceBundle(w http.ResponseWriter, r *http.Request, tenantID, userID, slug string, req botSourcePutReq, notices ...string) {
 	bs := botsource.BotSource{TenantID: tenantID, Slug: slug, Files: req.Files, Version: req.Version, ID: req.ID}
 	if req.Version != 0 && req.ID == "" {
 		s.httpErrorFor(w, r, http.StatusConflict, "bot source %q carries no identity: an update presents the id its read answered (the bundle response's), and none came — reload the bot and redo the edit", slug)
@@ -303,6 +313,7 @@ func (s *Server) putBotSourceFor(w http.ResponseWriter, r *http.Request, tenantI
 		return
 	}
 	warnings := append(s.platformPushWarnings(tenantID, bs), append(foldWarnings, engineWarnings...)...)
+	warnings = append(warnings, notices...)
 	presented := make(map[string]string, len(req.StoredSHA256))
 	for path, digest := range req.StoredSHA256 {
 		presented[path] = digest
@@ -850,7 +861,7 @@ func (s *Server) catalogBundleFiles(botID string) (map[string]string, string, er
 		}
 		return map[string]string{botsource.MainBotFile: string(body)}, botID, nil
 	}
-	files, err := botsource.ReadBundleDir(filepath.Dir(mainPath))
+	files, err := botsource.ReadBundleDir(filepath.Dir(mainPath), botsource.StoreReadLimits)
 	if err != nil {
 		return nil, "", fmt.Errorf("read catalog bundle %q: %w", botID, err)
 	}

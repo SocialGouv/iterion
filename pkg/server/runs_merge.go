@@ -189,7 +189,7 @@ func (s *Server) forgeTokenForRun(ctx context.Context, r *store.Run) (string, er
 	if !r.Trust.Trusted() {
 		return "", fmt.Errorf("run %s runs on an untrusted workspace (trust=%q): the tenant's forge token is never opened for it", r.ID, string(r.Trust))
 	}
-	secID := r.SecretOverrides["forge_token"]
+	secID := r.SecretOverrides[repoLaunchSecretName]
 	if secID == "" {
 		return "", fmt.Errorf("run %s is repo-targeted but pins no forge_token secret — its connection could not be resolved at launch", r.ID)
 	}

@@ -465,7 +465,6 @@ const ROUTE_RULES: readonly RouteRule[] = [
 
   { path: "/skills", build: viewRef("skills", "Skills") },
   { path: "/integrations/connect", build: viewRef("integrations", "Connect repository") },
-  { path: "/integrations/bind", build: viewRef("integrations", "Bind bot") },
   { path: "/integrations", build: viewRef("integrations", "Integrations") },
   { path: "/insights", build: viewRef("insights", "Insights") },
   { path: "/dispatcher", build: viewRef("dispatcher", "Dispatcher") },

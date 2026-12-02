@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { deleteBotSource, deleteBotSourceFile, putBotSourceFile } from "./botSources";
+import { deleteBotSource, deleteBotSourceFile, importBotSource, putBotSourceFile } from "./botSources";
 
 // Every per-file write of a bundle presents the if-match token of the bundle
 // its caller read. Without one, `version: 0` reaches both store twins as "no
@@ -92,5 +92,26 @@ describe("deleteBotSource", () => {
     expect(calls[0]!.url).toBe("/api/teams/team-1/bot-sources/demo");
     expect(calls[0]!.url).not.toContain("version");
     expect(calls[0]!.url).not.toContain("bot_id");
+  });
+});
+
+describe("importBotSource", () => {
+  it("sends the version and id of the row a replace was decided on", async () => {
+    const calls = mockFetch();
+    const file = new File(["zip"], "bot.botz");
+    await importBotSource("team-1", "demo", { kind: "archive", file }, { replace: true, version: 3, id: "b1" });
+    const form = calls[0]!.init!.body as FormData;
+    expect(form.get("replace")).toBe("true");
+    expect(form.get("version")).toBe("3");
+    expect(form.get("id")).toBe("b1");
+  });
+
+  it("sends neither for a creation", async () => {
+    const calls = mockFetch();
+    const file = new File(["zip"], "bot.botz");
+    await importBotSource("team-1", "demo", { kind: "archive", file }, { replace: false });
+    const form = calls[0]!.init!.body as FormData;
+    expect(form.has("version")).toBe(false);
+    expect(form.has("id")).toBe(false);
   });
 });

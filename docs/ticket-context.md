@@ -41,7 +41,7 @@ in the studio, or an org admin / SRE does it for them.
    `jira_readonly`.
 3. **Bot binding** — bind it to `review-pr` under the workflow name
    `tracker_token`, with `allowed_hosts` set to the tracker host
-   (studio Bot bindings view, or
+   (studio Bot secrets view, or
    `POST /api/teams/{id}/bots/review-pr/bindings` with
    `{"secret_id": …, "secret_name_for_workflow": "tracker_token",
    "allowed_hosts": ["jira.example.org"]}`). `allowed_hosts` is

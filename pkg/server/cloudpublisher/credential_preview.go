@@ -563,24 +563,38 @@ func (p *Publisher) previewCredentials(ctx context.Context, spec runview.Credent
 	}
 	posture := p.unfundedPostureFor(wf, sovereignPreview, previewTeamGateway, envFunded, spec.Launch.Trust, runnerPool)
 	refusal := unfundedRefusalFor(spec.Context.TeamID, previewRoutes, metadataFunding(x, posture), !metadataHoldsDefault(x), posture, gateway, x.busy)
+	for _, prov := range previewRoutes.providers {
+		x.out.Providers = append(x.out.Providers, strings.ToLower(prov))
+	}
+	sort.Strings(x.out.Providers)
+	if !envFunded {
+		// The set the unfunded decision judges, on the same attribution and
+		// the same funding reading (unfundedRefusalArm): whether or not an
+		// armed posture refuses for it.
+		x.out.Unfunded = unfundedAmong(previewRoutes.providers, metadataFunding(x, posture))
+	}
 	if refusal == nil && posture.TeamGateway {
 		if tolerated, why := teamGatewayTolerated(previewRoutes.providers, previewRoutes.pins, previewRoutes.primary, metadataFunding(x, posture)); tolerated != "" {
 			x.warn("The run is held to its team's gateway (team_gateway) and no credential it carries funds " + tolerated + " — " + why + ".")
 		}
 	}
 	wires := map[string][]string{}
-	selectSlot := func(i int) {
+	// selectSlot marks the candidate filling a slot of metadataFunding's
+	// maps, stamped with the provider it funds in that same reading
+	// (fundsProvider over its slot key and channel).
+	selectSlot := func(i int, oauth bool, ref string) {
 		c := &x.out.Candidates[i]
 		c.Selected = true
 		c.Selection = "selected"
+		c.FundsProvider = fundsProvider(oauth, ref, posture)
 		wires[c.Wire] = append(wires[c.Wire], c.ID)
 	}
 	for _, provider := range allKnownProviders {
 		if i, ok := x.api[provider]; ok {
-			selectSlot(i)
+			selectSlot(i, false, string(provider))
 		}
 		if i, ok := x.pinnedAPI[provider]; ok {
-			selectSlot(i)
+			selectSlot(i, false, string(provider))
 			x.out.Candidates[i].RouteOnly = true
 		}
 	}
@@ -590,7 +604,7 @@ func (p *Publisher) previewCredentials(ctx context.Context, spec runview.Credent
 	}
 	sort.Strings(kinds)
 	for _, kind := range kinds {
-		selectSlot(x.oauth[kind])
+		selectSlot(x.oauth[kind], true, kind)
 	}
 	names := make([]string, 0, len(wires))
 	for wire := range wires {
@@ -602,6 +616,7 @@ func (p *Publisher) previewCredentials(ctx context.Context, spec runview.Credent
 	}
 	switch {
 	case refusal != nil:
+		x.out.Refusal = &runview.CredentialPreviewRefusal{Reason: refusal.Error(), Conditional: x.fillsConditional}
 		// A refused launch publishes nothing, so whether the runner's
 		// environment could have funded it is a question the launch never
 		// asks: the verdict replaces the "unknown" line, it does not sit
