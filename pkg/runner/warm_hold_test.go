@@ -487,3 +487,63 @@ func TestExecuteRun_aHumanGatePauseStaysWarmAndItsAnswerFinishesTheDelivery(t *t
 		t.Fatalf("run %s with %d attempt(s), want finished with its %d", finished.Status, len(finished.Attempts), len(paused.Attempts))
 	}
 }
+
+// A pause holds none of the delivery's places, so the continuation's claim
+// re-asserts them: kept, it continues in place; taken by another run while
+// it waited, the continuation is refused before any write and the run is
+// parked, left paused for the server's cold resume and its own admission.
+func TestWarmHold_aContinuationReassertsTheDeliverysPlaces(t *testing.T) {
+	for _, lost := range []bool{false, true} {
+		name := "kept"
+		if lost {
+			name = "taken"
+		}
+		t.Run(name, func(t *testing.T) {
+			g := newWarmRig(t, "run-warm-places-"+name, "15m")
+			bg := context.Background()
+			ledger := store.AsCredSlotStore(g.st)
+			adm, err := ledger.ReserveCredSlot(bg, "fp-1", g.msg.RunID, 1)
+			if err != nil || !adm.Granted {
+				t.Fatalf("admission: %+v %v", adm, err)
+			}
+			g.msg.Capacity = &queue.CapacityAdmission{Holds: []store.CapacityHold{{Subject: "fp-1", Token: adm.At}}}
+			ctx := withCapacityGuard(bg, g.r.newCapacityGuard(g.msg, 1, iterlog.Nop()))
+			done := g.start(ctx)
+			g.fake.awaitHeld(t, g.msg.RunID)
+			if lost {
+				if err := ledger.ReleaseCredSlot(bg, "fp-1", g.msg.RunID, adm.At); err != nil {
+					t.Fatal(err)
+				}
+				if other, err := ledger.ReserveCredSlot(bg, "fp-1", "other-run", 1); err != nil || !other.Granted {
+					t.Fatalf("other admission: %+v %v", other, err)
+				}
+			}
+			paused := g.run()
+			reply, err := g.answer(paused.CASVersion)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !lost {
+				if reply.Outcome != queue.WarmContinued {
+					t.Fatalf("places kept: %+v, want continued", reply)
+				}
+				if err := g.wait(done); err != nil {
+					t.Fatalf("delivery: %v", err)
+				}
+				return
+			}
+			if reply.Outcome != queue.WarmRefused {
+				t.Fatalf("a place taken: %+v, want refused", reply)
+			}
+			if err := g.wait(done); !errors.Is(err, runtime.ErrRunPaused) {
+				t.Fatalf("delivery: %v, want parked", err)
+			}
+			if r := g.run(); r.Status != store.RunStatusPausedWaitingHuman || r.CASVersion == 0 {
+				t.Fatalf("run %s, want still paused for the cold resume", r.Status)
+			}
+			if got := g.released(); len(got) != 1 || got[0] != warmRefused {
+				t.Fatalf("released %v, want [refused]", got)
+			}
+		})
+	}
+}

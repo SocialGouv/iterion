@@ -257,7 +257,7 @@ func (r *Runner) continueWarm(ctx context.Context, msg *queue.RunMessage, hold *
 		claimed := make(chan struct{})
 		var once sync.Once
 		reply := func(rp queue.WarmReply) { once.Do(func() { wake.answerReply(rp) }) }
-		cont := next(
+		opts := []runtime.EngineOption{
 			runtime.WithAdoptedSandbox(held),
 			runtime.WithInPlaceResume(runtime.InPlaceResume{ExpectedCASVersion: cmd.ExpectedCASVersion, PausedAt: held.PausedAt()}),
 			runtime.WithResumeReceiptID(cmd.ReceiptID),
@@ -265,7 +265,13 @@ func (r *Runner) continueWarm(ctx context.Context, msg *queue.RunMessage, hold *
 				close(claimed)
 				reply(queue.WarmReply{Outcome: queue.WarmContinued})
 			}),
-		)
+		}
+		// The delivery's places (keys, gateways): re-asserted at the
+		// continuation's claim — a pause holds none of them.
+		if g := capacityGuardFrom(ctx); g != nil {
+			opts = append(opts, runtime.WithResumeClaimGuard(g.warmClaimGuard))
+		}
+		cont := next(opts...)
 		r.registerRunEngine(msg.RunID, cont)
 		contErr := cont.ResumeWithHostInputs(ctx, msg.RunID, cmd.Answers, cmd.HostInputs)
 		select {

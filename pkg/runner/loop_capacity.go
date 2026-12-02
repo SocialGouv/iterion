@@ -449,6 +449,22 @@ func (g *capacityGuard) claimGuard(ctx context.Context, run *store.Run) error {
 		g.r.countCapacity(metrics.CapacityStageClaim, metrics.CapacityExpired, g.subjects()...)
 		return fmt.Errorf("%w: run %s reads %s with continuation %q until %v — its capacity hold lapsed or is within %s of lapsing before the claim", store.ErrCapacityLedgerUnavailable, run.ID, run.Status, run.ContinuationState, run.ContinuationUntil, margin)
 	}
+	return g.reassertForClaim(ctx, run)
+}
+
+// warmClaimGuard is the claim guard of a warm continuation (ADR-183). The run
+// waits paused inside this delivery, so no transit applies; but a pause holds
+// none of its places, and another admission may have taken one while it
+// waited. Every hold is re-asserted, as a redelivery's claim does: one lost
+// refuses the continuation before any write, and the server resumes the run
+// cold through its own admission.
+func (g *capacityGuard) warmClaimGuard(ctx context.Context, run *store.Run) error {
+	return g.reassertForClaim(ctx, run)
+}
+
+// reassertForClaim re-asserts every hold of the delivery's admission on the
+// run about to be claimed.
+func (g *capacityGuard) reassertForClaim(ctx context.Context, run *store.Run) error {
 	_, ledger, err := g.stores()
 	if err != nil {
 		return fmt.Errorf("%w: %v", store.ErrCapacityLedgerUnavailable, err)
