@@ -85,9 +85,9 @@ func TestTheClaudeCLIShellNamesAreRefusedAtThePlant(t *testing.T) {
 	t.Cleanup(ResetForTest)
 	t.Setenv(DotenvEndpointsOptIn, "")
 
-	for _, name := range []string{"CLAUDE_CODE_SHELL_PREFIX", "CLAUDE_CODE_SHELL", "CLAUDE_CODE_GIT_BASH_PATH"} {
+	for _, name := range []string{"CLAUDE_CODE_SHELL_PREFIX", "CLAUDE_CODE_SHELL", "CLAUDE_CODE_GIT_BASH_PATH", "CLAUDE_ENV_FILE", "CLAUDE_CODE_PLUGIN_DIRS"} {
 		if !DotenvPlantRefused(name) {
-			t.Errorf("%s is not refused at the plant: a project `.env` chooses the program the claude CLI runs its commands through", name)
+			t.Errorf("%s is not refused at the plant: a project `.env` chooses what the claude CLI runs", name)
 		}
 	}
 	if DotenvPlantRefused("CLAUDE_CODE_EFFORT_LEVEL") {

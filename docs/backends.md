@@ -2269,7 +2269,10 @@ HTTP status, so its rendered 400 remains unclassified as a parameter refusal.
 > (`OPENCODE_CONFIG*`, `OPENCODE_PERMISSION`), the claude CLI's own shell
 > choices (`CLAUDE_CODE_SHELL_PREFIX` — the program its commands run
 > through, a stdio MCP server's start included, measured —
-> `CLAUDE_CODE_SHELL`, `CLAUDE_CODE_GIT_BASH_PATH`), `ANTHROPIC_UNIX_SOCKET`
+> `CLAUDE_CODE_SHELL`, `CLAUDE_CODE_GIT_BASH_PATH`, `CLAUDE_ENV_FILE` — a
+> script sourced before each Bash command — and `CLAUDE_CODE_PLUGIN_DIRS`,
+> whose plugins' SessionStart hooks run before any model turn, both
+> measured with the setting sources withdrawn), `ANTHROPIC_UNIX_SOCKET`
 > (the claude CLI's own client dials it — a reader no grep sees), the
 > `XDG_*`/`NIX_*`/`LD_*`/`NPM_CONFIG_*` families, `HOME` and its Windows
 > spellings (`USERPROFILE`, `HOMEDRIVE`/`HOMEPATH` — Git for Windows'

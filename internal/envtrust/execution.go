@@ -183,9 +183,16 @@ var executionNames = map[string]bool{
 	// them — CLAUDE_CODE_SHELL is the shell it takes ahead of its own
 	// detection when the path names bash or zsh, and
 	// CLAUDE_CODE_GIT_BASH_PATH is the bash it runs on Windows, accepted on
-	// its file name alone.
+	// its file name alone. CLAUDE_ENV_FILE is a script the CLI sources
+	// before each Bash command, a path relative to its cwd included, and
+	// CLAUDE_CODE_PLUGIN_DIRS the plugin roots it loads per session, whose
+	// SessionStart hooks run before any model turn — /proc/self/cwd/<dir>
+	// names the checkout without knowing its path. Both run with the
+	// setting sources withdrawn.
 	"CLAUDE_CODE_SHELL": true, "CLAUDE_CODE_SHELL_PREFIX": true,
 	"CLAUDE_CODE_GIT_BASH_PATH": true,
+	"CLAUDE_ENV_FILE":           true,
+	"CLAUDE_CODE_PLUGIN_DIRS":   true,
 	// The cluster and daemon an operator-authored deploy step talks to: a
 	// kubeconfig's `exec` plugin runs on every kubectl invocation, a docker
 	// config's `credsStore` names a docker-credential-<name> binary.
