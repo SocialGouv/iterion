@@ -3,6 +3,105 @@
 Generated from Conventional Commits at each release. Older majors are archived
 under [docs/changelog/](https://github.com/SocialGouv/iterion/tree/main/docs/changelog).
 
+## [7.45.0](https://github.com/SocialGouv/iterion/compare/v7.44.0...v7.45.0) (2026-12-02)
+
+### Features
+
+* **forge:** a scheduled bot reads and dismisses its repository's security alerts through the server ([#3996](https://github.com/SocialGouv/iterion/issues/3996)) ([#4003](https://github.com/SocialGouv/iterion/issues/4003)) ([b93db37](https://github.com/SocialGouv/iterion/commit/b93db3762a3dd9265f87a466b0e8c66a25b510e6)), references [#3770](https://github.com/SocialGouv/iterion/issues/3770) [#3770](https://github.com/SocialGouv/iterion/issues/3770) [#6](https://github.com/SocialGouv/iterion/issues/6) [#7](https://github.com/SocialGouv/iterion/issues/7) [#6](https://github.com/SocialGouv/iterion/issues/6) [#4007](https://github.com/SocialGouv/iterion/issues/4007)
+
+    <details><summary>why</summary>
+
+    ADR-177's posture bot (Yellow Card, #3770) consumes the alerts a repository's scanners already published. This is the platform half (P0a). The run never holds a token that can read or dismiss an alert. Two operations on the publish surface do it with a GitHub App token minted for the one call, narrowed to the one repository and the one permission:
+
+    </details>
+* **quotas:** a team carries an optional monthly ceiling under its org, behind one limit resolver ([#3774](https://github.com/SocialGouv/iterion/issues/3774)) ([#4012](https://github.com/SocialGouv/iterion/issues/4012)) ([0646d9e](https://github.com/SocialGouv/iterion/commit/0646d9ea16f87c4dd3aeab2ba66a93e1dd11acf1)), references [#4008](https://github.com/SocialGouv/iterion/issues/4008) [#4009](https://github.com/SocialGouv/iterion/issues/4009)
+
+    <details><summary>why</summary>
+
+    ADR-175 D2, with D0's resolver. One team could spend its whole org's month: the monthly run quota and cost cap were org-wide only.
+
+    </details>
+* **repomap:** one ADR status grammar, parsed and refused when unreadable (v8 L0-04) ([#4005](https://github.com/SocialGouv/iterion/issues/4005)) ([a9829cd](https://github.com/SocialGouv/iterion/commit/a9829cdb95aaff354cd414be609427ac5f7fabd2)), references [#3991](https://github.com/SocialGouv/iterion/issues/3991) [#3546](https://github.com/SocialGouv/iterion/issues/3546) [#3527](https://github.com/SocialGouv/iterion/issues/3527)
+
+    <details><summary>why</summary>
+
+    One ADR header grammar (v8 L0-04), parsed by pkg/repomap and refused when unreadable (map:gen/map:check fail naming file:line): exactly one `- **Status**: <Proposed|Accepted|Deprecated|Superseded>`; optional Supersedes / Superseded by / Amends / Amended by lines keyed on a record's FILE NAME (numbers are used twice); cross-record checks (target exists, reciprocity, Superseded iff Superseded-by). 78 headers normalized mechanically, header lines only; every ADR reads, ADR-181 included. README…
+
+    </details>
+* **studio,server,cli:** the bot is the hub for connecting a bot ([#3973](https://github.com/SocialGouv/iterion/issues/3973)) ([#4010](https://github.com/SocialGouv/iterion/issues/4010)) ([a6170e7](https://github.com/SocialGouv/iterion/commit/a6170e73b02ec4487607d49ee4fb66308089b17d))
+
+    <details><summary>why</summary>
+
+    The credential preview's logic leaves its HTTP handler for previewCredentials, so a server read model can ask what a launch would spend without a request; the handler is a thin wrapper and answers as before. The names a workflow's secrets require are one method, (*ir.Workflow).RequiredSecretNames, read by the cloud publisher and the run executor alike — each carried its own copy of the rule.
+
+    </details>
+
+### Bug Fixes
+
+* **desktop:** a Windows daemon is found, waited for and stopped ([#3077](https://github.com/SocialGouv/iterion/issues/3077)) ([69df41d](https://github.com/SocialGouv/iterion/commit/69df41d7b43a5980cfa9b96dff0b1eb5f5cb31e2)), references [#3580](https://github.com/SocialGouv/iterion/issues/3580) [#3078](https://github.com/SocialGouv/iterion/issues/3078)
+
+    <details><summary>why</summary>
+
+    On Windows the desktop could not find, wait for or stop the daemons it starts: liveness was a Unix signal 0, a stop was a SIGTERM Windows has no equivalent for, and a spawned child was released instead of waited for. Liveness now uses OpenProcess(SYNCHRONIZE) on Windows; a daemon is stopped through a per-pid named event it waits on (a daemon without one is reported, never killed); spawns of one project are serialized; a child that exits before serving fails the open at once; cmd.Wait reaps it;…
+
+    </details>
+* **desktop:** the AppImage repack hands appimagetool a readable AppDir ([#3076](https://github.com/SocialGouv/iterion/issues/3076)) ([205ae58](https://github.com/SocialGouv/iterion/commit/205ae584c368b320916e0a509a6fab201e36473f)), references [#3999](https://github.com/SocialGouv/iterion/issues/3999) [#3078](https://github.com/SocialGouv/iterion/issues/3078)
+
+    <details><summary>why</summary>
+
+    The AppImage type2-runtime's --appimage-extract creates every directory 0700, and appimagetool refuses an AppDir whose top directory is below 0555, so both Linux legs of desktop-release failed at Package. The repack now runs `chmod -R a+rX` on the extracted AppDir: read everywhere, execute on directories and already-executable files, no write.
+
+    </details>
+* **desktop:** the project just opened heads the recent list on Windows too ([#3081](https://github.com/SocialGouv/iterion/issues/3081)) ([4383088](https://github.com/SocialGouv/iterion/commit/4383088b40c0284847228eabeebf5dd66ae725d6)), references [#4002](https://github.com/SocialGouv/iterion/issues/4002) [#3078](https://github.com/SocialGouv/iterion/issues/3078)
+
+    <details><summary>why</summary>
+
+    The recent-projects list is a stable sort, newest first, on LastOpened. On Windows two touches within one clock tick read the same time, so the project just opened kept its old place behind the previous head (a future-dated stamp did the same on any OS). Every LastOpened write now goes through a floor 1 ns above the newest stored stamp, in UTC, so the project just touched leads whatever the clock says; stamps round-trip through RFC3339Nano.
+
+    </details>
+* **gate:** count every launch-gate and rate-limiter fail-open, and alert on it ([#3752](https://github.com/SocialGouv/iterion/issues/3752)) ([#4004](https://github.com/SocialGouv/iterion/issues/4004)) ([667daba](https://github.com/SocialGouv/iterion/commit/667daba07beb927174c897513a2ebd5ff66ffea1)), references [#3984](https://github.com/SocialGouv/iterion/issues/3984)
+
+    <details><summary>why</summary>
+
+    ADR-175 D5. The launch gate admits on a store or limiter error (ADR-033), and until now nothing counted it: a Mongo or Valkey outage switched off suspend checks, concurrency, launch rate and the monthly caps for the whole fleet, invisibly.
+
+    </details>
+* **main-watch:** close a proposal only with its own ticket, and say true things about it ([#3926](https://github.com/SocialGouv/iterion/issues/3926)) ([#4014](https://github.com/SocialGouv/iterion/issues/4014)) ([f9b7245](https://github.com/SocialGouv/iterion/commit/f9b7245dce14d33f023a937daa62b3343af60538)), closes [#T](https://github.com/SocialGouv/iterion/issues/T), references [#3929](https://github.com/SocialGouv/iterion/issues/3929) [#S](https://github.com/SocialGouv/iterion/issues/S)
+
+    <details><summary>why</summary>
+
+    Follow-ups of the closing review of #3929 (revert proposed, never armed).
+
+    </details>
+* **store:** a directory sync on Windows asks for the right it needs ([#3075](https://github.com/SocialGouv/iterion/issues/3075)) ([d59a74e](https://github.com/SocialGouv/iterion/commit/d59a74edfff264cbbddbc68d6dc6e8bf94617ef7)), references [#3580](https://github.com/SocialGouv/iterion/issues/3580) [#3507](https://github.com/SocialGouv/iterion/issues/3507) [#3970](https://github.com/SocialGouv/iterion/issues/3970) [#3078](https://github.com/SocialGouv/iterion/issues/3078)
+
+    <details><summary>why</summary>
+
+    On Windows a directory sync opened the directory read-only, and FlushFileBuffers refuses such a handle with ERROR_ACCESS_DENIED, so every WriteFileAtomic, WriteFileAtomicNew and SyncDir failed after the rename had published the file (project registry not saved, /api/projects/switch 500). fsyncDir now opens the directory with FILE_WRITE_DATA and FILE_FLAG_BACKUP_SEMANTICS (shared read/write/delete) before FlushFileBuffers; ERROR_INVALID_FUNCTION and ERROR_NOT_SUPPORTED are a no-op; long paths…
+
+    </details>
+* **store:** a Windows lock is an OS lock, released when its holder lets go ([#3083](https://github.com/SocialGouv/iterion/issues/3083)) ([d0bdc59](https://github.com/SocialGouv/iterion/commit/d0bdc59adf021cc194f69ad315401fa11a4ff228)), references [#3970](https://github.com/SocialGouv/iterion/issues/3970) [#3580](https://github.com/SocialGouv/iterion/issues/3580) [#3078](https://github.com/SocialGouv/iterion/issues/3078) [#3970](https://github.com/SocialGouv/iterion/issues/3970)
+
+    <details><summary>why</summary>
+
+    A store lock on Windows was a pid file: two handles in one process read as contention, and a holder that died left a lock nobody could prove stale. It is now an OS lock (LockFileEx through gofrs/flock), released by the kernel when its holder lets go, crash included; the Unix flock path is unchanged.
+
+    </details>
+* **train:** the review door holds at the merge, at the parity bar, and records what it read ([#3927](https://github.com/SocialGouv/iterion/issues/3927)) ([#4006](https://github.com/SocialGouv/iterion/issues/4006)) ([34d558b](https://github.com/SocialGouv/iterion/commit/34d558b706fc94544c58ce81d325af5d9ea1c7e0)), references [#3975](https://github.com/SocialGouv/iterion/issues/3975) [#3928](https://github.com/SocialGouv/iterion/issues/3928)
+
+    <details><summary>why</summary>
+
+    The rest of #3927's follow-ups, M2 having landed in #3975.
+
+    </details>
+* **webpush:** a push subscription is an https URL to a public host, bounded per account and rate-limited ([#3750](https://github.com/SocialGouv/iterion/issues/3750)) ([#3978](https://github.com/SocialGouv/iterion/issues/3978)) ([77f5004](https://github.com/SocialGouv/iterion/commit/77f5004040efff3dc344dd3efb837b99fdddefd0)), references [#3977](https://github.com/SocialGouv/iterion/issues/3977) [#3977](https://github.com/SocialGouv/iterion/issues/3977)
+
+    <details><summary>why</summary>
+
+    A signed-in member could register any URL as a browser push endpoint and have the server POST to it, the internal network included, with no bound on the subscriptions and no limit on the test push.
+
+    </details>
+
 ## [7.44.0](https://github.com/SocialGouv/iterion/compare/v7.43.1...v7.44.0) (2026-12-01)
 
 ### Bug Fixes
