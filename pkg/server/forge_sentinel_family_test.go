@@ -217,6 +217,30 @@ var forgeSentinelFamilies = map[string]forgeSentinelFamily{
 		err: forge.ErrWorkflowNotDispatched, wantStatus: 0,
 		why: "the forge answered a dispatch with a refusal (or a read it depends on was refused) — the dispatch endpoint answers 422 workflow_dispatch_refused_by_forge itself",
 	},
+
+	// The security-alert seam's markers. Each sits beside the forge's own
+	// answer (a typed 404, a 403, a 5xx) and is reported by the alert
+	// endpoints themselves, never classified here.
+	"forge.ErrSecurityAlertsUnsupported": {
+		err: forge.ErrSecurityAlertsUnsupported, wantStatus: 0,
+		why: "a connection with no security-alert path (another provider, a non-App GitHub connection) — the alert endpoints answer 422 security_alerts_unsupported and admission refuses the tick",
+	},
+	"forge.ErrIncompleteRead": {
+		err: forge.ErrIncompleteRead, wantStatus: 0,
+		why: "a list the forge did not serve whole — the read endpoint answers 502 security_alerts_incomplete_read itself, never a partial list",
+	},
+	"forge.ErrAlertNotDismissed": {
+		err: forge.ErrAlertNotDismissed, wantStatus: 0,
+		why: "the forge refused a dismissal, the alert is unchanged — the dismissal endpoint reports the item security_alerts_refused_by_forge itself",
+	},
+	"forge.ErrAlertNotOnDefaultBranch": {
+		err: forge.ErrAlertNotOnDefaultBranch, wantStatus: 0,
+		why: "a code-scanning alert with no instance on the default branch — the alert endpoints answer 422 security_alerts_alert_not_on_default_branch themselves",
+	},
+	"forge.ErrAlertsNotEnabled": {
+		err: forge.ErrAlertsNotEnabled, wantStatus: 0,
+		why: "the producer is not switched on for the repository, a channel fact — the read endpoint answers 422 security_alerts_producer_disabled itself",
+	},
 }
 
 // forgeSentinelRoot is the tree the sweep walks. Everything under it, provider

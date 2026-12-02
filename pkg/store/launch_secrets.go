@@ -6,13 +6,18 @@ import (
 )
 
 // The launch vars a server mints for one run's forge publish grant: its bearer
-// and the four endpoints the bearer is presented to.
+// and the endpoints the bearer is presented to.
 const (
 	ForgePublishURLVar           = "forge_publish_url"
 	ForgePublishTokenVar         = "forge_publish_token"
 	ForgePRStateURLVar           = "forge_pr_state_url"
 	ForgeDeliveryPreflightURLVar = "forge_delivery_preflight_url"
 	ForgeDispatchURLVar          = "forge_dispatch_url"
+	// ForgeSecurityAlertsURLVar / ForgeDismissAlertsURLVar are the
+	// security-alert read and dismiss endpoints, minted only for a grant
+	// carrying the matching capability (the security_alerts scope).
+	ForgeSecurityAlertsURLVar = "forge_security_alerts_url"
+	ForgeDismissAlertsURLVar  = "forge_dismiss_alerts_url"
 )
 
 // ServerMintedLaunchVars are the launch vars a server mints for one run: the
@@ -22,7 +27,7 @@ const (
 // (DropServerMintedVars): the server binds the bearer to its endpoints, and a
 // client able to set an endpoint while the run keeps its bearer would point a
 // live grant at a host of its choosing.
-var ServerMintedLaunchVars = [...]string{ForgePublishURLVar, ForgePublishTokenVar, ForgePRStateURLVar, ForgeDeliveryPreflightURLVar, ForgeDispatchURLVar}
+var ServerMintedLaunchVars = [...]string{ForgePublishURLVar, ForgePublishTokenVar, ForgePRStateURLVar, ForgeDeliveryPreflightURLVar, ForgeDispatchURLVar, ForgeSecurityAlertsURLVar, ForgeDismissAlertsURLVar}
 
 // GateAdvisoryBotVar is the launch var the server stamps "true" on a
 // PR-targeted launch of a bot that declares no `statuses` token scope: the
@@ -41,7 +46,7 @@ var ServerStampedLaunchVars = [...]string{GateAdvisoryBotVar}
 // endpoint the bearer is presented to — every one but the bearer itself. The
 // run's secret guard scopes the bearer to their hosts, so an endpoint missing
 // here would be one the egress gate refuses the grant toward.
-var ServerMintedEndpointVars = [...]string{ForgePublishURLVar, ForgePRStateURLVar, ForgeDeliveryPreflightURLVar, ForgeDispatchURLVar}
+var ServerMintedEndpointVars = [...]string{ForgePublishURLVar, ForgePRStateURLVar, ForgeDeliveryPreflightURLVar, ForgeDispatchURLVar, ForgeSecurityAlertsURLVar, ForgeDismissAlertsURLVar}
 
 // ServerMintedSecretVars are the ServerMintedLaunchVars that are credentials.
 // Every read surface that hands a run's inputs out masks them

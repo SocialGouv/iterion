@@ -95,6 +95,11 @@ import (
 //	  forge.ErrSubscriptionProjection      0  a projection refused or failed; the switch answers 409/503, provisioning fails loudly
 //	  forge.ErrMintNotApproved             0  the derivation chokepoint refused the credential behind a NEW hook identity's mint; writeForgeProvisionError hands it to derivationError, which answers the credential's own 401/403
 //	  forge.ErrWorkflowNotDispatched       0  a marker beside the forge's answer; the dispatch endpoint answers 422 workflow_dispatch_refused_by_forge itself
+//	  forge.ErrSecurityAlertsUnsupported   0  no security-alert path on the connection; the alert endpoints answer 422 security_alerts_unsupported
+//	  forge.ErrIncompleteRead              0  a list not served whole; the read endpoint answers 502 security_alerts_incomplete_read
+//	  forge.ErrAlertNotDismissed           0  a marker beside the forge's refusal; the dismissal reports security_alerts_refused_by_forge
+//	  forge.ErrAlertsNotEnabled            0  a channel fact; the read endpoint answers 422 security_alerts_producer_disabled
+//	  forge.ErrAlertNotOnDefaultBranch     0  an alert off the default branch; the alert endpoints answer 422 security_alerts_alert_not_on_default_branch
 func forgeUpstreamStatus(err error) (int, string) {
 	if err == nil {
 		return 0, ""

@@ -70,6 +70,16 @@ type AppManifestOptions struct {
 	// (ProjectsInstallationPermissions); the cached runtime token never
 	// carries it.
 	AllowProjectBoard bool
+	// AllowSecurityAlerts adds security_events:write and
+	// vulnerability_alerts:write so the server can read a repository's
+	// code-scanning and Dependabot alerts and dismiss them on a posture bot's
+	// behalf (ADR-177). Opt-in because a dismissal hides an alert. At run
+	// time these are minted per call only, narrowed to one repository and
+	// one permission (SecurityAlertsReadInstallationPermissions,
+	// SecurityAlertDismissInstallationPermissions). The run's forge token
+	// never carries them. It is distinct from AllowSecurityRead (org-wide
+	// Dependabot read for a token in the pod) and from SecurityReadOnly.
+	AllowSecurityAlerts bool
 	// SecurityReadOnly builds a WATCH-ONLY App: metadata:read plus
 	// vulnerability_alerts:read, and nothing else. It REPLACES the runtime
 	// baseline rather than adding to it, so the App can be installed org-wide
@@ -126,6 +136,10 @@ func BuildAppManifest(name, homeURL, redirectURL string, opts ...AppManifestOpti
 		}
 		if o.AllowProjectBoard {
 			perms["organization_projects"] = "write"
+		}
+		if o.AllowSecurityAlerts {
+			perms[PermissionSecurityEvents] = "write"
+			perms[PermissionVulnerabilityAlerts] = "write"
 		}
 	}
 	return newAppManifest(name, homeURL, redirectURL, perms)

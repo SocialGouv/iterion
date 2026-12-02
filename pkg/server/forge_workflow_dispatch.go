@@ -6,14 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/SocialGouv/iterion/pkg/bundle"
-	"github.com/SocialGouv/iterion/pkg/cloudsched"
 	"github.com/SocialGouv/iterion/pkg/forge"
 	forgegithub "github.com/SocialGouv/iterion/pkg/forge/github"
 	"github.com/SocialGouv/iterion/pkg/store"
@@ -414,85 +412,4 @@ func grantsActionsWrite(granted map[string]string) bool {
 	default:
 		return false
 	}
-}
-
-// scheduledDispatchGrant mints the publish grant of a repo-bound schedule's
-// run, for a bot whose manifest declares the workflow-dispatch capability —
-// the one gesture a run that names no pull request can make through the
-// publish surface. m is the manifest of the bundle the tick launches
-// (launchBot.Manifest, the tier that supplied the source), never a second
-// lookup: a team row that shadows a catalogue slug without declaring the
-// scope gets nothing. Every other scheduled launch mints nothing, exactly as
-// before.
-//
-// The grant is bound to the schedule's integration — its team, connection
-// and repository — carries ONLY publishCapDispatchWorkflow, is bound to the
-// one workflow file the schedule row names (dispatchWorkflowVar) and to no
-// pull request (NoPullRequest): a schedule names none, so the review, the
-// merge-gate commit status, the verdict gestures, the pull-request read, the
-// delivery preflight and the server's gate repairs all refuse it, typed,
-// before any forge call (pullRequestGrant). The dispatch endpoint is the one
-// surface it reaches, for that one workflow, once.
-// vars is never mutated: a copy carries the grant.
-//
-// Three shapes launch without a grant, said in the log; the bot answers its
-// own typed code. A schedule that names no integration (it cannot be bound to
-// a repository); one whose row names no workflow (the bot ends NO_WORKFLOW);
-// and a dispatch the operator disarmed with forge_publish_mutations set to
-// anything but "true" — in the integration's launch policy, read through
-// repoLaunchPolicy exactly as the pull-request lane reads it, or on the
-// schedule row. A disarmed bot is minted nothing: a grant with no capability
-// and no pull request serves no surface at all.
-func (s *Server) scheduledDispatchGrant(ctx context.Context, sb cloudsched.ScheduledBot, m *bundle.Manifest, vars map[string]string) (map[string]string, mintedGrant, error) {
-	if s.forgePublishTokens == nil || s.forgeConnections == nil {
-		return vars, "", nil
-	}
-	if !declaresWorkflowDispatch(m) {
-		return vars, "", nil
-	}
-	if sb.RepoIntegrationID == "" {
-		s.logWarn("forge dispatch: schedule %s (%s) declares the workflow-dispatch capability but pins no repo integration — no grant minted, the run cannot dispatch", sb.ID, sb.BotID)
-		return vars, "", nil
-	}
-	workflow := strings.TrimSpace(vars[dispatchWorkflowVar])
-	if workflow == "" {
-		s.infof("forge dispatch: schedule %s (%s) names no %s var — no grant minted, the run ends NO_WORKFLOW", sb.ID, sb.BotID, dispatchWorkflowVar)
-		return vars, "", nil
-	}
-	if s.forgeIntegrations == nil {
-		return vars, "", fmt.Errorf("schedule %s pins repo integration %s but the forge layer is not wired", sb.ID, sb.RepoIntegrationID)
-	}
-	integ, err := s.forgeIntegrations.Get(store.WithoutTenantFilter(ctx), sb.RepoIntegrationID)
-	if err != nil {
-		return vars, "", fmt.Errorf("schedule %s: resolve repo integration %s for the dispatch grant: %w", sb.ID, sb.RepoIntegrationID, err)
-	}
-	if integ.TenantID != sb.TenantID {
-		return vars, "", fmt.Errorf("schedule %s: repo integration %s belongs to another tenant", sb.ID, sb.RepoIntegrationID)
-	}
-	conn, err := s.forgeConnections.Get(store.WithoutTenantFilter(ctx), integ.TenantID, integ.ConnectionID)
-	if err != nil {
-		return vars, "", fmt.Errorf("schedule %s: resolve forge connection %s for the dispatch grant: %w", sb.ID, integ.ConnectionID, err)
-	}
-	policy := s.repoLaunchPolicy(ctx, integ, sb.BotID)
-	for _, pin := range []string{policy[publishMutationKillSwitchVar], vars[publishMutationKillSwitchVar]} {
-		if ks := strings.TrimSpace(pin); ks != "" && ks != "true" {
-			s.infof("forge dispatch: schedule %s on %s: workflow dispatch disarmed by operator pin %s=%q — no grant minted",
-				sb.ID, integ.RepoFullName, publishMutationKillSwitchVar, ks)
-			return vars, "", nil
-		}
-	}
-	base := s.publicBaseURL(nil)
-	if base == "" {
-		return vars, "", fmt.Errorf("schedule %s: no public base URL (set PublicURL) — the dispatch endpoint the run calls cannot be named", sb.ID)
-	}
-	out := maps.Clone(vars)
-	if out == nil {
-		out = map[string]string{}
-	}
-	return s.registerRunGrant(ForgePublishGrant{
-		TeamID: sb.TenantID, Bot: strings.TrimSpace(sb.BotID), ConnectionID: conn.ID, Repo: integ.RepoFullName,
-		Capabilities:     []string{publishCapDispatchWorkflow},
-		DispatchWorkflow: workflow,
-		NoPullRequest:    true,
-	}, hostOfURL(conn.BaseURL()), out, base)
 }

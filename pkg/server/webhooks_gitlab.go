@@ -1429,12 +1429,15 @@ func (s *Server) launchScheduledBot(ctx context.Context, sb cloudsched.Scheduled
 	if deny != nil {
 		return deny.err()
 	}
-	// A bot that declares the workflow-dispatch capability gets its publish
-	// grant here, after admission so a denied tick mints nothing; every
-	// other scheduled launch mints none, as buildScheduledLaunchSpec says.
-	// The capability is read from lb.Manifest — the bundle this tick runs —
-	// so the source and the grant come from one resolution.
-	vars, minted, err := s.scheduledDispatchGrant(ctx, sb, lb.Manifest, spec.Vars)
+	// A bot that declares a schedule-lane capability (the workflow dispatch,
+	// the security alerts) gets its publish grant here, after admission so a
+	// denied tick mints nothing. A security-alert bot is also admitted
+	// against its installation's grant here, so a tick that cannot serve it
+	// is refused typed, before the run starts. Every other scheduled launch
+	// mints none, as buildScheduledLaunchSpec says. The capabilities are read
+	// from lb.Manifest, the bundle this tick runs, so the source and the grant
+	// come from one resolution.
+	vars, minted, err := s.scheduledRunGrant(ctx, sb, lb.Manifest, spec.Vars)
 	if err != nil {
 		adm.rollback(s.logger)
 		return err
@@ -1653,8 +1656,8 @@ func (s *Server) judgeScheduleKeyPins(ctx context.Context, sb cloudsched.Schedul
 func buildScheduledLaunchSpec(sb cloudsched.ScheduledBot, path, source string, retry *store.RunRetryPolicy, route *store.RunLLMRoutePolicy) runview.LaunchSpec {
 	// A schedule row mints no grant: the publish bearer and the endpoints it
 	// is presented to are the server's own, minted per launch (for a bot
-	// declaring the workflow-dispatch capability, by scheduledDispatchGrant
-	// at the tick), so a value stored under those names on the row is a stale
+	// declaring a schedule-lane capability, by scheduledRunGrant at the
+	// tick), so a value stored under those names on the row is a stale
 	// token or an endpoint of someone's choosing. Dropped before
 	// TrustedVarNames too — nothing is trusted by a name that no longer
 	// reaches the run.

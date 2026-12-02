@@ -158,7 +158,7 @@ func TestAutofixRefusesWhatItMust(t *testing.T) {
 			},
 			botID: "reviewer-bot",
 			tune: func(s *Server, _ *forge.RepoIntegration, _ *webhooks.Config) {
-				// The record scheduledDispatchGrant mints (#3130).
+				// The record scheduledRunGrant mints (#3130).
 				if err := s.forgePublishTokens.Register("schedule-token", ForgePublishGrant{
 					TeamID: team, ConnectionID: "c1", Repo: repo,
 					Capabilities: []string{publishCapDispatchWorkflow}, NoPullRequest: true,

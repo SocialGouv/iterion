@@ -623,6 +623,10 @@ export async function startGitHubManifest(
   // allow_project_board requests organization_projects:write so a team can
   // bind a GitHub Projects v2 board to its native board (docs/github-board-
   // sync.md); off by default and only ever minted per board call.
+  // allow_security_alerts requests security_events:write +
+  // vulnerability_alerts:write so the server can read and dismiss a
+  // repository's alerts for a posture bot (docs/forge-security-alerts.md);
+  // off by default and only ever minted per server call, never into a run.
   // security_read_only builds a WATCH-ONLY App instead: metadata + Dependabot
   // alerts, both read, and nothing else — the shape meant to be installed on
   // ALL repositories without granting write anywhere. It replaces the runtime
@@ -635,6 +639,7 @@ export async function startGitHubManifest(
     allow_repo_creation?: boolean;
     allow_app_delivery?: boolean;
     allow_security_read?: boolean;
+    allow_security_alerts?: boolean;
     allow_project_board?: boolean;
     security_read_only?: boolean;
   },

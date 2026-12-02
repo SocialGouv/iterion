@@ -111,14 +111,17 @@ type ForgePublishGrant struct {
 	// Capabilities are the GESTURES this grant may execute through the
 	// publish surface. A pull-request launch's grant carries a subset of
 	// {publishCapApprove, publishCapMerge, publishCapReviewers} (the verdict
-	// block); a repo-bound schedule's carries publishCapDispatchWorkflow (the
-	// dispatch endpoint) alone — no other lane mints it. Minted at launch from
-	// the manifest of the bundle the launch runs (forge.token_scopes, the
-	// matching scope at write level), stripped wholesale by the operator pin
-	// forge_publish_mutations != true — the per-repo disarm that needs no
-	// release. Empty = a comment-and-gate grant: the verdict verbs answer
-	// in-band refused, a dispatch is refused, nothing mutates. Fail-closed by
-	// construction: an unresolvable manifest mints none.
+	// block). A repo-bound schedule's grant carries a subset of
+	// {publishCapDispatchWorkflow, publishCapSecurityAlertsRead,
+	// publishCapSecurityAlertsDismiss} (scheduledGrantCapabilities), and no
+	// other lane mints those. Minted at launch from the manifest of the
+	// bundle the launch runs (forge.token_scopes, the matching scope at its
+	// level). The operator pin forge_publish_mutations != true strips every
+	// mutating one (mutatingCapability): the per-repo disarm that needs no
+	// release, which leaves a read standing. Empty means a comment-and-gate
+	// grant: the verdict verbs answer in-band refused, a dispatch is
+	// refused, nothing mutates. Fail-closed by construction: an
+	// unresolvable manifest mints none.
 	Capabilities []string `json:"capabilities,omitempty"`
 	// DispatchWorkflow is the one workflow file a grant carrying
 	// publishCapDispatchWorkflow may dispatch — the workflow the schedule row
@@ -127,7 +130,7 @@ type ForgePublishGrant struct {
 	// carrying the capability with no workflow bound dispatches nothing.
 	DispatchWorkflow string `json:"dispatch_workflow,omitempty"`
 	// NoPullRequest marks a grant bound to no pull request — the one a
-	// repo-bound schedule mints at its tick (scheduledDispatchGrant). It may
+	// repo-bound schedule mints at its tick (scheduledRunGrant). It may
 	// do what its Capabilities name and nothing else: every surface that acts
 	// on a pull request with a grant — the review, the merge-gate commit
 	// status and the verdict gestures riding it, the pull-request read, the
@@ -147,6 +150,20 @@ type ForgePublishGrant struct {
 	// out. An attempt the forge refused stays recorded — the schedule's next
 	// tick, under its own grant, is the retry.
 	Dispatches []grantDispatch `json:"dispatches,omitempty"`
+	// ScheduleID and RepoIntegrationID name the schedule row and the repo
+	// integration a repo-bound schedule's grant was minted for
+	// (scheduledRunGrant). The dismissal endpoint re-reads that row at every
+	// call: the row's vars hold the operator's mode pin, so the authority is
+	// read when it is used, never frozen at the tick. Empty on every other
+	// lane's grant.
+	ScheduleID        string `json:"schedule_id,omitempty"`
+	RepoIntegrationID string `json:"repo_integration_id,omitempty"`
+	// AlertDismissals records every dismissal attempted with this grant,
+	// claimed BEFORE the forge is asked (claimAlertDismissals). Like
+	// Dispatches, the record is the grant's, not a run's, so a replay or a
+	// fork presenting the grant cannot exceed the cap the schedule row sets,
+	// and an alert is never dismissed twice through one grant.
+	AlertDismissals []grantAlertDismissal `json:"alert_dismissals,omitempty"`
 	// Shared marks a grant a second run publishes with — a launch that pinned
 	// the token, a fork (shareGrant) — so no one run's verdict or end may cut
 	// it back to the post-run grace (the end of a gating run that names its
@@ -556,7 +573,37 @@ const (
 	// publishCapDispatchWorkflow dispatches one of the grant repository's own
 	// workflows (forge_workflow_dispatch.go), minted from the actions scope.
 	publishCapDispatchWorkflow = "dispatch_workflow"
+	// publishCapSecurityAlertsRead reads the grant repository's security
+	// alerts and scanning analyses (forge_security_alerts.go), minted from
+	// the security_alerts scope at read or write. It is the one capability
+	// that changes nothing on the forge (mutatingCapability).
+	publishCapSecurityAlertsRead = "security_alerts_read"
+	// publishCapSecurityAlertsDismiss dismisses one of the grant repository's
+	// alerts under the server's dismissal policy, minted from the
+	// security_alerts scope at write.
+	publishCapSecurityAlertsDismiss = "security_alerts_dismiss"
 )
+
+// mutatingCapability reports whether a grant capability changes something on
+// the forge. The operator's kill switch (publishMutationKillSwitchVar) strips
+// exactly these: a disarmed repository's bots keep reading and reporting, and
+// can no longer act. Every capability is a mutation unless it is named here
+// as a read, so a capability added without a decision is stripped.
+func mutatingCapability(capability string) bool {
+	return capability != publishCapSecurityAlertsRead
+}
+
+// withoutMutatingCapabilities returns caps minus every mutating one, or nil
+// when none is left.
+func withoutMutatingCapabilities(caps []string) []string {
+	var out []string
+	for _, c := range caps {
+		if !mutatingCapability(c) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
 
 // publishReviewVerdict carries the gating bot's DETERMINISTIC merge
 // gestures, executed by the server after the review and the gate status have
@@ -1559,13 +1606,17 @@ func forgePublishVars() [len(store.ServerMintedLaunchVars)]string {
 // and authenticated by the SAME token: a delivery tail asks it whether the
 // pull request is still open before it pushes onto its branch.
 // forgePublishVarDispatch is the workflow-dispatch endpoint, honoured only
-// for a grant carrying publishCapDispatchWorkflow.
+// for a grant carrying publishCapDispatchWorkflow. forgePublishVarAlerts and
+// forgePublishVarDismiss are the security-alert endpoints, honoured only for
+// a grant carrying the matching security-alert capability.
 const (
 	forgePublishVarURL       = store.ForgePublishURLVar
 	forgePublishVarToken     = store.ForgePublishTokenVar
 	forgePublishVarPRState   = store.ForgePRStateURLVar
 	forgePublishVarPreflight = store.ForgeDeliveryPreflightURLVar
 	forgePublishVarDispatch  = store.ForgeDispatchURLVar
+	forgePublishVarAlerts    = store.ForgeSecurityAlertsURLVar
+	forgePublishVarDismiss   = store.ForgeDismissAlertsURLVar
 )
 
 // injectForgePublishVars mints a per-run forge-publish grant and injects the
@@ -1772,11 +1823,12 @@ func (s *Server) registerRunGrant(g ForgePublishGrant, host string, vars map[str
 		return vars, "", nil
 	}
 	if ks := strings.TrimSpace(vars[publishMutationKillSwitchVar]); ks != "" && ks != "true" && len(g.Capabilities) > 0 {
+		kept := withoutMutatingCapabilities(g.Capabilities)
 		if s.logger != nil {
-			s.logger.Info("forge verdict: %s/%s: grant capabilities %v stripped by operator pin %s=%q",
-				host, g.Repo, g.Capabilities, publishMutationKillSwitchVar, ks)
+			s.logger.Info("forge verdict: %s/%s: grant capabilities %v stripped to %v by operator pin %s=%q",
+				host, g.Repo, g.Capabilities, kept, publishMutationKillSwitchVar, ks)
 		}
-		g.Capabilities = nil
+		g.Capabilities = kept
 	}
 	if err := s.forgePublishTokens.Register(token, g); err != nil {
 		return vars, "", fmt.Errorf("%w: %s/%s: %w", errForgePublishGrantUnavailable, host, g.Repo, err)
@@ -1787,10 +1839,16 @@ func (s *Server) registerRunGrant(g ForgePublishGrant, host string, vars map[str
 	vars[forgePublishVarURL] = base + "/api/v1/forge/publish-review"
 	vars[forgePublishVarPRState] = base + "/api/v1/forge/pull-request"
 	vars[forgePublishVarPreflight] = base + "/api/v1/forge/delivery-preflight"
-	if slices.Contains(g.Capabilities, publishCapDispatchWorkflow) {
-		vars[forgePublishVarDispatch] = base + forgeDispatchWorkflowPath
-	} else {
-		delete(vars, forgePublishVarDispatch)
+	for _, ep := range []struct{ capability, name, path string }{
+		{publishCapDispatchWorkflow, forgePublishVarDispatch, forgeDispatchWorkflowPath},
+		{publishCapSecurityAlertsRead, forgePublishVarAlerts, forgeSecurityAlertsPath},
+		{publishCapSecurityAlertsDismiss, forgePublishVarDismiss, forgeDismissAlertsPath},
+	} {
+		if slices.Contains(g.Capabilities, ep.capability) {
+			vars[ep.name] = base + ep.path
+		} else {
+			delete(vars, ep.name)
+		}
 	}
 	vars[forgePublishVarToken] = token
 	return vars, mintedGrant(token), nil

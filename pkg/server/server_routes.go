@@ -456,6 +456,12 @@ func (s *Server) routes() {
 		// forgeDispatchWorkflowPath): the REST inventory reads literal
 		// registrations only.
 		s.mux.ServeMux.HandleFunc("POST /api/v1/forge/dispatch-workflow", s.handleForgeDispatchWorkflow)
+		// The security-alert read and dismissal of the same grant, honoured
+		// only for a grant carrying the matching capability (the
+		// security_alerts scope). Spelled literally (= forgeSecurityAlertsPath,
+		// forgeDismissAlertsPath) for the REST inventory.
+		s.mux.ServeMux.HandleFunc("POST /api/v1/forge/security-alerts", s.handleForgeSecurityAlerts)
+		s.mux.ServeMux.HandleFunc("POST /api/v1/forge/dismiss-alerts", s.handleForgeDismissAlerts)
 	}
 	// Event-driven trigger subscription CRUD backing the Triggers /
 	// Automations view. No-op without a TriggerStore.

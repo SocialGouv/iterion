@@ -37,6 +37,9 @@ export default function CreateGitHubAppCard({
   // Off by default: alert data names every vulnerable dependency of every
   // repo, so the team opts in deliberately.
   const [allowSecurityRead, setAllowSecurityRead] = useState(false);
+  // Off by default: a dismissal hides an alert, so the team opts in to the
+  // posture bot's read-and-dismiss grant deliberately.
+  const [allowSecurityAlerts, setAllowSecurityAlerts] = useState(false);
   // Off by default: an org-level grant spanning every project the org owns is
   // wider than the repositories the App is installed on.
   const [allowProjectBoard, setAllowProjectBoard] = useState(false);
@@ -74,6 +77,7 @@ export default function CreateGitHubAppCard({
         allow_repo_creation: watchOnly ? false : allowRepoCreation,
         allow_app_delivery: watchOnly ? false : allowAppDelivery,
         allow_security_read: watchOnly ? false : allowSecurityRead,
+        allow_security_alerts: watchOnly ? false : allowSecurityAlerts,
         allow_project_board: watchOnly ? false : allowProjectBoard,
         security_read_only: watchOnly,
         next: RETURN_PATH,
@@ -250,6 +254,28 @@ export default function CreateGitHubAppCard({
               dependency of every repository, so it is off by default — and it
               is only ever minted into a dedicated token, never the one bots
               push with.
+            </span>
+          </span>
+        }
+      />
+
+      <Checkbox
+        id="wizard-allow-security-alerts"
+        checked={allowSecurityAlerts}
+        onChange={(e) => setAllowSecurityAlerts(e.target.checked)}
+        label={
+          <span className="text-fg-default text-xs">
+            <span className="font-medium">
+              Allow iterion to read and dismiss code scanning and Dependabot
+              alerts
+            </span>
+            <span className="block text-caption text-fg-muted mt-0.5">
+              Adds Code scanning alerts and Dependabot alerts: read and write,
+              so a security-posture bot can read a repository&apos;s alerts and
+              propose, then (once a team admin switches it to enforce) make
+              dismissals. A dismissal hides an alert, so it is off by default —
+              and the server mints it per call, for one repository, never into
+              a token a bot holds.
             </span>
           </span>
         }

@@ -77,11 +77,12 @@ func (s *Server) handleStartGitHubManifest(w http.ResponseWriter, r *http.Reques
 	name := prefix + uuid.NewString()[:8]
 	manifest := forgegithub.BuildAppManifest(name, home, redirectURL,
 		forgegithub.AppManifestOptions{
-			SecurityReadOnly:  req.SecurityReadOnly,
-			AllowRepoCreation: req.AllowRepoCreation,
-			AllowAppDelivery:  req.AllowAppDelivery,
-			AllowSecurityRead: req.AllowSecurityRead,
-			AllowProjectBoard: req.AllowProjectBoard,
+			SecurityReadOnly:    req.SecurityReadOnly,
+			AllowRepoCreation:   req.AllowRepoCreation,
+			AllowAppDelivery:    req.AllowAppDelivery,
+			AllowSecurityRead:   req.AllowSecurityRead,
+			AllowProjectBoard:   req.AllowProjectBoard,
+			AllowSecurityAlerts: req.AllowSecurityAlerts,
 		})
 	// Create the App UNDER the chosen org so a (private) App is installable
 	// org-wide; empty org = the user's personal account.

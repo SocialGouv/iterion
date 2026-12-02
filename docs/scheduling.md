@@ -873,6 +873,18 @@ you have accepted their loss.
   repository it names. A pinned key deleted, or whose audience no longer
   admits the schedule, refuses the tick by name (`last_error`) rather than
   spending another key ([byok.md](byok.md#per-webhook-key-override)).
+- **A repo-bound schedule mints its run's publish grant at the tick.** A
+  bot declaring a schedule-lane scope gets a grant bound to the row, its
+  integration and its repository, and to no pull request
+  (`scheduledRunGrant`). `actions: write` mints the workflow dispatch,
+  bound to the row's `workflow` var
+  ([forge-integrations.md](forge-integrations.md)). `security_alerts` mints
+  the alert read (and the dismissal at `write`), whose authority is the
+  row's own `security_alerts_mode` var, re-read at each dismissal. A tick that the alert
+  surface cannot serve (no integration, a connection that cannot mint a
+  narrowed token, an installation short of the permissions the row's mode
+  needs) is refused before the run starts, typed on `last_error`
+  ([forge-security-alerts.md](forge-security-alerts.md)).
 - **A repo-bound schedule survives a re-provision.** Re-provisioning the
   repo integration (enabling another bot, `POST …/forge/repo-bots`)
   deletes the integration's schedule rows and rebuilds one per

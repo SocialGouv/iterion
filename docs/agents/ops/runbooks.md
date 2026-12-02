@@ -55,6 +55,7 @@ in the commands/paths that actually worked.
 
 - [browser-security](../../browser-security.md) — the studio's browser-side protections; the `gouv.fr` public-suffix fact behind the origin gate; refusals log at **`info`**, not `warn`. Read before touching auth cookies, origins or headers.
 - [forge-security-read](../../forge-security-read.md) — org-wide Dependabot read for a bot; the coverage trap and the watch-only App. Read when wiring vuln-watch or on "no Dependabot token".
+- [forge-security-alerts](../../forge-security-alerts.md) — a repository's code-scanning and Dependabot alerts read and dismissed through the server, the dismissal guards, the App permission update, the reopen procedure. Read when wiring a posture bot or on a `security_alerts_*` code.
 - [ticket-context](../../ticket-context.md) — tracker tickets in a review, **plus org/team governance**: provisioning approval, team lifecycle, "an account signs in and sees nothing", moving a repo between teams.
 
 ## Board & dispatch
