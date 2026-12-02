@@ -3,6 +3,7 @@ package commands
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -571,10 +572,18 @@ func registerMemoryCommand(r *Registry) {
 		ResumeSupported: true,
 		Category:        CategoryPlugin,
 		Handler: func(args string, loop interface{}) error {
+			// The user's memory sits under the home the platform names —
+			// HOME on Unix, USERPROFILE on Windows. With none resolvable the
+			// command fails: a path built from an empty home names
+			// /.claude/CLAUDE.md, a file at the filesystem root.
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return fmt.Errorf("/memory: resolve the user home for its .claude/CLAUDE.md: %w", err)
+			}
 			paths := []string{
 				"CLAUDE.md",
-				".claude/CLAUDE.md",
-				os.Getenv("HOME") + "/.claude/CLAUDE.md",
+				filepath.Join(".claude", "CLAUDE.md"),
+				filepath.Join(home, ".claude", "CLAUDE.md"),
 			}
 
 			found := false

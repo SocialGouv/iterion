@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/SocialGouv/iterion/internal/hometest"
@@ -335,7 +337,7 @@ func TestMemoryCommand(t *testing.T) {
 				if err := os.WriteFile(path, []byte(memory), 0o600); err != nil {
 					t.Fatal(err)
 				}
-				want = fmt.Sprintf("--- %s ---\n%s\n", home+"/.claude/CLAUDE.md", memory)
+				want = fmt.Sprintf("--- %s ---\n%s\n", path, memory)
 			}
 
 			r := NewRegistry()
@@ -354,6 +356,31 @@ func TestMemoryCommand(t *testing.T) {
 				t.Fatalf("/memory output = %q, want %q", out, want)
 			}
 		})
+	}
+}
+
+// With no home the platform resolves, /memory fails and names why: a path
+// built from an empty HOME is /.claude/CLAUDE.md, a file at the filesystem
+// root that no user's memory lives in.
+func TestMemoryCommandWithoutAHomeFails(t *testing.T) {
+	if runtime.GOOS == "windows" || runtime.GOOS == "plan9" {
+		t.Skip("os.UserHomeDir reads HOME on Unix only")
+	}
+	t.Setenv("HOME", "")
+	t.Chdir(t.TempDir())
+
+	r := NewRegistry()
+	RegisterPluginCommands(r)
+	var handled bool
+	var err error
+	out := stdiotest.Run(t, &os.Stdout, func() {
+		handled, err = r.Execute("/memory", nil)
+	})
+	if !handled {
+		t.Fatal("expected command to be handled")
+	}
+	if err == nil || !strings.Contains(err.Error(), "resolve the user home") {
+		t.Fatalf("/memory with no home: err = %v, output %q; want the unresolved home reported", err, out)
 	}
 }
 

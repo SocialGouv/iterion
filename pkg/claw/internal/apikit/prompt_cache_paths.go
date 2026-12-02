@@ -8,12 +8,20 @@ import (
 
 const maxSanitizedLength = 80
 
-// baseCacheRoot returns the root directory for prompt cache data.
+// userHomeDir resolves the user's home the way the platform names it: HOME
+// on Unix, USERPROFILE on Windows. A variable so tests stand in for a
+// platform other than the one they run on.
+var userHomeDir = os.UserHomeDir
+
+// baseCacheRoot returns the root directory for prompt cache data. With no
+// resolvable home the cache lives under the temp dir: the cache is disposable
+// state and its constructors have no error path, so a session without a home
+// still runs, with a cache that does not outlive the temp dir.
 func baseCacheRoot() string {
 	if configHome := os.Getenv("CLAUDE_CONFIG_HOME"); configHome != "" {
 		return filepath.Join(configHome, "cache", "prompt-cache")
 	}
-	if home := os.Getenv("HOME"); home != "" {
+	if home, err := userHomeDir(); err == nil && home != "" {
 		return filepath.Join(home, ".claude", "cache", "prompt-cache")
 	}
 	return filepath.Join(os.TempDir(), "claude-prompt-cache")

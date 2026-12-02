@@ -2268,8 +2268,10 @@ HTTP status, so its rendered 400 remains unclassified as a parameter refusal.
 > `CLOUDSDK_PYTHON`), the agent config homes including opencode's
 > (`OPENCODE_CONFIG*`, `OPENCODE_PERMISSION`), `ANTHROPIC_UNIX_SOCKET`
 > (the claude CLI's own client dials it — a reader no grep sees), the
-> `XDG_*`/`NIX_*`/`LD_*`/`NPM_CONFIG_*` families, `HOME`, the config-dir
-> names and the TLS trust roots (`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`,
+> `XDG_*`/`NIX_*`/`LD_*`/`NPM_CONFIG_*` families, `HOME` and its Windows
+> spellings (`USERPROFILE`, `HOMEDRIVE`/`HOMEPATH` — Git for Windows'
+> `HOME` when none is set — `APPDATA`, `LOCALAPPDATA`; refused on every
+> OS, like every name here), the config-dir names and the TLS trust roots (`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`,
 > `AWS_CA_BUNDLE` — the vendored AWS SDK reads it into the S3 blob
 > store's client; `internal/envtrust`
 > `execution.go`, the execution portion of the devcontainer deny table,

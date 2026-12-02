@@ -45,6 +45,11 @@ import "strings"
 //     was already refused. The partition is held by
 //     TestEveryDeniedEnvKeyReachesADotenvPlantClassOrAnExemption in
 //     pkg/sandbox/devcontainer, where the full table lives.
+//   - PROGRAMDATA and ALLUSERSPROFILE: machine-wide directories, not a
+//     user's home. Git for Windows no longer splits its system config into
+//     C:\ProgramData\Git\config (its 2.24 release notes), and neither the
+//     tree nor its vendored modules resolve a configuration from either
+//     name. A reader that appears is the evidence that adds it here.
 var executionPrefixes = []string{
 	// The dynamic loader: LD_PRELOAD / LD_AUDIT load the planter's shared
 	// object into every process iterion forks; LD_LIBRARY_PATH moves the
@@ -136,6 +141,20 @@ var executionNames = map[string]bool{
 	// The command search path and the home every configuration file above
 	// resolves from when its own variable is unset — `~/.gitconfig` first.
 	"PATH": true, "HOME": true,
+	// The same homes as Windows spells them, refused by name on every OS
+	// like the rest of this table. USERPROFILE is the home Go's
+	// os.UserHomeDir and node's os.homedir read — the claude CLI's user
+	// settings and hooks under ~/.claude, the reason CLAUDE_CONFIG_DIR is
+	// refused — and the one the vendored AWS SDK resolves ~/.aws from.
+	// HOMEDRIVE+HOMEPATH is what Git for Windows sets HOME from when HOME is
+	// unset, before USERPROFILE (compat/mingw.c setup_windows_environment):
+	// the same ~/.gitconfig HOME moves; the vendored nats client resolves
+	// its home in that order too. APPDATA and LOCALAPPDATA are the XDG
+	// twins: Go's os.UserConfigDir and os.UserCacheDir, the Git/config Git
+	// for Windows reads under AppData, gcloud's application-default
+	// credentials the vendored oauth2 reads under APPDATA.
+	"USERPROFILE": true, "HOMEDRIVE": true, "HOMEPATH": true,
+	"APPDATA": true, "LOCALAPPDATA": true,
 	// The agents' config homes: a planted one hands the CLI the
 	// repository's own settings — hooks and permission gates included.
 	// opencode is one of the engine's own backends (pkg/backend/delegate

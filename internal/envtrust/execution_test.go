@@ -43,6 +43,38 @@ func TestEveryExecutionGradeNameTheReviewMeasuredIsRefused(t *testing.T) {
 	}
 }
 
+// The Windows spellings of the homes HOME and XDG_* move are refused the
+// same way, on every OS: USERPROFILE (Go's os.UserHomeDir, node's
+// os.homedir — the claude CLI's ~/.claude), HOMEDRIVE+HOMEPATH (Git for
+// Windows' HOME when HOME is unset — ~/.gitconfig), APPDATA and
+// LOCALAPPDATA (os.UserConfigDir, os.UserCacheDir). The spelling Windows
+// itself shows (AppData, UserProfile) asks the same question. The
+// machine-wide directories stay out: they move no user's config home.
+func TestTheWindowsHomeNamesAreRefusedAtThePlant(t *testing.T) {
+	ResetForTest()
+	t.Cleanup(ResetForTest)
+	t.Setenv(DotenvEndpointsOptIn, "")
+
+	for _, name := range []string{"USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA"} {
+		if !DotenvPlantRefused(name) {
+			t.Errorf("%s is not refused at the plant: a project `.env` moves the Windows home git and the claude CLI read their config from", name)
+		}
+		if !ExecutionGradeName(name) {
+			t.Errorf("%s is not in the execution grade: the bot-variable gate and the devcontainer guard read the same inventory", name)
+		}
+	}
+	for _, name := range []string{"UserProfile", "AppData", "LocalAppData", "HomeDrive", "HomePath"} {
+		if !DotenvPlantRefused(name) {
+			t.Errorf("%s (the spelling Windows shows) is not refused: the question must not depend on the case", name)
+		}
+	}
+	for _, name := range []string{"PROGRAMDATA", "ALLUSERSPROFILE"} {
+		if DotenvPlantRefused(name) {
+			t.Errorf("%s is refused: a machine-wide directory moves no user's config home, and the class refuses on evidence of a reader", name)
+		}
+	}
+}
+
 // The opt-in is the execution class's escape, as it is the routing class's:
 // the operator's export decides, the file's own line does not (a planted
 // value reads as nothing said, whatever the file put beside it).
