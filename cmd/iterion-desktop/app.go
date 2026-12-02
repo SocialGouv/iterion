@@ -455,8 +455,11 @@ func (a *App) restartServerForCurrentProject(ctx context.Context) (*Project, err
 	}
 
 	a.server.Stop()
-	// The stopped server serves nothing until Start succeeds below.
+	// The stopped server serves nothing until Start succeeds below, and it
+	// comes back on another port: a pane registered on its URL would reload
+	// onto a closed port, so it leaves the registry.
 	a.mu.Lock()
+	a.dropConnsOnServerLocked(a.embeddedURL)
 	a.embeddedProjectID, a.embeddedURL = "", ""
 	a.mu.Unlock()
 	addr, err := a.server.Start(ctx, dir, storeDir)
@@ -468,6 +471,9 @@ func (a *App) restartServerForCurrentProject(ctx context.Context) (*Project, err
 	a.embeddedProjectID, a.embeddedURL = "", a.serverURL
 	if current != nil {
 		a.embeddedProjectID = current.ID
+		// As at startup, the project the server now serves is open: the
+		// reloaded workspace shows its pane.
+		a.registerConnLocked(&activeConn{id: current.ID, kind: ProjectKindLocal, serverURL: a.serverURL})
 	}
 	url := a.serverURL
 	a.mu.Unlock()

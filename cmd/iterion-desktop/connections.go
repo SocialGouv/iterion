@@ -80,6 +80,23 @@ func (a *App) registerConnLocked(c *activeConn) {
 	a.conns[c.id] = c
 }
 
+// dropConnsOnServerLocked removes every connection registered on serverURL
+// (a server that stopped), stopping its refresh loop. Caller holds a.mu.
+func (a *App) dropConnsOnServerLocked(serverURL string) {
+	if serverURL == "" {
+		return
+	}
+	for id, c := range a.conns {
+		if c.serverURL != serverURL {
+			continue
+		}
+		if c.cancel != nil {
+			c.cancel()
+		}
+		delete(a.conns, id)
+	}
+}
+
 // OpenConnection activates the connection with the given id (a local project
 // or a cloud connection from the MRU) into the workspace registry and returns
 // its Project. Idempotent: re-opening an already-open connection refreshes it.
@@ -112,10 +129,9 @@ func (a *App) OpenConnection(id string) (*Project, error) {
 // already open in another pane shares the one daemon.
 func (a *App) openLocalConn(p *Project) error {
 	// Daemons opted out (ITERION_DESKTOP_ATTACH_DAEMON=0): the one embedded
-	// server is the only local backend. The project it serves opens on it —
-	// registered afresh, since a switch or the first-run wizard restarts it on
-	// a new port without touching the registry. Any other project would need
-	// a daemon, so say so instead of starting one.
+	// server is the only local backend. The project it serves opens on it,
+	// registered afresh on the server's current URL. Any other project would
+	// need a daemon, so say so instead of starting one.
 	if !attachDaemonEnabled() {
 		a.mu.Lock()
 		defer a.mu.Unlock()
