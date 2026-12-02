@@ -96,13 +96,6 @@ jobs:
           # GITHUB_ENV so cosign + syft don't have to recompute it.
           echo "BIN=${OUTPUT}" >> "$GITHUB_ENV"
 
-      # No release binary carries the exact-births build tag (ADR-181 D1):
-      # the probe reads the binary's buildinfo and fails the job when the tag
-      # is there, before anything signs or uploads it.
-      - name: Probe the binary's build tags
-        shell: bash
-        run: sh scripts/ci/exact-tag-probe.sh "${BIN}"
-
       # ─── Supply-chain attestation (Sprint-8 hardening) ─────────────
       # Only run on the linux/amd64 leg: SBOM is per-source, not per-
       # arch, so producing one artifact (rather than six copies) keeps
@@ -131,6 +124,16 @@ jobs:
       - name: Install cosign
         uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
 
+      # No release binary carries the Exact build tag (ADR-181 D1). Every
+      # step that signs, uploads or releases is immediately preceded by the
+      # artifact probe over the paths that step ships: it reads the buildinfo
+      # of each Go binary there, however it was built, and fails the job on
+      # the tag. internal/ciguard (exact_release_source_test.go) pins each
+      # pair.
+      - name: Probe the binary before signing it
+        shell: bash
+        run: sh scripts/ci/exact-tag-probe.sh --payload "${BIN}"
+
       - name: Sign binary (cosign keyless OIDC)
         # Keyless mode uses the GH Actions OIDC token issued under
         # `id-token: write` (already declared at workflow level), so no
@@ -143,16 +146,15 @@ jobs:
             --output-signature "${BIN}.sig" \
             --output-certificate "${BIN}.pem"
 
-      # The upload names the probed binary and its sidecars, never a glob:
-      # a file another step writes next to it does not ship unprobed.
+      - name: Probe what the artifact uploads
+        shell: bash
+        run: sh scripts/ci/exact-tag-probe.sh --payload iterion-${{ matrix.goos }}-${{ matrix.goarch }}* iterion-sbom.spdx.json iterion-sbom.cdx.json
+
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: iterion-${{ matrix.goos }}-${{ matrix.goarch }}
           path: |
-            ${{ env.BIN }}
-            ${{ env.BIN }}.sha256
-            ${{ env.BIN }}.sig
-            ${{ env.BIN }}.pem
+            iterion-${{ matrix.goos }}-${{ matrix.goarch }}*
             iterion-sbom.spdx.json
             iterion-sbom.cdx.json
 
@@ -198,6 +200,18 @@ jobs:
           export VERSION
           tags="$(git ls-remote --tags --refs origin 'v*')"
           printf '%s\n' "$tags" | bash scripts/ci/release-line-latest.sh >> "$GITHUB_OUTPUT"
+
+      # The probe reads Go buildinfo with `go version -m`.
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # The release attaches what it downloaded: probed again here, at the
+      # last boundary, whatever job uploaded it.
+      - name: Probe what the release attaches
+        shell: bash
+        run: sh scripts/ci/exact-tag-probe.sh --payload artifacts/*
 
       - name: Create GitHub release
         uses: softprops/action-gh-release@3d0d9888cb7fd7b750713d6e236d1fcb99157228 # v3.0.2
@@ -259,6 +273,12 @@ jobs:
         run: |
           helm dependency update charts/iterion
           helm package charts/iterion --destination dist/
+
+      # The chart holds no binary; it is probed like every payload this
+      # workflow ships, so the rule has no exception to keep.
+      - name: Probe the chart before pushing it
+        shell: bash
+        run: sh scripts/ci/exact-tag-probe.sh --payload dist/iterion-*.tgz
 
       - name: Push chart to OCI
         id: chart-push

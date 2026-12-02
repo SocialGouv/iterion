@@ -103,7 +103,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev \
             libsoup-3.0-dev libfuse2 patchelf desktop-file-utils dpkg-dev \
-            librsvg2-common gtk-update-icon-cache wget xxd
+            librsvg2-common gtk-update-icon-cache wget xxd squashfs-tools zstd
 
       - name: Install AppImage tooling
         if: matrix.package == 'appimage'
@@ -182,78 +182,9 @@ jobs:
           case "$GOOS_GOARCH" in
             linux/amd64)      task desktop:build:linux:amd64 ;;
             linux/arm64)      task desktop:build:linux:arm64 ;;
-            darwin/universal)
-              # Wails compiles each architecture slice, merges them with the
-              # `lipo` it finds on PATH, then deletes them. A lipo hook ahead
-              # of the real one probes every slice's build tags before the
-              # merge (scripts/ci/exact-tag-probe.sh --before-lipo) and lists
-              # the slices it probed for the probe step below.
-              hook="${RUNNER_TEMP}/exact-tag-probe-lipo"
-              real_lipo="$(command -v lipo)"
-              mkdir -p "$hook"
-              : > "$hook/slices"
-              printf '#!/bin/sh\nexec sh "%s" --before-lipo "%s" "%s" -- "$@"\n' \
-                "$PWD/scripts/ci/exact-tag-probe.sh" "$real_lipo" "$hook/slices" > "$hook/lipo"
-              chmod +x "$hook/lipo"
-              PATH="$hook:$PATH" task desktop:build:darwin:universal
-              ;;
+            darwin/universal) task desktop:build:darwin:universal ;;
             windows/amd64)    task desktop:build:windows:amd64 ;;
             windows/arm64)    task desktop:build:windows:arm64 ;;
-            *) echo "Unsupported platform: $GOOS_GOARCH" >&2; exit 1 ;;
-          esac
-
-      # No desktop artefact carries the exact-births build tag (ADR-181 D1):
-      # the probe reads each built binary's buildinfo before anything
-      # packages, signs or uploads it. The macOS universal binary is a fat
-      # Mach-O, whose buildinfo `go version -m` reads from the first slice
-      # only: its slices were probed before lipo (the hook above), and each
-      # slice of the merged binary is extracted and probed again here.
-      - name: Probe the desktop binary's build tags
-        shell: bash
-        env:
-          GOOS_GOARCH: ${{ matrix.platform }}
-          ARTIFACT_NAME: ${{ matrix.artifact_name }}
-        run: |
-          set -euo pipefail
-          case "$GOOS_GOARCH" in
-            linux/*)
-              sh scripts/ci/exact-tag-probe.sh "build/bin/${ARTIFACT_NAME}"
-              ;;
-            windows/*)
-              mapfile -t exes < <(find cmd/iterion-desktop/build/bin -maxdepth 1 -name '*.exe' ! -name '*-installer.exe')
-              if [ "${#exes[@]}" -eq 0 ]; then
-                echo "no portable .exe under cmd/iterion-desktop/build/bin to probe" >&2
-                exit 1
-              fi
-              sh scripts/ci/exact-tag-probe.sh "${exes[@]}"
-              ;;
-            darwin/universal)
-              probed="$(grep -c . "${RUNNER_TEMP}/exact-tag-probe-lipo/slices" || true)"
-              if [ "${probed:-0}" -lt 2 ]; then
-                echo "the lipo hook probed ${probed:-0} slice(s): wails merged the universal binary without it" >&2
-                exit 1
-              fi
-              thin="$(mktemp -d)"
-              bins=(build/bin/*.app/Contents/MacOS/*)
-              for bin in "${bins[@]}"; do
-                if [ ! -f "$bin" ]; then
-                  echo "$bin: not a binary under build/bin/*.app/Contents/MacOS to probe" >&2
-                  exit 1
-                fi
-                # A plain assignment, so a failing lipo fails the step: a
-                # command substitution in a for list does not trip errexit.
-                archs="$(lipo -archs "$bin")"
-                read -r -a arch_list <<< "$archs"
-                if [ "${#arch_list[@]}" -lt 2 ]; then
-                  echo "$bin: lipo -archs lists '${archs}', fewer than the two slices of a universal binary" >&2
-                  exit 1
-                fi
-                for arch in "${arch_list[@]}"; do
-                  lipo "$bin" -thin "$arch" -output "$thin/$arch"
-                  sh scripts/ci/exact-tag-probe.sh "$thin/$arch"
-                done
-              done
-              ;;
             *) echo "Unsupported platform: $GOOS_GOARCH" >&2; exit 1 ;;
           esac
 
@@ -403,14 +334,6 @@ jobs:
             *) echo "Unsupported arch: $ARCH" >&2; exit 1 ;;
           esac
 
-      # The .deb ships this CLI too: probed like the desktop binary above.
-      - name: Probe the CLI binary's build tags
-        if: matrix.package == 'appimage'
-        shell: bash
-        env:
-          PLATFORM: ${{ matrix.platform }}
-        run: sh scripts/ci/exact-tag-probe.sh "build/bin/iterion-linux-${PLATFORM##*/}"
-
       - name: Bundle Linux .deb package
         if: matrix.package == 'appimage'
         shell: bash
@@ -530,6 +453,19 @@ jobs:
             exit 1
           fi
 
+      # No desktop artefact carries the Exact build tag (ADR-181 D1). Every
+      # step that signs, uploads or releases is immediately preceded by the
+      # artifact probe over the paths that step ships: it opens each package
+      # (zip, AppImage, .deb, tarball, NSIS installer), reads the buildinfo
+      # of every Go binary inside, a universal binary slice by slice, and
+      # fails the job on the tag. internal/ciguard
+      # (exact_release_source_test.go) pins each pair.
+      - name: Probe the artefacts before signing them
+        shell: bash
+        env:
+          ARTIFACT_NAME: ${{ matrix.artifact_name }}
+        run: sh scripts/ci/exact-tag-probe.sh --payload ${ARTIFACT_NAME}*
+
       - name: Sign artefacts (Ed25519)
         env:
           UPDATER_ED25519_PRIVATE: ${{ secrets.UPDATER_ED25519_PRIVATE }}
@@ -538,6 +474,10 @@ jobs:
         run: |
           shopt -s nullglob
           ./scripts/desktop/sign-release.sh ${ARTIFACT_NAME}*
+
+      - name: Probe what the artifact uploads
+        shell: bash
+        run: sh scripts/ci/exact-tag-probe.sh --payload ${{ matrix.artifact_name }}*
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -569,6 +509,19 @@ jobs:
           path: artefacts
           merge-multiple: true
 
+      # The probe reads Go buildinfo with `go version -m` and opens the
+      # packages it is handed: AppImages with unsquashfs, NSIS installers
+      # with 7z, .deb with ar and tar (zstd members), zips with unzip.
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Install the probe's package readers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y squashfs-tools p7zip-full zstd binutils unzip
+
       - name: Verify updater signing secret
         env:
           UPDATER_ED25519_PRIVATE: ${{ secrets.UPDATER_ED25519_PRIVATE }}
@@ -579,11 +532,21 @@ jobs:
             exit 1
           fi
 
+      # The manifest signs what the build jobs uploaded: probed again here,
+      # at the last boundary, whatever job uploaded it.
+      - name: Probe the artefacts before the manifest signs them
+        shell: bash
+        run: sh scripts/ci/exact-tag-probe.sh --payload artefacts
+
       - name: Generate manifest
         env:
           UPDATER_ED25519_PRIVATE: ${{ secrets.UPDATER_ED25519_PRIVATE }}
           VERSION: ${{ github.ref_name }}
         run: ./scripts/desktop/generate-manifest.sh artefacts
+
+      - name: Probe what the release attaches
+        shell: bash
+        run: sh scripts/ci/exact-tag-probe.sh --payload artefacts/iterion-desktop-*
 
       - name: Attach artefacts to release
         uses: softprops/action-gh-release@3d0d9888cb7fd7b750713d6e236d1fcb99157228 # v3.0.2
