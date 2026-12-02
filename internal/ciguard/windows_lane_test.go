@@ -713,6 +713,12 @@ func TestWindowsLaneStaysAdvisoryAndBudgeted(t *testing.T) {
 	if got, want := wf.Concurrency.CancelInProgress, "${{ github.event_name == 'pull_request' }}"; got != want {
 		t.Errorf("%s concurrency cancel-in-progress is %q, want %q", windowsWorkflowPath, got, want)
 	}
+	// GitHub compares concurrency group names case-insensitively: only the
+	// workflow's own name, first, keeps this group apart from another
+	// workflow's, whatever its name's case.
+	if !strings.HasPrefix(wf.Concurrency.Group, "${{ github.workflow }}-") {
+		t.Errorf("%s concurrency group %q does not open with `${{ github.workflow }}-`: only the workflow's own name keeps its group apart from another workflow's", windowsWorkflowPath, wf.Concurrency.Group)
+	}
 	for _, key := range []string{"github.event.pull_request.number", "github.event_name"} {
 		if !strings.Contains(wf.Concurrency.Group, key) {
 			t.Errorf("%s concurrency group %q is not keyed by %s: a pending run waits in one group per event, and a newer one replaces it", windowsWorkflowPath, wf.Concurrency.Group, key)
@@ -754,8 +760,10 @@ func TestWindowsLaneStaysAdvisoryAndBudgeted(t *testing.T) {
 	}
 }
 
-// dailyCron is a schedule that fires once a day: a fixed minute and hour.
-var dailyCron = regexp.MustCompile(`^[0-9]{1,2} [0-9]{1,2} \* \* \*$`)
+// dailyCron is a schedule that fires once a day: a fixed minute (0-59) and
+// hour (0-23). GitHub refuses a workflow whose cron is out of range, and a
+// refused workflow runs on no event.
+var dailyCron = regexp.MustCompile(`^[0-5]?[0-9] (?:[01]?[0-9]|2[0-3]) \* \* \*$`)
 
 // checkLaneWorkflowName requires the lane's `name:` to be its own: set, the
 // name of no other workflow, and absent from every `workflow_run.workflows`
@@ -778,7 +786,7 @@ func checkLaneWorkflowName(t *testing.T, name string) {
 		if err := yaml.Unmarshal(mustRead(t, p), &other); err != nil {
 			t.Fatalf("parse %s: %v", p, err)
 		}
-		if filepath.Base(p) != filepath.Base(windowsWorkflowPath) && other.Name == name {
+		if filepath.Base(p) != filepath.Base(windowsWorkflowPath) && strings.EqualFold(other.Name, name) {
 			t.Errorf("%s is named %q, as %s is: a concurrency group keyed by `github.workflow` and a workflow_run listener of that name mix the two workflows' runs", windowsWorkflowPath, name, p)
 		}
 		on, _ := other.On.(map[string]any)
@@ -786,7 +794,7 @@ func checkLaneWorkflowName(t *testing.T, name string) {
 		listens, _ := run["workflows"].([]any)
 		for _, w := range listens {
 			listened++
-			if w == name {
+			if s, _ := w.(string); strings.EqualFold(s, name) {
 				t.Errorf("%s listens on workflow_run of %q, the Windows lane's name: it would read the lane's runs", p, name)
 			}
 		}
