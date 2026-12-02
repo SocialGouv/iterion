@@ -430,11 +430,28 @@ interface TagListFieldProps {
   /** The values are literals (a permission rule), not labels: dedupe
    *  case-sensitively and do not split on a comma. */
   literalValues?: boolean;
+  /** Says why a value may not be added, null when it may: a refused value
+   *  is not added, and the reason shows under the field until the next
+   *  change. */
+  validate?: (value: string) => string | null;
 }
 
-export function TagListField({ label, values, onChange, placeholder = "Add...", help, literalValues }: TagListFieldProps) {
+export function TagListField({ label, values, onChange, placeholder = "Add...", help, literalValues, validate }: TagListFieldProps) {
+  const [refused, setRefused] = useState<string | null>(null);
+  const accept = (next: string[]) => {
+    for (const v of next) {
+      if (values.includes(v)) continue;
+      const why = validate?.(v);
+      if (why) {
+        setRefused(`"${v}" is not added: ${why}`);
+        return;
+      }
+    }
+    setRefused(null);
+    onChange(next);
+  };
   return (
-    <FieldRow label={label} help={help}>
+    <FieldRow label={label} help={help} error={refused ?? undefined}>
       {({ inputId }) => (
         /* 512 chars, a truncation: a longer value is cut on commit, with
           nothing said. The `literalValues` lists (the permission rules) are
@@ -444,7 +461,7 @@ export function TagListField({ label, values, onChange, placeholder = "Add...", 
         <TagInput
           id={inputId}
           value={values}
-          onChange={onChange}
+          onChange={accept}
           placeholder={placeholder}
           maxTagLength={512}
           literalValues={literalValues}

@@ -250,7 +250,7 @@ export default function WorkflowSettingsForm() {
                 required
                 value={name}
                 onChange={(v) => renameResource(name, v)}
-                validate={(v) => (!v.trim() ? "Name required" : null)}
+                validate={(v) => (!v.trim() ? "Name required" : dslNameError(v))}
               />
             </div>
             <div className="w-24">

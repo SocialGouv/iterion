@@ -86,6 +86,7 @@ export default function ToolForm({ decl }: Props) {
         label="Needs (resources)"
         values={decl.needs ?? []}
         onChange={(v) => updateTool(decl.name, { needs: v.length > 0 ? v : undefined })}
+        validate={dslNameError}
         placeholder="Add resource name (e.g. godot)..."
       />
     </div>

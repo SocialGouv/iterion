@@ -2,6 +2,7 @@ import { useCallback } from "react";
 
 import { useDocumentStore } from "@/store/document";
 import type { MCPConfigDecl } from "@/api/types";
+import { dslNameError } from "@/lib/dslName";
 import { CheckboxField, TagListField } from "./FormField";
 
 interface Props {
@@ -64,12 +65,14 @@ export default function MCPConfigFields({ scope, value, onChange }: Props) {
           label="Servers (allow)"
           values={value?.servers ?? []}
           onChange={(v) => set({ servers: v.length > 0 ? v : undefined })}
+          validate={dslNameError}
           placeholder="server name..."
         />
         <TagListField
           label="Servers (disable)"
           values={value?.disable ?? []}
           onChange={(v) => set({ disable: v.length > 0 ? v : undefined })}
+          validate={dslNameError}
           placeholder="server name..."
         />
       </div>

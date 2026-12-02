@@ -313,6 +313,7 @@ export default function AgentForm({ decl, kind }: Props) {
         label="Needs (resources)"
         values={decl.needs ?? []}
         onChange={(v) => update({ needs: v.length > 0 ? v : undefined })}
+        validate={dslNameError}
         placeholder="Add resource name (e.g. godot)..."
       />
       <CheckboxField

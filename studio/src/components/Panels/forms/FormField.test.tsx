@@ -56,6 +56,30 @@ describe("TagListField", () => {
   });
 });
 
+describe("TagListField validate", () => {
+  it("does not add a value its check refuses, and says why", () => {
+    const onChange = vi.fn();
+    render(
+      <TagListField
+        label="Servers"
+        values={["github"]}
+        onChange={onChange}
+        validate={(v) => (v.includes("-") ? "holds a hyphen" : null)}
+      />,
+    );
+    const input = screen.getByLabelText("Servers");
+    fireEvent.change(input, { target: { value: "github-mcp" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toContain('"github-mcp" is not added: holds a hyphen');
+
+    fireEvent.change(input, { target: { value: "forge" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onChange).toHaveBeenCalledWith(["github", "forge"]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
 describe("PromptPickerField", () => {
   it("gives each empty slot's pencil a distinct name from its own label", () => {
     render(
