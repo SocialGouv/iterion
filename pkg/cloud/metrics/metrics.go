@@ -52,6 +52,12 @@ type Registry struct {
 	// delegate session open for the background work it launched.
 	DelegateBackgroundTotal *prometheus.CounterVec // backend, phase (waiting|settled|finalizing|abandoned)
 	RunnerHeartbeatErrors   prometheus.Counter
+	// Warm pauses (ADR-183): the runs this runner keeps warm at a human
+	// gate, how each hold ended (continued|expired|evicted|drained|
+	// superseded|cancelled|refused), and how long it lasted.
+	WarmHolds             prometheus.Gauge
+	WarmHoldOutcomesTotal *prometheus.CounterVec
+	WarmHoldSeconds       prometheus.Histogram
 	RunnerAdmissionRejected *prometheus.CounterVec // reason (schema|future_epoch)
 	RolloutEpochRegression  *prometheus.CounterVec // component (server|runner)
 
@@ -405,6 +411,19 @@ func New() *Registry {
 		Name: "iterion_delegate_background_total",
 		Help: "Delegate sessions kept open for the background work they launched, by backend and lifecycle phase (waiting | settled | finalizing: iterion asked for the report before the work was done | abandoned: work that never reported back was lost with the session).",
 	}, []string{"backend", "phase"})
+	r.WarmHolds = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "iterion_warm_holds",
+		Help: "Runs this runner keeps warm at a human gate (ADR-183): their sandbox and slot stay up until an answer, the window's end or an eviction.",
+	})
+	r.WarmHoldOutcomesTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "iterion_warm_hold_outcomes_total",
+		Help: "Warm holds by how they ended: continued in place, expired, evicted by a waiting launch, drained, superseded, cancelled, refused.",
+	}, []string{"outcome"})
+	r.WarmHoldSeconds = prometheus.NewHistogram(prometheus.HistogramOpts{
+		Name:    "iterion_warm_hold_seconds",
+		Help:    "How long a warm hold lasted, from the pause to its continuation or its park.",
+		Buckets: prometheus.ExponentialBuckets(1, 2, 13), // 1s … ~68min
+	})
 	r.RunnerHeartbeatErrors = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "iterion_runner_heartbeat_errors_total",
 		Help: "Number of NATS KV lease refresh failures encountered while a run was in flight.",
@@ -532,7 +551,7 @@ func New() *Registry {
 		r.RunsCreatedTotal, r.RunsActive, r.RunDurationSeconds,
 		r.WSConnections, r.MongoChangeStreamLagS,
 		r.NATSPendingMessages, r.NATSStalled, r.WorkspaceCloneDuration,
-		r.LLMTokensTotal, r.LLMCostUSDTotal, r.DelegateIdleDeadlockTotal, r.DelegateBackgroundTotal, r.RunnerHeartbeatErrors,
+		r.LLMTokensTotal, r.LLMCostUSDTotal, r.DelegateIdleDeadlockTotal, r.DelegateBackgroundTotal, r.RunnerHeartbeatErrors, r.WarmHolds, r.WarmHoldOutcomesTotal, r.WarmHoldSeconds,
 		r.RunnerAdmissionRejected, r.RolloutEpochRegression,
 		r.WebhookDeliveriesTotal, r.WebhookThrottledTotal,
 		r.AuthLoginsTotal, r.AuthPasswordResetsTotal,
