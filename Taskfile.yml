@@ -834,13 +834,14 @@ tasks:
       - ./{{.BINARY}} diagram {{.CLI_ARGS}}
 
   check:
-    desc: Run all checks (bot format + lint + test + golden replay + studio + pi extension + chart render gate)
+    desc: Run all checks (bot format + lint + deadcode + test + golden replay + studio + pi extension + chart render gate)
     cmds:
       # gen:check carries map:check, so the map freshness gate runs once.
       - task: gen:check
       - task: chart:check
       - task: fmt:check
       - task: lint
+      - task: deadcode
       - task: test
       - task: test:goldens
       - task: studio:check
@@ -850,6 +851,16 @@ tasks:
       - task: brand:og:check
       - task: prompt:parity
       - task: dsl:check
+
+  deadcode:
+    desc: "Dead-code gate — the vendored golang.org/x/tools deadcode (go.mod `tool`) over ./... with -test and the live,integration,clilive tags; fails on a dead function outside scripts/ci/deadcode/allowlist.tsv and baseline.tsv, on a baseline entry no longer dead and on an allowlist entry that excuses nothing (docs/development.md#the-dead-code-gate)"
+    cmds:
+      - go run -mod=vendor ./scripts/ci/deadcode
+
+  deadcode:prune:
+    desc: "Drop the baseline entries the analyser no longer reports from scripts/ci/deadcode/baseline.tsv, then judge — it only ever removes lines, a new dead function still fails"
+    cmds:
+      - go run -mod=vendor ./scripts/ci/deadcode -prune
 
   prompt:parity:
     desc: Fail if the cloud setup prompt drifted apart between the studio landing and the docs walkthrough

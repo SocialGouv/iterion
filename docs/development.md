@@ -45,8 +45,9 @@ task test              # all Go unit tests
 task test:e2e          # deterministic/stub E2E suite
 task test:goldens      # recorded bot-schema/invariant replays; no credentials
 task studio:check      # ESLint + TypeScript + Vitest
+task deadcode          # no dead function outside scripts/ci/deadcode/{allowlist,baseline}.tsv — the ratchet below
 task vuln              # govulncheck over the Go module — reachable CVEs only; needs the network
-task check             # lint + the free layer: bot format, unit, goldens, studio, pi extension, brand, DSL and map checks
+task check             # lint + deadcode + the free layer: bot format, unit, goldens, studio, pi extension, brand, DSL and map checks
 ```
 
 **A script that reads a task's exit code needs `task -x`.** Measured on the
@@ -103,6 +104,41 @@ go test -race -mod=vendor -count=1 ./pkg/<tree>/...                    # one tre
 
 `-count=1` matters whenever a child process builds code (e.g. `cmd/iterion`
 e2e binaries): Go replays cached `ok` results for inputs it cannot see.
+
+### The dead-code gate
+
+`task deadcode` (a member of `task check` and of the `test-unit` row of
+`.github/ci-gate-map.yaml`) runs `golang.org/x/tools/cmd/deadcode`, pinned by
+the `tool` directive of `go.mod` and vendored, as
+`go tool deadcode -test -tags live,integration,clilive -json ./...`: the whole
+module, test executables included (a function only a test reaches is live),
+with the build tags of the live, integration and clilive layers.
+`scripts/ci/deadcode` judges the report against two committed files next to
+it, and refuses (exit 1) on three findings:
+
+- **NEW dead code** — a function the analyser reports that neither list holds.
+  Delete it or call it; the baseline never grows to absorb it.
+- **FIXED, still in the baseline** — a `baseline.tsv` line the analyser no
+  longer reports. Remove the line: `task deadcode:prune` drops every such line
+  and only ever removes. A baseline that kept a fixed entry would hide the
+  function if it died again.
+- **STALE allowlist entry** — an `allowlist.tsv` pattern that matches no dead
+  function any more. Remove it.
+
+`allowlist.tsv` is `package-pattern<TAB>reason`: an import path, or one ending
+in `/...` for its subtree, and an argument for why dead code there is
+accepted — a build the analysis cannot see, or a tree with a dated removal.
+`baseline.tsv` is `package-path<TAB>function` (receiver-qualified, positions
+are not compared): the dead functions the module carried when the gate was
+introduced, outside the allowlist. The ratchet moves one way — each deletion
+removes its line, nothing adds one — and the gate reaches its goal, nothing
+outside the allowlist, when the file is empty. Exit 2 means the gate could not
+judge (an unreadable list, a baseline entry inside an allowlist pattern, an
+analyser that failed to load the program), not that the tree is clean.
+
+The analysis is valid for one GOOS/GOARCH and one tag set: code built only
+under another tag (the `desktop` tag of `cmd/iterion-desktop`, for one) is
+invisible to it, which is what its allowlist entry says.
 
 ## The Windows lane
 
