@@ -8,7 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/pkg/dsl/ast"
 	"github.com/SocialGouv/iterion/pkg/dsl/internal/dsltest"
+	"github.com/SocialGouv/iterion/pkg/dsl/ir"
+	"github.com/SocialGouv/iterion/pkg/dsl/parser"
 	"github.com/SocialGouv/iterion/pkg/dsl/parser/parsertest"
 )
 
@@ -73,9 +76,28 @@ func TestMigrateDryRunOverTheCorpus(t *testing.T) {
 	}
 }
 
+// compileAsProfileOne compiles a parse, its named prompts first brought back
+// to the profile-1 reading (the paragraph breaks profile 2 keeps are the one
+// reading the migration is allowed to change, and Bytes reports them).
+func compileAsProfileOne(pr *parser.ParseResult) *ir.CompileResult {
+	f := *pr.File
+	f.Prompts = make([]*ast.PromptDecl, len(pr.File.Prompts))
+	for i, p := range pr.File.Prompts {
+		q := *p
+		if !q.Inline {
+			q.Body = parser.CanonicalPromptBody(q.Body)
+		}
+		f.Prompts[i] = &q
+	}
+	return ir.Compile(&f)
+}
+
 // Every file of the frozen profile-1 corpus is read as profile 1, migrates
 // to profile 2 with exactly the literal re-spellings and the prompt
-// paragraph breaks it holds, and migrates a second time byte-identical.
+// paragraph breaks it holds, compiles to the program its profile-1 text
+// compiles to, and migrates a second time byte-identical. The compiler
+// comparison is the corpus's own witness of the literal re-spellings, apart
+// from the document oracle Bytes runs.
 func TestMigrateTheFrozenProfile1Corpus(t *testing.T) {
 	want := map[string]struct{ literals, prompts int }{
 		"async_await_mini.bot":        {0, 0},
@@ -136,6 +158,7 @@ func TestMigrateTheFrozenProfile1Corpus(t *testing.T) {
 		if headers != 1 || literals != w.literals || len(res.Prompts) != w.prompts {
 			t.Errorf("%s: %d header, %d literal and %d prompt changes, want 1, %d and %d", rel, headers, literals, len(res.Prompts), w.literals, w.prompts)
 		}
+		dsltest.AssertSameProgram(t, rel, ir.Compile(parsertest.Parse(path, string(src)).File), compileAsProfileOne(parsertest.Parse(path, string(res.Migrated))))
 		again, err := Bytes(path, res.Migrated, Options{})
 		if err != nil {
 			t.Errorf("%s: the migrated text is refused: %v", rel, err)
