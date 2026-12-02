@@ -3,6 +3,56 @@
 Generated from Conventional Commits at each release. Older majors are archived
 under [docs/changelog/](https://github.com/SocialGouv/iterion/tree/main/docs/changelog).
 
+## [7.46.0](https://github.com/SocialGouv/iterion/compare/v7.45.0...v7.46.0) (2026-12-02)
+
+### Features
+
+* **cli,studio:** the maintenance fence has a CLI and a banner every user sees (v8 L6-26) ([#4013](https://github.com/SocialGouv/iterion/issues/4013)) ([9ffa3f2](https://github.com/SocialGouv/iterion/commit/9ffa3f25848a69b9341874b7460d29017be3409d)), references [#3938](https://github.com/SocialGouv/iterion/issues/3938) [#3527](https://github.com/SocialGouv/iterion/issues/3527)
+
+    <details><summary>why</summary>
+
+    The maintenance fence (L6-26) gets a CLI and a banner every user sees.
+
+    </details>
+
+### Bug Fixes
+
+* **corpus-reading:** an unstaged deletion is gone, a conflicted rebuild is judged against HEAD, a rename is checked ([#3982](https://github.com/SocialGouv/iterion/issues/3982)) ([#4018](https://github.com/SocialGouv/iterion/issues/4018)) ([29d7258](https://github.com/SocialGouv/iterion/commit/29d7258d69ee33b077c7005ffb03aea9ef15259c)), closes [#4001](https://github.com/SocialGouv/iterion/issues/4001), references [#3932](https://github.com/SocialGouv/iterion/issues/3932)
+
+    <details><summary>why</summary>
+
+    Follow-ups of the closing adversarial round on the content-pinned golden (#3932), and Revi's R6b03d0 on #4000:
+
+    </details>
+* **main-watch:** a proposal a person reopened after main-watch closed it stays open, even while its ticket is open ([#3926](https://github.com/SocialGouv/iterion/issues/3926)) ([#4026](https://github.com/SocialGouv/iterion/issues/4026)) ([81b93f5](https://github.com/SocialGouv/iterion/commit/81b93f5a65204998713a4c93b9e9f89bd9d39abf))
+
+    <details><summary>why</summary>
+
+    Revi's R992b2b on #4014. green() read a closed marker for its own ticket as an earlier pass that commented and then failed to close, and closed the proposal again, silently. The marker cannot tell that apart from a proposal main-watch closed that a person reopened while the ticket was still open (its close failed, or a person reopened it too). The second close overrode the person, against the closing comment's own promise ("If a person reopens it, main-watch leaves it open").
+
+    </details>
+* **server:** a detached write uses the store its request read, never the Server field again ([#3897](https://github.com/SocialGouv/iterion/issues/3897)) ([#4023](https://github.com/SocialGouv/iterion/issues/4023)) ([2b91ec7](https://github.com/SocialGouv/iterion/commit/2b91ec70db375b011647a16abd9bfd96e7169f5f))
+
+    <details><summary>why</summary>
+
+    identityFromPAT marked a token used from a detached goroutine that read s.pats when it ran. TestInvitations_TokensTurnedOffAfterTheMintEndWhatTheySent sets s.pats to nil right after a PAT request, and nothing ordered the two: the race detector reported it locally on 2026-11-28 and again on 2026-12-02, so the test proved nothing either way under -race. Read after the swap, the write also went to a nil store and panicked into goSafe's recovery.
+
+    </details>
+* **studio:** bot hub demo warts — checklist refresh after a test run, no false forge_token flag, whole bot names on cards ([#4027](https://github.com/SocialGouv/iterion/issues/4027)) ([8c44178](https://github.com/SocialGouv/iterion/commit/8c44178822d4864685dcef485b0d9f5d4e61172d)), references [#4020](https://github.com/SocialGouv/iterion/issues/4020)
+
+    <details><summary>why</summary>
+
+    TestRunPane takes onRunChange(runId), fired when the run it launched starts and each time it enters a terminal status (an effect event, so a parent re-render does not re-announce). BotHome invalidates the bot's setup and the team summary (invalidateBotSetup) and the Recent runs card (botRunsKey, now next to listRuns). The First run step stayed "missing" until a page reload.
+
+    </details>
+* **train:** the landing checks a pull request before writing its branch, reads a failed push back, and leaves no stale stop ([#3927](https://github.com/SocialGouv/iterion/issues/3927)) ([#4019](https://github.com/SocialGouv/iterion/issues/4019)) ([14eb2ab](https://github.com/SocialGouv/iterion/commit/14eb2ab68d3e06780fca5d0ea0fa02b03daf558e)), references [#1](https://github.com/SocialGouv/iterion/issues/1)
+
+    <details><summary>why</summary>
+
+    The behaviour follow-ups of the bounded closing round on the review door's follow-ups, tracked on #3927:
+
+    </details>
+
 ## [7.45.0](https://github.com/SocialGouv/iterion/compare/v7.44.0...v7.45.0) (2026-12-02)
 
 ### Features
