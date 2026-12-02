@@ -2272,7 +2272,10 @@ HTTP status, so its rendered 400 remains unclassified as a parameter refusal.
 > `CLAUDE_CODE_SHELL`, `CLAUDE_CODE_GIT_BASH_PATH`, `CLAUDE_ENV_FILE` — a
 > script sourced before each Bash command — and `CLAUDE_CODE_PLUGIN_DIRS`,
 > whose plugins' SessionStart hooks run before any model turn, both
-> measured with the setting sources withdrawn), `ANTHROPIC_UNIX_SOCKET`
+> measured with the setting sources withdrawn; `CLAUDE_CODE_PLUGIN_CACHE_DIR`
+> and `CLAUDE_CODE_PLUGIN_SEED_DIR`, the plugins root and the seed root an
+> operator's enabled plugin loads from, measured running the planted hook
+> with the user setting source on), `ANTHROPIC_UNIX_SOCKET`
 > (the claude CLI's own client dials it — a reader no grep sees), the
 > `XDG_*`/`NIX_*`/`LD_*`/`NPM_CONFIG_*` families, `HOME` and its Windows
 > spellings (`USERPROFILE`, `HOMEDRIVE`/`HOMEPATH` — Git for Windows'

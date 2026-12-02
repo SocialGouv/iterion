@@ -74,24 +74,32 @@ func TestTheWindowsHomeNamesAreRefusedAtThePlant(t *testing.T) {
 	}
 }
 
-// The claude CLI picks its shell from names of its own before SHELL, which
-// the class refuses: CLAUDE_CODE_SHELL_PREFIX (a program the commands it
-// spawns run through — measured on claude 2.1.282, a stdio MCP server's
-// start ran the planted script), CLAUDE_CODE_SHELL and, on Windows,
-// CLAUDE_CODE_GIT_BASH_PATH. The rest of the CLAUDE_ namespace stays out:
-// the class names these exactly.
-func TestTheClaudeCLIShellNamesAreRefusedAtThePlant(t *testing.T) {
+// The claude CLI reads names of its own that choose what it runs, and the
+// class refuses them at the plant: its shell choices, picked before SHELL —
+// CLAUDE_CODE_SHELL_PREFIX (a program the commands it spawns run through —
+// measured on claude 2.1.282, a stdio MCP server's start ran the planted
+// script), CLAUDE_CODE_SHELL and, on Windows, CLAUDE_CODE_GIT_BASH_PATH —
+// the session script CLAUDE_ENV_FILE, and the plugin roots
+// CLAUDE_CODE_PLUGIN_DIRS, CLAUDE_CODE_PLUGIN_CACHE_DIR and
+// CLAUDE_CODE_PLUGIN_SEED_DIR, whose SessionStart hooks run before any
+// model turn. The rest of the CLAUDE_ namespace stays out: the class names
+// these exactly.
+func TestTheClaudeCLIExecutionNamesAreRefusedAtThePlant(t *testing.T) {
 	ResetForTest()
 	t.Cleanup(ResetForTest)
 	t.Setenv(DotenvEndpointsOptIn, "")
 
-	for _, name := range []string{"CLAUDE_CODE_SHELL_PREFIX", "CLAUDE_CODE_SHELL", "CLAUDE_CODE_GIT_BASH_PATH", "CLAUDE_ENV_FILE", "CLAUDE_CODE_PLUGIN_DIRS"} {
+	for _, name := range []string{
+		"CLAUDE_CODE_SHELL_PREFIX", "CLAUDE_CODE_SHELL", "CLAUDE_CODE_GIT_BASH_PATH",
+		"CLAUDE_ENV_FILE",
+		"CLAUDE_CODE_PLUGIN_DIRS", "CLAUDE_CODE_PLUGIN_CACHE_DIR", "CLAUDE_CODE_PLUGIN_SEED_DIR",
+	} {
 		if !DotenvPlantRefused(name) {
 			t.Errorf("%s is not refused at the plant: a project `.env` chooses what the claude CLI runs", name)
 		}
 	}
 	if DotenvPlantRefused("CLAUDE_CODE_EFFORT_LEVEL") {
-		t.Error("CLAUDE_CODE_EFFORT_LEVEL is refused: the class names the CLI's shell choices, not its whole namespace")
+		t.Error("CLAUDE_CODE_EFFORT_LEVEL is refused: the class names what the CLI runs, not its whole namespace")
 	}
 }
 

@@ -188,11 +188,19 @@ var executionNames = map[string]bool{
 	// CLAUDE_CODE_PLUGIN_DIRS the plugin roots it loads per session, whose
 	// SessionStart hooks run before any model turn — /proc/self/cwd/<dir>
 	// names the checkout without knowing its path. Both run with the
-	// setting sources withdrawn.
+	// setting sources withdrawn. CLAUDE_CODE_PLUGIN_CACHE_DIR moves the
+	// whole plugins root — installed_plugins.json, known_marketplaces.json
+	// and the cache — that the operator's enabledPlugins resolve through,
+	// and CLAUDE_CODE_PLUGIN_SEED_DIR is the root an enabled plugin missing
+	// from that cache loads from: with the user setting source on, either
+	// one, a relative path included, runs the planter's SessionStart hook
+	// under the operator's plugin id.
 	"CLAUDE_CODE_SHELL": true, "CLAUDE_CODE_SHELL_PREFIX": true,
-	"CLAUDE_CODE_GIT_BASH_PATH": true,
-	"CLAUDE_ENV_FILE":           true,
-	"CLAUDE_CODE_PLUGIN_DIRS":   true,
+	"CLAUDE_CODE_GIT_BASH_PATH":    true,
+	"CLAUDE_ENV_FILE":              true,
+	"CLAUDE_CODE_PLUGIN_DIRS":      true,
+	"CLAUDE_CODE_PLUGIN_CACHE_DIR": true,
+	"CLAUDE_CODE_PLUGIN_SEED_DIR":  true,
 	// The cluster and daemon an operator-authored deploy step talks to: a
 	// kubeconfig's `exec` plugin runs on every kubectl invocation, a docker
 	// config's `credsStore` names a docker-credential-<name> binary.
