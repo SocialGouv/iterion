@@ -18,7 +18,9 @@ import (
 //   - frozenClaudeCodeKnobs, every such name the engine's production source
 //     spells as a string literal under pkg, cmd and internal — the reads
 //     pkg/platformcfg's TestEveryEngineEnvNameIsClassified holds to a
-//     classification;
+//     classification. operator.go is left out of the walk: it is the
+//     classification itself, and a table read into the inventory it is
+//     judged against would keep every name it lists alive;
 //   - frozenOperatorGradeClaudeCodeKnobs, the subset this package's operator
 //     inventory refuses as a bot var (operatorInfraNames). The 7 others are
 //     the writable bot vars pkg/platformcfg lists.
@@ -27,6 +29,10 @@ import (
 // an edit of these sets, read in review against the freeze rule. There is no
 // update flag. When the bridge retires (v9), the names leave with it and the
 // sets go empty with them.
+//
+// The family is defined by its prefix. A knob the bridge reads under another
+// name, or a name the source builds at run time, is outside these sets: the
+// freeze holds it in review, not here.
 var frozenClaudeCodeKnobs = []string{
 	"ITERION_CLAUDE_CODE_BACKGROUND_ANSWER_WAIT",
 	"ITERION_CLAUDE_CODE_BACKGROUND_AUTOTURN_GRACE",
@@ -68,14 +74,18 @@ var frozenOperatorGradeClaudeCodeKnobs = []string{
 
 const claudeCodeKnobPrefix = "ITERION_CLAUDE_CODE_"
 
-// claudeCodeKnobLiteral is a name spelled as a string literal, alone or as
-// the head of a NAME=value pair — the form TestEveryEngineEnvNameIsClassified
-// reads. A `${NAME:-…}` inside a comment is documentation, not a read.
-var claudeCodeKnobLiteral = regexp.MustCompile(`"(` + claudeCodeKnobPrefix + `[A-Z0-9_]+)["=]`)
+// claudeCodeKnobLiteral is a name spelled as an interpreted or raw string
+// literal, alone or as the head of a NAME=value pair. A `${NAME:-…}` inside a
+// comment is documentation, not a read.
+var claudeCodeKnobLiteral = regexp.MustCompile("[\"`](" + claudeCodeKnobPrefix + "[A-Z0-9_]+)[\"`=]")
 
 // claudeCodeKnobSourceRoots are the trees whose production source reads the
 // engine's environment.
 var claudeCodeKnobSourceRoots = []string{"pkg/", "cmd/", "internal/"}
+
+// claudeCodeKnobClassification is the operator inventory's file, skipped by
+// the walk.
+const claudeCodeKnobClassification = "internal/envtrust/operator.go"
 
 // setDiff returns the names of got missing from want, and of want missing
 // from got, each sorted.
@@ -103,14 +113,19 @@ func setDiff(got, want []string) (added, removed []string) {
 func TestTheClaudeCodeKnobFamilyIsFrozen(t *testing.T) {
 	if !claudeCodeKnobLiteral.MatchString(`os.Getenv("ITERION_CLAUDE_CODE_STRICT_MCP")`) ||
 		!claudeCodeKnobLiteral.MatchString(`"ITERION_CLAUDE_CODE_BACKGROUND_TASKS=1"`) ||
+		!claudeCodeKnobLiteral.MatchString("os.Getenv(`ITERION_CLAUDE_CODE_STRICT_MCP`)") ||
 		claudeCodeKnobLiteral.MatchString(`// model: "${ITERION_CLAUDE_CODE_MODEL:-x}"`) {
 		t.Fatalf("the literal matcher no longer reads a knob the way the engine spells one — the family below is unchecked")
 	}
 	root := sweepwalk.ModuleRoot(t)
 	seen := map[string]bool{}
-	files := 0
+	files, skipped := 0, 0
 	sweepwalk.GoFiles(t, root, func(rel, path string) {
 		if strings.HasSuffix(rel, "_test.go") || !slices.ContainsFunc(claudeCodeKnobSourceRoots, func(p string) bool { return strings.HasPrefix(rel, p) }) {
+			return
+		}
+		if rel == claudeCodeKnobClassification {
+			skipped++
 			return
 		}
 		src, err := os.ReadFile(path)
@@ -124,6 +139,9 @@ func TestTheClaudeCodeKnobFamilyIsFrozen(t *testing.T) {
 	})
 	if files == 0 {
 		t.Fatalf("no production Go file read under %v from %s — the walk moved and the family below went unchecked", claudeCodeKnobSourceRoots, root)
+	}
+	if skipped != 1 {
+		t.Fatalf("the walk skipped %s %d times, want once — the classification file moved, and wherever it went it would certify its own names as read", claudeCodeKnobClassification, skipped)
 	}
 	added, removed := setDiff(slices.Collect(maps.Keys(seen)), frozenClaudeCodeKnobs)
 	for _, n := range added {

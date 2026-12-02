@@ -13,16 +13,22 @@ import (
 // would put the sentence back without anyone deciding it. This guard keeps the
 // two surfaces saying the decision, in both directions:
 //
-//   - no paragraph of either that names `claude_code` calls it
-//     interchangeable (clawOnlyInterchangeableClaim);
+//   - no paragraph of either that names claw, claude_code (in any of its
+//     spellings), a backend or a harness calls them interchangeable,
+//     feature-paritary or swappable (clawOnlySubject, clawOnlyInterchangeableClaim);
 //   - each still states claw as the only harness and claude_code as frozen,
 //     and links the record, so the decision cannot be quietly dropped either.
 //
 // A paragraph is read with its line breaks joined, so a sentence wrapped over
-// two lines is still the sentence it is. The other teaching pages
-// (docs/backends.md and its siblings) are out of reach here: their sweep is
-// plan unit L0-03, with its own guard.
-var clawOnlyInterchangeableClaim = regexp.MustCompile(`(?i)\binterchangeab(?:le|ility)\b`)
+// two lines is still the sentence it is. A claim in a paragraph that names
+// none of the subjects is out of reach, and so are the other teaching pages
+// (docs/backends.md and its siblings): their sweep is plan unit L0-03, with
+// its own guard.
+var clawOnlyInterchangeableClaim = regexp.MustCompile(`(?i)\b(?:interchangeab\w*|feature[- ]parit\w*|swappab\w*)`)
+
+// clawOnlySubject is what a paragraph must name for its claim to be about the
+// harnesses.
+var clawOnlySubject = regexp.MustCompile(`(?i)\bclaw\b|\bclaude[_ -]?code\b|\bbackends?\b|\bharness(?:es)?\b`)
 
 // clawOnlyRecord is the record the doctrine surfaces link.
 const clawOnlyRecord = "178-claw-is-the-only-harness.md"
@@ -67,16 +73,19 @@ func clawOnlyParagraphs(md string) []string {
 	return out
 }
 
-// clawOnlyLinkDestination is a link's target: a file name is not a sentence
-// (`049-forge-as-interchangeable-substrate.md` claims nothing about backends).
-var clawOnlyLinkDestination = regexp.MustCompile(`\]\([^)]*\)`)
+// clawOnlyLinkDestination is a link's target, which holds no whitespace: a
+// file name is not a sentence (`049-forge-as-interchangeable-substrate.md`
+// claims nothing about backends), while parenthesised prose after a bracket
+// still is one.
+var clawOnlyLinkDestination = regexp.MustCompile(`\]\([^)\s]*\)`)
 
-// clawOnlyClaims returns the paragraphs of md that call claude_code
+// clawOnlyClaims returns the paragraphs of md that call the harnesses
 // interchangeable.
 func clawOnlyClaims(md string) []string {
 	var out []string
 	for _, p := range clawOnlyParagraphs(md) {
-		if strings.Contains(p, "claude_code") && clawOnlyInterchangeableClaim.MatchString(clawOnlyLinkDestination.ReplaceAllString(p, "]")) {
+		text := clawOnlyLinkDestination.ReplaceAllString(p, "]")
+		if clawOnlySubject.MatchString(text) && clawOnlyInterchangeableClaim.MatchString(text) {
 			out = append(out, p)
 		}
 	}
@@ -90,6 +99,21 @@ func TestTheDoctrineSaysClawIsTheOnlyHarness(t *testing.T) {
 	if len(clawOnlyClaims(old)) != 1 {
 		t.Fatalf("the matcher no longer reads the interchangeability claim it exists to refuse — every doctrine page below is unchecked")
 	}
+	for _, claim := range []string{
+		"`claw` is feature-paritary with `claude_code`.",
+		"Pick `claw` or `claude_code` interchangeably on any node.",
+		"`claw` and Claude Code are interchangeable.",
+		"`claw` ↔ `claude-code` are swappable on the same node.",
+		"The two backends are meant to be interchangeable.",
+		"`claw` ↔ `claude_code`[^1](the two are interchangeable).",
+	} {
+		if len(clawOnlyClaims(claim)) != 1 {
+			t.Errorf("the matcher misses a spelling of the claim it refuses: %q", claim)
+		}
+	}
+	if got := clawOnlyClaims("| Git forge | GitHub — [ADR-049](adr/049-forge-as-interchangeable-substrate.md) and the backends |"); len(got) != 0 {
+		t.Errorf("a link destination is a file name, not a claim: %q", got)
+	}
 
 	record := forgeProseSource(t, "docs", "adr", clawOnlyRecord)
 	if !strings.Contains(record, "\n- **Status**: Accepted") {
@@ -100,7 +124,7 @@ func TestTheDoctrineSaysClawIsTheOnlyHarness(t *testing.T) {
 		name := strings.Join(page.path, "/")
 		src := forgeProseSource(t, page.path...)
 		for _, claim := range clawOnlyClaims(src) {
-			t.Errorf("%s: %q\n\tcalls claude_code interchangeable with claw: ADR-178 makes claw the only harness and claude_code a frozen bridge until v9 — state that, and keep the typed-refusal rule", name, claim)
+			t.Errorf("%s: %q\n\tcalls claw and claude_code (or the backends) interchangeable: ADR-178 makes claw the only harness and claude_code a frozen bridge until v9 — state that, and keep the typed-refusal rule", name, claim)
 		}
 		joined := strings.Join(clawOnlyParagraphs(src), "\n")
 		for _, want := range page.must {

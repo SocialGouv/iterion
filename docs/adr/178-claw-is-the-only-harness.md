@@ -83,12 +83,15 @@ them (plan decision L3-f): a future harness comes back through
 **The freeze rule**, in force from this record:
 
 - `claude_code` gains **no capability**. Its row in
-  `pkg/backend/backendcaps/registry.json` keeps its 25 capability cells as
-  they are: a cell may move only toward a typed refusal (a gap refused rather
-  than left silent) or down (the upstream CLI dropped something), never up.
+  `pkg/backend/backendcaps/registry.json` keeps its 25 capability cells, and
+  no cell is added above a typed refusal: a cell may move only toward a typed
+  refusal (a gap refused rather than left silent) or down (the upstream CLI
+  dropped something), never up, and a capability claw gains enters the row
+  as `typed-refused`.
 - It gains **no knob**. The `ITERION_CLAUDE_CODE_*` family stays the 20 names
   the engine reads today — 13 operator-grade (`internal/envtrust/operator.go`),
-  7 writable bot vars.
+  7 writable bot vars. The guard pins that family by its prefix; a knob the
+  bridge would read under another name is held by review.
 - A capability claw gains is **wired for `claude_code` only where it already
   was; otherwise it is refused there with a typed diagnostic**. The parity
   rule survives the freeze in that form: nothing works silently on one backend
@@ -148,7 +151,7 @@ As of the record's date (main `667daba07`):
 | Item | Decided | Executed on main |
 |---|---|---|
 | Doctrine: claw is the only harness | This record. | `AGENTS.md` and `docs/philosophy.md` state it (this change). The other teaching pages (`docs/backends.md`, `backend-selection.md`, the registry page, the architecture pages) still teach claw ↔ claude_code parity: unit L0-03. |
-| Freeze of `claude_code` | This record. | In force: guards pin the row's 25 cells and the 20-name knob family (see *Guards*). |
+| Freeze of `claude_code` | This record. | In force: guards pin the row's 25 cells (a new one only as `typed-refused`) and the 20-name `ITERION_CLAUDE_CODE_*` family (see *Guards*). |
 | Tier A unregistered, typed refusal everywhere | v8 pruning release, L3-04 ([#3455](https://github.com/SocialGouv/iterion/issues/3455)). | **Not executed.** The five rows are in `registry.json`; `backend: codex` (or `pi`, `kimi`, `grok`, `opencode`) compiles and runs. |
 | Stored records naming Tier A cleaned | v8, L3-03. | Not executed. |
 | Tier A code, SDK fork, CLI-agent seam, CLIs in the images | v8, L3-06 to L3-10. | Not executed. |
@@ -168,11 +171,12 @@ promise claw parity with a backend that is leaving.
 - `pkg/backend/backendcaps/claude_code_freeze_test.go` — the 25 cells of the
   `claude_code` row (name, axis, verdict, scoped verdicts, subject) are a
   literal table: any move is an edit of that table, read in review against the
-  freeze rule.
+  freeze rule. A new cell passes only when every verdict it carries is
+  `typed-refused`.
 - `internal/envtrust/claude_code_freeze_test.go` — the 20
-  `ITERION_CLAUDE_CODE_*` names the engine's source spells, and the 13 the
-  operator inventory refuses, are literal sets: a new knob, or a new
-  classification, is an edit of those sets in review.
+  `ITERION_CLAUDE_CODE_*` names the engine's source spells outside the
+  operator inventory, and the 13 that inventory refuses, are literal sets: a
+  new knob, or a new classification, is an edit of those sets in review.
 - `pkg/repomap/agenttree_test.go` — the `AGENTS.md` byte budget, which bounds
   the doctrine line this record changed.
 

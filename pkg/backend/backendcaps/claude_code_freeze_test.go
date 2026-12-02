@@ -19,7 +19,9 @@ import (
 // none on purpose. A cell that moves is an edit of this table, read in review
 // against the freeze rule: a cell may move toward `typed-refused` (a gap
 // refused instead of left silent) or down (the upstream CLI dropped it), never
-// up, and no cell is added.
+// up. A cell new to the row passes only as `typed-refused` in every verdict it
+// carries: a capability claw gains enters claude_code refused, as the parity
+// rule asks, and any other new cell is a capability the bridge gains.
 var frozenClaudeCodeCells = map[string]string{
 	"auto-memory":              "memory|shipped",
 	"auto-memory-prompt":       "memory|inert",
@@ -63,6 +65,20 @@ func frozenCellKey(c Cell) string {
 	return key + "|" + strings.Join(scoped, ",") + "|" + c.Subject
 }
 
+// refusedEverywhere reports whether every verdict of c, scoped ones included,
+// is typed-refused.
+func refusedEverywhere(c Cell) bool {
+	if c.Verdict != TypedRefused {
+		return false
+	}
+	for _, v := range c.Scoped {
+		if v != TypedRefused {
+			return false
+		}
+	}
+	return true
+}
+
 // claudeCodeFreezeViolations compares one backend row with the frozen table.
 func claudeCodeFreezeViolations(row Backend, frozen map[string]string) []string {
 	var out []string
@@ -75,8 +91,9 @@ func claudeCodeFreezeViolations(row Backend, frozen map[string]string) []string 
 		seen[c.Name] = true
 		want, ok := frozen[c.Name]
 		switch got := frozenCellKey(c); {
+		case !ok && refusedEverywhere(c):
 		case !ok:
-			out = append(out, fmt.Sprintf("cell %q (%s) is new on %s", c.Name, got, row.Name))
+			out = append(out, fmt.Sprintf("cell %q (%s) is new on %s — a new cell is allowed only as typed-refused", c.Name, got, row.Name))
 		case got != want:
 			out = append(out, fmt.Sprintf("cell %q moved on %s: frozen %s, registry %s", c.Name, row.Name, want, got))
 		}
@@ -103,7 +120,7 @@ func TestTheClaudeCodeRowIsFrozen(t *testing.T) {
 		t.Fatalf("the %s row has no cells — the registry decode broke, and every comparison below would pass on nothing", ClaudeCode)
 	}
 	for _, v := range claudeCodeFreezeViolations(*row, frozenClaudeCodeCells) {
-		t.Errorf("%s\n\tADR-178 freezes claude_code: no capability is added, a gap is refused with a typed diagnostic. A cell moves only toward typed-refused or down, by an edit of frozenClaudeCodeCells read in review — never by regenerating the golden", v)
+		t.Errorf("%s\n\tADR-178 freezes claude_code: no capability is added, a gap is refused with a typed diagnostic. A cell enters the row only as typed-refused, and moves only toward typed-refused or down, by an edit of frozenClaudeCodeCells read in review — never by regenerating the golden", v)
 	}
 }
 
@@ -121,6 +138,7 @@ func TestTheClaudeCodeFreezeSeesEveryMove(t *testing.T) {
 		{"cell gone", []Cell{{Name: "a", Axis: "x", Verdict: "shipped"}}, `cell "b" left`},
 		{"scoped", []Cell{{Name: "a", Axis: "x", Verdict: "shipped", Scoped: map[string]string{"runner": "shipped"}}, {Name: "b", Axis: "y", Verdict: "unknown"}}, `cell "a" moved`},
 		{"duplicate", []Cell{{Name: "a", Axis: "x", Verdict: "shipped"}, {Name: "a", Axis: "x", Verdict: "shipped"}, {Name: "b", Axis: "y", Verdict: "unknown"}}, `appears twice`},
+		{"new cell with a scope above typed-refused", []Cell{{Name: "a", Axis: "x", Verdict: "shipped"}, {Name: "b", Axis: "y", Verdict: "unknown"}, {Name: "c", Axis: "z", Verdict: TypedRefused, Scoped: map[string]string{"runner": "shipped"}}}, `cell "c" (z|typed-refused|runner=shipped|) is new`},
 	} {
 		got := claudeCodeFreezeViolations(Backend{Name: "stub", Cells: tc.cells}, frozen)
 		if len(got) != 1 || !strings.Contains(got[0], tc.want) {
@@ -130,5 +148,11 @@ func TestTheClaudeCodeFreezeSeesEveryMove(t *testing.T) {
 	unchanged := []Cell{{Name: "a", Axis: "x", Verdict: "shipped", Evidence: []string{"moved.go:1"}, Detail: "rewritten"}, {Name: "b", Axis: "y", Verdict: "unknown"}}
 	if got := claudeCodeFreezeViolations(Backend{Name: "stub", Cells: unchanged}, frozen); len(got) != 0 {
 		t.Errorf("evidence and detail follow the code and are not frozen, got %q", got)
+	}
+	// The parity rule refuses on claude_code what claw gains: that cell enters
+	// the row as typed-refused and is not a move.
+	refused := append(slices.Clone(unchanged), Cell{Name: "c", Axis: "z", Verdict: TypedRefused})
+	if got := claudeCodeFreezeViolations(Backend{Name: "stub", Cells: refused}, frozen); len(got) != 0 {
+		t.Errorf("a new cell refused with a typed diagnostic is the freeze rule's own answer, got %q", got)
 	}
 }
