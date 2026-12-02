@@ -131,12 +131,14 @@ func (a *App) openLocalConn(p *Project) error {
 	// Daemons opted out (ITERION_DESKTOP_ATTACH_DAEMON=0): the one embedded
 	// server is the only local backend. The project it serves opens on it,
 	// registered afresh on the server's current URL. Any other project would
-	// need a daemon, so say so instead of starting one.
+	// need a daemon, so say so instead of starting one. The workspace offers
+	// no project switch (a pane cannot call the bindings), so the way out the
+	// message names is the setting itself.
 	if !attachDaemonEnabled() {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if a.embeddedURL == "" || p.ID != a.embeddedProjectID {
-			return fmt.Errorf("ITERION_DESKTOP_ATTACH_DAEMON is off, so Studio serves only the project it was started on; switch to %q to open it, or turn the setting back on", p.Name)
+			return fmt.Errorf("ITERION_DESKTOP_ATTACH_DAEMON is off, so Studio serves only the project it started on, and %q would need its own daemon: unset ITERION_DESKTOP_ATTACH_DAEMON and restart Studio to open it", p.Name)
 		}
 		a.registerConnLocked(&activeConn{id: p.ID, kind: ProjectKindLocal, serverURL: a.embeddedURL})
 		return nil

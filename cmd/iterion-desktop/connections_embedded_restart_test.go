@@ -6,6 +6,7 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -71,5 +72,28 @@ func TestRestartEmbeddedServer_DropsThePanesOfTheStoppedServer(t *testing.T) {
 				t.Fatalf("switched-to project registered as %+v, want the restarted server", c)
 			}
 		})
+	}
+}
+
+// With daemons off, the refusal of another project names a way out the
+// desktop offers. The workspace has no project switch (a pane cannot call
+// the bindings), so it names the setting and a restart, not a switch.
+func TestOpenLocalConn_AttachOffRefusalNamesAWayOut(t *testing.T) {
+	t.Setenv("ITERION_HOME", t.TempDir())
+	t.Setenv("ITERION_DESKTOP_ATTACH_DAEMON", "0")
+	forbidDaemonSpawn(t)
+	app := &App{embeddedProjectID: "current", embeddedURL: "http://127.0.0.1:6666/"}
+	err := app.openLocalConn(&Project{ID: "other", Name: "beta", Dir: t.TempDir()})
+	if err == nil {
+		t.Fatal("openLocalConn(another project) with daemons off = nil, want a refusal")
+	}
+	msg := err.Error()
+	for _, want := range []string{`"beta"`, "unset ITERION_DESKTOP_ATTACH_DAEMON", "restart Studio"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("refusal %q does not contain %q", msg, want)
+		}
+	}
+	if strings.Contains(strings.ToLower(msg), "switch") {
+		t.Errorf("refusal %q points at a project switch the workspace does not offer", msg)
 	}
 }
