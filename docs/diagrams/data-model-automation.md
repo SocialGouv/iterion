@@ -292,7 +292,7 @@ erDiagram
 ```
 
 - **One document per registered step** of `iterion migrate epoch` ([migration runner](../agents/ops/migration-runner.md)); a swap is a replace filtered on `revision`, `state` and `census.fingerprint`.
-- **The boot floor reads it**: a server refuses a ledger recording a step it does not know as applying or applied. A missing collection is an empty ledger; nothing creates it until a step records.
+- **The boot floor reads it**: the server and every runner pod refuse a ledger recording a step they do not know as applying or applied, or as censused after an apply, and the other refusals the [migration runner](../agents/ops/migration-runner.md#the-boot-floor) page lists. A missing collection is an empty ledger; nothing creates it until a step records.
 
 ## Collections
 

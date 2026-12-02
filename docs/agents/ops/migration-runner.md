@@ -78,16 +78,34 @@ census opens the database without the store's `EnsureSchema`.
 
 The cloud server and every runner pod read the ledger right after opening
 the Mongo store (`migrationFloor.enforce`, `cmd/iterion/migrate_floor.go`) —
-after the store's own index ensure, before any other schema ensure, the fleet
-registry join and, for a runner, the queue consumer bind and the rollout epoch
-claim — and refuse to boot when an entry is `applying`/`applied` for a step
-this binary does not know (a newer binary migrated the store), was applied
-under a capability it does not compile in, carries a state it does not know,
-or when a `Boot` step is not applied. A `censused` entry of an unknown step
-passes: a newer binary's census rehearsal must not stop the running fleet.
+after the NATS stream and KV ensure (`natsq.Connect`) and the store's own
+index ensure, before the other Mongo schema ensures, the fleet registry join
+and, for a runner, the queue consumer bind and the rollout epoch claim — and
+refuse to boot when an entry is `applying`/`applied` for a step this binary
+does not know (a newer binary migrated the store), was applied under a
+capability it does not compile in, carries a state it does not know, or when
+a `Boot` step is not applied. A `censused` entry of an unknown step passes —
+a newer binary's census rehearsal must not stop the running fleet — unless
+the ledger records an apply of it: a census that finds records to change
+again on an applied step moves it to `censused` and keeps the apply record,
+so an older binary still refuses it, and a binary whose step is `Boot`
+refuses until the next `--apply`.
+
+The floor guards what the steps change in Mongo. A refused process has
+already ensured its NATS streams and KV buckets (the queue, the rollout
+epoch, the fleet registry) to its own configuration, so a step that changes
+those is not protected by it.
+
+The floor is read once, at boot: a process already serving when a step is
+applied keeps serving and writing. Run `--apply` only once the previous
+generation is drained — no fleet registry member runs a binary that does
+not know the step. The one-shot commands that write records into the cloud
+store, `iterion migrate to-cloud` and `iterion migrate orgs`, do not check
+the floor: run them with a binary that knows every step the ledger records.
 
 **Escape hatch:** `--skip-migration-floor`, one flag per process —
 `iterion server --skip-migration-floor`, `iterion runner
 --skip-migration-floor` — boots that process anyway and logs each overridden
-refusal (`migration floor skipped`); setting it on one leaves the other's floor
-closed. Local mode does not check the floor.
+refusal at error level (`migration floor skipped`), whatever
+`ITERION_LOG_LEVEL` says; setting it on one leaves the other's floor closed.
+Local mode does not check the floor.
