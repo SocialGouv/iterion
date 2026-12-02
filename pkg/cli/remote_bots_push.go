@@ -90,7 +90,7 @@ func readBundleSource(src string) (map[string]string, []string, error) {
 		}
 		dir = tmp
 	}
-	files, err := botsource.ReadBundleDir(dir)
+	files, err := botsource.ReadBundleDir(dir, botsource.StoreReadLimits)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -401,7 +402,7 @@ func TestBotSourceImport_AZipBombStopsAtTheStoreCap(t *testing.T) {
 		t.Fatalf("the bomb is %d bytes, want a small archive", buf.Len())
 	}
 	w := importBot(t, s, editor, "bomb", buf.Bytes(), false)
-	want := fmt.Sprintf("total size exceeds limit (%d bytes)", botsource.MaxBundleBytes)
+	want := fmt.Sprintf("add up to more than %d bytes (MaxBytes)", botsource.MaxBundleBytes)
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), want) {
 		t.Fatalf("a 250 MiB zip bomb = %d: %s, want 400 naming %q", w.Code, w.Body.String(), want)
 	}
@@ -431,7 +432,7 @@ func TestBotSourceImport_AFolderPastTheStoreCapsIsRefusedBeforeWriting(t *testin
 		parts []folderPart
 		want  string
 	}{
-		"513 files": {many, "invalid bot upload: the folder upload has 513 files"},
+		"513 files": {many, "invalid bot upload: the folder upload has more than 512 files the bundle keeps"},
 		"6 MiB":     {[]folderPart{{botsource.MainBotFile, []byte(testBotMain)}, {"prompts/a.md", half}, {"prompts/b.md", half}}, "invalid bot upload: the folder upload is over the"},
 		"17 segments": {[]folderPart{
 			{botsource.MainBotFile, []byte(testBotMain)},
@@ -492,5 +493,53 @@ func TestBotSourceImport_AReplaceHonoursTheVersionAndIDItRead(t *testing.T) {
 	bad := importBotFields(t, s, editor, "pinned", mine, map[string]string{"replace": "true", "version": "v3"})
 	if bad.Code != http.StatusBadRequest {
 		t.Fatalf("a non-numeric version = %d: %s, want 400", bad.Code, bad.Body.String())
+	}
+}
+
+// A folder upload's parts the bundle reader skips are neither written nor
+// counted: a folder holding a node_modules tree of more parts than the store
+// holds files, one of them past the path bounds, imports as its bundle.
+func TestBotSourceImport_AFolderTreeTheReaderSkipsIsNotCounted(t *testing.T) {
+	parts := []folderPart{{botsource.MainBotFile, []byte(testBotMain)}, {"node_modules/" + strings.Repeat("d/", bundle.MaxPathSegments) + "deep.js", []byte("x\n")}}
+	for i := 0; i < botsource.MaxBundleFiles+10; i++ {
+		parts = append(parts, folderPart{fmt.Sprintf("node_modules/p%03d/index.js", i), []byte("module.exports = 1\n")})
+	}
+	s, editor, _ := newBotSourceTestServer(t)
+	w := importFolder(t, s, editor, "nmfolder", parts, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("folder import = %d: %s, want the bundle imported", w.Code, w.Body.String())
+	}
+	if bs, ok := storedBot(t, s, "nmfolder"); !ok || len(bs.Files) != 1 {
+		t.Fatalf("stored = %v (%v), want main.bot alone", bs.Files, ok)
+	}
+}
+
+// The assistant's compile gate reads a LOCAL bundle at the local snapshot's
+// caps, not the store's: a 601-file bundle the local snapshot launches passes
+// the gate, and the same directory read for the store is refused.
+func TestAssistantAuthoring_ALocalBundleIsReadAtTheSnapshotCaps(t *testing.T) {
+	dir := t.TempDir()
+	write := func(p, c string) {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, p), []byte(c), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(botsource.MainBotFile, testBotMain)
+	for i := 0; i < botsource.MaxBundleFiles+88; i++ {
+		write(fmt.Sprintf("knowledge/doc%03d.md", i), "# doc\n")
+	}
+	var snap bundle.Snapshot
+	if err := snap.AddDir("b", dir); err != nil {
+		t.Fatalf("the local snapshot refuses the bundle (%v) — the premise is a bundle it launches", err)
+	}
+	tgt := &authoringTarget{bundleDir: dir}
+	if err := tgt.validateChangedBots(context.Background(), []authoringPreviewFile{{Scope: bundle.AuthoringScopeBundle, Path: botsource.MainBotFile, Operation: "update", Before: testBotMain, After: testBotMain}}); err != nil {
+		t.Fatalf("the local authoring gate = %v, want the bundle compiled", err)
+	}
+	if _, err := botsource.ReadBundleDir(dir, botsource.StoreReadLimits); err == nil || !strings.Contains(err.Error(), "512-file limit") {
+		t.Fatalf("the store read = %v, want the store's file cap", err)
 	}
 }

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -780,8 +781,8 @@ func (s *Server) secretsStep(ctx context.Context, id auth.Identity, teamID, botI
 			}
 		}
 	}
-	personalOnly := matchSecrets(&out, visible, bindings, hooks, teamID, id.UserID)
-	out.Status = secretsStatus(out, personalOnly)
+	narrow := matchSecrets(&out, visible, bindings, hooks, teamID, id.UserID)
+	out.Status = secretsStatus(out, narrow)
 	return out
 }
 
@@ -793,17 +794,31 @@ func bindableTeamSecret(sec secrets.GenericSecret, teamID string) bool {
 	return sec.ScopeTeamID == teamID && sec.ScopeUserID == ""
 }
 
+// narrowlyBound counts the declared names bound for some launches only.
+type narrowlyBound struct {
+	// personal names resolve only from the caller's personal secrets: bound
+	// for the caller's launches alone.
+	personal int
+	// webhook names resolve only from an enabled webhook's secret override:
+	// bound for that webhook's deliveries alone. webhookNames lists those
+	// webhooks, sorted and distinct.
+	webhook      int
+	webhookNames []string
+}
+
 // matchSecrets resolves each declared name the way the launch resolves it,
 // by name and without reading a value. A webhook's secret override comes
 // first for that webhook's deliveries (secrets.ResolveGenericWithBindingsReport,
 // tier 0); every launch then reads the caller's personal secret, a binding of
-// the bot to a team secret of this team, and a team secret of that name. A
-// name is bound when a binding or a team secret resolves it; a name only the
-// caller's personal secret resolves is bound for the caller's launches alone,
-// and its count is returned; a name only a webhook override resolves is bound
-// for that webhook's deliveries alone. A binding whose secret is gone, or is
-// not a team secret of this team, is dangling: the launch drops it.
-func matchSecrets(out *botsetup.SecretsStep, visible []secrets.GenericSecret, bindings []secrets.BotSecretBinding, hooks []webhooks.Config, teamID, userID string) (personalOnly int) {
+// the bot to a team secret of this team, and a team secret of that name. Of
+// hooks, the webhooks naming the bot, only the enabled ones count. A name is
+// bound for every launch when a binding or a team secret resolves it; a name
+// only the caller's personal secret resolves is bound for the caller's
+// launches alone, and a name only a webhook override resolves for that
+// webhook's deliveries alone: both are counted in the returned
+// narrowlyBound. A binding whose secret is gone, or is not a team secret of
+// this team, is dangling: the launch drops it.
+func matchSecrets(out *botsetup.SecretsStep, visible []secrets.GenericSecret, bindings []secrets.BotSecretBinding, hooks []webhooks.Config, teamID, userID string) (narrow narrowlyBound) {
 	byID := make(map[string]secrets.GenericSecret, len(visible))
 	teamByName := map[string]secrets.GenericSecret{}
 	personalByName := map[string]bool{}
@@ -844,11 +859,16 @@ func matchSecrets(out *botsetup.SecretsStep, visible []secrets.GenericSecret, bi
 	for _, name := range append(append([]string(nil), out.Required...), out.Optional...) {
 		declared[name] = true
 	}
-	// overrideByName keeps, per name, the first webhook (by id) whose
-	// override resolves it to a bindable secret.
+	// overrideByName keeps, per name, the first enabled webhook (by id)
+	// whose override resolves it to a bindable secret.
 	sort.Slice(hooks, func(i, j int) bool { return hooks[i].ID < hooks[j].ID })
 	overrideByName := map[string]botsetup.SetupSecretOverride{}
 	for _, cfg := range hooks {
+		if !cfg.Enabled {
+			// A disabled webhook delivers nothing, so its overrides bind no
+			// name for any run.
+			continue
+		}
 		names := make([]string, 0, len(cfg.SecretOverrides))
 		for name := range cfg.SecretOverrides {
 			names = append(names, name)
@@ -866,49 +886,50 @@ func matchSecrets(out *botsetup.SecretsStep, visible []secrets.GenericSecret, bi
 			}
 		}
 	}
-	// resolve binds name when something resolves it, and reports whether
-	// only the caller's personal secret does.
-	resolve := func(name string) (bound, personal bool) {
+	// resolve binds name when something resolves it, and counts it in
+	// narrow when only the caller's personal secret or only a webhook's
+	// override does.
+	webhookNames := map[string]bool{}
+	resolve := func(name string) (bound bool) {
 		if b, ok := bindingByName[name]; ok {
 			out.Bound = append(out.Bound, botsetup.SetupBoundSecret{Name: name, SecretName: byID[b.SecretID].Name, BindingID: b.ID})
-			return true, false
+			return true
 		}
 		if sec, ok := teamByName[name]; ok {
 			out.Bound = append(out.Bound, botsetup.SetupBoundSecret{Name: name, SecretName: sec.Name})
-			return true, false
+			return true
 		}
 		if personalByName[name] {
 			out.Bound = append(out.Bound, botsetup.SetupBoundSecret{Name: name, SecretName: name})
-			return true, true
+			narrow.personal++
+			return true
 		}
 		if o, ok := overrideByName[name]; ok {
 			out.Bound = append(out.Bound, botsetup.SetupBoundSecret{Name: name, SecretName: o.SecretName, WebhookID: o.WebhookID, WebhookName: o.WebhookName})
-			return true, false
+			narrow.webhook++
+			webhookNames[cmp.Or(o.WebhookName, o.WebhookID)] = true
+			return true
 		}
-		return false, false
+		return false
 	}
 	for _, name := range out.Required {
-		bound, personal := resolve(name)
-		switch {
-		case !bound:
+		if !resolve(name) {
 			out.Unbound = append(out.Unbound, name)
-		case personal:
-			personalOnly++
 		}
 	}
 	for _, name := range out.Optional {
-		bound, personal := resolve(name)
-		switch {
-		case !bound:
+		if !resolve(name) {
 			out.UnboundOptional = append(out.UnboundOptional, name)
-		case personal:
-			personalOnly++
 		}
 	}
-	return personalOnly
+	for name := range webhookNames {
+		narrow.webhookNames = append(narrow.webhookNames, name)
+	}
+	sort.Strings(narrow.webhookNames)
+	return narrow
 }
 
-func secretsStatus(out botsetup.SecretsStep, personalOnly int) botsetup.Status {
+func secretsStatus(out botsetup.SecretsStep, narrow narrowlyBound) botsetup.Status {
 	declared := len(out.Required) + len(out.Optional)
 	switch {
 	case declared == 0:
@@ -916,9 +937,11 @@ func secretsStatus(out botsetup.SecretsStep, personalOnly int) botsetup.Status {
 	case len(out.Unbound) > 0:
 		return botsetup.Status{State: botsetup.StateMissing, Summary: fmt.Sprintf("%d of %d required secrets unbound", len(out.Unbound), len(out.Required))}
 	case len(out.Dangling) > 0:
-		return botsetup.Status{State: botsetup.StateAttention, Summary: plural(len(out.Dangling), "binding names a deleted secret", "bindings name a deleted secret")}
-	case personalOnly > 0:
-		return botsetup.Status{State: botsetup.StateAttention, Summary: plural(personalOnly, "secret resolves only from your personal secrets", "secrets resolve only from your personal secrets")}
+		return botsetup.Status{State: botsetup.StateAttention, Summary: plural(len(out.Dangling), "binding names no team secret of this team — the launch drops it", "bindings name no team secret of this team — the launch drops them")}
+	case narrow.personal > 0:
+		return botsetup.Status{State: botsetup.StateAttention, Summary: plural(narrow.personal, "secret resolves only from your personal secrets", "secrets resolve only from your personal secrets")}
+	case narrow.webhook > 0:
+		return botsetup.Status{State: botsetup.StateAttention, Summary: plural(narrow.webhook, "secret is bound only for deliveries of webhook ", "secrets are bound only for deliveries of webhook ") + strings.Join(narrow.webhookNames, ", ")}
 	case len(out.UnboundOptional) > 0:
 		return botsetup.Status{State: botsetup.StateAttention, Summary: plural(len(out.UnboundOptional), "optional secret unbound — the steps reading it skip", "optional secrets unbound — the steps reading them skip")}
 	}
@@ -1025,10 +1048,13 @@ func projectFunding(out *botsetup.FundingStep, preview runview.CredentialPreview
 	out.Status = botsetup.Status{State: botsetup.StateOK, Summary: summary}
 }
 
-// fundingCandidates lists the preview's selected candidates that serve a
-// provider the launch attributes to the run, in the preview's order. When the
-// launch attributes no provider, every selected candidate is listed: no route
-// says which one it spends.
+// fundingCandidates lists the preview's selected candidates that fund a
+// provider the launch attributes to the run, in the preview's order. The
+// provider a candidate funds is the one the preview stamps
+// (FundsProvider, the launch's own reading: a forfait funds the provider its
+// kind serves), never its credential kind. When the launch attributes no
+// provider, every selected candidate that funds one is listed: no route says
+// which one it spends.
 func fundingCandidates(preview runview.CredentialPreview) []runview.CredentialPreviewCandidate {
 	attributed := make(map[string]bool, len(preview.Providers))
 	for _, p := range preview.Providers {
@@ -1036,7 +1062,7 @@ func fundingCandidates(preview runview.CredentialPreview) []runview.CredentialPr
 	}
 	var out []runview.CredentialPreviewCandidate
 	for _, c := range preview.Candidates {
-		if c.Selected && (len(attributed) == 0 || attributed[strings.ToLower(c.Provider)]) {
+		if c.Selected && c.FundsProvider != "" && (len(attributed) == 0 || attributed[c.FundsProvider]) {
 			out = append(out, c)
 		}
 	}

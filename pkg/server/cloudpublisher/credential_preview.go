@@ -579,18 +579,22 @@ func (p *Publisher) previewCredentials(ctx context.Context, spec runview.Credent
 		}
 	}
 	wires := map[string][]string{}
-	selectSlot := func(i int) {
+	// selectSlot marks the candidate filling a slot of metadataFunding's
+	// maps, stamped with the provider it funds in that same reading
+	// (fundsProvider over its slot key and channel).
+	selectSlot := func(i int, oauth bool, ref string) {
 		c := &x.out.Candidates[i]
 		c.Selected = true
 		c.Selection = "selected"
+		c.FundsProvider = fundsProvider(oauth, ref, posture)
 		wires[c.Wire] = append(wires[c.Wire], c.ID)
 	}
 	for _, provider := range allKnownProviders {
 		if i, ok := x.api[provider]; ok {
-			selectSlot(i)
+			selectSlot(i, false, string(provider))
 		}
 		if i, ok := x.pinnedAPI[provider]; ok {
-			selectSlot(i)
+			selectSlot(i, false, string(provider))
 			x.out.Candidates[i].RouteOnly = true
 		}
 	}
@@ -600,7 +604,7 @@ func (p *Publisher) previewCredentials(ctx context.Context, spec runview.Credent
 	}
 	sort.Strings(kinds)
 	for _, kind := range kinds {
-		selectSlot(x.oauth[kind])
+		selectSlot(x.oauth[kind], true, kind)
 	}
 	names := make([]string, 0, len(wires))
 	for wire := range wires {

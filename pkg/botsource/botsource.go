@@ -59,15 +59,28 @@ const (
 	MaxBundleFiles = 512
 )
 
+// MaxArchiveSkippedBytes caps what a store-bound tar.gz extraction inflates
+// only to read past the entries it leaves out (ExtractLimits.MaxSkippedBytes):
+// a skipped tree such as node_modules is read through, never written.
+const MaxArchiveSkippedBytes = 256 << 20 // 256 MiB
+
 // ArchiveLimits bound the extraction of an archive bound for the store
 // (bundle.ExtractArchiveAt): MaxBundleBytes written, MaxBundleFiles files,
-// and four entries per file for the directory entries and drafts an archive
-// also carries — so an archive that expands past what the store accepts
-// stops before it fills a disk.
+// four entries per file for the directory entries and drafts an archive
+// also carries, and the store's path bounds — so an archive that expands
+// past what the store accepts stops before it fills a disk. The entries
+// ReadBundleDir would not read back (SkipArchivePath: node_modules, .git,
+// .devbox, .iterion, __pycache__, Go tests, drafts, OS litter) are neither
+// written nor counted; a tar.gz reads past them within
+// MaxArchiveSkippedBytes.
 var ArchiveLimits = bundle.ExtractLimits{
-	MaxBytes:   MaxBundleBytes,
-	MaxFiles:   MaxBundleFiles,
-	MaxEntries: 4 * MaxBundleFiles,
+	MaxBytes:        MaxBundleBytes,
+	MaxFiles:        MaxBundleFiles,
+	MaxEntries:      4 * MaxBundleFiles,
+	MaxPathSegments: bundle.MaxPathSegments,
+	MaxPathBytes:    bundle.MaxPathBytes,
+	Skip:            SkipArchivePath,
+	MaxSkippedBytes: MaxArchiveSkippedBytes,
 }
 
 // BotSource is a team-authored bot bundle held as a file map.

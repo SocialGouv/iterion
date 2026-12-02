@@ -801,3 +801,69 @@ func TestCredentialPreview_UnfundedIsTheLaunchsUnfundedSet(t *testing.T) {
 		}
 	})
 }
+
+// Each selected candidate is stamped with the provider it funds in the
+// launch's own reading, so the stamps of a preview add up to exactly the
+// funded set of the bundle the launch seals (bundleFunding): a forfait funds
+// the provider its kind serves, never a provider named after its kind.
+func TestCredentialPreview_StampedFundsProvidersAreTheLaunchsFundedSet(t *testing.T) {
+	cases := []struct {
+		name string
+		seed func(t *testing.T, p *Publisher)
+		bot  string
+		want []string
+	}{{
+		name: "a forfait alone",
+		seed: func(t *testing.T, p *Publisher) { seedOAuth(t, p.oauthForfait, p.sealer, "owner1", "sk-forfait-team") },
+		bot:  anthropicPinnedBot,
+		want: []string{"anthropic"},
+	}, {
+		name: "a forfait beside a key for another provider",
+		seed: func(t *testing.T, p *Publisher) {
+			seedOAuth(t, p.oauthForfait, p.sealer, "owner1", "sk-forfait-team")
+			seedKeyFP(t, p.apiKeys, p.sealer, "team1", secrets.ProviderOpenAI, "sk-oai-team", "fp-oai-team")
+		},
+		bot:  twoRoutesBot,
+		want: []string{"anthropic", "openai"},
+	}}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p, _ := llmFallbackPublisher(t, nil)
+			tc.seed(t, p)
+			v, err := p.PreviewCredentials(context.Background(), previewSpec("team1", "owner1"), compileTestSource(t, tc.bot))
+			if err != nil {
+				t.Fatalf("PreviewCredentials: %v", err)
+			}
+			stamped := map[string]bool{}
+			for _, c := range v.Candidates {
+				if c.Selected {
+					stamped[c.FundsProvider] = true
+				}
+			}
+
+			wf := compileTestSource(t, tc.bot)
+			ctx := store.WithTenant(context.Background(), "team1")
+			creds, err := p.resolveAndSealCredentials(ctx, "run-stamp", "", "team1", "owner1", "", "", wf, nil, nil, model.RouteView{Workflow: wf}, nil, store.RunTrustDefault, nil, nil, nil, boundaryDerived)
+			if err != nil {
+				t.Fatalf("resolveAndSealCredentials: %v", err)
+			}
+			rec, err := p.runSecrets.Get(ctx, creds.secretsRef)
+			if err != nil {
+				t.Fatalf("RunSecrets.Get: %v", err)
+			}
+			bundle, err := secrets.OpenRunBundle(mustDEKSealer(t, creds.dek), rec.TenantID, "", "run-stamp", rec.KeyID, rec.SealedBundle)
+			if err != nil {
+				t.Fatalf("OpenRunBundle: %v", err)
+			}
+			launch := bundleFunding(bundle, unfundedPosture{})
+			if !reflect.DeepEqual(stamped, launch) {
+				t.Errorf("stamped funds_provider set = %v, the launch's funded set = %v", stamped, launch)
+			}
+			for _, prov := range tc.want {
+				if !stamped[prov] {
+					t.Errorf("stamped = %v, want %q funded", stamped, prov)
+				}
+			}
+		})
+	}
+}

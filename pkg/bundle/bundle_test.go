@@ -177,7 +177,7 @@ func TestOpen_EnforcesMaxBytes(t *testing.T) {
 	t.Setenv("ITERION_BUNDLE_MAX_BYTES", "100")
 	path := fixtureOversize(t)
 	_, _, err := Open(path, t.TempDir())
-	errContains(t, err, "size exceeds limit")
+	errContains(t, err, "(MaxBytes)")
 }
 
 func TestOpen_RejectsBundleWithoutBotIter(t *testing.T) {

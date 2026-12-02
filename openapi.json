@@ -1235,6 +1235,9 @@
           "conditional": {
             "type": "boolean"
           },
+          "funds_provider": {
+            "type": "string"
+          },
           "id": {
             "type": "string"
           },

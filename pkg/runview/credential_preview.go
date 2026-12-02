@@ -99,6 +99,13 @@ type CredentialPreviewCandidate struct {
 	Reason    string `json:"reason,omitempty"`
 	Selection string `json:"selection"`
 	Selected  bool   `json:"selected"`
+	// FundsProvider is the provider a SELECTED candidate funds, as the
+	// launch reads it (cloudpublisher fundedProviderSet): an API key funds
+	// its own provider, an OAuth forfait the provider its kind serves
+	// (claude_code funds anthropic), and a forfait under the untrusted
+	// posture funds nothing. Empty on a candidate that is not selected or
+	// funds nothing.
+	FundsProvider string `json:"funds_provider,omitempty"`
 	// RouteOnly marks a selected key sealed for the routes that NAME its
 	// provider and nothing else (secrets.RunBundle.PinnedAPIKeys): it does
 	// not fill its wire for the run's other nodes.

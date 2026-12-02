@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/SocialGouv/iterion/pkg/auth"
+	"github.com/SocialGouv/iterion/pkg/botregistry"
 	"github.com/SocialGouv/iterion/pkg/botsetup"
 	"github.com/SocialGouv/iterion/pkg/botsource"
 	"github.com/SocialGouv/iterion/pkg/bundle"
@@ -444,7 +445,7 @@ func TestBotSetup_FundingProjectsThePersonalPreview(t *testing.T) {
 	t.Parallel()
 	funded := runview.CredentialPreview{
 		Wires:      []runview.CredentialPreviewWire{{Wire: "anthropic", CandidateIDs: []string{"k1"}}},
-		Candidates: []runview.CredentialPreviewCandidate{{ID: "k1", Wire: "anthropic", Provider: "anthropic", Label: "team-prod", Tier: "team", Selected: true}},
+		Candidates: []runview.CredentialPreviewCandidate{{ID: "k1", Wire: "anthropic", Provider: "anthropic", FundsProvider: "anthropic", Label: "team-prod", Tier: "team", Selected: true}},
 		Warnings:   []string{personalPreviewWarning},
 	}
 	var out botsetup.FundingStep
@@ -473,7 +474,7 @@ func TestBotSetup_FundingProjectsThePersonalPreview(t *testing.T) {
 	// launch now: attention.
 	reopens := time.Date(2026, 12, 2, 6, 0, 0, 0, time.UTC)
 	exhausted := funded
-	exhausted.Candidates = []runview.CredentialPreviewCandidate{{ID: "k1", Wire: "anthropic", Provider: "anthropic", Label: "team-prod", Tier: "team", Selected: true, ReopensAt: &reopens}}
+	exhausted.Candidates = []runview.CredentialPreviewCandidate{{ID: "k1", Wire: "anthropic", Provider: "anthropic", FundsProvider: "anthropic", Label: "team-prod", Tier: "team", Selected: true, ReopensAt: &reopens}}
 	out = botsetup.FundingStep{}
 	projectFunding(&out, exhausted)
 	if out.State != botsetup.StateAttention || !strings.Contains(out.Summary, "2026-12-02T06:00:00Z") {
@@ -802,7 +803,7 @@ func TestBotSetup_FundingReadsEveryAttributedProvider(t *testing.T) {
 		preview: runview.CredentialPreview{
 			Providers:  []string{"anthropic"},
 			Unfunded:   []string{"anthropic"},
-			Candidates: []runview.CredentialPreviewCandidate{{ID: "o", Wire: "openai", Provider: "openai", Label: "oai", Tier: "team", Selected: true}},
+			Candidates: []runview.CredentialPreviewCandidate{{ID: "o", Wire: "openai", Provider: "openai", FundsProvider: "openai", Label: "oai", Tier: "team", Selected: true}},
 		},
 		state: botsetup.StateAttention, summaryIn: "No credential found",
 	}, {
@@ -810,7 +811,7 @@ func TestBotSetup_FundingReadsEveryAttributedProvider(t *testing.T) {
 		preview: runview.CredentialPreview{
 			Providers:  []string{"anthropic", "openai"},
 			Unfunded:   []string{"openai"},
-			Candidates: []runview.CredentialPreviewCandidate{{ID: "a", Wire: "anthropic", Provider: "anthropic", Label: "ant", Tier: "team", Selected: true}},
+			Candidates: []runview.CredentialPreviewCandidate{{ID: "a", Wire: "anthropic", Provider: "anthropic", FundsProvider: "anthropic", Label: "ant", Tier: "team", Selected: true}},
 		},
 		state: botsetup.StateAttention, label: "ant", summaryIn: "No credential for openai",
 	}, {
@@ -818,8 +819,8 @@ func TestBotSetup_FundingReadsEveryAttributedProvider(t *testing.T) {
 		preview: runview.CredentialPreview{
 			Providers: []string{"anthropic"},
 			Candidates: []runview.CredentialPreviewCandidate{
-				{ID: "o", Wire: "openai", Provider: "openai", Label: "oai", Tier: "team", Selected: true},
-				{ID: "a", Wire: "anthropic", Provider: "anthropic", Label: "ant", Tier: "team", Selected: true},
+				{ID: "o", Wire: "openai", Provider: "openai", FundsProvider: "openai", Label: "oai", Tier: "team", Selected: true},
+				{ID: "a", Wire: "anthropic", Provider: "anthropic", FundsProvider: "anthropic", Label: "ant", Tier: "team", Selected: true},
 			},
 		},
 		state: botsetup.StateOK, label: "ant", summaryIn: `anthropic "ant"`,
@@ -828,11 +829,48 @@ func TestBotSetup_FundingReadsEveryAttributedProvider(t *testing.T) {
 		preview: runview.CredentialPreview{
 			Providers: []string{"anthropic", "openai"},
 			Candidates: []runview.CredentialPreviewCandidate{
-				{ID: "a", Wire: "anthropic", Provider: "anthropic", Label: "ant", Tier: "team", Selected: true},
-				{ID: "o", Wire: "openai", Provider: "openai", Label: "oai", Tier: "team", Selected: true, ReopensAt: &reopens},
+				{ID: "a", Wire: "anthropic", Provider: "anthropic", FundsProvider: "anthropic", Label: "ant", Tier: "team", Selected: true},
+				{ID: "o", Wire: "openai", Provider: "openai", FundsProvider: "openai", Label: "oai", Tier: "team", Selected: true, ReopensAt: &reopens},
 			},
 		},
 		state: botsetup.StateAttention, label: "ant", summaryIn: `openai "oai" exhausted until 2026-12-02T06:00:00Z`,
+	}, {
+		// The preview's own shape for a bot funded by a Claude forfait
+		// alone: the candidate's kind is claude_code, the provider it funds
+		// anthropic.
+		name: "an OAuth forfait funds the provider its kind serves",
+		preview: runview.CredentialPreview{
+			Providers:  []string{"anthropic"},
+			Candidates: []runview.CredentialPreviewCandidate{{ID: "f", Tier: "user", Source: "oauth", Wire: "anthropic", Provider: "claude_code", FundsProvider: "anthropic", Label: "claude_code subscription", Selected: true}},
+		},
+		state: botsetup.StateOK, label: "claude_code subscription", summaryIn: `claude_code "claude_code subscription"`,
+	}, {
+		name: "an exhausted forfait next to a key for another provider",
+		preview: runview.CredentialPreview{
+			Providers: []string{"anthropic"},
+			Candidates: []runview.CredentialPreviewCandidate{
+				{ID: "o", Wire: "openai", Provider: "openai", FundsProvider: "openai", Label: "oai", Tier: "team", Selected: true},
+				{ID: "f", Tier: "user", Source: "oauth", Wire: "anthropic", Provider: "claude_code", FundsProvider: "anthropic", Label: "forfait", Selected: true, ReopensAt: &reopens},
+			},
+		},
+		state: botsetup.StateAttention, label: "forfait", summaryIn: `claude_code "forfait" exhausted until 2026-12-02T06:00:00Z`,
+	}, {
+		name: "a pool OAuth entry funds the provider its kind serves",
+		preview: runview.CredentialPreview{
+			Providers:  []string{"anthropic"},
+			Candidates: []runview.CredentialPreviewCandidate{{ID: "p", Tier: "pool", Source: "oauth", Wire: "anthropic", Provider: "claude_code", FundsProvider: "anthropic", Label: "Shared pool credential", Selected: true}},
+		},
+		state: botsetup.StateOK, label: "Shared pool credential", summaryIn: `"Shared pool credential"`,
+	}, {
+		// A forfait under the untrusted posture funds nothing: the preview
+		// selects it and stamps no provider.
+		name: "a selected candidate that funds nothing does not speak",
+		preview: runview.CredentialPreview{
+			Providers:  []string{"anthropic"},
+			Unfunded:   []string{"anthropic"},
+			Candidates: []runview.CredentialPreviewCandidate{{ID: "f", Tier: "user", Source: "oauth", Wire: "anthropic", Provider: "claude_code", Label: "forfait", Selected: true}},
+		},
+		state: botsetup.StateAttention, summaryIn: "No credential found",
 	}}
 	for _, tc := range cases {
 		var out botsetup.FundingStep
@@ -869,8 +907,13 @@ func TestBotSetup_AWebhookSecretOverrideBindsTheNameForItsDeliveries(t *testing.
 	}
 	got, _ := f.setup(t, f.viewer, "forgebot")
 	want := []botsetup.SetupBoundSecret{{Name: "forge_token", SecretName: "forge-gitlab-acme-api-project-bot", WebhookID: "w-prov", WebhookName: "gitlab acme/api"}}
-	if len(got.Secrets.Unbound) != 0 || !slices.Equal(got.Secrets.Bound, want) || got.Secrets.State == botsetup.StateMissing {
+	if len(got.Secrets.Unbound) != 0 || !slices.Equal(got.Secrets.Bound, want) {
 		t.Errorf("secrets = %+v, want forge_token bound for the deliveries of w-prov", got.Secrets)
+	}
+	// Bound for that webhook's deliveries alone, as a personal-only name is
+	// bound for its owner's launches alone: attention, naming the webhook.
+	if got.Secrets.State != botsetup.StateAttention || got.Secrets.Summary != "1 secret is bound only for deliveries of webhook gitlab acme/api" {
+		t.Errorf("secrets status = %+v, want attention naming the webhook", got.Secrets.Status)
 	}
 	wantOverride := []botsetup.SetupSecretOverride{{Name: "forge_token", SecretName: "forge-gitlab-acme-api-project-bot", WebhookID: "w-prov", WebhookName: "gitlab acme/api"}}
 	if !slices.Equal(got.Secrets.Overrides, wantOverride) {
@@ -905,5 +948,64 @@ func TestBotSetup_ABindingToAPersonalSecretDangles(t *testing.T) {
 	}
 	if want := []botsetup.SetupDanglingBinding{{Name: "api_key", BindingID: "legacy"}}; !slices.Equal(got.Secrets.DanglingBindings, want) || !slices.Equal(got.Secrets.Dangling, []string{"api_key"}) {
 		t.Errorf("dangling = %v / %+v, want the binding named with its id", got.Secrets.Dangling, got.Secrets.DanglingBindings)
+	}
+}
+
+// Only an ENABLED webhook's override binds a name: a disabled webhook
+// delivers nothing, so a name only its override resolves is unbound.
+func TestBotSetup_ADisabledWebhooksOverrideBindsNothing(t *testing.T) {
+	t.Parallel()
+	visible := []secrets.GenericSecret{{ID: "sec-1", Name: "deploy_key_prod", ScopeTeamID: "t1"}}
+	hook := webhooks.Config{ID: "wh-1", Name: "gitlab-acme", BotIDs: []string{"deployer"}, SecretOverrides: map[string]string{"deploy_key": "sec-1"}}
+
+	out := botsetup.SecretsStep{Required: []string{"deploy_key"}}
+	st := secretsStatus(out, matchSecrets(&out, visible, nil, []webhooks.Config{hook}, "t1", "u1"))
+	if st.State != botsetup.StateMissing || !slices.Equal(out.Unbound, []string{"deploy_key"}) || len(out.Overrides) != 0 {
+		t.Errorf("a disabled webhook's override: status %+v, unbound %v, overrides %+v; want missing, deploy_key unbound, no override", st, out.Unbound, out.Overrides)
+	}
+
+	hook.Enabled = true
+	out = botsetup.SecretsStep{Required: []string{"deploy_key"}}
+	st = secretsStatus(out, matchSecrets(&out, visible, nil, []webhooks.Config{hook}, "t1", "u1"))
+	if st.State != botsetup.StateAttention || st.Summary != "1 secret is bound only for deliveries of webhook gitlab-acme" || len(out.Unbound) != 0 {
+		t.Errorf("an enabled webhook's override: status %+v, unbound %v; want attention naming gitlab-acme", st, out.Unbound)
+	}
+}
+
+// A binding to a secret that still exists but is not a team secret of this
+// team — the caller's personal secret — is not "a deleted secret": the
+// summary says what is true of every dangling binding.
+func TestBotSetup_TheDanglingSummarySaysWhatIsTrue(t *testing.T) {
+	t.Parallel()
+	visible := []secrets.GenericSecret{{ID: "p1", Name: "tok", ScopeTeamID: "t1", ScopeUserID: "u1"}, {ID: "t1s", Name: "tok", ScopeTeamID: "t1"}}
+	bindings := []secrets.BotSecretBinding{{ID: "b1", SecretID: "p1", SecretNameForWorkflow: "tok"}}
+	out := botsetup.SecretsStep{Required: []string{"tok"}}
+	st := secretsStatus(out, matchSecrets(&out, visible, bindings, nil, "t1", "u1"))
+	if st.State != botsetup.StateAttention || st.Summary != "1 binding names no team secret of this team — the launch drops it" {
+		t.Errorf("status = %+v, want attention saying the binding names no team secret of this team", st)
+	}
+}
+
+// A stored row Materialize refuses — a path past the bounds a row stored
+// before them carries, written here around Validate as such a row was — is
+// never silent: the bots list carries it as a diagnostic with its reason, and
+// the setup source step shows that reason.
+func TestBotSetup_AnUnmaterializableRowSurfacesItsReason(t *testing.T) {
+	s, _, _ := newBotSourceTestServer(t)
+	deep := botsource.BotSource{TenantID: "t1", Slug: "deep", Files: map[string]string{botsource.MainBotFile: testBotMain, strings.Repeat("d/", 16) + "x.md": "x\n"}}
+	good := botsource.BotSource{TenantID: "t1", Slug: "good", Files: map[string]string{botsource.MainBotFile: testBotMain}}
+	if err := deep.Validate(); err == nil {
+		t.Fatal("the deep row passes Validate — the premise is a row stored before the bound")
+	}
+	entries, diags := s.materializeBotEntriesWithDiagnostics([]botsource.BotSource{good, deep})
+	if len(entries) != 1 || entries[0].Name != "good" {
+		t.Fatalf("entries = %+v, want good alone", entries)
+	}
+	if len(diags) != 1 || diags[0].Path != "deep" || diags[0].Kind != botregistry.DiscoveryErrorBundle || !strings.Contains(diags[0].Error, "(MaxPathSegments)") {
+		t.Fatalf("diagnostics = %+v, want deep listed with its path-bound reason", diags)
+	}
+	src := sourceStep(s.setupBotOfRow(deep), true)
+	if src.State != botsetup.StateAttention || !strings.Contains(src.SchemaError, "(MaxPathSegments)") {
+		t.Fatalf("source step = %+v, want attention carrying the path-bound reason", src)
 	}
 }

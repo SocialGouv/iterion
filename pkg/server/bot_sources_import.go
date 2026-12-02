@@ -178,7 +178,7 @@ func (s *Server) withBotImportDir(teamID, slug string, fill func(root string) er
 	if err := fill(root); err != nil {
 		return nil, err
 	}
-	files, err := botsource.ReadBundleDir(root)
+	files, err := botsource.ReadBundleDir(root, botsource.StoreReadLimits)
 	if err != nil {
 		return nil, err
 	}
@@ -206,18 +206,17 @@ func (s *Server) readBotArchive(teamID, slug string, part *multipart.FileHeader)
 
 // readBotFolder writes a folder upload's parts, byte for byte, under the
 // import directory: each part is one file, named by its path relative to the
-// folder's root. Every part's path and size are checked before the first
-// write: more parts than botsource.MaxBundleFiles, or paths and contents
-// summing past botsource.MaxBundleBytes, refuse the upload with nothing
-// written. Parts the bundle reader then skips (.git/, .DS_Store…) count too.
+// folder's root. Every part's path is checked before the first write. The
+// parts the bundle reader would skip (botsource.SkipArchivePath: .git,
+// node_modules/, .DS_Store…) are neither written nor counted; of the others,
+// more than botsource.MaxBundleFiles, or paths and contents summing past
+// botsource.MaxBundleBytes, refuse the upload with nothing written.
 func (s *Server) readBotFolder(teamID, slug string, parts []*multipart.FileHeader) (map[string]string, error) {
-	if len(parts) > botsource.MaxBundleFiles {
-		return nil, fmt.Errorf("the folder upload has %d files, over the %d-file limit", len(parts), botsource.MaxBundleFiles)
-	}
-	rels := make([]string, len(parts))
+	kept := make([]*multipart.FileHeader, 0, len(parts))
+	rels := make([]string, 0, len(parts))
 	seen := make(map[string]bool, len(parts))
 	var total int64
-	for i, part := range parts {
+	for _, part := range parts {
 		rel, err := folderPartPath(part)
 		if err != nil {
 			return nil, err
@@ -226,14 +225,24 @@ func (s *Server) readBotFolder(teamID, slug string, parts []*multipart.FileHeade
 			return nil, fmt.Errorf("file %q is sent twice", rel)
 		}
 		seen[rel] = true
+		if botsource.SkipArchivePath(rel) {
+			continue
+		}
+		if err := bundle.CheckPathBounds(rel); err != nil {
+			return nil, fmt.Errorf("file %w", err)
+		}
+		if len(kept) == botsource.MaxBundleFiles {
+			return nil, fmt.Errorf("the folder upload has more than %d files the bundle keeps, over the %d-file limit", botsource.MaxBundleFiles, botsource.MaxBundleFiles)
+		}
 		total += int64(len(rel)) + part.Size
 		if total > botsource.MaxBundleBytes {
 			return nil, fmt.Errorf("the folder upload is over the %d-byte limit at %q", botsource.MaxBundleBytes, rel)
 		}
-		rels[i] = rel
+		kept = append(kept, part)
+		rels = append(rels, rel)
 	}
 	return s.withBotImportDir(teamID, slug, func(root string) error {
-		for i, part := range parts {
+		for i, part := range kept {
 			if err := writeFolderPart(root, rels[i], part); err != nil {
 				return err
 			}
@@ -245,8 +254,9 @@ func (s *Server) readBotFolder(teamID, slug string, parts []*multipart.FileHeade
 // folderPartPath is the path a folder part names, read from the raw
 // Content-Disposition filename: the multipart reader's FileHeader.Filename
 // keeps only the base name. The path is relative and slash-separated, with no
-// empty, ".", ".." segment, no backslash and no NUL, and within the bundle
-// path bounds (bundle.CheckPathBounds).
+// empty, ".", ".." segment, no backslash and no NUL. The bundle path bounds
+// (bundle.CheckPathBounds) apply to the parts the bundle keeps
+// (readBotFolder).
 func folderPartPath(part *multipart.FileHeader) (string, error) {
 	_, params, err := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
 	if err != nil {
@@ -258,9 +268,6 @@ func folderPartPath(part *multipart.FileHeader) (string, error) {
 	}
 	if strings.ContainsAny(name, "\\\x00") || strings.HasPrefix(name, "/") {
 		return "", fmt.Errorf("file path %q is not a relative slash-separated path", name)
-	}
-	if err := bundle.CheckPathBounds(name); err != nil {
-		return "", fmt.Errorf("file %w", err)
 	}
 	for _, seg := range strings.Split(name, "/") {
 		if seg == "" || seg == "." || seg == ".." {

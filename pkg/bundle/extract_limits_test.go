@@ -1,8 +1,10 @@
 package bundle
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bytes"
+	"compress/gzip"
 	"io"
 	"io/fs"
 	"os"
@@ -68,7 +70,7 @@ func TestExtractArchiveAt_AZipBombLandsNoMoreThanItsByteCap(t *testing.T) {
 	dest := t.TempDir()
 	limits := ExtractLimits{MaxBytes: 6 << 20, MaxFiles: 512, MaxEntries: 2048}
 	_, err := ExtractArchiveAt(bytes.NewReader(archive), int64(len(archive)), dest, limits)
-	if err == nil || !strings.Contains(err.Error(), "total size exceeds limit (6291456 bytes)") {
+	if err == nil || !strings.Contains(err.Error(), "add up to more than 6291456 bytes (MaxBytes)") {
 		t.Fatalf("a 250 MiB entry under a 6 MiB cap = %v, want the byte cap's refusal", err)
 	}
 	if n, _ := writtenUnder(t, dest); n > limits.MaxBytes {
@@ -85,7 +87,7 @@ func TestExtractArchiveAt_EntriesSummingPastTheByteCapStopBeforeTheCap(t *testin
 	dest := t.TempDir()
 	limits := ExtractLimits{MaxBytes: 6 << 20, MaxFiles: 512, MaxEntries: 2048}
 	_, err := ExtractArchiveAt(bytes.NewReader(archive), int64(len(archive)), dest, limits)
-	if err == nil || !strings.Contains(err.Error(), "total size exceeds limit") {
+	if err == nil || !strings.Contains(err.Error(), "(MaxBytes)") {
 		t.Fatalf("three 4 MiB entries under a 6 MiB cap = %v, want the byte cap's refusal", err)
 	}
 	if n, _ := writtenUnder(t, dest); n > limits.MaxBytes {
@@ -99,13 +101,17 @@ func TestExtractArchiveAt_AFileCountPastTheCapIsRefused(t *testing.T) {
 	dest := t.TempDir()
 	limits := ExtractLimits{MaxBytes: 1 << 20, MaxFiles: 3, MaxEntries: 100}
 	_, err := ExtractArchiveAt(bytes.NewReader(archive), int64(len(archive)), dest, limits)
-	if err == nil || !strings.Contains(err.Error(), "too many files (>3)") {
+	if err == nil || !strings.Contains(err.Error(), `more than 3 files to write (MaxFiles), at "d.md"`) {
 		t.Fatalf("4 files under a 3-file cap = %v, want the file cap's refusal", err)
 	}
 	if _, files := writtenUnder(t, dest); files > 3 {
 		t.Fatalf("the refused extraction wrote %d files, over the 3-file cap", files)
 	}
 }
+
+// storeBoundLimits are the shape of a store-bound extraction
+// (botsource.ArchiveLimits), path bounds set.
+var storeBoundLimits = ExtractLimits{MaxBytes: 6 << 20, MaxFiles: 512, MaxEntries: 2048, MaxPathSegments: MaxPathSegments, MaxPathBytes: MaxPathBytes}
 
 func TestExtractArchiveAt_APathPastTheBoundsIsRefusedBeforeAnyDirectory(t *testing.T) {
 	deep := strings.Repeat("d/", MaxPathSegments) + "x.md"
@@ -114,7 +120,7 @@ func TestExtractArchiveAt_APathPastTheBoundsIsRefusedBeforeAnyDirectory(t *testi
 		t.Run(name, func(t *testing.T) {
 			archive := zipOf(t, []string{entry}, func(_ string, w io.Writer) { _, _ = io.WriteString(w, "x") })
 			dest := t.TempDir()
-			_, err := ExtractArchiveAt(bytes.NewReader(archive), int64(len(archive)), dest, DefaultExtractLimits())
+			_, err := ExtractArchiveAt(bytes.NewReader(archive), int64(len(archive)), dest, storeBoundLimits)
 			if err == nil || !strings.Contains(err.Error(), "limit (MaxPath") {
 				t.Fatalf("entry %.40q… = %v, want the path bound's refusal", entry, err)
 			}
@@ -139,5 +145,124 @@ func TestCheckPathBounds_AcceptsTheBoundsThemselves(t *testing.T) {
 	}
 	if err := CheckPathBounds(strings.Repeat("l", MaxPathBytes)); err != nil {
 		t.Fatalf("a %d-byte path = %v, want accepted", MaxPathBytes, err)
+	}
+}
+
+// packedLocalBundle packs a bundle holding main.bot and rel with PackDir.
+func packedLocalBundle(t *testing.T, rel string) string {
+	t.Helper()
+	src := t.TempDir()
+	for p, c := range map[string]string{"main.bot": "workflow main:\n  entry: done\n", rel: "x\n"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(src, p)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(src, p), []byte(c), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := filepath.Join(t.TempDir(), "b.botz")
+	if _, err := PackDir(src, out); err != nil {
+		t.Fatalf("PackDir: %v", err)
+	}
+	return out
+}
+
+// The store's path bounds are a field of the extraction: a local bundle
+// `iterion pack` writes — a 17-segment vendored path, a 591-byte path —
+// opens and extracts under the default limits, and the same archive is
+// refused where the bounds are set (a store-bound extraction).
+func TestExtractArchiveAt_ThePathBoundsBindOnlyWhereTheyAreSet(t *testing.T) {
+	for name, tc := range map[string]struct{ rel, refusal string }{
+		"17 segments": {"vendor/" + strings.Repeat("d/", 15) + "x.txt", "(MaxPathSegments)"},
+		"591 bytes":   {"data/" + strings.Repeat("l", 240) + "/" + strings.Repeat("m", 240) + "/" + strings.Repeat("n", 100) + ".txt", "(MaxPathBytes)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			botz := packedLocalBundle(t, tc.rel)
+			if _, _, err := Open(botz, t.TempDir()); err != nil {
+				t.Errorf("Open of a packed local bundle = %v, want it opened", err)
+			}
+			data, err := os.ReadFile(botz)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ExtractArchive(bytes.NewReader(data), t.TempDir()); err != nil {
+				t.Errorf("ExtractArchive of a packed local bundle = %v, want it extracted", err)
+			}
+			_, err = ExtractArchiveAt(bytes.NewReader(data), int64(len(data)), t.TempDir(), storeBoundLimits)
+			if err == nil || !strings.Contains(err.Error(), tc.refusal) {
+				t.Errorf("a store-bound extraction = %v, want the refusal naming %s", err, tc.refusal)
+			}
+		})
+	}
+}
+
+// The entries Skip leaves out are neither written nor counted: a tree of
+// more entries than every cap extracts, and the path bounds do not reach it.
+func TestExtractArchiveAt_SkippedEntriesAreNeitherWrittenNorCounted(t *testing.T) {
+	names := []string{"main.bot", "node_modules/" + strings.Repeat("d/", MaxPathSegments) + "deep.js"}
+	for i := 0; i < 20; i++ {
+		names = append(names, "node_modules/p"+strings.Repeat("x", i)+"/index.js")
+	}
+	archive := zipOf(t, names, func(name string, w io.Writer) { _, _ = io.WriteString(w, name) })
+	limits := storeBoundLimits
+	limits.MaxFiles, limits.MaxEntries = 2, 2
+	limits.Skip = func(name string) bool { return strings.HasPrefix(name, "node_modules/") }
+	dest := t.TempDir()
+	n, err := ExtractArchiveAt(bytes.NewReader(archive), int64(len(archive)), dest, limits)
+	if err != nil || n != 1 {
+		t.Fatalf("an archive whose extra entries Skip leaves out = %d files, %v; want main.bot alone", n, err)
+	}
+	if _, files := writtenUnder(t, dest); files != 1 {
+		t.Fatalf("%d files written, want main.bot alone", files)
+	}
+}
+
+// tarGzOf builds a tar.gz holding each name with a body of sizes[name]
+// zero bytes.
+func tarGzOf(t *testing.T, names []string, sizes map[string]int64) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for _, name := range names {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: sizes[name], Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.CopyN(tw, zeroReader{}, sizes[name]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+// A tar.gz reads past the body of every entry it leaves out: under
+// MaxSkippedBytes a draft or a skipped tree inflating past it stops the
+// extraction, naming the cap; with the field zero it extracts.
+func TestExtractArchiveAt_ATarGzReadsPastSkippedBodiesWithinMaxSkippedBytes(t *testing.T) {
+	archive := tarGzOf(t, []string{"main.bot", "notes.bot.yaml", "node_modules/big.js"}, map[string]int64{"main.bot": 5, "notes.bot.yaml": 3 << 20, "node_modules/big.js": 3 << 20})
+	limits := storeBoundLimits
+	limits.Skip = func(name string) bool { return strings.HasPrefix(name, "node_modules/") }
+	if _, err := ExtractArchiveAt(bytes.NewReader(archive), int64(len(archive)), t.TempDir(), limits); err != nil {
+		t.Fatalf("no MaxSkippedBytes = %v, want extracted", err)
+	}
+	for name, budget := range map[string]int64{"the draft": 1 << 20, "the skipped tree": 5 << 20} {
+		limits.MaxSkippedBytes = budget
+		_, err := ExtractArchiveAt(bytes.NewReader(archive), int64(len(archive)), t.TempDir(), limits)
+		if err == nil || !strings.Contains(err.Error(), "(MaxSkippedBytes)") {
+			t.Errorf("%s past a %d-byte MaxSkippedBytes = %v, want the refusal naming MaxSkippedBytes", name, budget, err)
+		}
 	}
 }

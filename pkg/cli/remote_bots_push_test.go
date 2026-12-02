@@ -5,7 +5,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/SocialGouv/iterion/pkg/bundle"
 )
 
 const pushTestMain = "workflow main:\n  entry: done\n"
@@ -222,10 +226,37 @@ func TestRemoteBotsPush_ABotzBombStopsAtTheStoreCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = RemoteBotsPush(context.Background(), c, &Printer{W: io.Discard}, path, RemoteBotsPushOptions{Team: "t1"})
-	if err == nil || !strings.Contains(err.Error(), "total size exceeds limit (6291456 bytes)") {
+	if err == nil || !strings.Contains(err.Error(), "add up to more than 6291456 bytes (MaxBytes)") {
 		t.Fatalf("push of a 64 MiB bomb = %v, want the store cap's refusal while extracting", err)
 	}
 	if len(d.puts) != 0 {
 		t.Fatalf("the refused push sent %d PUTs", len(d.puts))
+	}
+}
+
+// A .botz `iterion pack` wrote from a bot directory holding node_modules/
+// (PackDir keeps it) reads back as the directory does: the store-bound
+// extraction skips what ReadBundleDir skips, so the 600 entries of the tree
+// count against no cap.
+func TestRemoteBotsPush_ABotzReadsBackAsItsDirectory(t *testing.T) {
+	files := map[string]string{"main.bot": "workflow main:\n  entry: done\n", "tools/run.js": "require('left-pad')\n"}
+	for i := 0; i < 600; i++ {
+		files[fmt.Sprintf("node_modules/pkg%03d/index.js", i)] = "module.exports = 1\n"
+	}
+	dir := writeBundleDir(t, "nm", files)
+	botz := filepath.Join(t.TempDir(), "nm.botz")
+	if _, err := bundle.PackDir(dir, botz); err != nil {
+		t.Fatal(err)
+	}
+	fromDir, _, err := readBundleSource(dir)
+	if err != nil {
+		t.Fatalf("readBundleSource(dir) = %v", err)
+	}
+	fromBotz, _, err := readBundleSource(botz)
+	if err != nil {
+		t.Fatalf("readBundleSource(.botz) = %v, want it read like its directory", err)
+	}
+	if !maps.Equal(fromBotz, fromDir) || len(fromDir) != 2 {
+		t.Fatalf(".botz files = %d, directory files = %d; want the same two", len(fromBotz), len(fromDir))
 	}
 }

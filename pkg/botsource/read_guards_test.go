@@ -95,7 +95,7 @@ func TestReadBundleDir_RefusesASymlinkByName(t *testing.T) {
 			if err := os.Symlink(target, filepath.Join(dir, "prompts", "link.md")); err != nil {
 				t.Skipf("symlink unavailable: %v", err)
 			}
-			files, err := ReadBundleDir(dir)
+			files, err := ReadBundleDir(dir, StoreReadLimits)
 			if err == nil || !strings.Contains(err.Error(), "prompts/link.md is a symlink") {
 				t.Fatalf("ReadBundleDir = %v (files %v), want the link refused by name", err, keysOf(files))
 			}
@@ -132,7 +132,7 @@ func TestReadBundleDir_RefusesAnOversizedFileBeforeReadingIt(t *testing.T) {
 		_ = f.Close()
 		t.Skip("running with privileges that read a 0000 file")
 	}
-	_, err := ReadBundleDir(dir)
+	_, err := ReadBundleDir(dir, StoreReadLimits)
 	want := fmt.Sprintf("over the %d-byte limit at prompts/big.md", MaxBundleBytes)
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("ReadBundleDir = %v, want %q", err, want)
@@ -145,7 +145,7 @@ func TestReadBundleDir_RefusesFilesSummingPastTheByteCap(t *testing.T) {
 	writeBundleFile(t, dir, MainBotFile, []byte(miniBot))
 	writeBundleFile(t, dir, "prompts/a.md", []byte(strings.Repeat("a", MaxBundleBytes/2)))
 	writeBundleFile(t, dir, "prompts/b.md", []byte(strings.Repeat("b", MaxBundleBytes/2)))
-	_, err := ReadBundleDir(dir)
+	_, err := ReadBundleDir(dir, StoreReadLimits)
 	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("over the %d-byte limit", MaxBundleBytes)) {
 		t.Fatalf("ReadBundleDir = %v, want the running total refused", err)
 	}
@@ -157,7 +157,7 @@ func TestReadBundleDir_RefusesMoreFilesThanTheStoreHolds(t *testing.T) {
 	for i := 0; i < MaxBundleFiles; i++ {
 		writeBundleFile(t, dir, fmt.Sprintf("prompts/p%03d.md", i), []byte("x"))
 	}
-	_, err := ReadBundleDir(dir)
+	_, err := ReadBundleDir(dir, StoreReadLimits)
 	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("over the %d-file limit", MaxBundleFiles)) {
 		t.Fatalf("ReadBundleDir of %d files = %v, want the file cap's refusal", MaxBundleFiles+1, err)
 	}
@@ -170,10 +170,63 @@ func TestReadAtMost_RefusesAFileLongerThanItsLimit(t *testing.T) {
 	if err := os.WriteFile(p, []byte("12345"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readAtMost(p, 4); err == nil {
+	if _, err := readAtMost(p, 4, 4); err == nil {
 		t.Fatal("readAtMost read 5 bytes under a 4-byte limit")
 	}
-	if b, err := readAtMost(p, 5); err != nil || string(b) != "12345" {
+	if b, err := readAtMost(p, 5, 5); err != nil || string(b) != "12345" {
 		t.Fatalf("readAtMost(5) = %q, %v; want the file", b, err)
+	}
+}
+
+// A submodule or a linked worktree holds a .git FILE naming its git
+// directory: git state, never bundle content. ReadBundleDir skips it as it
+// skips a .git directory, so the map it reads is one Validate and
+// Materialize accept.
+func TestReadBundleDir_SkipsAGitFile(t *testing.T) {
+	dir := t.TempDir()
+	for p, c := range map[string]string{
+		MainBotFile:              "workflow main:\n  entry: done\n",
+		"skills/shared/SKILL.md": "# s\n",
+		"skills/shared/.git":     "gitdir: ../../.git/modules/shared\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, p), []byte(c), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := ReadBundleDir(dir, StoreReadLimits)
+	if err != nil {
+		t.Fatalf("ReadBundleDir = %v", err)
+	}
+	if _, ok := files["skills/shared/.git"]; ok || len(files) != 2 {
+		t.Fatalf("files = %v, want main.bot and the skill without its .git file", files)
+	}
+	bs := BotSource{TenantID: "t", Slug: "s", Files: files}
+	if err := bs.Validate(); err != nil {
+		t.Fatalf("Validate = %v", err)
+	}
+}
+
+// SkipArchivePath is the walk's skip rule on an archive entry name: under a
+// skipped directory at any depth, or a skipped file.
+func TestSkipArchivePath_IsTheWalksRule(t *testing.T) {
+	skipped := []string{
+		"node_modules/x/index.js", "lib/node_modules/y.js", "node_modules/",
+		".git/config", "skills/shared/.git", ".iterion/run.json", ".iterion",
+		".devbox/gen/x", "__pycache__/a.pyc", "pkg/a_test.go", "notes.bot.yaml",
+		"prompts/.DS_Store", "Thumbs.db",
+	}
+	for _, name := range skipped {
+		if !SkipArchivePath(name) {
+			t.Errorf("SkipArchivePath(%q) = false, want skipped", name)
+		}
+	}
+	kept := []string{MainBotFile, "manifest.yaml", "prompts/node_modules.md", "skills/devbox/SKILL.md", "a_test.go/readme.md", "prompts/"}
+	for _, name := range kept {
+		if SkipArchivePath(name) {
+			t.Errorf("SkipArchivePath(%q) = true, want kept", name)
+		}
 	}
 }

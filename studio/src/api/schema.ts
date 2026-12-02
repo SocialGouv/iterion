@@ -7888,6 +7888,7 @@ export interface components {
             account_group?: string;
             capacity?: components["schemas"]["CredentialPreviewCapacity"];
             conditional: boolean;
+            funds_provider?: string;
             id: string;
             label: string;
             pinned: boolean;

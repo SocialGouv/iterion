@@ -55,7 +55,7 @@ func RemoteAdminBotsPush(ctx context.Context, c *RemoteClient, p *Printer, dir, 
 	if err := botsource.ValidSlug(slug); err != nil {
 		return fmt.Errorf("%w (pass --slug to name the override explicitly)", err)
 	}
-	files, err := botsource.ReadBundleDir(dir)
+	files, err := botsource.ReadBundleDir(dir, botsource.StoreReadLimits)
 	if err != nil {
 		return err
 	}

@@ -98,7 +98,7 @@ func TestReadBundleDirExcludesNestedRuntimeStorageSymlink(t *testing.T) {
 	if err := os.Symlink(t.TempDir(), filepath.Join(nested, ".iterion")); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
-	files, err := ReadBundleDir(dir)
+	files, err := ReadBundleDir(dir, StoreReadLimits)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestReadBundleDirSkipsOperatingSystemLitter(t *testing.T) {
 	write("prompts/Thumbs.db", binary)
 	write("prompts/p.md", []byte("# p\n"))
 
-	files, err := ReadBundleDir(dir)
+	files, err := ReadBundleDir(dir, StoreReadLimits)
 	if err != nil {
 		t.Fatalf("ReadBundleDir = %v, want the litter skipped rather than refused", err)
 	}

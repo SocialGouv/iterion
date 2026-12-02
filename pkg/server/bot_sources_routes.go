@@ -861,7 +861,7 @@ func (s *Server) catalogBundleFiles(botID string) (map[string]string, string, er
 		}
 		return map[string]string{botsource.MainBotFile: string(body)}, botID, nil
 	}
-	files, err := botsource.ReadBundleDir(filepath.Dir(mainPath))
+	files, err := botsource.ReadBundleDir(filepath.Dir(mainPath), botsource.StoreReadLimits)
 	if err != nil {
 		return nil, "", fmt.Errorf("read catalog bundle %q: %w", botID, err)
 	}
