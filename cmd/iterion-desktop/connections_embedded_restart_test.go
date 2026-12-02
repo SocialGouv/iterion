@@ -75,26 +75,23 @@ func TestRestartEmbeddedServer_DropsThePanesOfTheStoppedServer(t *testing.T) {
 	}
 }
 
-// With daemons off, the refusal of another project names a way out the
-// desktop offers. The workspace has no project switch (a pane cannot call
-// the bindings), so it names the setting and a restart, not a switch.
+// With daemons off, the refusal of another project names the ways out the
+// desktop offers: switching the embedded server from its pane, or turning
+// daemons back on.
 func TestOpenLocalConn_AttachOffRefusalNamesAWayOut(t *testing.T) {
 	t.Setenv("ITERION_HOME", t.TempDir())
 	t.Setenv("ITERION_DESKTOP_ATTACH_DAEMON", "0")
 	forbidDaemonSpawn(t)
-	app := &App{embeddedProjectID: "current", embeddedURL: "http://127.0.0.1:6666/"}
+	app := &App{embeddedURL: serveStudio(t, t.TempDir())}
 	err := app.openLocalConn(&Project{ID: "other", Name: "beta", Dir: t.TempDir()})
 	if err == nil {
 		t.Fatal("openLocalConn(another project) with daemons off = nil, want a refusal")
 	}
 	msg := err.Error()
-	for _, want := range []string{`"beta"`, "unset ITERION_DESKTOP_ATTACH_DAEMON", "restart Studio"} {
+	for _, want := range []string{`"beta"`, "project switcher (Ctrl+P)", "unset ITERION_DESKTOP_ATTACH_DAEMON", "restart Studio"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("refusal %q does not contain %q", msg, want)
 		}
-	}
-	if strings.Contains(strings.ToLower(msg), "switch") {
-		t.Errorf("refusal %q points at a project switch the workspace does not offer", msg)
 	}
 }
 
@@ -106,7 +103,8 @@ func TestAttachOff_NoPathSpawnsADaemon(t *testing.T) {
 	t.Setenv("ITERION_DESKTOP_ATTACH_DAEMON", "0")
 	spawns := forbidDaemonSpawn(t)
 
-	app := &App{embeddedProjectID: "current", embeddedURL: "http://127.0.0.1:6666/", serverURL: "http://127.0.0.1:6666/"}
+	app := &App{embeddedURL: serveStudio(t, t.TempDir())}
+	app.serverURL = app.embeddedURL
 	other := filepath.Join(home, "other")
 	if err := app.openLocalConn(&Project{ID: "other", Name: "other", Dir: other}); err == nil {
 		t.Errorf("openLocalConn(other) with daemons off = nil, want a refusal")

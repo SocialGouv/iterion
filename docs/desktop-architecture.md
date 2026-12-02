@@ -244,11 +244,15 @@ is now an escape hatch: set `ITERION_DESKTOP_ATTACH_DAEMON=0` (also
 daemon attach/spawn fails. That path starts `cli.RunStudio` on
 `127.0.0.1` with `Port=-1` and `NoBrowser=true`.
 
-With the setting off, no path starts or attaches to a daemon: the
-embedded server serves the one project Studio started on. Opening that
-project in a pane registers it on the server's current URL; opening any
-other project fails with a message that names the setting, and a run
-deep-link to another project's store stays on the embedded server. A
+With the setting off, no path starts or attaches to a daemon: the one
+embedded server serves one project at a time — the one Studio started
+on, until a pane's project switcher (Ctrl+P) moves it, in place and on
+the same URL. Opening a project reads what the server serves now
+(`GET /api/server/info`, its `work_dir`): the project it serves opens on
+the server's current URL; any other project fails with a message that
+names the two ways out (that switcher, or the setting and a restart),
+and a run deep-link to another project's store stays on the embedded
+server. A
 restart of the embedded server (a project switch, the end of the
 first-run wizard, removing the current project) brings it back on a new
 port, so the panes registered on the stopped server leave the workspace

@@ -4,10 +4,16 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"log"
+	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -129,19 +135,9 @@ func (a *App) OpenConnection(id string) (*Project, error) {
 // already open in another pane shares the one daemon.
 func (a *App) openLocalConn(p *Project) error {
 	// Daemons opted out (ITERION_DESKTOP_ATTACH_DAEMON=0): the one embedded
-	// server is the only local backend. The project it serves opens on it,
-	// registered afresh on the server's current URL. Any other project would
-	// need a daemon, so say so instead of starting one. The workspace offers
-	// no project switch (a pane cannot call the bindings), so the way out the
-	// message names is the setting itself.
+	// server is the only local backend, so no path here starts a daemon.
 	if !attachDaemonEnabled() {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		if a.embeddedURL == "" || p.ID != a.embeddedProjectID {
-			return fmt.Errorf("ITERION_DESKTOP_ATTACH_DAEMON is off, so Studio serves only the project it started on, and %q would need its own daemon: unset ITERION_DESKTOP_ATTACH_DAEMON and restart Studio to open it", p.Name)
-		}
-		a.registerConnLocked(&activeConn{id: p.ID, kind: ProjectKindLocal, serverURL: a.embeddedURL})
-		return nil
+		return a.openOnEmbeddedServer(p)
 	}
 	// Already open — reuse the live entry (e.g. the startup-registered current
 	// connection, which may point at the in-process embedded server rather than
@@ -165,6 +161,88 @@ func (a *App) openLocalConn(p *Project) error {
 	a.registerConnLocked(&activeConn{id: p.ID, kind: ProjectKindLocal, serverURL: url})
 	a.mu.Unlock()
 	return nil
+}
+
+// openOnEmbeddedServer opens a local project with daemons off: the project
+// the embedded server serves now opens on it, registered afresh on the
+// server's current URL; any other project would need a daemon of its own and
+// is refused with the ways out. What the server serves is read from it, not
+// remembered: a pane's project switcher (POST /api/projects/switch) swaps its
+// work dir in place, on the same URL, without the App hearing of it.
+func (a *App) openOnEmbeddedServer(p *Project) error {
+	a.mu.RLock()
+	serverURL := a.embeddedURL
+	a.mu.RUnlock()
+	if serverURL == "" {
+		return fmt.Errorf("ITERION_DESKTOP_ATTACH_DAEMON is off and the embedded server is not running, so %q cannot open: restart Studio", p.Name)
+	}
+	served, err := embeddedServedDir(serverURL)
+	if err != nil {
+		return fmt.Errorf("open %q on the embedded server: %w", p.Name, err)
+	}
+	dir := p.Dir
+	if dir == "" {
+		dir = defaultFallbackProjectDir()
+	}
+	if !sameDir(served, dir) {
+		return fmt.Errorf("ITERION_DESKTOP_ATTACH_DAEMON is off, so one embedded server serves one project at a time, and it serves %s, not %q: switch it to %q with the project switcher (Ctrl+P) of the pane it serves, or unset ITERION_DESKTOP_ATTACH_DAEMON and restart Studio to give each project its own daemon", served, p.Name, p.Name)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.embeddedURL != serverURL {
+		return fmt.Errorf("the embedded server restarted while %q was opening: open it again", p.Name)
+	}
+	a.registerConnLocked(&activeConn{id: p.ID, kind: ProjectKindLocal, serverURL: serverURL})
+	return nil
+}
+
+// embeddedInfoTimeout bounds the read of what the in-process server serves,
+// so a wedged server fails the open instead of hanging it.
+const embeddedInfoTimeout = 5 * time.Second
+
+// embeddedServedDir returns the work dir the studio server at serverURL
+// serves now, from its GET /api/server/info (the work_dir field a local
+// server always reports).
+func embeddedServedDir(serverURL string) (string, error) {
+	client := &http.Client{Timeout: embeddedInfoTimeout}
+	endpoint := strings.TrimRight(serverURL, "/") + "/api/server/info"
+	resp, err := client.Get(endpoint)
+	if err != nil {
+		return "", fmt.Errorf("read what it serves: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("read what it serves: GET %s returned %s", endpoint, resp.Status)
+	}
+	var info struct {
+		WorkDir string `json:"work_dir"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&info); err != nil {
+		return "", fmt.Errorf("read what it serves: decode GET %s: %w", endpoint, err)
+	}
+	if info.WorkDir == "" {
+		return "", fmt.Errorf("read what it serves: GET %s reports no work_dir", endpoint)
+	}
+	return info.WorkDir, nil
+}
+
+// sameDir reports whether two paths name the same directory: equal once
+// cleaned, or the same file on disk (a symlink, or a case-insensitive
+// filesystem spelling it differently). A path that cannot be stat'ed is
+// not the same as another.
+func sameDir(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	ai, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	bi, err := os.Stat(b)
+	if err != nil {
+		return false
+	}
+	return os.SameFile(ai, bi)
 }
 
 // openCloudConn opens a cloud connection into the workspace registry: it
