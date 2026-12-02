@@ -74,7 +74,8 @@ type Requirements struct {
 	// Capabilities the binary must compile in before Apply (or a resume)
 	// may run. The ledger records them with the apply, and the boot floor
 	// refuses a binary missing one of them once the step is applying or
-	// applied: data written under a capability is unreadable without it.
+	// applied, or censused after an apply: data written under a capability
+	// is unreadable without it.
 	Capabilities []string `json:"capabilities,omitempty"`
 	// Boot makes the boot floor refuse a server or a runner until the step
 	// is applied.

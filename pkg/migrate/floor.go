@@ -73,18 +73,17 @@ func CheckFloor(ctx context.Context, ledger Ledger, reg *Registry, caps Capabili
 	byID := make(map[string]Entry, len(entries))
 	for _, e := range entries {
 		byID[e.StepID] = e
-		recorded := string(e.State)
 		switch e.State {
 		case StateCensused:
 			if e.Apply == nil {
 				continue
 			}
-			recorded = "censused after an apply"
 		case StateApplying, StateApplied:
 		default:
 			out = append(out, FloorViolation{e.StepID, fmt.Sprintf("the ledger records state %q, which this binary does not know", e.State)})
 			continue
 		}
+		recorded := e.Recorded()
 		if _, known := reg.Lookup(e.StepID); !known {
 			out = append(out, FloorViolation{e.StepID, fmt.Sprintf("the ledger records it %s and this binary does not know the step: a newer binary migrated this store", recorded)})
 			continue
@@ -104,7 +103,7 @@ func CheckFloor(ctx context.Context, ledger Ledger, reg *Registry, caps Capabili
 		case !ok:
 			out = append(out, FloorViolation{s.ID(), "boot requires it applied and the ledger has no entry: run iterion migrate epoch --census, then --apply"})
 		case e.State != StateApplied:
-			out = append(out, FloorViolation{s.ID(), fmt.Sprintf("boot requires it applied and the ledger records it %s", e.State)})
+			out = append(out, FloorViolation{s.ID(), fmt.Sprintf("boot requires it applied and the ledger records it %s", e.Recorded())})
 		}
 	}
 	return out, nil

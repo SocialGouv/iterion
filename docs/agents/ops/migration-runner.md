@@ -71,16 +71,20 @@ iterion migrate epoch --verify   # exit non-zero unless all applied at zero
 `--step <id>` (repeatable) narrows the run. The store is the Mongo database
 when `ITERION_MODE=cloud` (the pod's full environment, as for `migrate orgs`),
 else the filesystem store of the working directory or `--store-dir`.
-`--json` prints `{mode, backend, location, steps, unknown, error}`. A cloud
-census opens the database without the store's `EnsureSchema`.
+`--json` prints `{mode, backend, location, steps, unknown, error}`. An
+`unknown` entry is a step the ledger records and this binary does not know;
+`apply_recorded` is true when the ledger records an apply of it, finished or
+not, which the boot floor refuses whatever the entry's state. The text report names such a
+`censused` entry `censused after an apply`, as the floor's refusal does. A
+cloud census opens the database without the store's `EnsureSchema`.
 
 ## The boot floor
 
 The cloud server and every runner pod read the ledger right after opening
 the Mongo store (`migrationFloor.enforce`, `cmd/iterion/migrate_floor.go`) —
 after the NATS stream and KV ensure (`natsq.Connect`) and the store's own
-index ensure, before the other Mongo schema ensures, the fleet registry join
-and, for a runner, the queue consumer bind and the rollout epoch claim — and
+index ensure, before the other Mongo schema ensures, the fleet registry join,
+the rollout epoch claim and, for a runner, the queue consumer bind — and
 refuse to boot when an entry is `applying`/`applied` for a step this binary
 does not know (a newer binary migrated the store), was applied under a
 capability it does not compile in, carries a state it does not know, or when

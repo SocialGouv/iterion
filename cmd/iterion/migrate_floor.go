@@ -21,8 +21,8 @@ const migrationFloorRead = 30 * time.Second
 // pods each check it as soon as their Mongo store is open. By then the
 // process has ensured its NATS streams and KV buckets (natsq.Connect) and
 // the store's indexes (mongostore.New); the floor precedes the Mongo
-// schema ensures beyond those indexes, the fleet registry join and, for a
-// runner, the queue consumer and the rollout epoch claim. The runners are
+// schema ensures beyond those indexes, the fleet registry join, the rollout
+// epoch claim and, for a runner, the queue consumer bind. The runners are
 // the main writers of run records.
 type migrationFloor struct {
 	process string
@@ -42,7 +42,7 @@ func init() {
 // register adds the escape hatch, --skip-migration-floor, to cmd.
 func (f *migrationFloor) register(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&f.skip, migrate.FloorHatchFlag, false,
-		"Cloud mode: boot even when the migration ledger records a step this binary does not know, a capability it lacks, or a boot-required step not applied; each overridden refusal is logged")
+		"Cloud mode: boot even when the migration ledger records a step this binary does not know, a capability it lacks, a state it does not know, or a boot-required step not applied; each overridden refusal is logged")
 }
 
 // enforce refuses to serve a store whose migration ledger this binary

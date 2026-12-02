@@ -76,9 +76,16 @@ type migrateEpochResult struct {
 	Error    string           `json:"error,omitempty"`
 }
 
+// migrateUnknown is a ledger entry of a step this binary does not know.
 type migrateUnknown struct {
 	StepID string        `json:"step_id"`
 	State  migrate.State `json:"state"`
+	// ApplyRecorded is true when the ledger records an apply of the step,
+	// finished or not.
+	ApplyRecorded bool `json:"apply_recorded"`
+	// recorded names the entry as the boot floor's refusal does
+	// (migrate.Entry.Recorded).
+	recorded string
 }
 
 func migrateEpochMode() (string, error) {
@@ -149,7 +156,7 @@ func runMigrateEpoch(cmd *cobra.Command, _ []string) error {
 	unknown, uerr := runner.Unknown(ctx)
 	err = errors.Join(err, uerr)
 	for _, e := range unknown {
-		res.Unknown = append(res.Unknown, migrateUnknown{StepID: e.StepID, State: e.State})
+		res.Unknown = append(res.Unknown, migrateUnknown{StepID: e.StepID, State: e.State, ApplyRecorded: e.Apply != nil, recorded: e.Recorded()})
 	}
 	if err != nil {
 		res.Error = err.Error()
@@ -227,6 +234,6 @@ func printMigrateEpoch(p *cli.Printer, res migrateEpochResult, registered int) {
 		p.Table([]string{"STEP", "OUTCOME", "STATE", count, "DETAIL"}, rows)
 	}
 	for _, u := range res.Unknown {
-		p.Line("! the ledger records step %s (%s), which this binary does not know", u.StepID, u.State)
+		p.Line("! the ledger records step %s (%s), which this binary does not know", u.StepID, u.recorded)
 	}
 }

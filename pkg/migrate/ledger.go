@@ -60,6 +60,17 @@ type Entry struct {
 	UpdatedAt time.Time `json:"updated_at" bson:"updated_at"`
 }
 
+// Recorded names what the ledger records of the step, as the boot floor's
+// refusals and the `migrate epoch` report say it: its state, or "censused
+// after an apply" for a census that kept an apply record, which is a
+// migrated store and not a rehearsal.
+func (e Entry) Recorded() string {
+	if e.State == StateCensused && e.Apply != nil {
+		return "censused after an apply"
+	}
+	return string(e.State)
+}
+
 // CensusRecord is a recorded census.
 type CensusRecord struct {
 	Fingerprint string    `json:"fingerprint" bson:"fingerprint"`

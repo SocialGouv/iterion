@@ -116,6 +116,15 @@ func TestTheFloorRefusesWhatThisBinaryCannotServe(t *testing.T) {
 			if fmt.Sprint(got) != fmt.Sprint(tc.refuse) {
 				t.Fatalf("floor refused %v (%v), want %v", got, violations, tc.refuse)
 			}
+			// A refusal of a recorded entry names it as `migrate epoch`
+			// reports it (Entry.Recorded).
+			for _, v := range violations {
+				for _, e := range tc.entries {
+					if e.StepID == v.StepID && !strings.Contains(v.Reason, "the ledger records it "+e.Recorded()) {
+						t.Fatalf("the refusal %q does not name the entry as recorded %q", v, e.Recorded())
+					}
+				}
+			}
 			err = migrate.EnforceFloor(context.Background(), l, floorReg(t, tc.reg...), caps, false, nil)
 			if len(tc.refuse) == 0 {
 				if err != nil {
