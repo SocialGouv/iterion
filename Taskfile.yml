@@ -151,6 +151,12 @@ tasks:
       # precondition even when it evaluates to 0.
       - sh: 'if go env GOFLAGS | grep -Eq -- "(^|[[:space:]])--?(test\.)?(run|skip|short|list)([=[:space:]]|$)"; then exit 1; fi'
         msg: "GOFLAGS selects or shortens tests (-run, -skip, -short or -list): the iterion_exact lane runs every test of its packages; drop them from GOFLAGS (go env GOFLAGS)"
+      # EXACT_RACE reaches this task from test:exact:race, and from the caller's
+      # environment or command line, since the task declares no value of its
+      # own. The template decides, so the shell sees a literal true or false
+      # and never the value.
+      - sh: '{{if or (not .EXACT_RACE) (eq .EXACT_RACE "-race")}}true{{else}}false{{end}}'
+        msg: "EXACT_RACE is empty or -race (test:exact:race sets it): any other value would reach the lane's go test command; the iterion_exact lane runs every test of its packages"
     cmds:
       - |
         # go-task runs a block under errexit: a red invocation must still
@@ -159,9 +165,9 @@ tasks:
         out=$(mktemp -d "${TMPDIR:-/tmp}/iterion-exact-lane.XXXXXX")
         # Each stream goes to a file and its exit code is read on the next
         # line: never a pipe on a gate command.
-        go test -tags iterion_exact -count=1 -json {{.EXACT_RACE}} -timeout "${ITERION_TEST_TIMEOUT:-1200s}" {{.EXACT_PACKAGES}} > "$out/lane.json" 2> "$out/lane.stderr"
+        go test -tags iterion_exact -count=1 -json {{if eq .EXACT_RACE "-race"}}-race{{end}} -timeout "${ITERION_TEST_TIMEOUT:-1200s}" {{.EXACT_PACKAGES}} > "$out/lane.json" 2> "$out/lane.stderr"
         shared=$?
-        go test -tags iterion_exact -count=1 -json {{.EXACT_RACE}} -timeout "${ITERION_TEST_TIMEOUT:-1800s}" {{.EXACT_ALONE_PACKAGES}} > "$out/alone.json" 2> "$out/alone.stderr"
+        go test -tags iterion_exact -count=1 -json {{if eq .EXACT_RACE "-race"}}-race{{end}} -timeout "${ITERION_TEST_TIMEOUT:-1800s}" {{.EXACT_ALONE_PACKAGES}} > "$out/alone.json" 2> "$out/alone.stderr"
         alone=$?
         lane=0
         [ "$shared" -eq 0 ] && [ "$alone" -eq 0 ] || lane=1

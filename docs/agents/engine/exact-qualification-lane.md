@@ -62,7 +62,7 @@ It fails on an admission or infrastructure skip, on a test that never ended
 (its package crashed or timed out), and on a listed package that reported
 nothing, has no test files or ran no test to a pass or a fail. A task accepts
 only the census's PASS line, and refuses a `GOFLAGS` holding `-run`, `-skip`,
-`-short` or `-list`. Two `internal/ciguard` tests run each task's block under
+`-short` or `-list`, and an `EXACT_RACE` other than empty or `-race`. Two `internal/ciguard` tests run each task's block under
 bash with a stub `go`: it exits 0 only when the tests and the census pass.
 `TestExactBuildCompiles` runs `go test -tags iterion_exact -run '^$'` on the
 packages holding a tag-only file, so a tagged file that stops compiling fails
@@ -85,11 +85,16 @@ start `mongod` and `nats-server` inside the same confined process tree.
 
 **Placement and status.** `.github/workflows/tests.yml` is frozen until
 2026-12-08, so the lane lives in the Taskfile. Every Exact PR owes its three
-tasks, `test:exact`, `test:exact:race` and `test:exact:mongo`. A CI job runs
-the lane afterwards. The lane is
+tasks, `test:exact`, `test:exact:race` and `test:exact:mongo`. CI's
+`nats-conformance` job runs `./pkg/runner/...` and `./pkg/queue/...`: the lane
+runs `./pkg/runner` with `ITERION_TEST_NATS_URI` required, and no other package
+of those two trees holds an admission-gated test, so none needs a tagged leg.
+A CI job runs the lane afterwards. The lane is
 **advisory** until it is green on main. The suites it un-skips were qualified
 on v7.17, and its reds are the stabilization backlog of #3944. A red is fixed,
-never skipped.
+never skipped. The lane runs the tests `scripts/ci/test-quarantine.tsv`
+quarantines (six in its packages), which CI's gating legs skip: a red on one of
+them is read against its ticket.
 
 ## Compatibility matrix
 

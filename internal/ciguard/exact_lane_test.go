@@ -688,8 +688,8 @@ func TestExactLaneTasksKeepTheirShape(t *testing.T) {
 	want := map[string][]string{
 		exactLaneRunTask: {
 			"set +e",
-			"go test -tags iterion_exact -count=1 -json {{.EXACT_RACE}} -timeout \"${ITERION_TEST_TIMEOUT:-1200s}\" {{." + exactLanePackagesVar + "}} >",
-			"go test -tags iterion_exact -count=1 -json {{.EXACT_RACE}} -timeout \"${ITERION_TEST_TIMEOUT:-1800s}\" {{." + exactLaneAloneVar + "}} >",
+			"go test -tags iterion_exact -count=1 -json {{if eq .EXACT_RACE \"-race\"}}-race{{end}} -timeout \"${ITERION_TEST_TIMEOUT:-1200s}\" {{." + exactLanePackagesVar + "}} >",
+			"go test -tags iterion_exact -count=1 -json {{if eq .EXACT_RACE \"-race\"}}-race{{end}} -timeout \"${ITERION_TEST_TIMEOUT:-1800s}\" {{." + exactLaneAloneVar + "}} >",
 			"-run '^TestExactLaneSkipCensus$' ./internal/ciguard", "-exact-census=\"$out/lane.json,$out/alone.json\" -exact-census-lane",
 			"^--- PASS: TestExactLaneSkipCensus ",
 		},
@@ -1053,6 +1053,76 @@ func TestExactLaneRefusesTestFiltersInGOFLAGS(t *testing.T) {
 			}
 			if (err != nil) != refused {
 				t.Errorf("task %s, GOFLAGS=%q: precondition error %v, want refused=%v; %s", name, flags, err, refused, out)
+			}
+		}
+	}
+}
+
+// TestExactLaneRefusesAnyOtherEXACT_RACE pins both guards on EXACT_RACE,
+// which test:exact:run takes from test:exact:race and from the caller's
+// environment or command line: its precondition refuses any value but none,
+// empty or -race, and its block renders the literal -race and never the
+// value, so neither guard leans on the other.
+func TestExactLaneRefusesAnyOtherEXACT_RACE(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Fatalf("the preconditions run under a POSIX shell: %v", err)
+	}
+	task := readExactLaneTasks(t)[exactLaneRunTask]
+	var checks []string
+	for _, p := range task.Preconditions {
+		if strings.Contains(p.Sh, ".EXACT_RACE") {
+			checks = append(checks, p.Sh)
+		}
+	}
+	if len(checks) != 1 {
+		t.Fatalf("task %s holds %d EXACT_RACE preconditions, want 1", exactLaneRunTask, len(checks))
+	}
+	tmpl, err := template.New("precondition").Parse(checks[0])
+	if err != nil {
+		t.Fatalf("parse the precondition's template: %v", err)
+	}
+	for _, sc := range []struct {
+		name    string
+		vars    map[string]any
+		refused bool
+	}{
+		{"unset", map[string]any{}, false},
+		{"empty", map[string]any{"EXACT_RACE": ""}, false},
+		{"race", map[string]any{"EXACT_RACE": "-race"}, false},
+		{"skip", map[string]any{"EXACT_RACE": "-skip=^TestWriterFence"}, true},
+		{"run", map[string]any{"EXACT_RACE": "-run=^TestA$"}, true},
+		{"race and skip", map[string]any{"EXACT_RACE": "-race -skip=X"}, true},
+		{"short", map[string]any{"EXACT_RACE": "-short"}, true},
+		{"quote", map[string]any{"EXACT_RACE": `" ]; true; [ "`}, true},
+	} {
+		var rendered strings.Builder
+		if err := tmpl.Execute(&rendered, sc.vars); err != nil {
+			t.Fatalf("%s: render the precondition: %v", sc.name, err)
+		}
+		if strings.Contains(rendered.String(), "skip") || strings.Contains(rendered.String(), "run=") {
+			t.Errorf("%s: the precondition hands the value to the shell: %q", sc.name, rendered.String())
+		}
+		cmd := exec.Command(bash, "--noprofile", "--norc", "-c", rendered.String())
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "LC_ALL=C"}
+		out, err := cmd.CombinedOutput()
+		if _, isExit := err.(*exec.ExitError); err != nil && !isExit {
+			t.Fatalf("%s: run the precondition: %v", sc.name, err)
+		}
+		if (err != nil) != sc.refused {
+			t.Errorf("%s: EXACT_RACE=%v: precondition error %v, want refused=%v; %s", sc.name, sc.vars["EXACT_RACE"], err, sc.refused, out)
+		}
+	}
+	for value, want := range map[string]string{"": "-json -timeout", "-race": "-json -race -timeout", "-skip=X": "-json -timeout"} {
+		vars := map[string]string{"EXACT_RACE": value, exactLanePackagesVar: "./shared", exactLaneAloneVar: "./alone"}
+		_, calls, _ := laneScenario(t, task, vars, "STUB_SHARED_EXIT=0", "STUB_ALONE_EXIT=0",
+			"STUB_CENSUS_EXIT=0", "STUB_CENSUS_OUTPUT="+censusPass)
+		if strings.Contains(calls, "-skip") {
+			t.Errorf("EXACT_RACE=%q reaches the lane's go test calls:\n%s", value, calls)
+		}
+		for _, call := range []string{want + " 1200s ./shared", want + " 1800s ./alone"} {
+			if !strings.Contains(calls, "test -tags iterion_exact -count=1 "+call) {
+				t.Errorf("EXACT_RACE=%q: no go test call holds %q:\n%s", value, call, calls)
 			}
 		}
 	}
