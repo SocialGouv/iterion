@@ -575,7 +575,8 @@ af2db37a7b0374a33c3a6c8e9ce1d464e7d9663efae6810a9be143f3e53076e0 71f8075f630dba7
 e684b5eb8d791e91084239b6eeb285ddce3edea7dc7fe5e343e318fccab65ace 2b8201a6bf5bac797439d97db819978741fb96037f50b1d8769bf780a9f0d2ae ../../docs/adr/175-the-org-is-the-envelope-of-budget-and-capacity.md
 9d1b915273480fa7846add31e2a7e7e80eb5794cb38e659d7fbf46def9dde60f ab3405b1995af052eb017af193e454a7648b642551bffc7f12cc2dda6dab3b7e ../../docs/adr/176-a-launch-past-capacity-waits-as-a-run.md
 4fc04c8affe794884aa519bd5e4c5ee57f9652aabdf525cf9cec963d431f5f4e a2fb4b1d893be1ecd9cc11a8f54805e92ea2c85926a2607a1304f1bec110b3e0 ../../docs/adr/177-security-posture-is-a-dedicated-bot-that-consumes-the-forges-alerts.md
-7d8e5a8dce75a3ab23c543f9f90886ce183515305f52ca530498cb6dcec037a1 51040c93c864067ee559f6b48e7f87176b1ef3fc37bf6041375447dd9cf8718d ../../docs/adr/README.md
+8ac3579ff6f78343f3320f53dfa2954a3f1fb14b7968a8de0e237c3518a97e41 d33892389045ec8200d1c4ebc35b02d26219ca018d472057baa1a3adaefdc51f ../../docs/adr/178-the-bot-is-the-unit-of-connection-and-its-setup-is-a-read-model.md
+286e2d3c1270ba9ffad4a5328f4dfb6d8cf39a0829f1147d29a3149d464ea74b 3a82a2f228264303e7ba1c33d44e99740ce445bb3dcb206dcf23d140c6d59370 ../../docs/adr/README.md
 fbbbc44294a4c36f378d8eead10e4005362b9a0d50fc9fc7d1b004508fbd31cb 84e0c0eafaa95a34c293f278ac52e45ce537bab5e752a00e6959a13ae103b65a ../../docs/agents/README.md
 8c43381de95e6364148bcff2815d7a2610f8cff71cd6e02b008144d88677cb70 1aaa7999292f3795cc857ea24de1f4b299ba64b767338f5c8cbe6e93604cc5a5 ../../docs/agents/backends/README.md
 bde1c54fc3ecf62a9ccb753119774ed4d730c04e2f6f8cc4339ef09091952779 2616b5d75f586c05356c554952405ade4621f9e72891a9c9677129bb96ef1a85 ../../docs/agents/backends/backend-selection.md
