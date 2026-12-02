@@ -1,0 +1,106 @@
+# ADR-183 — A paused run stays warm for an idle window before it is parked
+
+- **Status**: Proposed
+- **Date**: 2026-12-02
+- **Deciders**: jo (the direction and the default), Claude (the design and the measurements)
+- **Relates to**: [ADR-106](106-resume-restores-the-scratch-banked-at-teardown.md) (a resume restores the scratch banked at teardown) · [ADR-081](081-async-human-interaction.md) (async human interaction) · [ADR-176](176-a-launch-past-capacity-waits-as-a-run.md) (a launch past capacity waits as a run) · [ADR-184](184-a-resumed-run-says-why-and-reads-as-one-story.md) (a resumed run says why)
+- **Serves**: [#4033](https://github.com/SocialGouv/iterion/issues/4033) · epic [#1403](https://github.com/SocialGouv/iterion/issues/1403)
+
+## Context
+
+A cloud run that reaches a `human` node pauses (`run_paused`), and the runner
+parks it at once:
+1. it banks the scratch (ADR-106);
+2. it tears the sandbox pod down;
+3. it frees its slot.
+
+The answer resumes the run as a new attempt:
+1. the repository is cloned again;
+2. a new sandbox pod is provisioned;
+3. the scratch is restored.
+
+The cost, measured on a Saboteur run in production (`01a237d3-025c-77d3-a3c5-100475967d5a`, v7.45.0, 2026-12-02):
+
+| | UTC | Cost |
+|---|---|---|
+| `run_paused` on `approval` | 17:37:43 | scratch banked 5 s later (12 KB) |
+| the human accepts | 17:40:16 | |
+| `run_resumed` → `sandbox_started` → the next node starts | 17:40:16 → 17:41:13 | **57 s** of cold restart, a second attempt |
+
+The human answered in two and a half minutes, and the run paid a minute of
+restart and a second attempt. Many runs pause on a human gate (approvals,
+reviews, chats): parking at the first instant of a pause is the most
+aggressive choice and the slowest for the person who answers quickly.
+
+Parking at once is not free of reasons. A runner serves one run at a time
+(`runner.concurrency: 1` in the chart), each sandbox requests 2 CPU and 4 Gi,
+and the production fleet is six runners. A pause that holds its runner holds a
+sixth of the fleet.
+
+## Decision
+
+**A paused run stays warm for an idle window before it is parked.**
+
+1. **The window is a setting with an override.** A duration for human-gate
+   pauses, carried by the database configuration cascade (platform, org, team,
+   bot). **15 minutes by default.** `0` parks at once, as today, so an operator
+   who wants today's behaviour sets it, and nothing else changes for them.
+2. **An answer inside the window continues the run in place.** The run keeps
+   the same attempt and the same sandbox. Nothing is cloned again, no new pod
+   is started, and the scratch makes no round-trip.
+3. **A window that expires parks the run exactly as today.** The scratch is
+   banked and the slot released. The answer then resumes the run cold, as a
+   new attempt (ADR-106 unchanged).
+4. **Capacity comes first.** A launch that waits for capacity (ADR-176)
+   evicts the **oldest** warm pause, which is parked as in point 3. A warm
+   pause never makes a launch wait.
+5. **The answer finds its runner, or falls back cold.**
+   - The answer can land on any server replica. It wakes the runner that
+     holds the warm run, through a per-run signal.
+   - A wake that is lost leaves the run warm until its window expires, then
+     parked; the stored answer then resumes it cold. An answer is never lost
+     and never applied twice.
+6. **Drain and death park.** A lame-duck runner parks its warm pauses at
+   once. A runner that dies leaves its run to today's recovery path.
+7. **The warm wait is not model spend.**
+   - The pause is accounted as the run's wall time, not as spend.
+   - An in-window answer does not open an attempt, so the attempt count says
+     how often the run really restarted.
+
+## Options considered
+
+- **Park at once (today).** Cheapest in capacity. Every answer pays a cold
+  restart and a new attempt, whatever its delay.
+- **Never park a human pause.** Fastest resume. A forgotten approval holds a
+  runner forever, and six of them stop the fleet. Rejected.
+- **A fixed window with no eviction.** Simple. Under load, warm pauses make
+  real launches wait, which inverts the priority. Rejected for point 4.
+- **Keep only the sandbox warm, release the runner.** It frees the runner
+  but leaves a pod that no process owns. Its life, its cost and its cleanup
+  would need a second owner. Rejected: the runner that holds the run stays
+  its owner.
+
+## Consequences
+
+- An approval answered within 15 minutes continues within seconds, in the
+  same attempt (#4033).
+- Under load a warm pause gives way: the fleet's capacity for launches is
+  unchanged.
+- The runner gains a third way to end a run's slot (finished, parked, and now
+  warm-then-parked), with its tests:
+  - an in-window answer continues in place;
+  - idle expiry parks;
+  - a queued launch evicts the oldest warm pause;
+  - drain parks;
+  - a lost wake falls back cold at window end;
+  - `0` behaves as today.
+- How the studio shows a cold or a warm resume is
+  [ADR-184](184-a-resumed-run-says-why-and-reads-as-one-story.md).
+
+## Open questions
+
+- **Which store carries the window.** The provider and model cascade carries
+  per-bot settings today. Whether it hosts a runtime duration, or the setting
+  needs its own row, is the implementation's first read.
+- **Other pauses.** The same window may suit other pauses (a recovery pause,
+  an `await_answers` pause, ADR-081). This record decides human gates only.
