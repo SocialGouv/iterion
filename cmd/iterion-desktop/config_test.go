@@ -228,6 +228,30 @@ func TestMRU_AStampAtTheLastMarshalableInstantDoesNotBreakSave(t *testing.T) {
 	}
 }
 
+// A loaded stamp keeps the offset it was written with. The floor follows it
+// as a UTC instant: one nanosecond past 9999-12-31T23:59:59.999999999+14:00
+// is still 9999 in UTC, but year 10000 in +14:00, which Save cannot marshal.
+func TestMRU_AFloorPastAnOffsetStampIsWrittenInUTC(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	const stamp = "9999-12-31T23:59:59.999999999+14:00"
+	data := `{"version":2,"recent_projects":[{"id":"offset","kind":"local","dir":"/x/offset","last_opened":"` + stamp + `"}]}`
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	c, err := loadConfigFrom(path)
+	if err != nil {
+		t.Fatalf("loadConfigFrom: %v", err)
+	}
+	c.now = func() time.Time { return time.Date(2100, 1, 2, 3, 4, 5, 0, time.UTC) }
+	p := c.AddProject("/x/touched")
+	if c.RecentProjects[0].ID != p.ID {
+		t.Fatalf("MRU head = %q, want the touched project %q", c.RecentProjects[0].ID, p.ID)
+	}
+	if err := c.Save(); err != nil {
+		t.Fatalf("Save after touching past a %s stamp (touched stamp %v): %v", stamp, p.LastOpened, err)
+	}
+}
+
 func TestSetCurrentProject_BumpsLastOpened(t *testing.T) {
 	c := NewConfig()
 	a := c.AddProject("/tmp/a")
