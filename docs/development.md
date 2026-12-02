@@ -129,7 +129,11 @@ quarantined flakes are skipped as in `tests.yml`.
 - **Its build cache.** `actions/setup-go` saves the Go build cache only
   after a green job (`post-if: success()`), and the lane's three jobs share
   one cache key: while every job is red, no run saves it, so each run
-  compiles cold, bounded by its job's 60-minute ceiling.
+  compiles cold, bounded by its job's 60-minute ceiling. Once the first
+  green job saves that key, every job that restores it skips the save (a
+  hit on the primary key), so no job saves again until `go.sum` or the Go
+  version changes the key or the cache is evicted: the other jobs keep
+  compiling their own packages cold.
 - **Who reads it.** `main-watch` watches `🧪 Tests` only. The v8 Windows track
   owner reads this lane and files a ticket when a test that passed in the
   previous run on `main` fails (the push witness or the nightly): every job is
@@ -158,16 +162,16 @@ quarantined flakes are skipped as in `tests.yml`.
   compile on windows/amd64 with its tags) unless the guard exempts the
   package by name with a reason (`e2e`), keeps both `paths` filters equal,
   free of negations and over every package of the lane, keeps its
-  pull request branch filters equal to `tests.yml`'s, executes every step
-  with a fake Go and refuses what would make a step test less than it names
-  (a `go test` argument beyond `-mod=vendor`, `-count=1`, `-timeout`,
-  `-tags`, the quarantine `-skip` and package paths; a `-skip` other than the
-  one `scripts/ci/testquarantine` printed from
-  `scripts/ci/test-quarantine.tsv`; a `GOFLAGS` at `go test`, an `env:` key
-  other than `CGO_ENABLED`, a write to `$GITHUB_ENV` or `$GITHUB_PATH`, an
-  action other than checkout and setup-go, any other Go command; a step that
-  stays green when its `go test` fails, fails when it passes, or runs it after
-  a refused quarantine read; two `go test` in one step; a step condition; a
+  pull request branch filters equal to `tests.yml`'s, pins every step's
+  script to one template — `set -euo pipefail`, the quarantine read from
+  `scripts/ci/test-quarantine.tsv` in `-skip` mode, then one `go test
+  -mod=vendor -count=1 -timeout <d> [-tags <tags>] -skip "$quarantine"`
+  over package paths — so no other command or argument can filter a step's
+  tests or hide their failure, and refuses what would change a step from
+  outside its script (an `env:` key other than `CGO_ENABLED`, an action
+  other than checkout and setup-go or an input of theirs that checks out
+  another commit or installs another Go, a step shell, a step condition, a
+  key of the workflow the guard does not read such as `working-directory:`, a
   `needs:`), keeps every job's check name off the required and held contexts,
   and requires `-count=1` on every `go test` of every workflow.
 
