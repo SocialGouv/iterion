@@ -2878,6 +2878,7 @@ func (e *Engine) startSandbox(ctx context.Context, runID string, repoRoot string
 	// A hold on the scratch bank protects the sandbox a failed restore
 	// started (restoreBankedScratch); a new sandbox starts without one.
 	e.scratchBankHeld = false
+	e.sandboxAdopted = false
 	noopCleanup := func() {}
 	// A warm continuation (ADR-183) adopts the sandbox its pause kept.
 	if h := e.adoptedSandbox; h != nil {

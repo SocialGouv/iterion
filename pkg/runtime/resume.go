@@ -122,6 +122,9 @@ func (e *Engine) ResumeWithHostInputs(ctx context.Context, runID string, answers
 	if err := e.inPlaceRefusal(r); err != nil {
 		return err
 	}
+	if err := e.inPlaceAttachmentRefusal(ctx, runID); err != nil {
+		return err
+	}
 
 	// Registered first so it runs last: a throw-away test workdir belongs to
 	// this whole call, not to the helpers that prepare it and return early.

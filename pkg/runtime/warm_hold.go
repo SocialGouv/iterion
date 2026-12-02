@@ -3,6 +3,8 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
@@ -195,6 +197,36 @@ func (e *Engine) inPlaceRefusal(r *store.Run) error {
 	if r.Status != store.RunStatusPausedWaitingHuman || r.CASVersion != p.ExpectedCASVersion {
 		return fmt.Errorf("%w: run %s moved since its answer was read (now %s at revision %d, the answer was read at %s revision %d) — it resumes cold",
 			ErrResumeSuperseded, r.ID, r.Status, r.CASVersion, store.RunStatusPausedWaitingHuman, p.ExpectedCASVersion)
+	}
+	return nil
+}
+
+// inPlaceAttachmentRefusal refuses a warm continuation whose run received an
+// attachment its held sandbox never did — a file uploaded with the answer. A
+// store without a root fetches the run's attachments into the sandbox at its
+// start, so the held one cannot open it; the cold resume starts a sandbox
+// that fetches it. A store with a root binds its live attachments directory,
+// which the held sandbox reads already.
+func (e *Engine) inPlaceAttachmentRefusal(ctx context.Context, runID string) error {
+	h := e.adoptedSandbox
+	if e.inPlace == nil || h == nil || e.store == nil || e.store.Root() != "" {
+		return nil
+	}
+	list, err := e.store.ListAttachments(ctx, runID)
+	if err != nil {
+		return fmt.Errorf("runtime: run %s: list its attachments before a continuation in place: %w", runID, err)
+	}
+	for _, rec := range list {
+		file := attachmentFilename(rec)
+		if store.SanitizePathComponent("attachment name", rec.Name) != nil || store.SanitizePathComponent("attachment filename", file) != nil {
+			continue
+		}
+		if dir := h.closers.attachmentsLocalDir; dir != "" {
+			if _, err := os.Stat(filepath.Join(dir, rec.Name, file)); err == nil {
+				continue
+			}
+		}
+		return fmt.Errorf("%w: run %s received attachment %q after its held sandbox started — it resumes cold, in a sandbox that fetches it", ErrResumeSuperseded, runID, rec.Name)
 	}
 	return nil
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -374,5 +375,38 @@ func TestWarmPause_aHolderThatDiesLeavesALossTheColdResumeNames(t *testing.T) {
 	}
 	if *f.report != "" {
 		t.Fatalf("report ran on an empty scratch: %q", *f.report)
+	}
+}
+
+// A file uploaded with the answer is an attachment the held sandbox never
+// received on a store without a root (the cloud's: attachments are fetched at
+// the sandbox's start). The continuation in place is refused before any
+// write — the cold resume, in a sandbox that fetches it, reads it.
+func TestWarmPause_anUploadWithTheAnswerResumesCold(t *testing.T) {
+	f := newWarmFixture(t)
+	ctx := context.Background()
+	const runID = "run-warm-upload"
+	s := noRootStore{f.s}
+	holder := &recordingHolder{take: true}
+	eng := func(opts ...EngineOption) *Engine {
+		base := []EngineOption{WithLogger(iterlog.Nop()), WithWorkDir(f.work), WithSandboxDrivers(map[string]sandbox.DriverConstructor{
+			"docker": func() (sandbox.Driver, error) { return f.d, nil },
+		})}
+		return New(scratchWorkflow(), s, f.x, append(base, opts...)...)
+	}
+	if err := eng(WithWarmHolder(holder)).Run(ctx, runID, nil); !errors.Is(err, ErrRunPaused) {
+		t.Fatalf("Run: %v", err)
+	}
+	held := holder.last(t)
+	if err := f.s.WriteAttachment(ctx, runID, store.AttachmentRecord{Name: "gate_upload", OriginalFilename: "u.txt", MIME: "text/plain"}, strings.NewReader("hello")); err != nil {
+		t.Fatal(err)
+	}
+	r := mustLoadRun(t, f.s, runID)
+	cont := eng(WithAdoptedSandbox(held), WithInPlaceResume(InPlaceResume{ExpectedCASVersion: r.CASVersion}))
+	if err := cont.Resume(ctx, runID, map[string]any{"ok": true}); !errors.Is(err, ErrResumeSuperseded) {
+		t.Fatalf("continuation with a new upload: %v, want refused to resume cold", err)
+	}
+	if after := mustLoadRun(t, f.s, runID); after.Status != store.RunStatusPausedWaitingHuman || after.CASVersion != r.CASVersion || cont.UnadoptedSandbox() != held {
+		t.Fatalf("a refused continuation wrote or adopted: %s at %d", after.Status, after.CASVersion)
 	}
 }
