@@ -1,11 +1,13 @@
 package removed_test
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,22 +30,98 @@ func pageHeadings(t *testing.T) []removed.Heading {
 	if err != nil {
 		t.Fatalf("read the migration page: %v", err)
 	}
+	headings, err := headingsOf(content)
+	if err != nil {
+		t.Fatalf("%v", err)
+	}
+	return headings
+}
+
+// htmlCommentRe is an HTML comment on one line: GitHub does not render it, so
+// a name written only there is not on the heading a reader sees.
+var htmlCommentRe = regexp.MustCompile(`<!--.*?-->`)
+
+// headingsOf returns the headings of a migration page's markdown as Check
+// reads them. docsguard keeps every line that looks like a heading, an
+// indented code block's included, so that a link checker never reports a
+// live anchor as broken; Check needs the converse, a heading GitHub renders,
+// so a heading indented four spaces or more (code outside a list, and the
+// page nests no heading in a list) and one inside a list marker are refused,
+// and the text Check reads has its HTML comments removed.
+func headingsOf(content []byte) ([]removed.Heading, error) {
 	var out []removed.Heading
 	for _, h := range docsguard.Parse(removed.PagePath, content).Headings {
 		text := strings.TrimLeft(h.Raw, " ")
+		if indent := len(h.Raw) - len(text); indent >= 4 {
+			return nil, fmt.Errorf("%s:%d: heading %q is indented %d spaces, an indented code block GitHub renders as code; the registry guard reads headings at the margin only", removed.PagePath, h.Line, h.Raw, indent)
+		}
 		level := len(text) - len(strings.TrimLeft(text, "#"))
 		if level == 0 {
-			t.Fatalf("%s:%d: heading %q is not an ATX heading; the registry guard levels `#` headings only", removed.PagePath, h.Line, h.Raw)
+			return nil, fmt.Errorf("%s:%d: heading %q is not an ATX heading; the registry guard levels `#` headings only", removed.PagePath, h.Line, h.Raw)
 		}
-		out = append(out, removed.Heading{Level: level, Text: text, Anchor: h.Anchor})
+		out = append(out, removed.Heading{Level: level, Text: htmlCommentRe.ReplaceAllString(text, ""), Anchor: h.Anchor})
 	}
-	return out
+	return out, nil
 }
 
 func TestTheRegistryHoldsAgainstTheMigrationPage(t *testing.T) {
 	if err := removed.Check(removed.All(), pageHeadings(t)); err != nil {
 		t.Fatalf("the registry breaks its contract with %s:\n%v", removed.PagePath, err)
 	}
+}
+
+// The page presents the kinds' sections in Kinds order, the order Kinds and
+// kindSections document.
+func TestThePagePresentsTheKindsInKindsOrder(t *testing.T) {
+	var want []string
+	sections := map[string]bool{}
+	for _, k := range removed.Kinds() {
+		want = append(want, k.Section())
+		sections[k.Section()] = true
+	}
+	var got []string
+	for _, h := range pageHeadings(t) {
+		if h.Level == 2 && sections[h.Anchor] {
+			got = append(got, h.Anchor)
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("%s presents the kind sections as %q; Kinds orders them %q", removed.PagePath, got, want)
+	}
+}
+
+// A heading GitHub does not render as one, or a name only an HTML comment
+// carries, is no section a refusal can send its reader to: the guard reads
+// the page as GitHub renders it.
+func TestTheGuardReadsTheHeadingsGitHubRenders(t *testing.T) {
+	content, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(removed.PagePath)))
+	if err != nil {
+		t.Fatalf("read the migration page: %v", err)
+	}
+	const codex = "\n### Backend `codex`\n"
+	if strings.Count(string(content), codex) != 1 {
+		t.Fatalf("%s carries %q %d times, want once: the cases below edit that heading", removed.PagePath, codex, strings.Count(string(content), codex))
+	}
+	edit := func(heading string) []byte {
+		return []byte(strings.Replace(string(content), codex, "\n"+heading+"\n", 1))
+	}
+
+	t.Run("a heading in an indented code block", func(t *testing.T) {
+		_, err := headingsOf(edit("    ### Backend `codex`"))
+		if err == nil || !strings.Contains(err.Error(), "is indented 4 spaces, an indented code block") {
+			t.Fatalf("headingsOf = %v; want the indented heading refused", err)
+		}
+	})
+	t.Run("a name only an HTML comment carries", func(t *testing.T) {
+		page, err := headingsOf(edit("### Backend codex <!-- `codex` -->"))
+		if err != nil {
+			t.Fatalf("headingsOf: %v", err)
+		}
+		err = removed.Check(removed.All(), page)
+		if err == nil || !strings.Contains(err.Error(), `does not name "codex" in inline code`) {
+			t.Fatalf("Check = %v; want the heading refused for not naming codex", err)
+		}
+	})
 }
 
 // validPage is a page that carries the summary, every kind's section, a
@@ -284,6 +362,59 @@ func TestCheckRefusesEachBreachOnItsOwn(t *testing.T) {
 				for i := range page {
 					if page[i].Anchor == removed.KindCLIFlag.Section() {
 						page[i].Level = 3
+					}
+				}
+				return page
+			},
+			want: `kind "cli-flag": its section #cli-flags is not a level-2 heading`,
+		},
+		{
+			name: "a heading that names the entry outside inline code",
+			page: func() []removed.Heading {
+				return retitled(validPage(), "backend-alpha", "### Backend alpha")
+			},
+			want: "does not name \"alpha\" in inline code",
+		},
+		{
+			name: "a level-1 heading between the kind's section and the entry",
+			page: func() []removed.Heading {
+				page := validPage()
+				i := slices.IndexFunc(page, func(h removed.Heading) bool { return h.Anchor == "backend-alpha" })
+				return slices.Insert(page, i, removed.Heading{Level: 1, Text: "# Appendix", Anchor: "appendix"})
+			},
+			want: "anchor #backend-alpha sits under #, not under its kind's section #backends",
+		},
+		{
+			name: "a name holding a NUL",
+			entries: func() []removed.Removed {
+				e := validEntry()
+				e.Name = "al\x00pha"
+				return []removed.Removed{e}
+			},
+			page: func() []removed.Heading {
+				return retitled(validPage(), "backend-alpha", "### Backend `al\x00pha`")
+			},
+			want: "name holds U+0000",
+		},
+		{
+			name: "a name holding a DEL",
+			entries: func() []removed.Removed {
+				e := validEntry()
+				e.Name = "al\x7fpha"
+				return []removed.Removed{e}
+			},
+			page: func() []removed.Heading {
+				return retitled(validPage(), "backend-alpha", "### Backend `al\x7fpha`")
+			},
+			want: "name holds U+007F",
+		},
+		{
+			name: "a kind whose section is a level-1 heading",
+			page: func() []removed.Heading {
+				page := validPage()
+				for i := range page {
+					if page[i].Anchor == removed.KindCLIFlag.Section() {
+						page[i].Level = 1
 					}
 				}
 				return page
