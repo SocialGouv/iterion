@@ -25,9 +25,10 @@ import (
 //
 //  1. every workflow that ships is classified, so a new one is red until it
 //     is, and each class ships only through the routes its guard reads: a
-//     step shipping through a repository script it runs, or a binary
-//     workflow using an action this guard does not know, is a finding
-//     (exactClassificationFindings);
+//     step shipping through a repository file it runs or a Taskfile task it
+//     calls, a binary workflow step executing what this guard cannot read,
+//     or a binary workflow using an action this guard does not know, is a
+//     finding (exactClassificationFindings);
 //  2. every shipping step of a binary workflow is immediately preceded by a
 //     probe step over the paths it ships, and every Dockerfile an image
 //     workflow builds ends with the probe stage gating its image
@@ -89,11 +90,11 @@ var (
 		"SocialGouv/buildkit-operator@", "redhat-actions/push-to-registry@",
 	}
 	// exactShipCommand is code shipping out of the run: a push, a copy to a
-	// registry or a bucket, an upload, a release, a publish, a file
-	// signature, a call of the release API. It is read in a run step, in the
-	// string inputs of a step (a github-script script), and in the
-	// repository scripts a run step runs.
-	exactShipCommand = regexp.MustCompile(`(?i)\b(?:docker\s+(?:image\s+|manifest\s+)?push|docker(?:-|\s+)compose\b.*\bpush|(?:podman|buildah)\s+(?:image\s+|manifest\s+)?push|imagetools\s+create|buildx\s+bake|buildctl\b.*\bpush=true|helm\s+push|gh\s+release\s+(?:create|upload)|oras\s+(?:push|cp|copy)|crane\s+(?:push|copy|cp|append|mutate|tag)|skopeo\s+(?:copy|sync)|regctl\s+image\s+(?:copy|import)|ko\s+(?:build|publish|resolve|apply)|goreleaser|(?:p?npm|yarn(?:\s+npm)?)\s+publish|cosign\s+sign-blob|aws\s+s3\s+(?:cp|sync|mv)|gsutil\s+(?:cp|rsync|mv)|rclone\s+(?:copy|sync|move)|uploadReleaseAsset|createRelease|updateRelease)\b|scripts/desktop/(?:sign-release|generate-manifest)\.sh\b|uploads\.github\.com|/releases/\S*/assets|--upload-file\b|\bcurl\b.*\s-T\s`)
+	// registry or a bucket, an upload (curl sending a file), a release, a
+	// publish, a file signature, a call of the release API. It is read in a
+	// run step, in the string inputs of a step (a github-script script), and
+	// in the repository files and Taskfile tasks a run step runs.
+	exactShipCommand = regexp.MustCompile(`(?i)\b(?:docker\s+(?:image\s+|manifest\s+)?push|docker(?:-|\s+)compose\b.*\bpush|(?:podman|buildah)\s+(?:image\s+|manifest\s+)?push|imagetools\s+create|buildx\s+bake|buildctl\b.*\bpush=true|helm\s+push|gh\s+release\s+(?:create|upload)|oras\s+(?:push|cp|copy)|crane\s+(?:push|copy|cp|append|mutate|tag)|skopeo\s+(?:copy|sync)|regctl\s+image\s+(?:copy|import)|ko\s+(?:build|publish|resolve|apply)|goreleaser|(?:p?npm|yarn(?:\s+npm)?)\s+publish|cosign\s+sign-blob|aws\s+s3\s+(?:cp|sync|mv)|gsutil\s+(?:cp|rsync|mv)|gcloud\s+storage\s+(?:cp|rsync|mv)|rclone\s+(?:copy|sync|move)|uploadReleaseAsset|createRelease|updateRelease)\b|scripts/desktop/(?:sign-release|generate-manifest)\.sh\b|uploads\.github\.com|/releases/\S*/assets|--upload-file\b|\bcurl\b.*\s(?:-T\s|(?:-F|--form|-d|--data(?:-binary|-ascii|-urlencode)?|--json)(?:=|\s+)?['"]?[^\s'"]*@)`)
 	exactImageBuild  = regexp.MustCompile(`\b(?:docker|podman|buildah)\s+(?:buildx\s+|image\s+)?(?:build|bud)\b`)
 	exactBuildPushes = regexp.MustCompile(`--push\b|push=true|type=registry`)
 
@@ -167,12 +168,17 @@ type exactTree struct {
 	root      string
 	workflows map[string]exactWorkflow // by base name
 	texts     map[string]string        // workflow base name → raw text
-	scripts   map[string]bool          // repository scripts read for their ship commands
+	scripts   map[string]bool          // repository files read for their ship commands
+	tasks     map[string]yaml.Node     // Taskfile.yml's tasks, by name
+	opaqueMet map[string]bool          // the exactOpaqueRuns entries a binary workflow reaches
+	// The repository files and Taskfile tasks a binary workflow's steps
+	// run, read by exactScriptShipMarkers: build sources the tripwire scans.
+	binaryFiles, binaryTasks map[string]bool
 }
 
 func readExactTree(t *testing.T, root string) exactTree {
 	t.Helper()
-	tree := exactTree{root: root, workflows: map[string]exactWorkflow{}, texts: map[string]string{}, scripts: map[string]bool{}}
+	tree := exactTree{root: root, workflows: map[string]exactWorkflow{}, texts: map[string]string{}, scripts: map[string]bool{}, opaqueMet: map[string]bool{}, binaryFiles: map[string]bool{}, binaryTasks: map[string]bool{}}
 	entries, err := os.ReadDir(filepath.Join(root, exactWorkflowDir))
 	if err != nil {
 		t.Fatalf("read %s: %v", exactWorkflowDir, err)
@@ -193,6 +199,11 @@ func readExactTree(t *testing.T, root string) exactTree {
 	if len(tree.workflows) == 0 {
 		t.Fatalf("no workflow under %s — the guard would cover nothing", filepath.Join(root, exactWorkflowDir))
 	}
+	var tf exactTaskfile
+	if err := yaml.Unmarshal(mustRead(t, filepath.Join(root, "Taskfile.yml")), &tf); err != nil {
+		t.Fatalf("parse Taskfile.yml: %v", err)
+	}
+	tree.tasks = tf.Tasks
 	return tree
 }
 
@@ -286,39 +297,553 @@ func exactScriptRefs(code string) []string {
 	return refs
 }
 
-// exactScriptShipMarkers lists the ship commands of the repository scripts a
-// step runs, and of the scripts those name, transitively; a script this
-// guard cannot read is a marker too. The probe script ships nothing.
-func (tree exactTree) exactScriptShipMarkers(step exactStep) []string {
-	var markers []string
-	seen := map[string]bool{exactProbeScript: true}
-	for queue := exactScriptRefs(step.Run); len(queue) > 0; {
-		rel := queue[0]
-		queue = queue[1:]
-		if seen[rel] {
+// exactShellLines is the code of a shell text without its here-document
+// bodies, which are data to the command that reads them: a body handed to
+// an interpreter is code it reads from stdin (exactExecuted).
+func exactShellLines(text string) []string {
+	var lines []string
+	end := ""
+	for _, line := range exactCode(text) {
+		if end != "" {
+			if strings.TrimSpace(line) == end {
+				end = ""
+			}
 			continue
 		}
-		seen[rel] = true
-		tree.scripts[rel] = true
-		text, err := os.ReadFile(filepath.Join(tree.root, rel))
-		if err != nil {
-			markers = append(markers, fmt.Sprintf("runs %s, which this guard cannot read (%v)", rel, err))
-			continue
+		lines = append(lines, line)
+		if m := exactHeredoc.FindStringSubmatch(line); m != nil {
+			end = m[1]
 		}
-		for _, line := range exactCode(string(text)) {
-			for _, m := range exactShipCommand.FindAllString(line, -1) {
-				markers = append(markers, fmt.Sprintf("runs %s, which runs %s", rel, strings.TrimSpace(m)))
+	}
+	return lines
+}
+
+var exactHeredoc = regexp.MustCompile(`<<-?\s*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?`)
+
+// exactCommands splits shell code into its simple commands: words split on
+// unquoted blanks, commands on unquoted newlines, list operators, pipes and
+// parentheses. A command substitution's commands are commands of the code,
+// and the word around it holds `$()`, so it names no literal path. An array
+// assignment's list and a `[[ ]]` test are words of their command. Commands
+// closed by a `)` no `(` opened, with those a `|` joined to them, are a case
+// pattern, no command.
+func exactCommands(code string) [][]string {
+	type frame struct {
+		words []string
+		word  string
+		quote rune
+		close rune
+	}
+	var (
+		cmds, pending   [][]string
+		words           []string
+		word            strings.Builder
+		quote           rune
+		inWord, escaped bool
+		array, test     bool
+		comment         bool
+		stack           []frame
+		groups          int
+	)
+	endWord := func() {
+		if inWord {
+			words = append(words, word.String())
+			switch word.String() {
+			case "[[":
+				test = true
+			case "]]":
+				test = false
 			}
 		}
-		queue = append(queue, exactScriptRefs(string(text))...)
+		word.Reset()
+		inWord = false
 	}
-	return markers
+	// endCmd ends the command; pipe holds it pending a case pattern's `)`.
+	endCmd := func(pipe bool) {
+		endWord()
+		if len(words) > 0 {
+			pending = append(pending, words)
+		}
+		words = nil
+		if !pipe {
+			cmds = append(cmds, pending...)
+			pending = nil
+		}
+	}
+	runes := []rune(code)
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		backquoteOpen := len(stack) > 0 && stack[len(stack)-1].close == '`'
+		switch {
+		case comment:
+			comment = r != '\n'
+			if r == '\n' {
+				endCmd(false)
+			}
+		case escaped:
+			word.WriteRune(r)
+			escaped = false
+		case quote == '\'':
+			word.WriteRune(r)
+			if r == '\'' {
+				quote = 0
+			}
+		case r == '\\':
+			word.WriteRune(r)
+			inWord, escaped = true, true
+		case (r == '$' && i+1 < len(runes) && runes[i+1] == '(') || (r == '`' && !backquoteOpen):
+			closer := '`'
+			if r == '$' {
+				closer = ')'
+				i++
+			}
+			stack = append(stack, frame{words: words, word: word.String() + "$(", quote: quote, close: closer})
+			words, quote, inWord = nil, 0, false
+			word.Reset()
+		case len(stack) > 0 && quote == 0 && r == stack[len(stack)-1].close:
+			endCmd(false)
+			f := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			words, quote, inWord = f.words, f.quote, true
+			word.Reset()
+			word.WriteString(f.word + ")")
+		case quote == '"':
+			word.WriteRune(r)
+			if r == '"' {
+				quote = 0
+			}
+		case r == '\'' || r == '"':
+			word.WriteRune(r)
+			inWord, quote = true, r
+		case array:
+			if r == ' ' || r == '\t' || r == '\n' {
+				r = ' '
+			}
+			word.WriteRune(r)
+			array = r != ')'
+		case r == '(' && inWord && strings.HasSuffix(word.String(), "="):
+			word.WriteRune(r)
+			array = true
+		case r == ' ' || r == '\t' || (r == '\n' && test):
+			endWord()
+		case r == '#' && !inWord:
+			comment = true
+		case test && r != '\n':
+			word.WriteRune(r)
+			inWord = true
+		case r == '|':
+			endCmd(true)
+		case r == '\n' || r == ';' || r == '&':
+			endCmd(false)
+		case r == '(':
+			groups++
+			endCmd(false)
+		case r == ')':
+			if groups == 0 {
+				words, pending = nil, nil
+				word.Reset()
+				inWord = false
+				continue
+			}
+			groups--
+			endCmd(false)
+		default:
+			word.WriteRune(r)
+			inWord = true
+		}
+	}
+	endCmd(false)
+	return cmds
+}
+
+var (
+	// exactInterpreters run the file their first operand names.
+	exactInterpreters = map[string]bool{
+		"sh": true, "bash": true, "dash": true, "zsh": true, "ksh": true, "source": true, ".": true,
+		"node": true, "nodejs": true, "deno": true, "bun": true, "tsx": true, "ts-node": true,
+		"python": true, "python3": true, "pwsh": true, "powershell": true, "ruby": true, "perl": true,
+	}
+	exactShells = map[string]bool{"sh": true, "bash": true, "dash": true, "zsh": true, "ksh": true}
+	// exactInline are, by interpreter, the options under which it runs code
+	// written on its command line rather than a file.
+	exactInline = map[string]*regexp.Regexp{
+		"sh": exactShellInline, "bash": exactShellInline, "dash": exactShellInline, "zsh": exactShellInline, "ksh": exactShellInline,
+		"node": exactJSInline, "nodejs": exactJSInline, "bun": exactJSInline, "tsx": exactJSInline, "ts-node": exactJSInline,
+		"deno":   regexp.MustCompile(`^eval$`),
+		"python": regexp.MustCompile(`^-c$`), "python3": regexp.MustCompile(`^-c$`),
+		"pwsh": exactPwshInline, "powershell": exactPwshInline,
+		"ruby": regexp.MustCompile(`^-e$`), "perl": regexp.MustCompile(`^-[eE]$`),
+	}
+	exactShellInline  = regexp.MustCompile(`^-[A-Za-z]*c[A-Za-z]*$`)
+	exactJSInline     = regexp.MustCompile(`^(?:-e|--eval|-p|--print)$`)
+	exactPwshInline   = regexp.MustCompile(`(?i)^-(?:c|command|e|ec|encodedcommand)$`)
+	exactShellOptArg  = regexp.MustCompile(`^[-+][A-Za-z]*o$`)
+	exactShellShebang = regexp.MustCompile(`\b(?:ba|da|z|k)?sh\b`)
+	// exactPrefixes run the command that follows them, past their options
+	// and a numeric argument (a timeout's duration, a niceness).
+	exactPrefixes = map[string]bool{
+		"!": true, "{": true, "}": true, "if": true, "then": true, "else": true, "elif": true, "do": true,
+		"while": true, "until": true, "time": true, "exec": true, "command": true, "builtin": true,
+		"nohup": true, "sudo": true, "env": true, "nice": true, "xargs": true, "timeout": true,
+	}
+	exactNumeric    = regexp.MustCompile(`^[0-9.]+[smhd]?$`)
+	exactAssignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=`)
+)
+
+// exactExecution is what one simple command executes.
+type exactExecution struct {
+	file   string   // the file an interpreter runs, or the command word when it is a path or no literal word
+	shell  bool     // a shell runs file, whatever its name
+	opaque string   // code an interpreter runs from no file: stdin, a python module
+	inline string   // the code a shell runs from its -c option
+	tasks  []string // the Taskfile tasks a `task` command calls, as written
+}
+
+// exactExecuted reads what one simple command executes.
+func exactExecuted(words []string) exactExecution {
+	i := 0
+	for i < len(words) {
+		w := exactUnquote(words[i])
+		if r := exactRedirect.FindStringSubmatch(w); r != nil {
+			i++
+			if r[1] == "" {
+				i++
+			}
+			continue
+		}
+		if exactAssignment.MatchString(w) {
+			i++
+			continue
+		}
+		if !exactPrefixes[w] {
+			break
+		}
+		for i++; i < len(words) && (strings.HasPrefix(words[i], "-") || exactNumeric.MatchString(words[i])); i++ {
+		}
+	}
+	if i >= len(words) {
+		return exactExecution{}
+	}
+	cmd, args := exactUnquote(words[i]), words[i+1:]
+	base := path.Base(cmd)
+	switch {
+	case cmd == "task":
+		var tasks []string
+		for _, a := range args {
+			a = exactUnquote(a)
+			if a == "--" {
+				break
+			}
+			if !strings.HasPrefix(a, "-") && !exactAssignment.MatchString(a) {
+				tasks = append(tasks, a)
+			}
+		}
+		return exactExecution{tasks: tasks}
+	case !exactInterpreters[base] && (strings.Contains(cmd, "/") || strings.ContainsAny(cmd, "$`") || strings.Contains(cmd, "{{")):
+		return exactExecution{file: cmd}
+	case !exactInterpreters[base]:
+		return exactExecution{}
+	}
+	for j := 0; j < len(args); j++ {
+		a := exactUnquote(args[j])
+		switch {
+		case exactRedirect.MatchString(a):
+			if exactRedirect.FindStringSubmatch(a)[1] == "" {
+				j++
+			}
+		case (base == "deno" || base == "bun") && a == "run":
+		case exactInline[base] != nil && exactInline[base].MatchString(a):
+			if exactShells[base] && j+1 < len(args) {
+				return exactExecution{inline: exactUnquote(args[j+1])}
+			}
+			return exactExecution{}
+		case strings.HasPrefix(base, "python") && a == "-m":
+			return exactExecution{opaque: strings.Join(words, " ")}
+		case exactShells[base] && exactShellOptArg.MatchString(a):
+			j++
+		case strings.EqualFold(a, "-File") && j+1 < len(args):
+			return exactExecution{file: exactUnquote(args[j+1])}
+		case strings.HasPrefix(a, "-") || (exactShells[base] && strings.HasPrefix(a, "+")):
+		default:
+			return exactExecution{file: a, shell: exactShells[base]}
+		}
+	}
+	return exactExecution{opaque: strings.Join(words, " ")}
+}
+
+// exactLiteral reports whether a word names one path as written: no
+// expansion, substitution, template or glob.
+func exactLiteral(w string) bool {
+	return !strings.ContainsAny(w, "$`*?[~") && !strings.Contains(w, "{{")
+}
+
+// exactRunRefs is what one piece of code runs beyond its own commands.
+type exactRunRefs struct {
+	files  []string // repository paths it names under scripts/ or executes
+	shell  []string // the files among them a shell runs
+	tasks  []string // Taskfile tasks it calls, as written
+	opaque []string // what it executes that no repository path names: a word not written literally, a path outside the repository, an interpreter reading stdin or running a python module
+}
+
+// exactSelfDir is how a script names its own directory: `$(dirname "$0")`.
+var exactSelfDir = regexp.MustCompile(`"?\$\(\s*dirname\s+(?:--\s+)?"?\$(?:0|\{0\}|BASH_SOURCE(?:\[0\])?|\{BASH_SOURCE(?:\[0\])?\})"?\s*\)"?`)
+
+// exactCodeRefs reads what code run in dir names and executes; self is the
+// repository file the code is, if any, whose `$(dirname "$0")` is its own
+// directory. Shell code is read command by command; other code only for the
+// scripts it names.
+func exactCodeRefs(code, dir, self string, shell bool) exactRunRefs {
+	var refs exactRunRefs
+	if self != "" {
+		if rel, err := filepath.Rel(cmp.Or(dir, "."), path.Dir(self)); err == nil {
+			code = exactSelfDir.ReplaceAllLiteralString(code, filepath.ToSlash(rel))
+		}
+	}
+	resolve := func(p string, shell bool) {
+		rel := path.Join(dir, p)
+		switch {
+		case !exactLiteral(p) || !exactLiteral(dir) || path.IsAbs(p) || rel == ".." || strings.HasPrefix(rel, "../"):
+			refs.opaque = append(refs.opaque, p)
+		case shell:
+			refs.shell = append(refs.shell, rel)
+		default:
+			refs.files = append(refs.files, rel)
+		}
+	}
+	for _, s := range exactScriptRefs(code) {
+		resolve(s, false)
+	}
+	if !shell {
+		return refs
+	}
+	for queue := []string{strings.Join(exactShellLines(code), "\n")}; len(queue) > 0; queue = queue[1:] {
+		for _, words := range exactCommands(queue[0]) {
+			e := exactExecuted(words)
+			switch {
+			case e.file != "":
+				resolve(e.file, e.shell)
+			case e.opaque != "":
+				refs.opaque = append(refs.opaque, e.opaque)
+			case e.inline != "":
+				queue = append(queue, strings.Join(exactShellLines(e.inline), "\n"))
+			}
+			refs.tasks = append(refs.tasks, e.tasks...)
+		}
+	}
+	return refs
+}
+
+// exactOpaqueRuns are the executions a binary workflow reaches through a
+// repository file or a Taskfile task that this guard cannot read, keyed by
+// that file or `task NAME` and the word as written, each with why it ships
+// nothing: every other one is a marker, and an entry nothing reaches is
+// stale. A step's own run script has none.
+var exactOpaqueRuns = map[string]string{
+	"scripts/desktop/build-appimage.sh: $LINUXDEPLOY_BIN":       "linuxdeploy, which the script downloads and runs to assemble the AppDir",
+	"scripts/desktop/build-appimage.sh: $OLDPWD/$APPIMAGE_FILE": "the AppImage linuxdeploy just built, run with --appimage-extract to unpack it",
+	"scripts/desktop/build-appimage.sh: $APPIMAGETOOL":          "appimagetool, which the script downloads and runs to pack the cleaned AppDir",
+	"scripts/desktop/sign-release.sh: $OPENSSL":                 "openssl, from PATH or Homebrew's openssl@3, writing the signature beside the file",
+}
+
+// exactShellScript reports whether a repository file is shell code: by its
+// extension, or when it has none by its shebang, and without one because a
+// shell runs a file no shebang names an interpreter for.
+func exactShellScript(rel, text string) bool {
+	switch path.Ext(rel) {
+	case ".sh", ".bash":
+		return true
+	case "":
+		first, _, _ := strings.Cut(text, "\n")
+		return !strings.HasPrefix(first, "#!") || exactShellShebang.MatchString(first)
+	}
+	return false
+}
+
+// exactTaskCode returns the shell code of one Taskfile task's cmds, the
+// directory it runs in, and the tasks it calls through its cmds and deps.
+func exactTaskCode(node yaml.Node) (code []string, dir string, calls []string) {
+	switch node.Kind {
+	case yaml.ScalarNode:
+		return []string{node.Value}, "", nil
+	case yaml.SequenceNode:
+		var cmds []string
+		for _, c := range node.Content {
+			cmds = append(cmds, c.Value)
+		}
+		return cmds, "", nil
+	}
+	var task struct {
+		Dir  string      `yaml:"dir"`
+		Cmds []yaml.Node `yaml:"cmds"`
+		Deps []yaml.Node `yaml:"deps"`
+	}
+	if err := node.Decode(&task); err != nil {
+		return nil, "", nil
+	}
+	taskOf := func(entry *yaml.Node) string {
+		for i := 0; i+1 < len(entry.Content); i += 2 {
+			if entry.Content[i].Value == "task" {
+				return entry.Content[i+1].Value
+			}
+		}
+		return ""
+	}
+	for _, dep := range task.Deps {
+		if dep.Kind == yaml.ScalarNode {
+			calls = append(calls, dep.Value)
+		} else if t := taskOf(&dep); t != "" {
+			calls = append(calls, t)
+		}
+	}
+	for _, cmd := range task.Cmds {
+		if cmd.Kind == yaml.ScalarNode {
+			code = append(code, cmd.Value)
+			continue
+		}
+		if t := taskOf(&cmd); t != "" {
+			calls = append(calls, t)
+		}
+		for i := 0; i+1 < len(cmd.Content); i += 2 {
+			key, value := cmd.Content[i].Value, cmd.Content[i+1]
+			switch {
+			case (key == "cmd" || key == "defer") && value.Kind == yaml.ScalarNode:
+				code = append(code, value.Value)
+			case key == "defer":
+				if t := taskOf(value); t != "" {
+					calls = append(calls, t)
+				}
+			}
+		}
+	}
+	return code, task.Dir, calls
+}
+
+// exactScriptShipMarkers lists the ship markers of what a step running in
+// dir runs beyond its own commands, transitively: the files it names under
+// scripts/ or executes and the Taskfile tasks it calls, each read for its
+// ship commands and for what it runs in turn. A script under scripts/ this
+// guard cannot read and a task Taskfile.yml does not define are markers. In
+// a binary workflow (strict) so is every other execution this guard cannot
+// read — a file absent from the tree, a word not written literally, a path
+// outside the repository, an interpreter reading stdin or running a python
+// module — save the ones exactOpaqueRuns lists: this guard cannot tell what
+// they ship. The probe script ships nothing. builds lists the image builds
+// that code holds, whose Dockerfiles exactImageBuilds cannot resolve.
+func (tree exactTree) exactScriptShipMarkers(step exactStep, dir string, strict bool) (markers, builds []string) {
+	type unit struct {
+		kind, name, dir string
+		shell           bool // a shell runs the file, whatever its name
+	}
+	var queue []unit
+	// enqueue queues what code read from src (a file, a task, or the step's
+	// own run script when empty) runs.
+	enqueue := func(refs exactRunRefs, dir, src string) {
+		for _, f := range refs.files {
+			queue = append(queue, unit{kind: "file", name: f, dir: dir})
+		}
+		for _, f := range refs.shell {
+			queue = append(queue, unit{kind: "file", name: f, dir: dir, shell: true})
+		}
+		for _, t := range refs.tasks {
+			queue = append(queue, unit{kind: "task", name: t})
+		}
+		for _, o := range refs.opaque {
+			if !strict {
+				continue
+			}
+			if key := src + ": " + o; src != "" && exactOpaqueRuns[key] != "" {
+				tree.opaqueMet[key] = true
+				continue
+			}
+			where := "executes"
+			if src != "" {
+				where = fmt.Sprintf("runs %s, which executes", src)
+			}
+			markers = append(markers, fmt.Sprintf("%s %s, which this guard cannot read", where, o))
+		}
+	}
+	shipMarkers := func(via, text string) {
+		for _, line := range exactCode(text) {
+			for _, m := range exactShipCommand.FindAllString(line, -1) {
+				markers = append(markers, fmt.Sprintf("%sruns %s", via, strings.TrimSpace(m)))
+			}
+			if exactImageBuild.MatchString(line) {
+				builds = append(builds, fmt.Sprintf("%sruns %q", via, strings.TrimSpace(line)))
+				if exactBuildPushes.MatchString(line) {
+					markers = append(markers, via+"runs an image build that pushes")
+				}
+			}
+		}
+	}
+	if step.Uses == "" {
+		enqueue(exactCodeRefs(step.Run, dir, "", true), dir, "")
+	}
+	seen := map[unit]bool{}
+	for ; len(queue) > 0; queue = queue[1:] {
+		u := queue[0]
+		if key := (unit{kind: u.kind, name: u.name, shell: u.shell}); seen[key] || (u.kind == "file" && u.name == exactProbeScript) {
+			continue
+		} else {
+			seen[key] = true
+		}
+		if u.kind == "file" {
+			tree.scripts[u.name] = true
+			text, err := os.ReadFile(filepath.Join(tree.root, u.name))
+			if err != nil {
+				if strict || exactScriptRef.MatchString(" "+u.name) {
+					markers = append(markers, fmt.Sprintf("runs %s, which this guard cannot read (%v)", u.name, err))
+				}
+				continue
+			}
+			if strict {
+				tree.binaryFiles[u.name] = true
+			}
+			shipMarkers("runs "+u.name+", which ", string(text))
+			enqueue(exactCodeRefs(string(text), u.dir, u.name, u.shell || exactShellScript(u.name, string(text))), u.dir, u.name)
+			continue
+		}
+		re := regexp.MustCompile("^" + exactTaskVar.ReplaceAllString(regexp.QuoteMeta(u.name), "[^:]+") + "$")
+		matched := 0
+		for _, name := range slices.Sorted(maps.Keys(tree.tasks)) {
+			if !re.MatchString(name) {
+				continue
+			}
+			matched++
+			if strict {
+				tree.binaryTasks[name] = true
+			}
+			node := tree.tasks[name]
+			text, err := yaml.Marshal(&node)
+			if err != nil {
+				markers = append(markers, fmt.Sprintf("calls task %s, which this guard cannot read (%v)", name, err))
+				continue
+			}
+			shipMarkers("calls task "+name+", which ", string(text))
+			code, taskDir, calls := exactTaskCode(node)
+			for _, c := range code {
+				enqueue(exactCodeRefs(c, taskDir, "", true), taskDir, "task "+name)
+			}
+			for _, c := range calls {
+				queue = append(queue, unit{kind: "task", name: c})
+			}
+		}
+		if matched == 0 {
+			markers = append(markers, fmt.Sprintf("calls task %s, which Taskfile.yml does not define", u.name))
+		}
+	}
+	return markers, builds
+}
+
+// exactStepDir is the directory a step's run script starts in.
+func exactStepDir(wf exactWorkflow, job exactJob, step exactStep) string {
+	return cmp.Or(step.WorkingDirectory, job.Defaults.Run.WorkingDirectory, wf.Defaults.Run.WorkingDirectory)
 }
 
 // exactAllShipMarkers is what makes one step ship: its own markers and those
-// of the scripts it runs.
-func (tree exactTree) exactAllShipMarkers(step exactStep) []string {
-	return append(stepShipMarkers(step), tree.exactScriptShipMarkers(step)...)
+// of what it runs.
+func (tree exactTree) exactAllShipMarkers(wf exactWorkflow, job exactJob, step exactStep, strict bool) []string {
+	markers, _ := tree.exactScriptShipMarkers(step, exactStepDir(wf, job, step), strict)
+	return append(stepShipMarkers(step), markers...)
 }
 
 // exactShipMarkers lists, per workflow, what makes it ship: a ship marker in
@@ -339,7 +864,7 @@ func (tree exactTree) exactShipMarkers() map[string][]string {
 				}
 			}
 			for _, step := range job.Steps {
-				ships[name] = append(ships[name], tree.exactAllShipMarkers(step)...)
+				ships[name] = append(ships[name], tree.exactAllShipMarkers(wf, job, step, exactBinaryWorkflows[name] != "")...)
 			}
 		}
 	}
@@ -413,7 +938,7 @@ func (tree exactTree) exactClassificationFindings() []string {
 						}
 					}
 				}
-				scripted := tree.exactScriptShipMarkers(step)
+				scripted, _ := tree.exactScriptShipMarkers(step, exactStepDir(wf, job, step), binary)
 				markers := append(stepShipMarkers(step), scripted...)
 				if len(markers) == 0 {
 					continue
@@ -430,7 +955,8 @@ func (tree exactTree) exactClassificationFindings() []string {
 					allowed = step.Uses != "" && exactUsesAny(step.Uses, exactNonBinaryShipAction)
 				}
 				if len(scripted) > 0 {
-					// A script hides what it ships, and from which Dockerfile.
+					// A file or a task hides what it ships, and from which
+					// Dockerfile.
 					allowed = false
 				}
 				if !allowed {
@@ -599,7 +1125,7 @@ func (tree exactTree) exactBinaryWorkflowFindings(name string) []string {
 			findings = append(findings, fmt.Sprintf("%s/%s job %s: [probe] defaults.run.working-directory moves every probe away from the paths its shipping step names", exactWorkflowDir, name, jobName))
 		}
 		for i, step := range job.Steps {
-			if len(tree.exactAllShipMarkers(step)) == 0 {
+			if len(tree.exactAllShipMarkers(wf, job, step, true)) == 0 {
 				continue
 			}
 			shipping++
@@ -728,8 +1254,9 @@ func exactDockerfileProbe(text string) (head, block, stage, finding string) {
 }
 
 // exactImageBuilds returns the Dockerfiles the image workflows build, and
-// what they hand those builds that could bypass the probe stage: a target
-// stage, a named context replacing a stage.
+// what could bypass the probe stage: a target stage or a named context
+// replacing a stage handed to a build, an image build in a file or a task a
+// step runs, whose Dockerfile this guard does not resolve.
 func (tree exactTree) exactImageBuilds() (dockerfiles, contexts, findings []string) {
 	for _, name := range slices.Sorted(maps.Keys(exactImageWorkflows)) {
 		where := exactWorkflowDir + "/" + name
@@ -775,6 +1302,9 @@ func (tree exactTree) exactImageBuilds() (dockerfiles, contexts, findings []stri
 						continue
 					}
 					dockerfiles = append(dockerfiles, file)
+				}
+				if _, builds := tree.exactScriptShipMarkers(step, exactStepDir(wf, job, step), false); len(builds) > 0 {
+					findings = append(findings, fmt.Sprintf("%s job %s: [image] step %q builds an image through what it runs (%s): this guard resolves the Dockerfile only of an image build the workflow writes", where, jobName, cmp.Or(step.Name, step.Uses), strings.Join(builds, ", ")))
 				}
 				if regexp.MustCompile(`\bbuildx\s+bake\b`).MatchString(step.Run) {
 					targets := exactBakeTarget.FindAllStringSubmatch(step.Run, -1)
@@ -895,10 +1425,10 @@ func (tree exactTree) exactTaskClosure(t *testing.T, tf exactTaskfile) (map[stri
 // exactTripwireFindings reports the tag's name in a build source of what
 // ships: the shipping workflows, the Dockerfiles the image workflows build
 // (outside their pinned probe block), the Taskfile tasks the binary
-// workflows call with the Taskfile's global env and vars, the wails.json of
-// every directory those tasks run wails in, the repository scripts the
-// binary workflows run, and scripts/build.sh. The probe script names the
-// tag and builds nothing.
+// workflows call or reach with the Taskfile's global env and vars, the
+// wails.json of every directory those tasks run wails in, the repository
+// files the binary workflows run (exactScriptShipMarkers reads them), and
+// scripts/build.sh. The probe script names the tag and builds nothing.
 func (tree exactTree) exactTripwireFindings(t *testing.T, dockerfiles []string) (findings []string, covered map[string]string) {
 	t.Helper()
 	covered = map[string]string{}
@@ -924,8 +1454,27 @@ func (tree exactTree) exactTripwireFindings(t *testing.T, dockerfiles []string) 
 	if err := yaml.Unmarshal(mustRead(t, filepath.Join(tree.root, "Taskfile.yml")), &tf); err != nil {
 		t.Fatalf("parse Taskfile.yml: %v", err)
 	}
+	for _, name := range slices.Sorted(maps.Keys(exactBinaryWorkflows)) {
+		wf := tree.workflows[name]
+		for _, jobName := range slices.Sorted(maps.Keys(wf.Jobs)) {
+			job := wf.Jobs[jobName]
+			for _, step := range job.Steps {
+				tree.exactScriptShipMarkers(step, exactStepDir(wf, job, step), true)
+			}
+		}
+	}
 	closure, taskFindings := tree.exactTaskClosure(t, tf)
 	findings = append(findings, taskFindings...)
+	for name := range tree.binaryTasks {
+		if _, ok := closure[name]; !ok {
+			node := tree.tasks[name]
+			text, err := yaml.Marshal(&node)
+			if err != nil {
+				t.Fatal(err)
+			}
+			closure[name] = string(text)
+		}
+	}
 	if len(closure) > 0 {
 		covered["Taskfile.yml"] = "taskfile"
 		for _, global := range []yaml.Node{tf.Env, tf.Vars} {
@@ -951,19 +1500,7 @@ func (tree exactTree) exactTripwireFindings(t *testing.T, dockerfiles []string) 
 			scan(rel, string(mustRead(t, filepath.Join(tree.root, rel))))
 		}
 	}
-	scripts := slices.Clone(exactExtraSources)
-	for _, name := range slices.Sorted(maps.Keys(exactBinaryWorkflows)) {
-		wf := tree.workflows[name]
-		for _, jobName := range slices.Sorted(maps.Keys(wf.Jobs)) {
-			for _, step := range wf.Jobs[jobName].Steps {
-				for _, ref := range exactScriptRefs(step.Run) {
-					if ref != exactProbeScript {
-						scripts = append(scripts, ref)
-					}
-				}
-			}
-		}
-	}
+	scripts := append(slices.Clone(exactExtraSources), slices.Collect(maps.Keys(tree.binaryFiles))...)
 	slices.Sort(scripts)
 	for _, rel := range slices.Compact(scripts) {
 		covered[rel] = "script"
@@ -980,6 +1517,11 @@ func exactSourceFindings(t *testing.T, root string) (findings []string, covered 
 	for _, name := range slices.Sorted(maps.Keys(exactBinaryWorkflows)) {
 		if _, ok := tree.workflows[name]; ok {
 			findings = append(findings, tree.exactBinaryWorkflowFindings(name)...)
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(exactOpaqueRuns)) {
+		if !tree.opaqueMet[key] {
+			findings = append(findings, fmt.Sprintf("%s: [stale] listed in exactOpaqueRuns and no binary workflow reaches it", key))
 		}
 	}
 	dockerfiles, contexts, imageFindings := tree.exactImageBuilds()
@@ -1185,6 +1727,14 @@ func TestExactSourceGuardRefusesEachBreach(t *testing.T) {
 		{"image build selecting a target", func(t *testing.T, root string) {
 			exactEdit(t, root, ciImage, dockerBuild, `run: docker build --pull --target runner --tag "$CI_RUNNER_IMAGE" ci/arc-runner`)
 		}, "[image] selects a build target"},
+		{"image built through a task", func(t *testing.T, root string) {
+			exactEdit(t, root, "Taskfile.yml", "\ntasks:\n", "\ntasks:\n  exact:image:\n    cmds:\n      - docker build --pull --tag \"$CI_RUNNER_IMAGE\" -f Dockerfile.extra ci/arc-runner\n")
+			exactEdit(t, root, ciImage, dockerBuild, `run: task exact:image`)
+		}, `[image] step "Build the runner image" builds an image through what it runs (calls task exact:image, which runs "- docker build`},
+		{"image pushed through a release script", func(t *testing.T, root string) {
+			writeFiles(t, root, map[string]string{".github/scripts/push-image": "#!/bin/sh\ndocker buildx build --push --tag ghcr.io/socialgouv/iterion:exact .\n"})
+			exactEdit(t, root, release, "\n  # No `needs:` — chart packaging", "\n      - name: Push extra\n        run: ./.github/scripts/push-image\n\n  # No `needs:` — chart packaging")
+		}, "[route] runs .github/scripts/push-image, which runs an image build that pushes"},
 		{"image build replacing the shipped stage", func(t *testing.T, root string) {
 			exactEdit(t, root, ciImage, dockerBuild, `run: docker build --pull --build-context runner=docker-image://debian:12-slim --tag "$CI_RUNNER_IMAGE" ci/arc-runner`)
 		}, `hands a build the named context "runner"`},
@@ -1246,6 +1796,18 @@ func TestExactSourceGuardRefusesEachBreach(t *testing.T) {
 			exactEdit(t, root, desktop, "linux/amd64)      task desktop:build:linux:amd64 ;;", "linux/amd64)      task --silent desktop:build:linux:amd64 ;;")
 			exactEdit(t, root, "Taskfile.yml", "  desktop:build:linux:amd64:\n    desc: Build Iterion Desktop for Linux amd64 (production with DevTools enabled)\n", "  desktop:build:linux:amd64:\n    desc: Build Iterion Desktop for Linux amd64 (production with DevTools enabled)\n    env:\n      GOFLAGS: -tags=iterion_exact\n")
 		}, "Taskfile.yml task desktop:build:linux:amd64"},
+		{"tag in a file a release step runs by another spelling", func(t *testing.T, root string) {
+			writeFiles(t, root, map[string]string{".github/scripts/build-extra": "#!/bin/sh\ngo build -tags iterion_exact -o build/extra ./cmd/iterion\n"})
+			exactEdit(t, root, release, "\n  # No `needs:` — chart packaging", "\n      - name: Build extra\n        run: ./.github/scripts/build-extra\n\n  # No `needs:` — chart packaging")
+		}, ".github/scripts/build-extra:2: [tripwire]"},
+		{"tag in a task a release step's file calls", func(t *testing.T, root string) {
+			writeFiles(t, root, map[string]string{".github/scripts/build-extra": "#!/bin/sh\ntask exact:build\n"})
+			exactEdit(t, root, "Taskfile.yml", "\ntasks:\n", "\ntasks:\n  exact:build:\n    cmds:\n      - go build -tags iterion_exact -o build/extra ./cmd/iterion\n")
+			exactEdit(t, root, release, "\n  # No `needs:` — chart packaging", "\n      - name: Build extra\n        run: ./.github/scripts/build-extra\n\n  # No `needs:` — chart packaging")
+		}, "Taskfile.yml task exact:build"},
+		{"listed opaque run nothing reaches", func(t *testing.T, root string) {
+			exactEdit(t, root, "scripts/desktop/sign-release.sh", `"$OPENSSL" pkeyutl`, `openssl pkeyutl`)
+		}, "scripts/desktop/sign-release.sh: $OPENSSL: [stale] listed in exactOpaqueRuns and no binary workflow reaches it"},
 		{"tag in a task nothing that ships calls", func(t *testing.T, root string) {
 			exactEdit(t, root, "Taskfile.yml", "\ntasks:\n", "\ntasks:\n  test:exact:\n    cmds:\n      - go test -tags iterion_exact ./pkg/store/...\n")
 		}, ""},
@@ -1299,6 +1861,9 @@ func TestExactSourceGuardReadsEveryShipRoute(t *testing.T) {
 		{"aws s3 cp", run("aws s3 cp iterion-linux-amd64 s3://bucket/"), "runs aws s3 cp"},
 		{"gsutil cp", run("gsutil cp iterion-linux-amd64 gs://bucket/"), "runs gsutil cp"},
 		{"rclone copy", run("rclone copy dist remote:bucket"), "runs rclone copy"},
+		{"gcloud storage cp", run("gcloud storage cp iterion-linux-amd64 gs://bucket/"), "runs gcloud storage cp"},
+		{"curl -F", run("curl -fsS -F file=@iterion-linux-amd64 https://downloads.example.org/upload"), "runs curl -fsS -F file=@"},
+		{"curl --data-binary", run("curl -fsS --data-binary @iterion-linux-amd64 https://downloads.example.org/upload"), "runs curl -fsS --data-binary @"},
 		{"github-script uploadReleaseAsset", lane("      - uses: actions/github-script@v8\n        with:\n          script: |\n            await github.rest.repos.uploadReleaseAsset({ owner: 'o', repo: 'r', release_id: 1, name: 'iterion', data: '' })\n"), "hands its script input uploadReleaseAsset"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1313,6 +1878,111 @@ func TestExactSourceGuardReadsEveryShipRoute(t *testing.T) {
 				}
 			}
 			t.Fatalf("no finding names %q; findings:\n%s", want, strings.Join(findings, "\n"))
+		})
+	}
+}
+
+// TestExactSourceGuardFollowsWhatAStepRuns adds a step to release.yml's
+// release job that ships through what it runs — a repository file of any
+// name or place, a Taskfile task, code this guard cannot read — and
+// requires the [route] finding naming the route; the cases with no want add
+// a step that ships nothing and require no finding.
+//
+// Mutations seen red are listed in the commit that adds this test.
+func TestExactSourceGuardFollowsWhatAStepRuns(t *testing.T) {
+	const release = exactWorkflowDir + "/release.yml"
+	upload := "#!/bin/sh\ngh release upload \"$GITHUB_REF_NAME\" build/iterion-exact\n"
+	tasks := "\ntasks:\n" +
+		"  exact:publish:\n    cmds:\n      - gh release upload \"$GITHUB_REF_NAME\" build/iterion-exact\n" +
+		"  exact:outer:\n    deps: [exact:publish]\n" +
+		"  exact:script:\n    cmds:\n      - ./.github/scripts/up\n"
+	files := exactSourceFiles(t)
+	for _, tc := range []struct {
+		name  string
+		extra map[string]string
+		run   string
+		want  string // a substring of the step's [route] finding; empty: no finding names the step
+	}{
+		{"extensionless script", map[string]string{"scripts/ci/upload-assets": upload}, "bash scripts/ci/upload-assets",
+			"runs scripts/ci/upload-assets, which runs gh release upload"},
+		{"TypeScript under node", map[string]string{"scripts/ci/upload-assets.ts": upload}, "node scripts/ci/upload-assets.ts",
+			"runs scripts/ci/upload-assets.ts, which runs gh release upload"},
+		{"script outside scripts/", map[string]string{".github/scripts/upload-assets.sh": upload}, "./.github/scripts/upload-assets.sh",
+			"runs .github/scripts/upload-assets.sh, which runs gh release upload"},
+		{"script under sh -c", map[string]string{".github/scripts/up": upload}, "sh -c './.github/scripts/up'",
+			"runs .github/scripts/up, which runs gh release upload"},
+		{"script path in a variable", map[string]string{"scripts/ci/upload-assets.sh": upload}, `S=scripts/ci; bash "$S/upload-assets.sh"`,
+			"executes $S/upload-assets.sh, which this guard cannot read"},
+		{"task", nil, "task exact:publish",
+			"calls task exact:publish, which runs gh release upload"},
+		{"task through deps", nil, "task --silent exact:outer",
+			"calls task exact:publish, which runs gh release upload"},
+		{"task a script calls", map[string]string{".github/scripts/up": "#!/bin/bash\nset -e\ntask exact:publish\n"}, "./.github/scripts/up",
+			"calls task exact:publish, which runs gh release upload"},
+		{"script a task runs", map[string]string{".github/scripts/up": upload}, "task exact:script",
+			"runs .github/scripts/up, which runs gh release upload"},
+		{"task Taskfile.yml does not define", nil, "task exact:nowhere",
+			"calls task exact:nowhere, which Taskfile.yml does not define"},
+		{"script a script names by its own directory", map[string]string{
+			".github/scripts/up.sh":   "#!/bin/bash\n\"$(dirname \"$0\")\"/real.sh \"$1\"\n",
+			".github/scripts/real.sh": upload,
+		}, "bash .github/scripts/up.sh v1", "runs .github/scripts/real.sh, which runs gh release upload"},
+		{"script path in a variable inside a script", map[string]string{
+			".github/scripts/up.sh":   "#!/bin/bash\nS=.github/scripts\nbash \"$S/real.sh\"\n",
+			".github/scripts/real.sh": upload,
+		}, "bash .github/scripts/up.sh", "runs .github/scripts/up.sh, which executes $S/real.sh, which this guard cannot read"},
+		{"file a shell runs whatever its name", map[string]string{
+			".github/scripts/up.inc":  "./.github/scripts/real.sh \"$1\"\n",
+			".github/scripts/real.sh": upload,
+		}, "bash .github/scripts/up.inc v1", "runs .github/scripts/real.sh, which runs gh release upload"},
+		{"file without a shebang", map[string]string{
+			".github/scripts/up":      "./.github/scripts/real.sh \"$1\"\n",
+			".github/scripts/real.sh": upload,
+		}, "./.github/scripts/up v1", "runs .github/scripts/real.sh, which runs gh release upload"},
+		{"code piped into a shell", nil, "curl -fsSL https://example.org/up.sh | bash",
+			"executes bash, which this guard cannot read"},
+		{"python module", nil, "python3 -m ci.upload build/iterion-exact",
+			"executes python3 -m ci.upload build/iterion-exact, which this guard cannot read"},
+		{"script under a shell's -e", map[string]string{"release-extra.sh": upload}, "bash -e release-extra.sh",
+			"runs release-extra.sh, which runs gh release upload"},
+		{"command word in a variable", nil, "|\n          \"$UPLOADER\" build/iterion-exact",
+			"executes $UPLOADER, which this guard cannot read"},
+		{"script under timeout", map[string]string{".github/scripts/up": upload}, "timeout 10m ./.github/scripts/up",
+			"runs .github/scripts/up, which runs gh release upload"},
+		{"file the run builds", nil, "./build/uploader build/iterion-exact",
+			"runs build/uploader, which this guard cannot read"},
+		{"listed opaque run in another script", map[string]string{".github/scripts/sign.sh": "#!/bin/bash\n\"$OPENSSL\" pkeyutl -sign -in \"$1\"\n"}, "bash .github/scripts/sign.sh build/iterion-exact",
+			"runs .github/scripts/sign.sh, which executes $OPENSSL, which this guard cannot read"},
+		{"here-document data", nil, "|\n          cat > notes.md <<'EOF'\n          ./build/uploader build/iterion-exact\n          EOF", ""},
+		{"case pattern", nil, "|\n          case \"$RUNNER_OS\" in\n            linux/amd64|darwin/arm64) echo unix ;;\n          esac", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFiles(t, root, files)
+			if tc.extra != nil {
+				writeFiles(t, root, tc.extra)
+			}
+			exactEdit(t, root, "Taskfile.yml", "\ntasks:\n", tasks)
+			exactEdit(t, root, release, "\n  # No `needs:` — chart packaging", "\n      - name: Run extra\n        run: "+tc.run+"\n\n  # No `needs:` — chart packaging")
+			findings, _ := exactSourceFindings(t, root)
+			var named []string
+			for _, f := range findings {
+				if strings.Contains(f, `step "Run extra"`) {
+					named = append(named, f)
+				}
+			}
+			if tc.want == "" {
+				if len(named) > 0 || len(findings) > 0 {
+					t.Fatalf("the guard refused a step that ships nothing:\n%s", strings.Join(findings, "\n"))
+				}
+				return
+			}
+			for _, f := range named {
+				if strings.Contains(f, "[route]") && strings.Contains(f, tc.want) {
+					return
+				}
+			}
+			t.Fatalf("no [route] finding on the step names %q; findings:\n%s", tc.want, strings.Join(findings, "\n"))
 		})
 	}
 }
