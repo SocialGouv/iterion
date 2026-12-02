@@ -9,12 +9,10 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -22,19 +20,17 @@ import (
 const stopHelperEnv = "ITERION_DESKTOP_TEST_STOP_HELPER"
 
 // TestHelperDaemonWaitingForStop is not a test: run as a child process by
-// TestStopDaemonProcess_StopsADaemonWaitingForIt, it waits for a stop the
-// way runHeadless does and exits 0 when one arrives.
+// TestStopDaemonProcess_StopsADaemonWaitingForIt, it arms its stop
+// requests with runHeadless's daemonStopSignals, reports ready (as the
+// daemon becomes discoverable) and exits 0 when a stop arrives.
 func TestHelperDaemonWaitingForStop(t *testing.T) {
 	if os.Getenv(stopHelperEnv) != "1" {
 		t.Skip("helper process only")
 	}
-	stopCh := daemonStopRequests()
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
+	stop := daemonStopSignals()
 	os.Stdout.WriteString("ready\n")
 	select {
-	case <-stopCh:
-	case <-sigCh:
+	case <-stop:
 	case <-time.After(30 * time.Second):
 		os.Exit(3)
 	}

@@ -106,9 +106,9 @@ func runHeadless() {
 	}
 
 	url := "http://" + addr + "/"
-	// The stop channel exists before the daemon is discoverable, so a GUI
+	// Stop requests are armed before the daemon is discoverable, so a GUI
 	// that finds it can always stop it.
-	stopCh := daemonStopRequests()
+	stop := daemonStopSignals()
 	if err := writeDaemonInfo(projectDir, url); err != nil {
 		log.Fatalf("daemon: %v — the GUI could not find this daemon, so it exits instead of holding the project", err)
 	}
@@ -117,14 +117,27 @@ func runHeadless() {
 	defer removeDesktopURLFile()
 	log.Printf("daemon: serving on %s (pid=%d, project=%s)", url, os.Getpid(), projectDir)
 
+	log.Printf("daemon: %s, shutting down", <-stop)
+}
+
+// daemonStopSignals merges a daemon's stop requests — SIGTERM or SIGINT,
+// and the GUI's stop event where the platform has one
+// (daemonStopRequests) — into one channel that reports which arrived.
+// Both are armed when it returns.
+func daemonStopSignals() <-chan string {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
-	select {
-	case sig := <-sigCh:
-		log.Printf("daemon: received %s, shutting down", sig)
-	case <-stopCh:
-		log.Printf("daemon: stop requested by the GUI, shutting down")
-	}
+	stopCh := daemonStopRequests()
+	out := make(chan string, 1)
+	go func() {
+		select {
+		case sig := <-sigCh:
+			out <- "received " + sig.String()
+		case <-stopCh:
+			out <- "stop requested by the GUI"
+		}
+	}()
+	return out
 }
 
 // daemonExitProjectHeld is the daemon's exit code when another process
