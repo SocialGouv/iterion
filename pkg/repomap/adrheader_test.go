@@ -300,6 +300,90 @@ func TestAnUnreadableADRHeaderFailsTheMap(t *testing.T) {
 			want:  "a relation written outside the grammar",
 		},
 		{
+			name:  "a relation key with words inside it on a plain bullet",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- Date: 2026-12-01\n- **Status**: Accepted\n- Superseded in part by: [ADR-009](009-gone.md)\n" + adrSection},
+			file:  "docs/adr/002-b.md:5",
+			want:  "a relation written outside the grammar",
+		},
+		{
+			name:  "a relation key with words inside it on a status continuation",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted (2026-12-01)\n  amended in part by: [ADR-009](009-gone.md)\n" + adrSection},
+			file:  "docs/adr/002-b.md:4",
+			want:  "a relation written outside the grammar",
+		},
+		{
+			name:  "a relation after a blockquote marker with no space",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n  >**Superseded by**: [ADR-009](009-gone.md)\n" + adrSection},
+			file:  "docs/adr/002-b.md:4",
+			want:  "a relation written outside the grammar",
+		},
+		{
+			name:  "a second status after a double blockquote marker",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n  >> **Status**: Superseded\n" + adrSection},
+			file:  "docs/adr/002-b.md:4",
+			want:  "a status written outside the grammar",
+		},
+		{
+			name:  "an emphasised key followed by an arrow",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted → implemented (2026-12-01)\n  **Superseded by** → [ADR-009](009-gone.md)\n" + adrSection},
+			file:  "docs/adr/002-b.md:4",
+			want:  "a relation written outside the grammar",
+		},
+		{
+			name:  "an emphasised key followed by a middle dot",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n\n**Amends** · [ADR-009](009-gone.md)\n" + adrSection},
+			file:  "docs/adr/002-b.md:5",
+			want:  "a relation written outside the grammar",
+		},
+		{
+			name:  "an emphasised key alone on its line",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n\n**Superseded by**\n[ADR-009](009-gone.md)\n" + adrSection},
+			file:  "docs/adr/002-b.md:5",
+			want:  "a relation written outside the grammar",
+		},
+		{
+			name:  "a relation declared in the status's note",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted — Superseded by: [ADR-009](009-gone.md)\n" + adrSection},
+			file:  "docs/adr/002-b.md:3",
+			want:  "a relation written outside the grammar",
+		},
+		{
+			name:  "a second status declared in the status's note",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted. Status: Superseded\n" + adrSection},
+			file:  "docs/adr/002-b.md:3",
+			want:  "a status written outside the grammar",
+		},
+		{
+			name:  "a relation on a second `# ` line",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n\n# Superseded by: [ADR-009](009-gone.md)\n" + adrSection},
+			file:  "docs/adr/002-b.md:5",
+			want:  "a relation written outside the grammar",
+		},
+		{
+			name:  "a status between HTML tags whose attributes hold a backtick",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n\n<span title=\"`\"></span> Status: Superseded <span title=\"`\"></span>\n" + adrSection},
+			file:  "docs/adr/002-b.md:5",
+			want:  "a status written outside the grammar",
+		},
+		{
+			name: "a record link after a target whose destination holds a backtick",
+			pages: map[string]string{
+				"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n- **Amends**: [ADR-003](003-c.md#`x) — also [ADR-009](009-gone.md), see ` here\n" + adrSection,
+				"docs/adr/003-c.md": "# ADR-003\n\n- **Status**: Accepted\n- **Amended by**: [ADR-002](002-b.md)\n" + adrSection,
+			},
+			file: "docs/adr/002-b.md:4",
+			want: "Amends names a record after its targets",
+		},
+		{
+			name: "a record link after a destination whose balanced parentheses hold a backtick",
+			pages: map[string]string{
+				"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n- **Amends**: [ADR-003](003-c.md) — see [n](x_(y).md`z) and [ADR-009](009-gone.md), ` here\n" + adrSection,
+				"docs/adr/003-c.md": "# ADR-003\n\n- **Status**: Accepted\n- **Amended by**: [ADR-002](002-b.md)\n" + adrSection,
+			},
+			file: "docs/adr/002-b.md:4",
+			want: "Amends names a record after its targets",
+		},
+		{
 			name:  "relation to a record that does not exist",
 			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n- **Amends**: [ADR-009](009-gone.md)\n" + adrSection},
 			file:  "docs/adr/002-b.md:4",
@@ -414,6 +498,9 @@ func TestARecordLinkAfterTheTargetsIsRefusedInEverySpelling(t *testing.T) {
 		"\\`[ADR-009](009-gone.md)\\`",
 		"<https://github.com/SocialGouv/iterion/blob/main/docs/adr/009-gone.md>",
 		"https://github.com/SocialGouv/iterion/blob/main/docs/adr/009-gone.md",
+		"www.github.com/SocialGouv/iterion/blob/main/docs/adr/009-gone.md",
+		"[ADR-009](https://github.com/SocialGouv/./iterion/blob/main/docs/adr/009-gone.md)",
+		"[ADR-009](https://github.com/acme/../SocialGouv/iterion/blob/main/docs/adr/009-gone.md)",
 	} {
 		t.Run(link, func(t *testing.T) {
 			_, err := docsPages{}.Extract(writeDocsTree(t, map[string]string{
@@ -460,6 +547,11 @@ func TestHeaderProseThatIsNotAFieldReads(t *testing.T) {
 		{"another repository's record as a bare URL in a relation note", amends + " — after https://github.com/acme/handbook/blob/main/docs/adr/0042-use-madr.md\n"},
 		{"an amendment date field", "- **Status**: Accepted\n- **Amended**: 2026-11-14, by the intake lot of #3271\n"},
 		{"an emphasised status note naming an issue, not a record", "- **Status**: Accepted\n  **Superseded in part on 2026-12-01 by [#3757](https://github.com/SocialGouv/iterion/issues/3757):** the queue is gone.\n"},
+		{"an emphasised relation verb in prose on a status note", "- **Status**: Accepted → implemented (2026-07-01); **amended by ADR-169** (2026-11-18).\n"},
+		{"an emphasised amendment key followed by a word", "- **Status**: Accepted\n  **Amended** 2026-11-14 by the intake lot\n"},
+		{"prose opening with an emphasised relation verb on a line of its own", "- **Status**: Accepted\n\n**Amends** the flow of the earlier design.\n"},
+		{"a link quoted in a code span after a destination holding parentheses", amends + " — see [the note](../a_(b).md) and the `[x](004-d.md)` form\n"},
+		{"a record link quoted in a code span after an HTML tag", amends + " — <b>the</b> `[x](004-d.md)` form\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			first := "# ADR-001: A decision\n\n- **Status**: Accepted\n" + adrSection

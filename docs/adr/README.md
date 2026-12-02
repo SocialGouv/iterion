@@ -49,12 +49,14 @@ until the header is fixed.
 
   `<Word>` is one of `Proposed`, `Accepted`, `Deprecated`, `Superseded`,
   written so. A note may follow the word after a non-letter — a date in
-  parentheses, a dash and a sentence — and the next lines may continue it.
+  parentheses, a dash and a sentence — and the next lines may continue it;
+  a status or a relation declared with a colon inside the note
+  (`Accepted — Superseded by: x`) is refused.
   The word follows the colon after one space: none, two, a tab or a no-break
   space is refused. Any other spelling of a status (`Status: accepted`,
-  `- Status:`, `**Status:**`, `_Status_:`, a status after blockquote or
-  list markers, stacked or not, a status inside the date sentence) is
-  refused.
+  `- Status:`, `**Status:**`, `_Status_:`, a status after blockquote
+  markers, spaced or not, or list markers, stacked or not, a status inside
+  the date sentence) is refused.
 - **Relation lines**, optional, one key per line, as many lines as needed:
 
   ```markdown
@@ -69,23 +71,28 @@ until the header is fixed.
   target, so a note that follows opens otherwise (` — `, a parenthesis). An
   inline link to a record's file anywhere else in the bullet's paragraph —
   the note or a line continuing the bullet; by file name, `./`, a path
-  through an `adr/` directory or a URL of this repository through one;
-  markdown, HTML, an autolink or a bare URL — is refused, so a record the
+  through an `adr/` directory or a URL of this repository through one,
+  with a scheme or `www.`, dot segments resolved; markdown, HTML, an
+  autolink or a bare URL — is refused, so a record the
   line names is a record it checks. Another repository's `docs/adr/` is not
   this tree's. A link quoted in a code span is text; a backslash-escaped
-  backtick opens no code span. Reference-style links and a later paragraph
+  backtick opens no code span, nor does a backtick inside an HTML tag, an
+  autolink or a link destination that opens before it. Reference-style links and a later paragraph
   of the bullet are not read: targets never go there.
   Any other spelling of a relation is refused: another key spelling
   (`Superseded-by`, `superseded_by`, `AmendedBy`), a `Superseded … by` or
-  `Amended … by` key with words inside it (`**Superseded in part by**:`),
+  `Amended … by` key with words inside it, bare or emphasised
+  (`Superseded in part by:`, `**Superseded in part by**:`),
   the key opening a `-` or `*` bullet
-  (`- Supersedes: x`, `- amends the flow`), an emphasised key followed by a
-  colon, a link, a parenthesis, a dash or a number (`*Amends*: x`,
-  `_Amends_ [x](y)`, `**Supersedes** — [x](y)`, `**Amended by** ADR-9`), a
-  key and a colon after `+`, numbered or blockquote markers, stacked or not,
+  (`- Supersedes: x`, `- amends the flow`), an emphasised key followed by
+  anything but a letter, by a record number or by nothing (`*Amends*: x`,
+  `_Amends_ [x](y)`, `**Supersedes** — [x](y)`, `**Amended by** ADR-9`,
+  `**Superseded by** → [x](y)`), a key and a colon after `+`, numbered or
+  blockquote markers (`>x` too), stacked or not,
   or inside a sentence (`Date: …. Supersedes: x`). Prose that merely opens
   with a relation's verb — emphasised, quoted or numbered — is not a field
-  and is not read, nor is text a code span quotes or the page's `# ` title.
+  and is not read, nor is text a code span quotes or the page's `# ` title
+  (its first `# ` line; a later one is header prose).
   A relation is keyed on the file name, never on the number: the numbers
   below are used twice, so `ADR-098` alone names no record.
 - **Relations are reciprocal.** `Supersedes` pairs with `Superseded by`, and

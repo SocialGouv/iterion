@@ -27,10 +27,10 @@ import (
 // later paragraph of the bullet are not read.
 // A status or a relation in any other spelling — another key spelling, a key
 // with words inside it (`Superseded in part by`), another marker or several,
-// emphasis, inside a sentence — is refused; text quoted in a code span and
-// the page's `# ` title are not fields. A `-` or `*` bullet opening with a
-// relation's verb is read as a relation; other prose that merely opens with
-// the verb is not a field.
+// emphasis, inside a sentence or the status's note — is refused; text
+// quoted in a code span and the page's `# ` title, its first `# ` line, are
+// not fields. A `-` or `*` bullet opening with a relation's verb is read as
+// a relation; other prose that merely opens with the verb is not a field.
 //
 // Relations come in reciprocal pairs (Supersedes ↔ Superseded by, Amends ↔
 // Amended by): each side names the other, so a reader standing on either
@@ -117,21 +117,23 @@ var (
 
 	// adrRelationLikeRe is any other spelling of a relation line that opens
 	// its line, alone or after list or blockquote markers, stacked or not
-	// (`> - x`, `1. x`): the key on a `-` or `*` bullet, where header fields
-	// live (`- Supersedes: x`, `- _Amends_ [x](y)`), or a key shaped as a
-	// field — an emphasised key followed by a colon, a link, a parenthesis,
-	// a dash or a number (`**Amends:** x`, `*Amends*: x`,
+	// (`> - x`, `1. x`, `>x`): the key on a `-` or `*` bullet, where header
+	// fields live (`- Supersedes: x`, `- _Amends_ [x](y)`), or a key shaped
+	// as a field — an emphasised key followed by anything but a letter, by
+	// a record number or by nothing (`**Amends:** x`, `*Amends*: x`,
 	// `_Superseded by_ [x](y)`, `**Supersedes** — [x](y)`,
-	// `**Amended by** ADR-9`), a bare key followed by a colon (`Amends: x`),
-	// or an emphasised `Superseded … by` or `Amended … by` key with words
-	// inside it, followed by a colon (`**Superseded in part by**: x`). An
+	// `**Amended by** ADR-9`, `**Superseded by** → [x](y)`,
+	// `**Superseded by**` alone), a bare key followed by a colon
+	// (`Amends: x`), or a `Superseded … by` or `Amended … by` key with words
+	// inside it, followed by a colon, bare or emphasised
+	// (`Superseded in part by: x`, `**Superseded in part by**: x`). An
 	// `Amended` key without `by` is free metadata, and prose that merely
 	// opens with the verb, emphasised, in a quote or a numbered item, is not
 	// a field.
 	adrRelationLikeRe = regexp.MustCompile(`(?i)^(?:` + adrMarkerRe + `)*(?:[-*]\s+[*_]*\s*` + adrRelationKeyRe +
-		`|[*_]+\s*` + adrRelationKeyRe + `[*_]*\s*(?::|\[|\(|[—–-]|adr-?[0-9]|[0-9])` +
+		`|[*_]+\s*` + adrRelationKeyRe + `[*_]*\s*(?:[^\s\p{L}*_]|adr-?[0-9]|$)` +
 		`|` + adrRelationKeyRe + `[*_]*\s*:` +
-		`|[*_]+[^*_:\[]*\b(?:superseded|amended)\b[^*_:\[]*\bby[*_]*\s*:)`)
+		`|(?:[*_]+[^*_:\[]*\b)?(?:superseded|amended)\b[^*_:\[]*\bby[*_]*\s*:)`)
 
 	// adrRelationInlineRe is a relation declared inside a line, the key
 	// followed by a colon: `Date: 2026-10-06. Supersedes: [x](y).`.
@@ -139,8 +141,9 @@ var (
 )
 
 const (
-	// adrMarkerRe is a list item or blockquote marker opening a line.
-	adrMarkerRe = `(?:[-*+]|[0-9]+[.)]|>)\s+`
+	// adrMarkerRe is a list item marker opening a line, or a blockquote
+	// marker, which needs no space after it (`>x`, `>> x`).
+	adrMarkerRe = `(?:(?:[-*+]|[0-9]+[.)])\s+|>\s*)`
 
 	// adrRelationKeyRe is a relation key as a word, in any spelling of the
 	// two-word keys (`Superseded by`, `Superseded-by`, `superseded_by`,
@@ -158,8 +161,14 @@ const (
 	adrRecordNameRe = `[0-9]{3,}-[^)\s/>?#"']*\.(?i:md)`
 
 	// adrRepoURLRe opens a URL into this repository, on any host that serves
-	// it by owner and name (github.com, raw.githubusercontent.com).
-	adrRepoURLRe = `(?i:https?://[^/\s)>"']+/socialgouv/iterion/)`
+	// it by owner and name (github.com, raw.githubusercontent.com), with a
+	// scheme or as a `www.` autolink, dot segments read as the browser
+	// resolves them (`/./`, `/x/../`).
+	adrRepoURLRe = `(?i:(?:https?://[^/\s)>"']+|www\.[^/\s)>"']+)/` + adrDotSegmentsRe + `socialgouv/` + adrDotSegmentsRe + `iterion/)`
+
+	// adrDotSegmentsRe is a run of path segments that resolve to nothing:
+	// `./`, `../` and a segment followed by `../`.
+	adrDotSegmentsRe = `(?:\.\.?/|[^/\s)>"']+/\.\./)*`
 )
 
 // isADRFile reports whether a docs path is a decision record.
@@ -183,6 +192,7 @@ type adrHeader struct {
 	done       bool // the first `## ` section has been reached
 	inBullet   bool // the previous line belongs to a top-level header bullet
 	inRelation bool // that bullet is a relation line
+	titleSeen  bool // the page's `# ` title has been read
 }
 
 func newADRHeader(rel string) *adrHeader {
@@ -227,9 +237,11 @@ func (h *adrHeader) consume(n int, raw string) bool {
 	case h.readRelation(n, raw):
 		h.inRelation = true
 	default:
-		// The page's `# ` title is not a field: only a field opening it is
-		// read there.
-		h.refuseMisspelled(n, line, !strings.HasPrefix(raw, "# "))
+		// The page's `# ` title — its first `# ` line — is not a field: only
+		// a field opening it is read there. A later `# ` line is header prose.
+		title := !h.titleSeen && strings.HasPrefix(raw, "# ")
+		h.titleSeen = h.titleSeen || title
+		h.refuseMisspelled(n, line, !title)
 	}
 	h.inBullet = topBullet
 	return topBullet
@@ -286,6 +298,9 @@ func (h *adrHeader) readStatus(n int, value string) {
 		return
 	}
 	h.status = word
+	// The status's note is prose, where a relation declared with a colon or
+	// a second status is a field written outside the grammar.
+	h.refuseMisspelled(n, value[1+len(word):], true)
 }
 
 // readRelation parses a canonical relation line and reports whether the
@@ -352,13 +367,19 @@ func afterOneSpace(value string) bool {
 // CommonMark reads them: a backtick run opens a span closed by the next run
 // of the same width, a run with no closer is literal, and a backtick escaped
 // by a backslash opens nothing — so an escaped pair around a link hides no
-// link. Inside a span a backslash is literal.
+// link. Inside a span a backslash is literal. Read left to right, an HTML
+// tag, an autolink or a link destination that opens before a backtick binds
+// tighter than the span: a backtick inside one opens nothing.
 func maskCodeSpans(line string) string {
 	b := []byte(line)
 	for i := 0; i < len(line); {
 		switch line[i] {
 		case '\\':
 			i += 2
+		case '<':
+			i += max(1, angleSpan(line, i))
+		case ']':
+			i += 1 + linkDestinationSpan(line, i+1)
 		case '`':
 			width := backtickRun(line, i)
 			end := -1
@@ -387,6 +408,55 @@ func maskCodeSpans(line string) string {
 		}
 	}
 	return string(b)
+}
+
+// angleSpan is the width of the HTML tag or autolink opening at i — `<`
+// followed by a letter, `/`, `!` or `?`, up to the `>` outside quotes that
+// closes it — or 0 when none opens there.
+func angleSpan(line string, i int) int {
+	if i+1 >= len(line) {
+		return 0
+	}
+	if c := line[i+1]; !(c == '/' || c == '!' || c == '?' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z') {
+		return 0
+	}
+	var quote byte
+	for j := i + 1; j < len(line); j++ {
+		switch c := line[j]; {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '>':
+			return j + 1 - i
+		}
+	}
+	return 0
+}
+
+// linkDestinationSpan is the width of the parenthesised link destination
+// opening at i, right after a `]` — up to the `)` that balances its `(`,
+// backslash escapes read — or 0 when none opens there.
+func linkDestinationSpan(line string, i int) int {
+	if i >= len(line) || line[i] != '(' {
+		return 0
+	}
+	depth := 0
+	for j := i; j < len(line); j++ {
+		switch line[j] {
+		case '\\':
+			j++
+		case '(':
+			depth++
+		case ')':
+			if depth--; depth == 0 {
+				return j + 1 - i
+			}
+		}
+	}
+	return 0
 }
 
 // backtickRun is the width of the backtick run starting at i.
