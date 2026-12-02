@@ -100,6 +100,11 @@ ships or reviews one ([merge and gate](review-and-merge.md)).
   after about ten days without a cut the check falls under its 75 % floor on
   every pull request. One pull request running `task corpus:reading --
   --write` re-pins the corpus; a moved reading still needs `--accept-moved`.
+  What the golden cannot see — a reader change that moves only the reading
+  of files the same pull request edits — the `A reader change names itself`
+  step of `test-unit` does (#3979): it reads those files with the base's
+  reader and the head's, and refuses a moved reading unless the pull request
+  carries the `reader-change` label (`task corpus:reader-change` locally).
 - **tests.yml** — on push/PR: gofmt, go vet, unit tests, e2e tests
 - **release.yml** — on git tags (v*): multi-platform builds (linux/darwin/windows × amd64/arm64), GitHub release
 - **version.yml** — conventional changelog via release-it, version from `package.json`.

@@ -30,7 +30,8 @@ import (
 // whether that is the change's point (`task corpus:reading -- --write
 // --accept-moved`, then review the moved lines) or its regression. A file edited since the pin, a
 // new file and a departed one are not checked, so a doc edit moves no golden
-// line and needs no re-pin. The release cut re-pins the whole corpus; the
+// line and needs no re-pin; a reader change that moves only such files is
+// scripts/ci/readerchange's to see (#3979). The release cut re-pins the whole corpus; the
 // floor (corpusreading.MinCheckedPercent of the walk read against an
 // unchanged pin) keeps a long stretch without a re-pin from decaying into a
 // vacuous pass. A walk that finds too few files is a green gate over an

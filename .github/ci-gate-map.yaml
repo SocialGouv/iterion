@@ -136,7 +136,11 @@ jobs:
       green in one measured place: `charts/iterion`'s render tests SKIP in this
       job because it installs no helm, while devbox ships one — so locally
       they run and fail until the sub-chart archives exist. `task chart:check`
-      (or `chart:dep-update`) fetches them, and it needs the network.
+      (or `chart:dep-update`) fetches them, and it needs the network. On a
+      pull request the last shard also runs scripts/ci/readerchange against
+      the pull request's base (#3979), which needs that base and the
+      `reader-change` label: no member runs it, and `task
+      corpus:reader-change` is its local twin.
 
   test-e2e:
     required: no
