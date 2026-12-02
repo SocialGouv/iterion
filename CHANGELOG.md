@@ -3,6 +3,49 @@
 Generated from Conventional Commits at each release. Older majors are archived
 under [docs/changelog/](https://github.com/SocialGouv/iterion/tree/main/docs/changelog).
 
+## [7.47.0](https://github.com/SocialGouv/iterion/compare/v7.46.0...v7.47.0) (2026-12-02)
+
+### Features
+
+* **forge:** a scheduled run launches its reviewing bot on a pull request it opened ([#3997](https://github.com/SocialGouv/iterion/issues/3997)) ([#4011](https://github.com/SocialGouv/iterion/issues/4011)) ([2a054be](https://github.com/SocialGouv/iterion/commit/2a054be47b2f3856b564a37f3870e75880baf06d)), references [#4003](https://github.com/SocialGouv/iterion/issues/4003) [#4007](https://github.com/SocialGouv/iterion/issues/4007) [#3770](https://github.com/SocialGouv/iterion/issues/3770)
+
+    <details><summary>why</summary>
+
+    ADR-177, the operator's decision of 2026-12-01 on F8: Yellow Card launches Vetty on every remediation pull request it opens. Vetty is wired to Renovate and Dependabot authors, behind the guard that ignores the iterion App's own events. Neither filter is widened. The run asks the server explicitly: POST /api/v1/forge/launch-review {run_id, repo, pr_number, head_sha, bot}.
+
+    </details>
+* **store,ci:** a versioned exact capability token and a qualification lane that cannot pass vacuously (Exact P1a) ([#4031](https://github.com/SocialGouv/iterion/issues/4031)) ([56b5766](https://github.com/SocialGouv/iterion/commit/56b576642289a28c984405716367d96d12f2ec32)), references [#3944](https://github.com/SocialGouv/iterion/issues/3944) [#3013](https://github.com/SocialGouv/iterion/issues/3013)
+
+    <details><summary>why</summary>
+
+    Exact P1a (ADR-181 D1, D9, D10), dormant and non-breaking: protocol 1 is admitted by RequireRunDataStorage only in a build tagged iterion_exact; every release build keeps today's refusal byte for byte. The versioned token exact-births/1 is defined and advertised by no build (pinned in both builds). One skip helper, storetest.RequireIncarnation, skips untagged and fails under the tag; a missing Mongo/NATS URI fails under the tag; 31 admission-skip sites in 8 packages migrated; a guard refuses an…
+
+    </details>
+
+### Bug Fixes
+
+* **desktop:** an open that fails says so, and daemons stay off when turned off ([#3080](https://github.com/SocialGouv/iterion/issues/3080)) ([c8c1c60](https://github.com/SocialGouv/iterion/commit/c8c1c609874bb58d97c4d8b4f93f7438c01ada4f)), references [#3077](https://github.com/SocialGouv/iterion/issues/3077) [#3078](https://github.com/SocialGouv/iterion/issues/3078)
+
+    <details><summary>why</summary>
+
+    Opening a project or a connection that fails now says so: the workspace shell shows an Opening… state and an alert bar naming the cause instead of a console.error, and repeated clicks no longer spawn repeated daemons. With ITERION_DESKTOP_ATTACH_DAEMON=0, openLocalConn and GetDaemonURLForStore refuse another project instead of attaching to or spawning a daemon.
+
+    </details>
+* **dsl,studio:** a name the .bot syntax cannot read is refused by name ([#3085](https://github.com/SocialGouv/iterion/issues/3085)) ([d486936](https://github.com/SocialGouv/iterion/commit/d4869368fce25f667da35ac6431e786300260a33)), references [#3078](https://github.com/SocialGouv/iterion/issues/3078)
+
+    <details><summary>why</summary>
+
+    A node, var, schema, prompt, resource or MCP-server name the .bot syntax cannot read back is refused by name, in the writer and in the studio, instead of failing the save with the parser's raw errors at columns the author never wrote.
+
+    </details>
+* **envtrust:** a repository .env cannot move the Windows home either ([#4029](https://github.com/SocialGouv/iterion/issues/4029)) ([3facae8](https://github.com/SocialGouv/iterion/commit/3facae80fa89a582b689345d980459f3964ff424)), references [#4015](https://github.com/SocialGouv/iterion/issues/4015) [#4015](https://github.com/SocialGouv/iterion/issues/4015) [#3078](https://github.com/SocialGouv/iterion/issues/3078)
+
+    <details><summary>why</summary>
+
+    The dotenv execution-grade refusal covered HOME, the XDG_ family and CLAUDE_CONFIG_DIR, but not their Windows twins, so on Windows a repository .env could move the config home of git and of the claude CLI. USERPROFILE, HOMEDRIVE, HOMEPATH, APPDATA and LOCALAPPDATA are now refused by name on every OS (case-insensitive), each with its reader in the comment; PROGRAMDATA and ALLUSERSPROFILE stay out, with the measured reason pinned by a test. internal/hometest reads the platform's home variable, so…
+
+    </details>
+
 ## [7.46.0](https://github.com/SocialGouv/iterion/compare/v7.45.0...v7.46.0) (2026-12-02)
 
 ### Features
