@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 )
@@ -124,6 +125,22 @@ var exactAccountedShips = map[string][]string{
 	"ci-runner-image.yml": {"uses actions/upload-artifact", "runs docker push"},
 }
 
+// exactAccountedUploads lists, per binary workflow, the upload-artifact paths
+// it may upload besides the binaries its probe reads and their sidecars
+// (binaryWorkflowFindings): files that are no binary, or packages made from
+// the probed binaries.
+var exactAccountedUploads = map[string][]string{
+	"release.yml": {"iterion-sbom.spdx.json", "iterion-sbom.cdx.json"},
+	// The desktop packages, their tarball, .deb and signatures, named after
+	// the matrix artifact: the steps after the probes make them from the
+	// probed desktop binary and CLI.
+	"desktop-release.yml": {"${{ matrix.artifact_name }}*"},
+}
+
+// exactEnvUpload is an upload path naming a binary through the env context,
+// or one of its sidecars.
+var exactEnvUpload = regexp.MustCompile(`^\$\{\{\s*env\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}(?:\.sha256|\.sig|\.pem)?$`)
+
 // exactExtraSources are build sources ADR-181 D1 names that no workflow
 // reaches through a parsed step: scripts/build.sh runs from release-it's
 // after:bump hook (.release-it.mjs) inside version.yml's release cut.
@@ -145,11 +162,15 @@ var (
 	exactUploadOnlyActions = []string{"actions/upload-artifact@", "actions/upload-pages-artifact@", "actions/deploy-pages@"}
 )
 
+// exactGoCLI is a go or wails command up to its subcommand: go takes -C
+// (change directory) before it.
+const exactGoCLI = `\b(?:go|wails)(?:\s+-C(?:=|\s+)\S+)?\s+`
+
 var (
-	exactGoCommand = regexp.MustCompile(`\b(?:go|wails)\s+(?:build|install|run|test|vet|generate|dev)\b`)
-	exactGoBuild   = regexp.MustCompile(`\b(?:go|wails)\s+build\b`)
+	exactGoCommand = regexp.MustCompile(exactGoCLI + `(?:build|install|run|test|vet|generate|dev)\b`)
+	exactGoBuild   = regexp.MustCompile(exactGoCLI + `build\b`)
 	// exactGoInstall captures go install's targets; an iterion target is a build.
-	exactGoInstall = regexp.MustCompile(`\bgo\s+install\s+(.*)$`)
+	exactGoInstall = regexp.MustCompile(exactGoCLI + `install\s+(.*)$`)
 	// exactImageBuild is an image build by any of the CLIs a runner carries.
 	exactImageBuild = regexp.MustCompile(`\b(?:docker|podman|buildah)\s+(?:buildx\s+|image\s+)?(?:build|bud)\b`)
 	// exactProbeCall is the one form a probe step runs the probe in: a plain
@@ -162,23 +183,22 @@ var (
 	exactOutputFlag   = regexp.MustCompile(`(?:^|\s)-o\s+("[^"]*"|'[^']*'|\S+)`)
 	exactTaskCall     = regexp.MustCompile(`(?:^|[\s;&|(])task\s+"?([A-Za-z0-9_.:${}][A-Za-z0-9_.:${}-]*)"?`)
 	exactTaskVar      = regexp.MustCompile(`\\\$\\\{[A-Za-z_][A-Za-z0-9_]*\\\}`)
-	exactHeredocStart = regexp.MustCompile(`<<(-?)\s*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?\s*$`)
 	// exactFrom captures a FROM's image and its stage alias.
 	exactFrom         = regexp.MustCompile(`(?i)^FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?\s*$`)
 	exactProbeRun     = regexp.MustCompile(`^RUN\s+sh\s+-s\s+--\s+(.+?)\s+<<'` + exactProbeHeredocMarker + `'$`)
-	exactDockerArg    = regexp.MustCompile(`^ARG\s+([A-Za-z_][A-Za-z0-9_]*)(?:=(\S*))?`)
 	exactArgFeedsTags = regexp.MustCompile(`(?i)goflags|tags`)
 	// exactIterionImage is the iterion image an ITERION_IMAGE build-arg may
 	// name: its owner is the lowercased github.repository_owner every image
 	// workflow derives, never a variable this guard cannot read.
 	exactIterionImage  = regexp.MustCompile(`^ghcr\.io/\$\{\{\s*(?:needs\.prep\.outputs\.owner_lc|inputs\.owner_lc)\s*\}\}/iterion:.+$`)
-	exactEnvGoflagsOld = regexp.MustCompile(`^ENV\s+GOFLAGS\s+(.*)$`)
+	exactEnvGoflagsOld = regexp.MustCompile(`(?i)^ENV\s+GOFLAGS\s+(.*)$`)
 	exactErrexitOff    = regexp.MustCompile(`\bset\s+(?:\+[A-Za-z]*e|\+o\s+errexit\b)`)
 	exactBareVar       = regexp.MustCompile(`\$([A-Za-z_][A-Za-z0-9_]*)`)
 	exactSecretRef     = regexp.MustCompile(`\bsecrets\b(\.[A-Za-z_][A-Za-z0-9_]*|\[[^\]]*\]|:\s*inherit)?`)
-	exactCopyFrom      = regexp.MustCompile(`--(?:from=|mount=\S*\bfrom=)("[^"]*"|[^\s,]+)`)
-	exactCopyOrRun     = regexp.MustCompile(`(?i)^(?:COPY|RUN)\s`)
-	exactGithubEnvSet  = regexp.MustCompile(`^\s*echo\s+"([A-Za-z_][A-Za-z0-9_]*)=([^"]*)"\s*>>\s*"?\$\{?GITHUB_ENV\}?"?\s*$`)
+	// exactCopyFrom is a COPY --from or a RUN --mount from: BuildKit reads
+	// mount keys case-insensitively.
+	exactCopyFrom     = regexp.MustCompile(`(?i)--(?:from=|mount=\S*\bfrom=)("[^"]*"|[^\s,]+)`)
+	exactGithubEnvSet = regexp.MustCompile(`^\s*echo\s+"([A-Za-z_][A-Za-z0-9_]*)=([^"]*)"\s*>>\s*"?\$\{?GITHUB_ENV\}?"?\s*$`)
 )
 
 type exactStep struct {
@@ -259,7 +279,9 @@ func readExactTree(t *testing.T, root string) exactTree {
 }
 
 // exactCode drops comment lines and joins backslash continuations: the text
-// a shell or a Dockerfile parser acts on, one logical line per element.
+// a shell acts on, one logical line per element. As the shell does, it drops
+// the backslash and joins the next line as is, so a word split across lines
+// reads whole.
 func exactCode(text string) []string {
 	var lines []string
 	var cur strings.Builder
@@ -269,7 +291,6 @@ func exactCode(text string) []string {
 		}
 		if strings.HasSuffix(strings.TrimRight(line, " \t"), `\`) {
 			cur.WriteString(strings.TrimSuffix(strings.TrimRight(line, " \t"), `\`))
-			cur.WriteString(" ")
 			continue
 		}
 		cur.WriteString(line)
@@ -361,7 +382,7 @@ func exactIterionInstalls(line string) []string {
 	var targets []string
 	for _, target := range strings.Fields(m[1]) {
 		target = exactUnquote(target)
-		if target == "." || strings.HasPrefix(target, "./") || strings.HasPrefix(strings.ToLower(target), "github.com/socialgouv/iterion") {
+		if strings.HasPrefix(target, ".") || strings.HasPrefix(strings.ToLower(target), "github.com/socialgouv/iterion") {
 			targets = append(targets, target)
 		}
 	}
@@ -408,7 +429,7 @@ func (tree exactTree) exactMarkers(t *testing.T) (ships, builds map[string][]str
 				tasks, _ := tree.taskCalls(exactWorkflowDir+"/"+name, step.Run)
 				built := false
 				for _, line := range append(exactCode(step.Run), tree.taskClosureCode(t, tasks)...) {
-					if m := exactShipCommand.FindString(line); m != "" {
+					for _, m := range exactShipCommand.FindAllString(line, -1) {
 						ships[name] = append(ships[name], "runs "+strings.TrimSpace(m))
 					}
 					if exactImageBuild.MatchString(line) && exactBuildPushes.MatchString(line) {
@@ -645,7 +666,9 @@ func (tree exactTree) uploadedBinaryFindings(name string) []string {
 	return findings
 }
 
-// workflowFindings holds a binary or image workflow's text and env maps.
+// workflowFindings holds a binary or image workflow's text, its steps' run
+// scripts as YAML decodes them (where a continuation joins lines as the
+// shell does) and its env maps.
 func (tree exactTree) workflowFindings(name string) []string {
 	where := exactWorkflowDir + "/" + name
 	var findings []string
@@ -658,7 +681,11 @@ func (tree exactTree) workflowFindings(name string) []string {
 		job := wf.Jobs[jobName]
 		findings = append(findings, exactEnvFindings(where+" job "+jobName, job.Env)...)
 		for _, step := range job.Steps {
-			findings = append(findings, exactEnvFindings(fmt.Sprintf("%s job %s step %q", where, jobName, step.Name), step.Env)...)
+			stepWhere := fmt.Sprintf("%s job %s step %q", where, jobName, step.Name)
+			findings = append(findings, exactEnvFindings(stepWhere, step.Env)...)
+			for _, line := range exactCode(step.Run) {
+				findings = append(findings, exactLineFindings(stepWhere, line)...)
+			}
 		}
 	}
 	return findings
@@ -829,13 +856,17 @@ func exactWailsFindings(t *testing.T, root, rel string) []string {
 // binaryWorkflowFindings pins the probe in a binary workflow: the step after
 // every step that runs a go or wails build runs the probe, under the same
 // condition, on every binary the step's own script builds with `go build -o`;
-// no step go installs an iterion package.
+// no step go installs an iterion package; every path an upload-artifact step
+// uploads is a binary a probe step reads, given as `${{ env.X }}` for the
+// `${X}` it probes, one of its .sha256, .sig or .pem sidecars, or a path
+// exactAccountedUploads lists.
 func (tree exactTree) binaryWorkflowFindings(t *testing.T, name string) []string {
 	t.Helper()
 	where := exactWorkflowDir + "/" + name
 	wf := tree.workflows[name]
 	var findings []string
 	builds := 0
+	probedArgs := map[string]bool{}
 	for _, jobName := range slices.Sorted(maps.Keys(wf.Jobs)) {
 		job := wf.Jobs[jobName]
 		steps := job.Steps
@@ -861,6 +892,9 @@ func (tree exactTree) binaryWorkflowFindings(t *testing.T, name string) []string
 				args, probeFindings = exactProbeStepFindings(fmt.Sprintf("%s job %s", where, jobName), job, steps[i+1])
 			}
 			findings = append(findings, probeFindings...)
+			for _, a := range args {
+				probedArgs[exactShellVars(exactUnquote(a))] = true
+			}
 			if len(args) == 0 {
 				findings = append(findings, fmt.Sprintf("%s job %s: [probe] step %q builds a shipped binary and the next step does not run %s on it", where, jobName, step.Name, exactProbeScript))
 				continue
@@ -876,6 +910,28 @@ func (tree exactTree) binaryWorkflowFindings(t *testing.T, name string) []string
 	}
 	if builds == 0 {
 		findings = append(findings, fmt.Sprintf("%s: [probe] classified as a binary workflow and no step builds a binary — the build moved where this guard cannot see it", where))
+	}
+	for _, jobName := range slices.Sorted(maps.Keys(wf.Jobs)) {
+		for _, step := range wf.Jobs[jobName].Steps {
+			if !strings.HasPrefix(strings.ToLower(step.Uses), "actions/upload-artifact@") {
+				continue
+			}
+			paths, ok := step.With["path"].(string)
+			if !ok {
+				findings = append(findings, fmt.Sprintf("%s job %s: [ship] an upload-artifact step whose path is not a string this guard reads: %v", where, jobName, step.With["path"]))
+				continue
+			}
+			for _, p := range strings.Split(paths, "\n") {
+				p = strings.TrimSpace(p)
+				if p == "" || slices.Contains(exactAccountedUploads[name], p) {
+					continue
+				}
+				if m := exactEnvUpload.FindStringSubmatch(p); m != nil && probedArgs["${"+m[1]+"}"] {
+					continue
+				}
+				findings = append(findings, fmt.Sprintf("%s job %s: [ship] uploads %q, neither a binary its probe reads (`${{ env.X }}` for a probed ${X}, or its .sha256, .sig or .pem) nor a path exactAccountedUploads lists: a binary another step writes there ships unprobed", where, jobName, p))
+			}
+		}
 	}
 	return findings
 }
@@ -988,7 +1044,9 @@ func exactUniversalFindings(where string, build, probe exactStep) []string {
 // context, outside _build-image.yml itself, whose `file:` is its callers'.
 // An image workflow that resolves none, or a build whose Dockerfile it
 // cannot resolve, is a finding. It also holds the build-args each call
-// passes.
+// passes, and refuses a named build context in any image workflow, its own
+// steps included: a `build-contexts` input or a `--build-context` flag
+// replaces a stage or a base image the Dockerfile rules accepted.
 func (tree exactTree) imageBuilds() (dockerfiles []string, findings []string) {
 	for _, name := range slices.Sorted(maps.Keys(exactImageWorkflows)) {
 		where := exactWorkflowDir + "/" + name
@@ -1015,6 +1073,16 @@ func (tree exactTree) imageBuilds() (dockerfiles []string, findings []string) {
 					}
 					if key == "ITERION_IMAGE" && !exactIterionImage.MatchString(value) {
 						findings = append(findings, fmt.Sprintf("%s job %s: [build-arg] ITERION_IMAGE=%s is not the iterion image the probed Dockerfile builds", where, jobName, value))
+					}
+				}
+			}
+			for _, step := range job.Steps {
+				if _, ok := step.With["build-contexts"]; ok {
+					findings = append(findings, fmt.Sprintf("%s job %s: [image] step %q passes build-contexts: a named context replaces a stage or base image this guard accepted", where, jobName, step.Name))
+				}
+				for _, line := range exactCode(step.Run) {
+					if strings.Contains(line, "--build-context") {
+						findings = append(findings, fmt.Sprintf("%s job %s: [image] step %q passes --build-context: a named context replaces a stage or base image this guard accepted", where, jobName, step.Name))
 					}
 				}
 			}
@@ -1076,61 +1144,208 @@ func (tree exactTree) imageBuilds() (dockerfiles []string, findings []string) {
 	return slices.Compact(dockerfiles), findings
 }
 
-// dockerInstruction is one logical Dockerfile instruction, or the body of a
-// heredoc it opens.
+// dockerInstruction is one logical Dockerfile instruction and the bodies of
+// the heredocs it opens, as BuildKit's parser reads them.
 type dockerInstruction struct {
 	stage   int
+	keyword string // the instruction, lower-cased
 	text    string
-	heredoc string // delimiter, when text opens a heredoc
-	body    string // the heredoc's body, each line newline-terminated
-	// unterminated: no line ends the heredoc, so the rest of the file was
-	// read as its body.
-	unterminated bool
+	// heredocs are the bodies the instruction opens, in order, each line
+	// newline-terminated.
+	heredocs []dockerHeredoc
+	// unterminated is the delimiter of a heredoc no line ends: this guard
+	// read the rest of the file as its body.
+	unterminated string
+	// unread is a word holding `<<` that this guard does not read as a
+	// heredoc BuildKit opens the same way.
+	unread string
 }
 
+type dockerHeredoc struct{ name, body string }
+
+var (
+	// exactDockerKeyword is an instruction's first word: BuildKit splits it
+	// off at [\t\v\f\r ] and matches it case-insensitively.
+	exactDockerKeyword = regexp.MustCompile(`^[^\t\v\f\r ]+`)
+	// exactDockerContinuation is BuildKit's line continuation with the
+	// default escape token: a trailing backslash not itself escaped, or a
+	// lone one. BuildKit drops it and joins the next line as is.
+	exactDockerContinuation = regexp.MustCompile(`([^\\])\\[ \t]*$|^\\[ \t]*$`)
+	// exactHeredocWord is BuildKit's heredoc word (parser.reHeredoc).
+	exactHeredocWord = regexp.MustCompile(`^(\d*)<<(-?)\s*([^<]*)$`)
+	// exactHeredocName is the delimiter this guard reads as BuildKit does:
+	// plain, or wholly single- or double-quoted, with no expansion.
+	exactHeredocName = regexp.MustCompile(`^(?:'([A-Za-z0-9_.-]+)'|"([A-Za-z0-9_.-]+)"|([A-Za-z0-9_.-]+))$`)
+	// exactDockerDirective is a syntax or escape parser directive.
+	exactDockerDirective = regexp.MustCompile(`(?i)^\s*(?:#|//)\s*(syntax|escape)\s*=\s*(.*?)\s*$`)
+	// exactDockerInstructions are the instructions BuildKit's Dockerfile
+	// frontend runs; it refuses any other.
+	exactDockerInstructions = map[string]bool{
+		"add": true, "arg": true, "cmd": true, "copy": true, "entrypoint": true, "env": true,
+		"expose": true, "from": true, "healthcheck": true, "label": true, "maintainer": true,
+		"onbuild": true, "run": true, "shell": true, "stopsignal": true, "user": true,
+		"volume": true, "workdir": true,
+	}
+)
+
+// exactShellWords splits a line into words as BuildKit's heredoc scan does
+// (shell.Lex with raw quotes and escapes): at unicode whitespace outside
+// quotes, a backslash escaping the next rune outside single quotes, quotes
+// and escapes kept in the word.
+func exactShellWords(s string) []string {
+	var words []string
+	var w strings.Builder
+	quote := rune(0)
+	rs := []rune(s)
+	for i := 0; i < len(rs); i++ {
+		c := rs[i]
+		switch {
+		case quote == '\'':
+			w.WriteRune(c)
+			if c == '\'' {
+				quote = 0
+			}
+		case c == '\\':
+			w.WriteRune(c)
+			if i+1 < len(rs) {
+				i++
+				w.WriteRune(rs[i])
+			}
+		case quote == '"':
+			w.WriteRune(c)
+			if c == '"' {
+				quote = 0
+			}
+		case c == '\'' || c == '"':
+			quote = c
+			w.WriteRune(c)
+		case unicode.IsSpace(c):
+			if w.Len() > 0 {
+				words = append(words, w.String())
+				w.Reset()
+			}
+		default:
+			w.WriteRune(c)
+		}
+	}
+	if w.Len() > 0 {
+		words = append(words, w.String())
+	}
+	return words
+}
+
+// parseExactDockerfile reads a Dockerfile as BuildKit's parser does: a
+// leading byte-order mark dropped, comment lines skipped, a continuation
+// joined with the next line as is (comment and blank lines inside it
+// skipped), the instruction named by its first word, and the heredocs a
+// RUN, COPY or ADD in shell form opens read in order, each ended by its
+// delimiter alone on a line (trailing CR and LF trimmed, leading tabs too
+// for `<<-`). Where it cannot be sure BuildKit opens the same heredocs —
+// a `<<` outside a plain delimiter word of such an instruction, or in an
+// instruction holding a `${` or `$(` — it marks the instruction unread
+// instead of guessing.
 func parseExactDockerfile(text string) []dockerInstruction {
 	var out []dockerInstruction
-	lines := strings.Split(text, "\n")
+	lines := strings.Split(strings.TrimPrefix(text, "\ufeff"), "\n")
+	trimEOL := func(s string) string { return strings.TrimRight(s, "\r\n") }
+	isComment := func(s string) bool { return strings.HasPrefix(strings.TrimLeftFunc(s, unicode.IsSpace), "#") }
+	cont := func(s string) (string, bool) {
+		if exactDockerContinuation.MatchString(s) {
+			return exactDockerContinuation.ReplaceAllString(s, "$1"), true
+		}
+		return s, false
+	}
 	stage := -1
-	var cur strings.Builder
 	for i := 0; i < len(lines); i++ {
-		line := lines[i]
-		if cur.Len() == 0 && strings.HasPrefix(strings.TrimSpace(line), "#") {
+		first := strings.TrimLeftFunc(trimEOL(lines[i]), unicode.IsSpace)
+		if isComment(first) {
 			continue
 		}
-		if cur.Len() > 0 && strings.HasPrefix(strings.TrimSpace(line), "#") {
+		line, more := cont(first)
+		if !more && line == "" {
 			continue
 		}
-		trimmed := strings.TrimRight(line, " \t")
-		if strings.HasSuffix(trimmed, `\`) {
-			cur.WriteString(strings.TrimSuffix(trimmed, `\`))
-			cur.WriteString(" ")
+		for more && i+1 < len(lines) {
+			i++
+			next := trimEOL(lines[i])
+			if isComment(next) || strings.TrimLeftFunc(next, unicode.IsSpace) == "" {
+				continue
+			}
+			var part string
+			part, more = cont(next)
+			line += part
+		}
+		d := dockerInstruction{text: strings.TrimSpace(line)}
+		if d.text == "" {
 			continue
 		}
-		cur.WriteString(line)
-		instr := strings.TrimSpace(cur.String())
-		cur.Reset()
-		if instr == "" {
-			continue
-		}
-		if strings.HasPrefix(strings.ToUpper(instr), "FROM ") {
+		d.keyword = strings.ToLower(exactDockerKeyword.FindString(d.text))
+		if d.keyword == "from" {
 			stage++
 		}
-		d := dockerInstruction{stage: stage, text: instr}
-		if m := exactHeredocStart.FindStringSubmatch(instr); m != nil {
-			// `<<-` strips leading tabs from the body and the terminator.
-			stripTabs := m[1] == "-"
-			d.heredoc = m[2]
-			ends := func(line string) bool {
-				return line == d.heredoc || (stripTabs && strings.TrimLeft(line, "\t") == d.heredoc)
+		d.stage = stage
+		if strings.Contains(d.text, "<<") {
+			words := exactShellWords(d.text)
+			heredocKeyword := d.keyword
+			if heredocKeyword == "onbuild" && len(words) > 1 {
+				heredocKeyword = strings.ToLower(words[1])
 			}
-			var body strings.Builder
-			for i++; i < len(lines) && !ends(lines[i]); i++ {
-				body.WriteString(lines[i])
-				body.WriteString("\n")
+			capable := heredocKeyword == "run" || heredocKeyword == "copy" || heredocKeyword == "add"
+			for _, w := range words[1:] {
+				if strings.HasPrefix(w, "--") {
+					continue
+				}
+				// A first argument opening a JSON array may be exec form,
+				// where BuildKit opens no heredoc.
+				capable = capable && !strings.HasPrefix(w, "[")
+				break
 			}
-			d.body = body.String()
-			d.unterminated = i >= len(lines)
+			if strings.Contains(d.text, "${") || strings.Contains(d.text, "$(") {
+				d.unread = d.text
+			}
+			var opened []struct {
+				name  string
+				chomp bool
+			}
+			for _, w := range words {
+				if !strings.Contains(w, "<<") {
+					continue
+				}
+				m := exactHeredocWord.FindStringSubmatch(w)
+				var n []string
+				if m != nil {
+					n = exactHeredocName.FindStringSubmatch(m[3])
+				}
+				if !capable || n == nil {
+					d.unread = cmp.Or(d.unread, w)
+					continue
+				}
+				opened = append(opened, struct {
+					name  string
+					chomp bool
+				}{n[1] + n[2] + n[3], m[2] == "-"})
+			}
+			for _, h := range opened {
+				var body strings.Builder
+				terminated := false
+				for i++; i < len(lines); i++ {
+					end := trimEOL(lines[i])
+					if h.chomp {
+						end = strings.TrimLeft(end, "\t")
+					}
+					if end == h.name {
+						terminated = true
+						break
+					}
+					body.WriteString(strings.TrimSuffix(lines[i], "\r"))
+					body.WriteString("\n")
+				}
+				d.heredocs = append(d.heredocs, dockerHeredoc{name: h.name, body: body.String()})
+				if !terminated {
+					d.unterminated = h.name
+					break
+				}
+			}
 		}
 		out = append(out, d)
 	}
@@ -1142,11 +1357,28 @@ func parseExactDockerfile(text string) []dockerInstruction {
 // its stage; no iterion package is go installed; every COPY --from or RUN
 // --mount from names a stage of this file, and every stage starts FROM an
 // earlier stage or an accepted base image, so an image's binary comes from a
-// build this rule reads; every heredoc ends where BuildKit ends it.
+// build this rule reads. The file is read as BuildKit reads it
+// (parseExactDockerfile), and what this guard cannot read that way is a
+// finding: a `<<` it does not read as the heredoc BuildKit opens, a heredoc
+// that never ends, an instruction BuildKit does not run, ONBUILD (whose
+// instructions run in the images built FROM this one), an escape directive
+// (it changes how lines join) and a syntax directive naming another frontend
+// than docker/dockerfile (which may build anything from this file).
 func exactDockerfileFindings(t *testing.T, root, rel string, probe string) []string {
 	t.Helper()
-	instrs := parseExactDockerfile(string(mustRead(t, filepath.Join(root, rel))))
+	text := string(mustRead(t, filepath.Join(root, rel)))
+	instrs := parseExactDockerfile(text)
 	var findings []string
+	for i, line := range strings.Split(text, "\n") {
+		m := exactDockerDirective.FindStringSubmatch(line)
+		switch {
+		case m == nil:
+		case strings.EqualFold(m[1], "escape"):
+			findings = append(findings, fmt.Sprintf("%s:%d: [image] an escape directive (%q): it changes how BuildKit joins lines, and this guard reads them with the default escape", rel, i+1, strings.TrimSpace(line)))
+		case !slices.Contains([]string{"docker/dockerfile", "docker.io/docker/dockerfile"}, exactImageRepository(m[2])):
+			findings = append(findings, fmt.Sprintf("%s:%d: [image] a syntax directive naming frontend %q, not docker/dockerfile: another frontend may build anything from this file", rel, i+1, m[2]))
+		}
+	}
 	args := map[string]string{}
 	type built struct {
 		stage, index int
@@ -1172,22 +1404,34 @@ func exactDockerfileFindings(t *testing.T, root, rel string, probe string) []str
 	for i, d := range instrs {
 		where := fmt.Sprintf("%s instruction %d", rel, i+1)
 		findings = append(findings, exactLineFindings(where, d.text)...)
+		switch {
+		case !exactDockerInstructions[d.keyword]:
+			findings = append(findings, fmt.Sprintf("%s: [image] %q is no instruction BuildKit runs: this guard cannot tell what the file builds", where, d.keyword))
+		case d.keyword == "onbuild":
+			findings = append(findings, fmt.Sprintf("%s: [image] ONBUILD: its instructions run in the images built FROM this one, where this guard does not read them", where))
+		}
+		if d.unread != "" {
+			findings = append(findings, fmt.Sprintf("%s: [image] %q holds a `<<` this guard does not read as the heredoc BuildKit opens: write a plain delimiter word (`<<EOF`, `<<'EOF'`) of a RUN, COPY or ADD", where, d.unread))
+		}
 		if m := exactEnvGoflagsOld.FindStringSubmatch(d.text); m != nil {
 			findings = append(findings, exactGoflagsFindings(where, strings.TrimSpace(m[1]))...)
 		}
-		if m := exactDockerArg.FindStringSubmatch(d.text); m != nil {
-			args[m[1]] = m[2]
-			if exactArgFeedsTags.MatchString(m[1]) {
-				findings = append(findings, fmt.Sprintf("%s: [build-arg] declares ARG %s: a build ARG that feeds GOFLAGS or tags carries them past this guard", where, m[1]))
+		if d.keyword == "arg" {
+			for _, field := range strings.Fields(d.text)[1:] {
+				name, value, _ := strings.Cut(field, "=")
+				args[name] = value
+				if exactArgFeedsTags.MatchString(name) {
+					findings = append(findings, fmt.Sprintf("%s: [build-arg] declares ARG %s: a build ARG that feeds GOFLAGS or tags carries them past this guard", where, name))
+				}
 			}
 		}
-		if strings.HasPrefix(strings.ToUpper(d.text), "FROM ") && strings.Contains(d.text, "${ITERION_IMAGE}") {
+		if d.keyword == "from" && strings.Contains(d.text, "${ITERION_IMAGE}") {
 			if !strings.HasPrefix(args["ITERION_IMAGE"], "ghcr.io/socialgouv/iterion:") {
 				findings = append(findings, fmt.Sprintf("%s: [image] stage FROM ${ITERION_IMAGE} defaults to %q, not the iterion image the probed Dockerfile builds", where, args["ITERION_IMAGE"]))
 			}
 		}
 		for _, m := range exactCopyFrom.FindAllStringSubmatch(d.text, -1) {
-			if !exactCopyOrRun.MatchString(d.text) {
+			if d.keyword != "copy" && d.keyword != "run" {
 				break
 			}
 			from := strings.ToLower(exactUnquote(m[1]))
@@ -1195,7 +1439,7 @@ func exactDockerfileFindings(t *testing.T, root, rel string, probe string) []str
 				findings = append(findings, fmt.Sprintf("%s: [image] reads --from=%s, which names no earlier stage of this file: a binary taken from another image is never probed", where, m[1]))
 			}
 		}
-		if strings.HasPrefix(strings.ToUpper(d.text), "FROM ") {
+		if d.keyword == "from" {
 			m := exactFrom.FindStringSubmatch(d.text)
 			switch {
 			case m == nil:
@@ -1207,18 +1451,24 @@ func exactDockerfileFindings(t *testing.T, root, rel string, probe string) []str
 				stages[strings.ToLower(m[2])] = true
 			}
 		}
-		if d.unterminated {
-			findings = append(findings, fmt.Sprintf("%s: [image] heredoc <<%s never ends: this guard read the rest of the file as its body, where BuildKit may read instructions", where, d.heredoc))
+		if d.unterminated != "" {
+			findings = append(findings, fmt.Sprintf("%s: [image] heredoc <<%s never ends: this guard read the rest of the file as its body, where BuildKit may read instructions", where, d.unterminated))
 		}
 		compiled(where, i, d, d.text)
-		switch d.heredoc {
-		case "":
-		case exactProbeHeredocMarker:
-			if d.body != probe {
+		for _, h := range d.heredocs {
+			if h.name != exactProbeHeredocMarker {
+				for j, line := range exactCode(h.body) {
+					lineWhere := fmt.Sprintf("%s heredoc <<%s line %d", where, h.name, j+1)
+					findings = append(findings, exactLineFindings(lineWhere, line)...)
+					compiled(lineWhere, i, d, line)
+				}
+				continue
+			}
+			if h.body != probe {
 				findings = append(findings, fmt.Sprintf("%s: [probe] the probe heredoc differs from %s: copy the script byte for byte", where, exactProbeScript))
 			}
 			m := exactProbeRun.FindStringSubmatch(d.text)
-			if m == nil {
+			if m == nil || len(d.heredocs) != 1 {
 				findings = append(findings, fmt.Sprintf("%s: [probe] the probe heredoc runs as %q, not `RUN sh -s -- BINARY... <<'%s'`", where, d.text, exactProbeHeredocMarker))
 				continue
 			}
@@ -1227,12 +1477,6 @@ func exactDockerfileFindings(t *testing.T, root, rel string, probe string) []str
 			}
 			for _, bin := range strings.Fields(m[1]) {
 				probed[d.stage][exactUnquote(bin)] = i
-			}
-		default:
-			for j, line := range exactCode(d.body) {
-				lineWhere := fmt.Sprintf("%s heredoc line %d", where, j+1)
-				findings = append(findings, exactLineFindings(lineWhere, line)...)
-				compiled(lineWhere, i, d, line)
 			}
 		}
 	}

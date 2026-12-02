@@ -143,11 +143,16 @@ jobs:
             --output-signature "${BIN}.sig" \
             --output-certificate "${BIN}.pem"
 
+      # The upload names the probed binary and its sidecars, never a glob:
+      # a file another step writes next to it does not ship unprobed.
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: iterion-${{ matrix.goos }}-${{ matrix.goarch }}
           path: |
-            iterion-${{ matrix.goos }}-${{ matrix.goarch }}*
+            ${{ env.BIN }}
+            ${{ env.BIN }}.sha256
+            ${{ env.BIN }}.sig
+            ${{ env.BIN }}.pem
             iterion-sbom.spdx.json
             iterion-sbom.cdx.json
 

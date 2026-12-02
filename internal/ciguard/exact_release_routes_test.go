@@ -292,3 +292,96 @@ func TestExactSourceGuardRefusesEveryRoute(t *testing.T) {
 		}
 	})
 }
+
+// TestExactSourceGuardReadsWhatTheBuildReads proves the guard reads a
+// Dockerfile as BuildKit does, a run script as the shell does and an upload
+// as what it ships: each route hides a foreign stage, an unprobed binary or
+// a tag where a looser reading would miss it.
+//
+// Mutations seen red, each on its own subtest: heredocs opened by any
+// instruction; words split by strings.Fields; a heredoc terminator compared
+// with its CR; the instruction keyword split at a space only; a continuation
+// joined with a space; an escaped backslash read as a continuation; only the
+// first heredoc of an instruction read; the `${` check, the syntax, escape,
+// ONBUILD and unknown-instruction rules switched off; ENV and ARG matched
+// upper-case only and ARG's first name only; --mount from= matched lower-case
+// only; go -C not read as a go command; the upload rule switched off; one
+// ship command read per line; the build-contexts and --build-context rules
+// switched off; a shell continuation joined with a space; run scripts read
+// from the raw workflow text only.
+func TestExactSourceGuardReadsWhatTheBuildReads(t *testing.T) {
+	const foreign = "ghcr.io/someone/iterion:edge"
+	const foreignStage = "[image] stage FROM " + foreign
+	const hideTail = "FROM " + foreign + "\nCOPY <<HIDE /etc/iterion-note\nHIDE\n"
+	appendTo := func(t *testing.T, root, rel, tail string) {
+		t.Helper()
+		full := filepath.Join(root, rel)
+		if err := os.WriteFile(full, append(mustRead(t, full), tail...), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appended := []struct{ name, tail, rule string }{
+		{"a legacy ENV `<<HIDE` word opens no heredoc", "ENV NOTE <<HIDE\n" + hideTail, foreignStage},
+		{"a quoted `<<HIDE` opens no heredoc", "RUN echo \" <<HIDE \"\n" + hideTail, foreignStage},
+		{"a CRLF terminator ends a heredoc", "RUN <<HIDE\necho hi\nHIDE\r\n" + hideTail, foreignStage},
+		{"a tab after FROM starts a stage", "FROM\t" + foreign + "\n", foreignStage},
+		{"a continuation joins FR and OM", "FR\\\nOM " + foreign + "\n", foreignStage},
+		{"an escaped backslash ends the instruction", "RUN echo a\\\\\nFROM " + foreign + "\n", foreignStage},
+		{"the second heredoc of an instruction is read", "RUN cat <<ONE <<TWO\nONE\nRUN <<HIDE\nTWO\n" + hideTail, foreignStage},
+		{"a `<<` next to `${` is unread", "RUN cat ${NOTE:- <<HIDE }\n" + hideTail, "holds a `<<` this guard does not read"},
+		{"ONBUILD runs in the images built FROM this one", "ONBUILD COPY --from=" + foreign + " /usr/local/bin/iterion /usr/local/bin/iterion\n", "[image] ONBUILD"},
+		{"a lower-case legacy env sets GOFLAGS", "env GOFLAGS -mod=vendor -tags=othertag\n", "[goflags]"},
+		{"a lower-case ARG's second name feeds tags", "arg COMMIT=unknown GO_TAGS=\n", "[build-arg] declares ARG GO_TAGS"},
+	}
+	for _, a := range appended {
+		t.Run(a.name, func(t *testing.T) {
+			root, _ := exactSourceCopy(t)
+			appendTo(t, root, "Dockerfile", a.tail)
+			exactExpectFinding(t, root, "Dockerfile", a.rule)
+		})
+	}
+
+	const syntaxLine = "# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183\n"
+	const helm = `OUT=$(helm push dist/iterion-*.tgz "oci://ghcr.io/${REPO_LC}/charts" 2>&1 | tee /dev/stderr)`
+	const arm64Push = "          platforms: linux/arm64\n          push: true\n"
+	edits := []struct{ name, rel, old, replacement, rule string }{
+		{"a syntax directive names another frontend", "Dockerfile", syntaxLine, "# syntax=ghcr.io/someone/frontend:1\n", "[image] a syntax directive"},
+		{"an escape directive changes how lines join", "Dockerfile", syntaxLine, syntaxLine + "# escape=`\n", "[image] an escape directive"},
+		{"RUN --mount reads an upper-case FROM= key", "Dockerfile",
+			"COPY --from=go-builder /out/iterion /usr/local/bin/iterion\n",
+			"RUN --mount=type=bind,FROM=" + foreign + ",source=/usr/local/bin/iterion,target=/mnt/iterion cp /mnt/iterion /usr/local/bin/iterion\n", "[image] reads --from=" + foreign},
+		{"release.yml uploads a glob next to its binary", ".github/workflows/release.yml",
+			"            ${{ env.BIN }}\n", "            iterion-${{ matrix.goos }}-${{ matrix.goarch }}*\n", "[ship] uploads \"iterion-${{ matrix.goos }}-${{ matrix.goarch }}*\""},
+		{"release.yml builds a second edition through go -C", ".github/workflows/release.yml",
+			"      # ─── Supply-chain attestation",
+			"      - name: Build the full edition\n        run: go -C cmd/iterion build -mod=vendor -o \"../../${BIN}-full\" .\n\n      # ─── Supply-chain attestation", "[probe] step \"Build the full edition\""},
+		{"release.yml splits go build across a continuation", ".github/workflows/release.yml",
+			"go build -mod=vendor", "go bu\\\n          ild -tags \"${EXTRA_TAGS}\" -mod=vendor", "[tags]"},
+		{"release.yml runs goreleaser on its helm push line", ".github/workflows/release.yml", helm, helm + " && goreleaser release --clean", "[ship] runs goreleaser"},
+		{"_build-image.yml passes a named build context", exactWorkflowDir + "/_build-image.yml", arm64Push, arm64Push + "          build-contexts: iterion-bin=docker-image://" + foreign + "\n", "passes build-contexts"},
+		{"ci-runner-image.yml passes --build-context", exactWorkflowDir + "/ci-runner-image.yml",
+			"run: docker build --pull --tag", "run: docker build --build-context golang=docker-image://" + foreign + " --pull --tag", "passes --build-context"},
+	}
+	for _, e := range edits {
+		t.Run(e.name, func(t *testing.T) {
+			root, _ := exactSourceCopy(t)
+			exactEdit(t, root, e.rel, e.old, e.replacement)
+			exactExpectFinding(t, root, e.rel, e.rule)
+		})
+	}
+
+	t.Run("a Dockerfile in another syntax is no instruction BuildKit runs", func(t *testing.T) {
+		root, _ := exactSourceCopy(t)
+		writeFiles(t, root, map[string]string{"ci/arc-runner/Dockerfile": `{"syntax": "ghcr.io/someone/frontend:1"}` + "\n"})
+		exactExpectFinding(t, root, "ci/arc-runner/Dockerfile", "is no instruction BuildKit runs")
+	})
+}
+
+// TestParseExactDockerfileSkipsBlankContinuationLines: BuildKit skips a
+// blank line inside a continuation and goes on joining.
+func TestParseExactDockerfileSkipsBlankContinuationLines(t *testing.T) {
+	got := parseExactDockerfile("FROM scratch\nRUN true \\\n\n  && true\n")
+	if len(got) != 2 || got[1].text != "RUN true   && true" {
+		t.Fatalf("parsed %+v, want FROM and one RUN joined across the blank line", got)
+	}
+}
