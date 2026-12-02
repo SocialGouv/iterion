@@ -90,6 +90,7 @@ const (
 	reviewRefusedCapReached   = "review_launch_cap_reached"
 	reviewLaunchNotStarted    = "review_launch_not_started"
 	reviewLaunchUncertain     = "review_launch_uncertain"
+	reviewLaunchUnreleased    = "review_launch_claim_unreleased"
 	reviewLaunchDuplicate     = "review_launch_duplicate"
 	auditActionReviewLaunch   = "forge.review.launch"
 )
@@ -221,9 +222,11 @@ func (s *Server) handleForgeLaunchReview(w http.ResponseWriter, r *http.Request)
 		// webhook or an earlier launch): one run per head, and that is it.
 		// This call started nothing, so its claim is given back: the run
 		// another door started does not take a slot of this grant's cap.
-		s.releaseReviewLaunch(call.token, req)
 		out.Code, out.RunID = reviewLaunchDuplicate, res.RunID
 		out.Reason = "this head is already being reviewed, or was, by " + req.Bot
+		if err := s.releaseReviewLaunch(call.token, req); err != nil {
+			out.Reason += fmt.Sprintf("; this call's claim could not be released (%v), so it keeps a slot of the cap", err)
+		}
 	default:
 		if res.mayHaveStarted {
 			// The launch failed after its run may have started (a persisted
@@ -238,11 +241,16 @@ func (s *Server) handleForgeLaunchReview(w http.ResponseWriter, r *http.Request)
 		// Nothing was launched (an admission denial, a filtered target, a
 		// launch error proven to start nothing): the claim is released, so
 		// the next call may retry.
-		s.releaseReviewLaunch(call.token, req)
 		status, out.Code = http.StatusUnprocessableEntity, reviewLaunchNotStarted
 		out.Reason = fmt.Sprintf("the launch did not start a run (%s): %s", res.Status, res.Error)
 		if res.httpStatus >= 500 || res.Status == webhooks.StatusLaunchError {
 			status = http.StatusBadGateway
+		}
+		if err := s.releaseReviewLaunch(call.token, req); err != nil {
+			// Nothing started, but this head now answers repeat through this
+			// grant: the answer says so instead of a retriable code.
+			status, out.Code = http.StatusServiceUnavailable, reviewLaunchUnreleased
+			out.Reason += fmt.Sprintf("; the claim could not be released (%v), so this head answers %s through this grant", err, reviewRefusedRepeat)
 		}
 	}
 	s.auditSystem(g.TeamID, "forge-review-launch", auditActionReviewLaunch, "run", call.run.ID, map[string]any{
@@ -404,8 +412,9 @@ func (s *Server) claimReviewLaunch(token, runID string, req launchReviewRequest,
 
 // releaseReviewLaunch drops the claim on (pull request, head, bot) for a
 // launch that started no run. A release the store cannot record keeps the
-// claim, which only costs a slot: it is logged.
-func (s *Server) releaseReviewLaunch(token string, req launchReviewRequest) {
+// claim (a slot, and a repeat for the head): the error goes back to the
+// caller, which says so.
+func (s *Server) releaseReviewLaunch(token string, req launchReviewRequest) error {
 	_, err := s.forgePublishTokens.update(token, func(g *ForgePublishGrant) {
 		g.ReviewLaunches = slices.DeleteFunc(g.ReviewLaunches, func(l grantReviewLaunch) bool {
 			return l.PR == req.PRNumber && strings.EqualFold(l.HeadSHA, req.HeadSHA) && l.Bot == req.Bot
@@ -414,6 +423,7 @@ func (s *Server) releaseReviewLaunch(token string, req launchReviewRequest) {
 	if err != nil {
 		s.logWarn("forge review launch: the claim on #%d@%s could not be released, it keeps its cap slot: %v", req.PRNumber, shortSHA(req.HeadSHA), err)
 	}
+	return err
 }
 
 // validHeadSHA reports whether sha spells a full commit id (40 or 64 hex).

@@ -117,6 +117,7 @@ const (
 	dismissItemSeverityChanged = "security_alerts_severity_changed"
 	dismissItemRefusedByForge  = "security_alerts_refused_by_forge"
 	dismissItemUnconfirmed     = "security_alerts_unconfirmed"
+	dismissItemClaimUnreleased = "security_alerts_claim_unreleased"
 )
 
 const (
@@ -669,7 +670,12 @@ func (s *Server) dismissOneAlert(ctx context.Context, call securityAlertsCall, i
 	claimed := false
 	refuse := func(code, reason string) dismissAlertResult {
 		if claimed {
-			s.releaseAlertDismissal(call.token, source, item.Number)
+			if err := s.releaseAlertDismissal(call.token, source, item.Number); err != nil {
+				// The refusal stands, but the item now answers repeat through
+				// this grant: the answer says so instead of a retriable code.
+				code, reason = dismissItemClaimUnreleased, fmt.Sprintf("%s (%s); the claim could not be released (%v), so this item answers %s through this grant",
+					reason, code, err, dismissItemRepeat)
+			}
 		}
 		res.Code, res.Reason = code, reason
 		s.logWarn("forge security alerts: run %s: %s #%d on %s not dismissed (%s): %s", call.run.ID, source, item.Number, call.grant.Repo, code, reason)
@@ -828,9 +834,9 @@ func (s *Server) claimAlertDismissal(token, runID string, source forge.SecurityA
 
 // releaseAlertDismissal drops the claim this grant holds on (source,
 // number), for a dismissal refused before the forge was asked. A release the
-// store cannot record leaves the claim in place, which only costs a slot:
-// it is logged, never retried as a dismissal.
-func (s *Server) releaseAlertDismissal(token string, source forge.SecurityAlertSource, number int) {
+// store cannot record leaves the claim in place: the item then answers repeat
+// through this grant, so the error goes back to the caller, which says so.
+func (s *Server) releaseAlertDismissal(token string, source forge.SecurityAlertSource, number int) error {
 	_, err := s.forgePublishTokens.update(token, func(g *ForgePublishGrant) {
 		g.AlertDismissals = slices.DeleteFunc(g.AlertDismissals, func(d grantAlertDismissal) bool {
 			return d.Source == string(source) && d.Number == number
@@ -839,6 +845,7 @@ func (s *Server) releaseAlertDismissal(token string, source forge.SecurityAlertS
 	if err != nil {
 		s.logWarn("forge security alerts: the claim on %s #%d could not be released, it keeps its cap slot: %v", source, number, err)
 	}
+	return err
 }
 
 // securityAlertClientFor resolves the security-alert capability for

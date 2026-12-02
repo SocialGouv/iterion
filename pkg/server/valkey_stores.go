@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math/rand/v2"
 	"strings"
 	"time"
 
@@ -357,17 +358,43 @@ func (s *valkeyForgePublishTokenStore) updateKey(key string, fn func(*ForgePubli
 		found = err == nil
 		return err
 	}
-	for attempt := 0; attempt < 3; attempt++ {
+	for attempt := 0; attempt < grantUpdateAttempts; attempt++ {
 		err := s.rdb.Watch(ctx, txf, key)
 		if err == redis.TxFailedErr {
-			continue // the grant changed under us: read it again
+			// The grant changed under us: read it again, after a randomized
+			// pause, so a burst of writers on one grant (concurrent claims and
+			// releases of one run) spreads out instead of colliding again.
+			if !grantUpdateBackoff(ctx, attempt) {
+				break
+			}
+			continue
 		}
 		if err != nil {
 			return false, fmt.Errorf("update forge publish grant: %w", err)
 		}
 		return found, nil
 	}
-	return false, fmt.Errorf("update forge publish grant: still contended after 3 attempts")
+	return false, fmt.Errorf("update forge publish grant: still contended after %d attempts within %s", grantUpdateAttempts, valkeyOpTimeout)
+}
+
+// grantUpdateAttempts bounds a grant's optimistic read-modify-write. A claim
+// or a release that gives up leaves the grant wrong (a release lost keeps a
+// slot and turns a retriable refusal into a repeat), so the budget outlasts
+// any burst one run's calls can make; valkeyOpTimeout bounds it in time.
+const grantUpdateAttempts = 16
+
+// grantUpdateBackoff sleeps a random 0..2^min(attempt,6) ms before the next
+// attempt, and reports false once ctx's deadline leaves no room for it.
+func grantUpdateBackoff(ctx context.Context, attempt int) bool {
+	ceiling := time.Duration(1<<min(attempt, 6)) * time.Millisecond
+	t := time.NewTimer(rand.N(ceiling) + time.Millisecond)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
 }
 
 // mergeGrantJSON writes g over the stored blob raw, keeping the keys this

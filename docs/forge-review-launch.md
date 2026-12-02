@@ -73,6 +73,7 @@ the provenance, and what the chain guard reads.
 | `200 {"launched": true, "run_id": …}` | launched |
 | `200 {"code": "review_launch_duplicate", "run_id": …}` | that head is already reviewed by the bot |
 | `422`/`502` `review_launch_not_started` | the tail started no run (an admission denial, a launch error proven to start nothing). The claim is released, so the next call may retry |
+| `503` `review_launch_claim_unreleased` | the tail started no run, but the claim could not be released: the head answers `review_launch_repeat` through this grant |
 | `502` `review_launch_uncertain` | the launch failed after its run may have started (a persisted run, a publish that may have landed). The claim keeps its slot, and the head is not relaunched through this grant |
 
 Every launch is audited (`forge.review.launch`) with the pull request, the

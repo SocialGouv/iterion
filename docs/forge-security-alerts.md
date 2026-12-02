@@ -147,7 +147,11 @@ server checks, in order:
    A refusal decided after the claim and before the dismissal is sent
    (steps 3 and the mint) releases the claim: the item takes no cap slot and
    can be retried after a re-triage. A dismissal that was sent keeps its
-   claim, whatever the answer.
+   claim, whatever the answer. A release the grant store could not record
+   answers `security_alerts_claim_unreleased`, naming the refusal: the item
+   then answers `security_alerts_repeat` through this grant. A grant update
+   retries a write that raced another one (up to 16 times within the store's
+   3 s deadline), so this takes a store that is failing, not one that is busy.
 3. **The alert, re-read with the per-call token.** It must have an instance on
    the default branch (`security_alerts_alert_not_on_default_branch`): a
    dismissal is matched by fingerprint, so dismissing an alert only a branch
