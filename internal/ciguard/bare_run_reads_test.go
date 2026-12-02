@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -31,20 +32,30 @@ import (
 //     method values and bare identifiers, and no declaration, comment or
 //     string;
 //   - TestBareRunReadRelaysAreFollowed: a function that hands its caller the
-//     run it read bare is a bare read too, to a fixed point.
+//     run it read bare, as a result or through a callback, is a bare read
+//     too, to a fixed point.
 //
 // A read is counted where its name is referenced. A function that makes a
-// bare read and returns the run record (a result naming store.Run: *store.Run,
-// []*store.Run, a map or a channel of them) passes the read on to its caller:
-// the sweep derives it as a RELAY, and every reference to it is a bare read
-// of its own, so a new caller of runview.Service.LoadRunCtx is held like a new
-// caller of LoadRun. An exported relay is counted in every package, an
-// unexported one in its own package directory. A function that returns only
-// something derived from the record (a snapshot, a verdict) is the reader
-// itself: its own line is the debt. A function value is counted where it is
-// taken (a method value, a field set to it), not where whoever holds it calls
-// it. The door hands back a bound read, and a store method's run is no relay:
-// the store's read surface is bareRunReads, listed by hand.
+// bare read and hands the run record to its caller passes the read on: the
+// sweep derives it as a RELAY, and every reference to it is a bare read of
+// its own, so a new caller of runview.Service.LoadRunCtx is held like a new
+// caller of LoadRun. A function hands the record on through a result whose
+// type names a carrier, alone or as an element, a struct field or a returned
+// function's result (a *store.Run, a []*store.Run, a struct holding one), or
+// through a parameter of function type that receives a carrier (a callback,
+// written out or named). A carrier is store.Run or a named type of the module
+// whose definition names a carrier, to a fixed point (runRecordTypes); an
+// interface names none. An exported relay is counted in every package, an
+// unexported one in its own package directory.
+// A function that returns only something derived from the record (a
+// snapshot, a verdict, an ID) or an interface is the reader itself: its own
+// line is the debt. So is one that writes the run through a pointer its
+// caller passed, or calls a callback held in a struct it was passed: the
+// sweep follows no other path through a parameter. A function value is
+// counted where it is taken (a method value, a field set to it), not where
+// whoever holds it calls it. The door hands back a bound read, and a birth
+// (bareRunReadBirths) returns the run it created; any other store method
+// that hands on the run it read bare is a relay.
 //
 // The census is debt with an owner, not a licence. Its tags say who clears
 // each entry (bareRunReadTags): the follow-ups of the series migrate their
@@ -79,6 +90,16 @@ var bareRunReadStoreTypes = map[string]string{
 func storeMethod(dir, function string) bool {
 	typ, ok := bareRunReadStoreTypes[dir]
 	return ok && (strings.HasPrefix(function, "(*"+typ+").") || strings.HasPrefix(function, typ+"."))
+}
+
+// bareRunReadBirths are the store methods, by package directory and name as
+// the census writes it, that make a bare read (the parent of a child birth)
+// and return the run they create, not the one they read: they are no relay.
+// Any other function returning the run, a store method included, is one, and
+// each entry must still be a store method making a bare read.
+var bareRunReadBirths = map[string]bool{
+	"pkg/store (*FilesystemRunStore).newRunFromSpec":    true,
+	"pkg/store/mongo (*Store).CreateRunWithValueFormat": true,
 }
 
 // bareRunReadTags are the reasons a census line may give, each with the sites
@@ -194,6 +215,7 @@ func (sw bareRunReadSweep) isRead(read string) bool {
 // the round counts, so no reference is counted twice.
 func sweepBareRunReads(t *testing.T, files []bareRunReadSource) bareRunReadSweep {
 	t.Helper()
+	types := runRecordTypesOf(t, files)
 	sw := bareRunReadSweep{sites: map[bareRunReadSite]int{}, relays: map[bareRunReadName]string{}}
 	var pending []bareRunReadName
 	for read := range bareRunReads {
@@ -212,7 +234,7 @@ func sweepBareRunReads(t *testing.T, files []bareRunReadSource) bareRunReadSweep
 			if len(names) == 0 {
 				continue
 			}
-			sites, relays := bareRunReadSites(t, f.rel, f.src, names)
+			sites, relays := bareRunReadSites(t, f.rel, f.src, names, types)
 			for site, n := range sites {
 				sw.sites[site] += n
 			}
@@ -262,6 +284,19 @@ func TestBareRunReadsAreOnTheCensus(t *testing.T) {
 	}
 
 	var problems []string
+	for birth := range bareRunReadBirths {
+		dir, function, _ := strings.Cut(birth, " ")
+		found := false
+		for site := range sw.sites {
+			if path.Dir(site.file) == dir && site.function == function {
+				found = true
+				break
+			}
+		}
+		if !storeMethod(dir, function) || !found {
+			problems = append(problems, fmt.Sprintf("bareRunReadBirths lists %s, which is no store method making a bare read: drop it, so no relay is exempted by a stale name", birth))
+		}
+	}
 	for site, n := range sw.sites {
 		entry, listed := census[site]
 		read := site.read
@@ -344,7 +379,7 @@ type bareRunReadRelay struct {
 // literal key, a comment and a string are not reads. A reference outside any
 // function is counted under "-". It also returns the file's functions that
 // make such a reference and hand the run record to their caller (handsOnTheRun).
-func bareRunReadSites(t *testing.T, rel string, src []byte, reads map[string]bool) (map[bareRunReadSite]int, []bareRunReadRelay) {
+func bareRunReadSites(t *testing.T, rel string, src []byte, reads map[string]bool, types *runRecordTypes) (map[bareRunReadSite]int, []bareRunReadRelay) {
 	t.Helper()
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, rel, src, parser.SkipObjectResolution)
@@ -381,7 +416,7 @@ func bareRunReadSites(t *testing.T, rel string, src []byte, reads map[string]boo
 		}
 		return true
 	})
-	scope := runRecordScopeOf(f, rel)
+	scope := runRecordScopeOf(f, path.Dir(rel), types)
 	sites := map[bareRunReadSite]int{}
 	var relays []bareRunReadRelay
 	count := func(function string, root ast.Node) int {
@@ -411,56 +446,184 @@ func bareRunReadSites(t *testing.T, rel string, src []byte, reads map[string]boo
 	return sites, relays
 }
 
-// handsOnTheRun reports whether fn's results name the run record, fn being
-// neither the door, whose run is a bound read, nor a method of a store type,
-// whose reads are bareRunReads and whose births return the run they created.
+// handsOnTheRun reports whether fn hands the run record to its caller: a
+// result whose type carries it, or a parameter of function type that
+// receives it (a callback). The door, whose run is a bound read, and the
+// births (bareRunReadBirths), whose run is the one they created, hand on none.
 func handsOnTheRun(rel, name string, fn *ast.FuncDecl, scope runRecordScope) bool {
-	if (rel == bareRunReadDoorFile && name == "ObserveRun") || storeMethod(path.Dir(rel), name) || fn.Type.Results == nil {
+	if (rel == bareRunReadDoorFile && name == "ObserveRun") || bareRunReadBirths[path.Dir(rel)+" "+name] {
 		return false
 	}
-	for _, r := range fn.Type.Results.List {
-		if scope.names(r.Type) {
+	if fn.Type.Results != nil {
+		for _, r := range fn.Type.Results.List {
+			if scope.names(r.Type) {
+				return true
+			}
+		}
+	}
+	for _, p := range fn.Type.Params.List {
+		if scope.receives(p.Type) {
 			return true
 		}
 	}
 	return false
 }
 
-// runRecordScope is how a file names the run record: through its import of
-// pkg/store (pkg), or bare, inside pkg/store or under a dot import.
-type runRecordScope struct {
-	pkg  string
-	bare bool
+// runRecordTypes are the module's named types that hold the run record, by
+// package directory, so a relay is found whatever type hands the run on.
+type runRecordTypes struct {
+	// carriers are store.Run and every named type whose definition names a
+	// carrier (runRecordScope.names), to a fixed point.
+	carriers map[string]map[string]bool
+	// callbacks are the named function types with a parameter that receives
+	// a carrier, to a fixed point.
+	callbacks map[string]map[string]bool
+	// packages are each directory's package names: the name an import
+	// without one binds.
+	packages map[string][]string
 }
 
-func runRecordScopeOf(f *ast.File, rel string) runRecordScope {
-	scope := runRecordScope{bare: path.Dir(rel) == "pkg/store"}
+// bareRunReadModule is the module path an import resolves to a directory
+// against.
+var bareRunReadModule = strings.TrimSuffix(bareRunReadStoreImport, "/pkg/store")
+
+// moduleDir returns the repository directory of an import path of the
+// module.
+func moduleDir(importPath string) (string, bool) {
+	if importPath == bareRunReadModule {
+		return ".", true
+	}
+	rest, ok := strings.CutPrefix(importPath, bareRunReadModule+"/")
+	return rest, ok
+}
+
+// runRecordTypesOf indexes the named types of files that carry the run
+// record and the function types that receive it. A type declared inside a
+// function names nothing a signature can return, and is not indexed.
+func runRecordTypesOf(t *testing.T, files []bareRunReadSource) *runRecordTypes {
+	t.Helper()
+	types := &runRecordTypes{
+		carriers:  map[string]map[string]bool{path.Dir(bareRunReadDoorFile): {"Run": true}},
+		callbacks: map[string]map[string]bool{},
+		packages:  map[string][]string{},
+	}
+	type typeDecl struct {
+		dir  string
+		file *ast.File
+		spec *ast.TypeSpec
+	}
+	var decls []typeDecl
+	for _, src := range files {
+		f, err := parser.ParseFile(token.NewFileSet(), src.rel, src.src, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatalf("parse %s: %v", src.rel, err)
+		}
+		dir := path.Dir(src.rel)
+		if !slices.Contains(types.packages[dir], f.Name.Name) {
+			types.packages[dir] = append(types.packages[dir], f.Name.Name)
+		}
+		for _, decl := range f.Decls {
+			if gen, ok := decl.(*ast.GenDecl); ok && gen.Tok == token.TYPE {
+				for _, spec := range gen.Specs {
+					decls = append(decls, typeDecl{dir: dir, file: f, spec: spec.(*ast.TypeSpec)})
+				}
+			}
+		}
+	}
+	scopes := make([]runRecordScope, len(decls))
+	for i, d := range decls {
+		scopes[i] = runRecordScopeOf(d.file, d.dir, types)
+	}
+	mark := func(set map[string]map[string]bool, holds func(runRecordScope, ast.Expr) bool) {
+		for changed := true; changed; {
+			changed = false
+			for i, d := range decls {
+				if set[d.dir][d.spec.Name.Name] || !holds(scopes[i], d.spec.Type) {
+					continue
+				}
+				if set[d.dir] == nil {
+					set[d.dir] = map[string]bool{}
+				}
+				set[d.dir][d.spec.Name.Name] = true
+				changed = true
+			}
+		}
+	}
+	mark(types.carriers, runRecordScope.names)
+	mark(types.callbacks, runRecordScope.receives)
+	return types
+}
+
+// runRecordScope is how a file names the module's types: its own package
+// directory, its imports of the module by local name, and its dot imports.
+type runRecordScope struct {
+	dir     string
+	imports map[string]string
+	dots    []string
+	types   *runRecordTypes
+}
+
+func runRecordScopeOf(f *ast.File, dir string, types *runRecordTypes) runRecordScope {
+	scope := runRecordScope{dir: dir, imports: map[string]string{}, types: types}
 	for _, imp := range f.Imports {
-		if p, err := strconv.Unquote(imp.Path.Value); err != nil || p != bareRunReadStoreImport {
+		p, err := strconv.Unquote(imp.Path.Value)
+		if err != nil {
+			continue
+		}
+		pkgDir, ok := moduleDir(p)
+		if !ok {
 			continue
 		}
 		switch {
 		case imp.Name == nil:
-			scope.pkg = "store"
+			names := types.packages[pkgDir]
+			if len(names) == 0 {
+				names = []string{path.Base(pkgDir)}
+			}
+			for _, name := range names {
+				scope.imports[name] = pkgDir
+			}
 		case imp.Name.Name == ".":
-			scope.bare = true
+			scope.dots = append(scope.dots, pkgDir)
 		case imp.Name.Name != "_":
-			scope.pkg = imp.Name.Name
+			scope.imports[imp.Name.Name] = pkgDir
 		}
 	}
 	return scope
 }
 
-// names reports whether the type expression e names the run record, alone or
-// as the element of a pointer, slice, array, map, channel, generic
-// instantiation or returned function.
-func (s runRecordScope) names(e ast.Expr) bool {
+// in reports whether the type name e (an identifier or a qualified
+// identifier) resolves to a member of set.
+func (s runRecordScope) in(e ast.Expr, set map[string]map[string]bool) bool {
 	switch e := e.(type) {
 	case *ast.Ident:
-		return s.bare && e.Name == "Run"
+		if set[s.dir][e.Name] {
+			return true
+		}
+		for _, dir := range s.dots {
+			if set[dir][e.Name] {
+				return true
+			}
+		}
 	case *ast.SelectorExpr:
 		x, ok := e.X.(*ast.Ident)
-		return ok && s.pkg != "" && x.Name == s.pkg && e.Sel.Name == "Run"
+		if !ok {
+			return false
+		}
+		dir, imported := s.imports[x.Name]
+		return imported && set[dir][e.Sel.Name]
+	}
+	return false
+}
+
+// names reports whether the type expression e names the run record: a
+// carrier (store.Run, or a type holding it), alone or as the element of a
+// pointer, slice, array, map, channel, generic instantiation, struct field
+// or returned function. An interface names a reader, not a run.
+func (s runRecordScope) names(e ast.Expr) bool {
+	switch e := e.(type) {
+	case *ast.Ident, *ast.SelectorExpr:
+		return s.in(e, s.types.carriers)
 	case *ast.StarExpr:
 		return s.names(e.X)
 	case *ast.ParenExpr:
@@ -484,12 +647,38 @@ func (s runRecordScope) names(e ast.Expr) bool {
 				return true
 			}
 		}
+	case *ast.StructType:
+		for _, field := range e.Fields.List {
+			if s.names(field.Type) {
+				return true
+			}
+		}
 	case *ast.FuncType:
 		if e.Results != nil {
 			for _, r := range e.Results.List {
 				if s.names(r.Type) {
 					return true
 				}
+			}
+		}
+	}
+	return false
+}
+
+// receives reports whether the type expression e is a function type with a
+// parameter that names the run record, written out or named (a callback).
+func (s runRecordScope) receives(e ast.Expr) bool {
+	switch e := e.(type) {
+	case *ast.Ident, *ast.SelectorExpr:
+		return s.in(e, s.types.callbacks)
+	case *ast.ParenExpr:
+		return s.receives(e.X)
+	case *ast.Ellipsis:
+		return s.receives(e.Elt)
+	case *ast.FuncType:
+		for _, p := range e.Params.List {
+			if s.names(p.Type) {
+				return true
 			}
 		}
 	}
@@ -556,7 +745,7 @@ func TestBareRunReadDetectorSeesEveryReach(t *testing.T) {
 	}
 	for _, c := range cases {
 		got := map[string]int{}
-		sites, _ := bareRunReadSites(t, "p.go", []byte(c.src), baseBareRunReads())
+		sites, _ := bareRunReadSites(t, "p.go", []byte(c.src), baseBareRunReads(), &runRecordTypes{})
 		for site, n := range sites {
 			got[site.function+" "+site.read] = n
 		}
@@ -567,20 +756,29 @@ func TestBareRunReadDetectorSeesEveryReach(t *testing.T) {
 }
 
 // TestBareRunReadRelaysAreFollowed pins the relay derivation on a module in
-// miniature: a wrapper that returns the run it read bare is counted at each
-// reference, through any chain of wrappers and import name, an unexported
-// one only in its own package; a derived result, the door and a store
-// method's run are no relay.
+// miniature: a wrapper that hands on the run it read bare (a result whose
+// type carries it, in this package or another, or a callback that receives
+// it) is counted at each reference, through any chain of wrappers and import
+// name, an unexported one only in its own package; a derived result, an
+// interface, the door and a birth are no relay, and a store method that is
+// no birth is one.
 func TestBareRunReadRelaysAreFollowed(t *testing.T) {
 	t.Parallel()
 	files := []bareRunReadSource{
 		{"pkg/store/store.go", []byte(`package store
 type Run struct{}
 type FilesystemRunStore struct{}
+type Prepared struct{ ID string; Run *Run }
+type Ref struct{ ID string }
+type Reader interface{ LoadRun() (*Run, error) }
 func (s *FilesystemRunStore) LoadRun() (*Run, error) { return nil, nil }
-func (s *FilesystemRunStore) CreateRun() (*Run, error) { s.LoadRun(); return &Run{}, nil }
+func (s *FilesystemRunStore) newRunFromSpec() (*Run, error) { s.LoadRun(); return &Run{}, nil }
+func (s *FilesystemRunStore) PeekRun() (*Run, error) { return s.LoadRun() }
 func loadParent(s *FilesystemRunStore) (*Run, error) { return s.LoadRun() }
-func birth(s *FilesystemRunStore) { loadParent(s) }
+func birth(s *FilesystemRunStore) { loadParent(s); s.newRunFromSpec() }
+func Prepare(s *FilesystemRunStore) (Prepared, error) { r, err := s.LoadRun(); return Prepared{Run: r}, err }
+func Find(s *FilesystemRunStore) (Ref, error) { s.LoadRun(); return Ref{}, nil }
+func Open(s *FilesystemRunStore) (Reader, error) { s.LoadRun(); return s, nil }
 `)},
 		{"pkg/store/observe_run.go", []byte(`package store
 func ObserveRun(s *FilesystemRunStore) (*Run, error) { return s.LoadRun() }
@@ -588,29 +786,46 @@ func ObserveRun(s *FilesystemRunStore) (*Run, error) { return s.LoadRun() }
 		{"pkg/runview/runs.go", []byte(`package runview
 import "github.com/SocialGouv/iterion/pkg/store"
 type Service struct{ rs *store.FilesystemRunStore }
+type Resolver func(*store.Run) error
 func (s *Service) LoadRunCtx() (*store.Run, error) { return s.rs.LoadRun() }
 func (s *Service) Snapshot() (bool, error) { _, err := s.rs.LoadRun(); return true, err }
 func (s *Service) list() ([]*store.Run, error) { r, err := s.LoadRunCtx(); return []*store.Run{r}, err }
 func (s *Service) Listed() map[string][]*store.Run { s.list(); return nil }
+func (s *Service) Resolve(fn Resolver) error { r, _ := s.rs.LoadRun(); return fn(r) }
+func (s *Service) Each(fn func(string, *store.Run)) { s.rs.LoadRun() }
+func (s *Service) Named(fn func(string) bool) { s.rs.LoadRun() }
+`)},
+		{"pkg/runner/outcome.go", []byte(`package runner
+import "github.com/SocialGouv/iterion/pkg/store"
+type outcome struct{ prepared store.Prepared }
+func (r *Runner) settle(s *store.FilesystemRunStore) outcome { store.Prepare(s); return outcome{} }
+func (r *Runner) loop(s *store.FilesystemRunStore) { r.settle(s); store.Find(s); store.Open(s) }
 `)},
 		{"pkg/server/h.go", []byte(`package server
 import st "github.com/SocialGouv/iterion/pkg/store"
 type Server struct{ runs interface{ LoadRunCtx() (*st.Run, error); Listed() map[string][]*st.Run }; runFor func() (*st.Run, error); store *st.FilesystemRunStore }
+type call struct{ run *st.Run }
 func (s *Server) get() (*st.Run, error) { return s.runs.LoadRunCtx() }
 func (s *Server) wire() { s.runFor = s.get }
 func (s *Server) h() { s.runs.Listed() }
-func (s *Server) other() { list(); loadParent(); s.store.CreateRun(); s.store.ObserveRun() }
+func (s *Server) other() { list(); loadParent(); s.store.ObserveRun() }
 func (s *Server) snap() { s.runs.Snapshot() }
+func (s *Server) authorize() (call, bool) { s.runs.LoadRunCtx(); return call{}, true }
+func (s *Server) handle() { s.authorize(); s.store.PeekRun(); s.runs.Resolve(nil); s.runs.Each(nil); s.runs.Named(nil) }
 `)},
 		{"pkg/cli/shapes.go", []byte(`package cli
-import . "github.com/SocialGouv/iterion/pkg/store"
+import (
+	. "github.com/SocialGouv/iterion/pkg/store"
+	"github.com/SocialGouv/iterion/pkg/runview"
+)
 type Result[T any] struct{ v T }
 type rs interface{ LoadRun() (*Run, error) }
 func Async(s rs) <-chan *Run { s.LoadRun(); return nil }
 func Loader(s rs) func() (*Run, error) { s.LoadRun(); return nil }
 func Pick(s rs) Result[*Run] { s.LoadRun(); return Result[*Run]{} }
 func Consumer(s rs) func(*Run) { s.LoadRun(); return nil }
-func use(s rs) { Async(s); Loader(s); Pick(s); Consumer(s) }
+func Visit(s rs, fn runview.Resolver) { s.LoadRun() }
+func use(s rs) { Async(s); Loader(s); Pick(s); Consumer(s); Visit(s, nil) }
 `)},
 	}
 	sw := sweepBareRunReads(t, files)
@@ -619,24 +834,40 @@ func use(s rs) { Async(s); Loader(s); Pick(s); Consumer(s) }
 		got[site.file+" "+site.function+" "+site.read] = n
 	}
 	want := map[string]int{
-		"pkg/store/store.go (*FilesystemRunStore).CreateRun LoadRun": 1,
-		"pkg/store/store.go loadParent LoadRun":                      1,
-		"pkg/store/store.go birth loadParent":                        1,
-		"pkg/store/observe_run.go ObserveRun LoadRun":                1,
-		"pkg/runview/runs.go (*Service).LoadRunCtx LoadRun":          1,
-		"pkg/runview/runs.go (*Service).Snapshot LoadRun":            1,
-		"pkg/runview/runs.go (*Service).list LoadRunCtx":             1,
-		"pkg/runview/runs.go (*Service).Listed list":                 1,
-		"pkg/server/h.go (*Server).get LoadRunCtx":                   1,
-		"pkg/server/h.go (*Server).wire get":                         1,
-		"pkg/server/h.go (*Server).h Listed":                         1,
-		"pkg/cli/shapes.go Async LoadRun":                            1,
-		"pkg/cli/shapes.go Loader LoadRun":                           1,
-		"pkg/cli/shapes.go Pick LoadRun":                             1,
-		"pkg/cli/shapes.go Consumer LoadRun":                         1,
-		"pkg/cli/shapes.go use Async":                                1,
-		"pkg/cli/shapes.go use Loader":                               1,
-		"pkg/cli/shapes.go use Pick":                                 1,
+		"pkg/store/store.go (*FilesystemRunStore).newRunFromSpec LoadRun": 1,
+		"pkg/store/store.go (*FilesystemRunStore).PeekRun LoadRun":        1,
+		"pkg/store/store.go loadParent LoadRun":                           1,
+		"pkg/store/store.go birth loadParent":                             1,
+		"pkg/store/store.go Prepare LoadRun":                              1,
+		"pkg/store/store.go Find LoadRun":                                 1,
+		"pkg/store/store.go Open LoadRun":                                 1,
+		"pkg/store/observe_run.go ObserveRun LoadRun":                     1,
+		"pkg/runview/runs.go (*Service).LoadRunCtx LoadRun":               1,
+		"pkg/runview/runs.go (*Service).Snapshot LoadRun":                 1,
+		"pkg/runview/runs.go (*Service).list LoadRunCtx":                  1,
+		"pkg/runview/runs.go (*Service).Listed list":                      1,
+		"pkg/runview/runs.go (*Service).Resolve LoadRun":                  1,
+		"pkg/runview/runs.go (*Service).Each LoadRun":                     1,
+		"pkg/runview/runs.go (*Service).Named LoadRun":                    1,
+		"pkg/runner/outcome.go (*Runner).settle Prepare":                  1,
+		"pkg/runner/outcome.go (*Runner).loop settle":                     1,
+		"pkg/server/h.go (*Server).get LoadRunCtx":                        1,
+		"pkg/server/h.go (*Server).wire get":                              1,
+		"pkg/server/h.go (*Server).h Listed":                              1,
+		"pkg/server/h.go (*Server).authorize LoadRunCtx":                  1,
+		"pkg/server/h.go (*Server).handle authorize":                      1,
+		"pkg/server/h.go (*Server).handle PeekRun":                        1,
+		"pkg/server/h.go (*Server).handle Resolve":                        1,
+		"pkg/server/h.go (*Server).handle Each":                           1,
+		"pkg/cli/shapes.go Async LoadRun":                                 1,
+		"pkg/cli/shapes.go Loader LoadRun":                                1,
+		"pkg/cli/shapes.go Pick LoadRun":                                  1,
+		"pkg/cli/shapes.go Consumer LoadRun":                              1,
+		"pkg/cli/shapes.go Visit LoadRun":                                 1,
+		"pkg/cli/shapes.go use Async":                                     1,
+		"pkg/cli/shapes.go use Loader":                                    1,
+		"pkg/cli/shapes.go use Pick":                                      1,
+		"pkg/cli/shapes.go use Visit":                                     1,
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("sites %v, want %v", got, want)
@@ -647,13 +878,20 @@ func use(s rs) { Async(s); Loader(s); Pick(s); Consumer(s) }
 	}
 	wantRelays := map[string]string{
 		"loadParent@pkg/store": "pkg/store/store.go loadParent",
+		"PeekRun@":             "pkg/store/store.go (*FilesystemRunStore).PeekRun",
+		"Prepare@":             "pkg/store/store.go Prepare",
 		"LoadRunCtx@":          "pkg/runview/runs.go (*Service).LoadRunCtx",
 		"list@pkg/runview":     "pkg/runview/runs.go (*Service).list",
 		"Listed@":              "pkg/runview/runs.go (*Service).Listed",
+		"Resolve@":             "pkg/runview/runs.go (*Service).Resolve",
+		"Each@":                "pkg/runview/runs.go (*Service).Each",
+		"settle@pkg/runner":    "pkg/runner/outcome.go (*Runner).settle",
 		"get@pkg/server":       "pkg/server/h.go (*Server).get",
+		"authorize@pkg/server": "pkg/server/h.go (*Server).authorize",
 		"Async@":               "pkg/cli/shapes.go Async",
 		"Loader@":              "pkg/cli/shapes.go Loader",
 		"Pick@":                "pkg/cli/shapes.go Pick",
+		"Visit@":               "pkg/cli/shapes.go Visit",
 	}
 	if fmt.Sprint(relays) != fmt.Sprint(wantRelays) {
 		t.Errorf("relays %v, want %v", relays, wantRelays)

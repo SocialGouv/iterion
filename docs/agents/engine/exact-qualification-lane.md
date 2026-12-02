@@ -143,8 +143,10 @@ absent ID, and waits up to 10 s on a held or unwritable lock whatever `ctx`.
 every non-test `.go` file, the bare reads `LoadRun`, `LoadRunForListing`,
 `ListRunWindow` and `store.LoadRunWithValueFormat`, and holds them to
 `internal/ciguard/testdata/bare-run-reads.tsv` both ways. A function that
-returns the run record it read bare is a relay: each reference to it counts as
-a bare read too (an unexported one in its package), to a fixed point. A reason
+hands on the run record it read bare is a relay: a result whose type holds it
+(a pointer, a slice, a struct field), or a callback it passes it to. Each
+reference to a relay counts as a bare read too (an unexported one in its
+package), to a fixed point. A reason
 opens with its tag: `door`, `store`, `test`, or the follow-up that clears the
 line, `P5c` (#3950), `P5d` (#3951) or `P5e` (#3952). A new fresh read goes
 through the door; a migration drops its line.
