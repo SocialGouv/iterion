@@ -129,6 +129,7 @@ var passThroughCollectionPackages = map[string]string{
 	"credpool":    "four stores share one implementation, each holding its collection in a field",
 	"orgsweep":    "the purge loops themselves: the name comes from the tables in this file",
 	"connection":  "the cloud twin takes the collection as a constructor parameter; production passes ConnectionsCollectionName",
+	"migrate":     "the read-only census handle: each migration step names the collection it reads",
 }
 
 // classifyCollection returns the table that governs a collection, or "" when
