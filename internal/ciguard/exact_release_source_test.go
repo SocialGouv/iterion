@@ -24,7 +24,10 @@ import (
 // question. This guard holds three decidable things:
 //
 //  1. every workflow that ships is classified, so a new one is red until it
-//     is (exactClassificationFindings);
+//     is, and each class ships only through the routes its guard reads: a
+//     step shipping through a repository script it runs, or a binary
+//     workflow using an action this guard does not know, is a finding
+//     (exactClassificationFindings);
 //  2. every shipping step of a binary workflow is immediately preceded by a
 //     probe step over the paths it ships, and every Dockerfile an image
 //     workflow builds ends with the probe stage gating its image
@@ -85,16 +88,29 @@ var (
 		"goreleaser/goreleaser-action@", "docker/build-push-action@", "docker/bake-action@",
 		"SocialGouv/buildkit-operator@", "redhat-actions/push-to-registry@",
 	}
-	// exactShipCommand is a run step shipping out of the run: a push, an
-	// upload, a release, a file signature.
-	exactShipCommand = regexp.MustCompile(`(?i)\b(?:docker\s+(?:image\s+)?push|(?:podman|buildah)\s+(?:image\s+)?push|imagetools\s+create|buildx\s+bake|helm\s+push|gh\s+release\s+(?:create|upload)|oras\s+push|crane\s+(?:push|copy|append)|skopeo\s+copy|ko\s+(?:build|publish|resolve|apply)|goreleaser|npm\s+publish|cosign\s+sign-blob)\b|scripts/desktop/(?:sign-release|generate-manifest)\.sh\b|uploads\.github\.com|/releases/\S*/assets|--upload-file\b|\bcurl\b.*\s-T\s`)
+	// exactShipCommand is code shipping out of the run: a push, a copy to a
+	// registry or a bucket, an upload, a release, a publish, a file
+	// signature, a call of the release API. It is read in a run step, in the
+	// string inputs of a step (a github-script script), and in the
+	// repository scripts a run step runs.
+	exactShipCommand = regexp.MustCompile(`(?i)\b(?:docker\s+(?:image\s+|manifest\s+)?push|docker(?:-|\s+)compose\b.*\bpush|(?:podman|buildah)\s+(?:image\s+|manifest\s+)?push|imagetools\s+create|buildx\s+bake|buildctl\b.*\bpush=true|helm\s+push|gh\s+release\s+(?:create|upload)|oras\s+(?:push|cp|copy)|crane\s+(?:push|copy|cp|append|mutate|tag)|skopeo\s+(?:copy|sync)|regctl\s+image\s+(?:copy|import)|ko\s+(?:build|publish|resolve|apply)|goreleaser|(?:p?npm|yarn(?:\s+npm)?)\s+publish|cosign\s+sign-blob|aws\s+s3\s+(?:cp|sync|mv)|gsutil\s+(?:cp|rsync|mv)|rclone\s+(?:copy|sync|move)|uploadReleaseAsset|createRelease|updateRelease)\b|scripts/desktop/(?:sign-release|generate-manifest)\.sh\b|uploads\.github\.com|/releases/\S*/assets|--upload-file\b|\bcurl\b.*\s-T\s`)
 	exactImageBuild  = regexp.MustCompile(`\b(?:docker|podman|buildah)\s+(?:buildx\s+|image\s+)?(?:build|bud)\b`)
 	exactBuildPushes = regexp.MustCompile(`--push\b|push=true|type=registry`)
 
 	// What each class may ship through. A binary workflow ships files whose
 	// paths a probe step can name; an image workflow ships images and hands
 	// them between its jobs; a non-binary upload hands run artifacts and pages.
-	exactBinaryShipActions   = []string{"actions/upload-artifact@", "softprops/action-gh-release@"}
+	exactBinaryShipActions = []string{"actions/upload-artifact@", "softprops/action-gh-release@"}
+	// exactBinaryQuietActions are the other actions a binary workflow may
+	// use: each hands nothing out of the run (sbom-action only with its two
+	// upload inputs false, which exactClassificationFindings requires). Any
+	// other action in a binary workflow is a finding: this guard cannot read
+	// what it ships.
+	exactBinaryQuietActions = []string{
+		"actions/checkout@", "actions/download-artifact@", "actions/setup-go@", "actions/setup-node@",
+		"anchore/sbom-action@", "Azure/setup-helm@", "docker/login-action@", "sigstore/cosign-installer@",
+		"SocialGouv/token-bureau@",
+	}
 	exactBinaryShipCommand   = regexp.MustCompile(`(?i)\b(?:helm\s+push|gh\s+release\s+(?:create|upload)|cosign\s+sign-blob)\b|scripts/desktop/(?:sign-release|generate-manifest)\.sh\b`)
 	exactImageShipActions    = []string{"docker/build-push-action@", "SocialGouv/buildkit-operator@", "redhat-actions/push-to-registry@", "actions/upload-artifact@"}
 	exactImageShipCommand    = regexp.MustCompile(`(?i)\b(?:docker\s+(?:image\s+)?push|(?:podman|buildah)\s+(?:image\s+)?push|imagetools\s+create|buildx\s+bake)\b`)
@@ -111,7 +127,7 @@ var (
 	exactExpr      = regexp.MustCompile(`\$\{\{\s*(.*?)\s*\}\}`)
 	exactShellVar  = regexp.MustCompile(`\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?`)
 	exactStatusFn  = regexp.MustCompile(`(?i)\b(?:always|failure|cancelled)\s*\(`)
-	exactTaskCall  = regexp.MustCompile(`(?:^|[\s;&|(])task\s+"?([A-Za-z0-9_.:${}][A-Za-z0-9_.:${}-]*)"?`)
+	exactTaskCall  = regexp.MustCompile(`(?:^|[\s;&|(])task\s+(?:-{1,2}[A-Za-z][A-Za-z-]*(?:=\S+)?\s+)*"?([A-Za-z0-9_.:${}][A-Za-z0-9_.:${}-]*)"?`)
 	exactTaskVar   = regexp.MustCompile(`\\\$\\\{[A-Za-z_][A-Za-z0-9_]*\\\}`)
 	exactScriptRef = regexp.MustCompile(`(?:^|[\s"'=])(?:\./)?(scripts/[A-Za-z0-9_./-]+\.(?:sh|bash|mjs|js|py))\b`)
 )
@@ -151,11 +167,12 @@ type exactTree struct {
 	root      string
 	workflows map[string]exactWorkflow // by base name
 	texts     map[string]string        // workflow base name → raw text
+	scripts   map[string]bool          // repository scripts read for their ship commands
 }
 
 func readExactTree(t *testing.T, root string) exactTree {
 	t.Helper()
-	tree := exactTree{root: root, workflows: map[string]exactWorkflow{}, texts: map[string]string{}}
+	tree := exactTree{root: root, workflows: map[string]exactWorkflow{}, texts: map[string]string{}, scripts: map[string]bool{}}
 	entries, err := os.ReadDir(filepath.Join(root, exactWorkflowDir))
 	if err != nil {
 		t.Fatalf("read %s: %v", exactWorkflowDir, err)
@@ -222,7 +239,9 @@ func exactUsesAny(uses string, actions []string) bool {
 	return false
 }
 
-// stepShipMarkers lists what makes one step ship.
+// stepShipMarkers lists what makes one step ship, read from the step itself:
+// a ship action, an opaque action, a ship command in its run script or in
+// one of its string inputs.
 func stepShipMarkers(step exactStep) []string {
 	var markers []string
 	uses := strings.ToLower(step.Uses)
@@ -242,7 +261,64 @@ func stepShipMarkers(step exactStep) []string {
 			markers = append(markers, "runs an image build that pushes")
 		}
 	}
+	for _, key := range slices.Sorted(maps.Keys(step.With)) {
+		input, ok := step.With[key].(string)
+		if !ok {
+			continue
+		}
+		for _, line := range exactCode(input) {
+			for _, m := range exactShipCommand.FindAllString(line, -1) {
+				markers = append(markers, fmt.Sprintf("hands its %s input %s", key, strings.TrimSpace(m)))
+			}
+		}
+	}
 	return markers
+}
+
+// exactScriptRefs lists the repository scripts code names.
+func exactScriptRefs(code string) []string {
+	var refs []string
+	for _, line := range exactCode(code) {
+		for _, m := range exactScriptRef.FindAllStringSubmatch(line, -1) {
+			refs = append(refs, m[1])
+		}
+	}
+	return refs
+}
+
+// exactScriptShipMarkers lists the ship commands of the repository scripts a
+// step runs, and of the scripts those name, transitively; a script this
+// guard cannot read is a marker too. The probe script ships nothing.
+func (tree exactTree) exactScriptShipMarkers(step exactStep) []string {
+	var markers []string
+	seen := map[string]bool{exactProbeScript: true}
+	for queue := exactScriptRefs(step.Run); len(queue) > 0; {
+		rel := queue[0]
+		queue = queue[1:]
+		if seen[rel] {
+			continue
+		}
+		seen[rel] = true
+		tree.scripts[rel] = true
+		text, err := os.ReadFile(filepath.Join(tree.root, rel))
+		if err != nil {
+			markers = append(markers, fmt.Sprintf("runs %s, which this guard cannot read (%v)", rel, err))
+			continue
+		}
+		for _, line := range exactCode(string(text)) {
+			for _, m := range exactShipCommand.FindAllString(line, -1) {
+				markers = append(markers, fmt.Sprintf("runs %s, which runs %s", rel, strings.TrimSpace(m)))
+			}
+		}
+		queue = append(queue, exactScriptRefs(string(text))...)
+	}
+	return markers
+}
+
+// exactAllShipMarkers is what makes one step ship: its own markers and those
+// of the scripts it runs.
+func (tree exactTree) exactAllShipMarkers(step exactStep) []string {
+	return append(stepShipMarkers(step), tree.exactScriptShipMarkers(step)...)
 }
 
 // exactShipMarkers lists, per workflow, what makes it ship: a ship marker in
@@ -263,7 +339,7 @@ func (tree exactTree) exactShipMarkers() map[string][]string {
 				}
 			}
 			for _, step := range job.Steps {
-				ships[name] = append(ships[name], stepShipMarkers(step)...)
+				ships[name] = append(ships[name], tree.exactAllShipMarkers(step)...)
 			}
 		}
 	}
@@ -327,7 +403,18 @@ func (tree exactTree) exactClassificationFindings() []string {
 				}
 			}
 			for _, step := range job.Steps {
-				markers := stepShipMarkers(step)
+				if binary && step.Uses != "" && !exactUsesAny(step.Uses, exactBinaryShipActions) && !exactUsesAny(step.Uses, exactBinaryQuietActions) {
+					findings = append(findings, fmt.Sprintf("%s step %q: [route] uses %s, which is neither a ship action this guard reads nor a known quiet one: this guard cannot read what it ships", where, cmp.Or(step.Name, step.Uses), step.Uses))
+				}
+				if binary && exactUsesAny(step.Uses, []string{"anchore/sbom-action@"}) {
+					for _, input := range []string{"upload-artifact", "upload-release-assets"} {
+						if fmt.Sprint(step.With[input]) != "false" {
+							findings = append(findings, fmt.Sprintf("%s step %q: [route] sets %s to %v, not false: the action uploads what no probe step reads", where, cmp.Or(step.Name, step.Uses), input, step.With[input]))
+						}
+					}
+				}
+				scripted := tree.exactScriptShipMarkers(step)
+				markers := append(stepShipMarkers(step), scripted...)
 				if len(markers) == 0 {
 					continue
 				}
@@ -341,6 +428,10 @@ func (tree exactTree) exactClassificationFindings() []string {
 						(step.Uses == "" && exactRunShipsOnly(step.Run, exactImageShipCommand, true))
 				default:
 					allowed = step.Uses != "" && exactUsesAny(step.Uses, exactNonBinaryShipAction)
+				}
+				if len(scripted) > 0 {
+					// A script hides what it ships, and from which Dockerfile.
+					allowed = false
 				}
 				if !allowed {
 					findings = append(findings, fmt.Sprintf("%s step %q: [route] %s, a route its class (%s) does not ship through: the probe does not read what it ships", where, step.Name, strings.Join(markers, ", "), exactClassName(name)))
@@ -404,9 +495,53 @@ func exactProbeArgs(step exactStep) ([]string, string) {
 		if !exactProbeWord.MatchString(f) || strings.Contains(f, "$(") {
 			return nil, fmt.Sprintf("its path %q is no literal word", f)
 		}
+		if u := exactUnquote(f); u != f && strings.ContainsAny(exactExpr.ReplaceAllString(u, ""), "*?[") {
+			return nil, fmt.Sprintf("its path %s quotes a glob, so the shell hands the probe the pattern itself, which names no file", f)
+		}
 		args = append(args, exactUnquote(f))
 	}
 	return args, ""
+}
+
+// exactRedirect is a redirection word: its operator alone (its target is the
+// next word) or with its target.
+var exactRedirect = regexp.MustCompile(`^\d*(?:>>?|<)&?(\S*)$`)
+
+// exactOperands returns the words each shipping command of a run script
+// takes after its marker, up to the first list operator or pipe: the paths
+// it ships and the files it writes beside them. A flag is no operand (a flag
+// with a path takes it as --flag=PATH), nor a redirection or a URL.
+func exactOperands(run string) []string {
+	var ops []string
+	for _, line := range exactCode(exactNormalize(run)) {
+		for _, loc := range exactShipCommand.FindAllStringIndex(line, -1) {
+			skip := false
+			for _, w := range strings.Fields(line[loc[1]:]) {
+				if skip {
+					skip = false
+					continue
+				}
+				if w == "|" || w == "||" || w == "&&" || w == ";" || w == "&" {
+					break
+				}
+				if r := exactRedirect.FindStringSubmatch(w); r != nil {
+					skip = r[1] == ""
+					continue
+				}
+				if strings.HasPrefix(w, "-") || strings.Contains(w, "://") {
+					continue
+				}
+				trimmed := strings.TrimRight(w, ";)")
+				if trimmed != "" {
+					ops = append(ops, exactUnquote(trimmed))
+				}
+				if trimmed != w {
+					break
+				}
+			}
+		}
+	}
+	return ops
 }
 
 // exactNormalize writes every GitHub expression without its inner spacing,
@@ -464,7 +599,7 @@ func (tree exactTree) exactBinaryWorkflowFindings(name string) []string {
 			findings = append(findings, fmt.Sprintf("%s/%s job %s: [probe] defaults.run.working-directory moves every probe away from the paths its shipping step names", exactWorkflowDir, name, jobName))
 		}
 		for i, step := range job.Steps {
-			if len(stepShipMarkers(step)) == 0 {
+			if len(tree.exactAllShipMarkers(step)) == 0 {
 				continue
 			}
 			shipping++
@@ -506,10 +641,15 @@ func (tree exactTree) exactBinaryWorkflowFindings(name string) []string {
 				if step.WorkingDirectory != "" {
 					findings = append(findings, fmt.Sprintf("%s: [probe] sets a working directory, so its paths are not its probe's", where))
 				}
-				code := exactNormalize(strings.Join(exactCode(step.Run), "\n"))
+				ops := exactOperands(step.Run)
 				for _, arg := range args {
-					if !strings.Contains(code, arg) {
-						findings = append(findings, fmt.Sprintf("%s: [probe] its probe names %q, which its script does not: the probe reads something else than it ships", where, arg))
+					if !slices.Contains(ops, arg) {
+						findings = append(findings, fmt.Sprintf("%s: [probe] its probe names %q, which no command of it that ships takes (operands: %q): the probe reads something else than it ships", where, arg, ops))
+					}
+				}
+				for _, op := range ops {
+					if !slices.Contains(args, op) {
+						findings = append(findings, fmt.Sprintf("%s: [probe] ships %q and its probe step does not name it (probed: %q)", where, op, args))
 					}
 				}
 			}
@@ -528,7 +668,10 @@ const exactImageProbeMarker = "\n# No Go binary this image ships carries the Exa
 // exactImageProbeBlock is that block: %[1]s is the stage the image ships,
 // %[2]s the Go image the probe runs in. The probe stage reads the buildinfo
 // of every Go binary in the shipped stage and fails on the tag; the last
-// stage is the shipped one, made only once the probe passed.
+// stage is the shipped one, made only once the probe passed. It reads the
+// shipped stage's final filesystem, not the layers under it: a tagged
+// binary that a later instruction of that stage deletes or overwrites
+// still ships in a lower layer.
 const exactImageProbeBlock = exactImageProbeMarker + `# The exact-tag-probe stage reads the buildinfo of every Go binary in the
 # %[1]s stage, however it got there, and fails the build when one was
 # built with the tag; the image this file builds is the last stage, made only
@@ -813,11 +956,9 @@ func (tree exactTree) exactTripwireFindings(t *testing.T, dockerfiles []string) 
 		wf := tree.workflows[name]
 		for _, jobName := range slices.Sorted(maps.Keys(wf.Jobs)) {
 			for _, step := range wf.Jobs[jobName].Steps {
-				for _, line := range exactCode(step.Run) {
-					for _, m := range exactScriptRef.FindAllStringSubmatch(line, -1) {
-						if m[1] != exactProbeScript {
-							scripts = append(scripts, m[1])
-						}
+				for _, ref := range exactScriptRefs(step.Run) {
+					if ref != exactProbeScript {
+						scripts = append(scripts, ref)
 					}
 				}
 			}
@@ -859,6 +1000,11 @@ func exactSourceFindings(t *testing.T, root string) (findings []string, covered 
 	}
 	tripwire, covered := tree.exactTripwireFindings(t, dockerfiles)
 	findings = append(findings, tripwire...)
+	for rel := range tree.scripts {
+		if covered[rel] == "" {
+			covered[rel] = "ship commands"
+		}
+	}
 	slices.Sort(findings)
 	return findings, covered
 }
@@ -939,7 +1085,18 @@ func exactEdit(t *testing.T, root, rel, old, replacement string) {
 // Mutations seen red: exactBinaryWorkflowFindings' adjacency read
 // `probe := job.Steps[i-1]` made to take the nearest earlier probe step
 // instead — "probe step removed before the upload" passed; the tripwire's
-// Taskfile scan dropped — "tag in a desktop build task" passed.
+// Taskfile scan dropped — "tag in a desktop build task" passed; the
+// quoted-glob check made false — "probe that quotes a glob" passed; a probe
+// argument matched as a substring of the run script instead of an operand
+// — "chart probe naming the command" passed; the check that every operand
+// is probed made false — both signing-step cases passed; exactScriptShipMarkers
+// reading no script — the three script cases passed; its transitive read
+// dropped — "another script runs" passed; a script's ship command allowed
+// as its class's route — both upload-script cases passed; the binary
+// workflows' action list check made false — "an action this guard does not
+// know" passed; the sbom-action input check made false — "SBOM action
+// uploading" passed; exactTaskCall back to a name right after `task` —
+// "called with a flag" passed.
 func TestExactSourceGuardRefusesEachBreach(t *testing.T) {
 	const (
 		release = exactWorkflowDir + "/release.yml"
@@ -967,7 +1124,7 @@ func TestExactSourceGuardRefusesEachBreach(t *testing.T) {
 		}, `ships "iterion-sbom.cdx.json" and its probe step does not name it`},
 		{"probe of a signing step names another file", func(t *testing.T, root string) {
 			exactEdit(t, root, release, `--payload "${BIN}"`, `--payload "${BINARY}"`)
-		}, `its probe names "${BINARY}", which its script does not`},
+		}, `its probe names "${BINARY}", which no command of it that ships takes`},
 		{"probe reads the same words with another env", func(t *testing.T, root string) {
 			exactEdit(t, root, desktop, "      - name: Probe the artefacts before signing them\n        shell: bash\n        env:\n          ARTIFACT_NAME: ${{ matrix.artifact_name }}\n", "      - name: Probe the artefacts before signing them\n        shell: bash\n        env:\n          ARTIFACT_NAME: ${{ matrix.platform }}\n")
 		}, `its probe reads $ARTIFACT_NAME as ${{ matrix.platform }}`},
@@ -1053,6 +1210,42 @@ func TestExactSourceGuardRefusesEachBreach(t *testing.T) {
 			text := string(mustRead(t, filepath.Join(root, "cmd/iterion-desktop/wails.json")))
 			writeFiles(t, root, map[string]string{"cmd/iterion-desktop/wails.json": strings.Replace(text, "{", "{\n  \"build:tags\": \"iterion_exact\",", 1)})
 		}, "cmd/iterion-desktop/wails.json:"},
+		{"probe that quotes a glob", func(t *testing.T, root string) {
+			exactEdit(t, root, release, "--payload iterion-${{ matrix.goos }}-${{ matrix.goarch }}* iterion-sbom", "--payload 'iterion-${{ matrix.goos }}-${{ matrix.goarch }}*' iterion-sbom")
+		}, "quotes a glob, so the shell hands the probe the pattern itself"},
+		{"chart probe naming the command, not the chart", func(t *testing.T, root string) {
+			exactEdit(t, root, release, "--payload dist/iterion-*.tgz\n", "--payload helm\n")
+		}, `its probe names "helm", which no command of it that ships takes`},
+		{"signing probe naming the signature, not the binary", func(t *testing.T, root string) {
+			exactEdit(t, root, release, `--payload "${BIN}"`, `--payload "${BIN}.sig"`)
+		}, `ships "${BIN}" and its probe step does not name it`},
+		{"signing step that also uploads a file its probe does not name", func(t *testing.T, root string) {
+			exactEdit(t, root, release, "            --output-certificate=\"${BIN}.pem\"\n", "            --output-certificate=\"${BIN}.pem\"\n          gh release upload \"$GITHUB_REF_NAME\" build/other-binary\n")
+		}, `ships "build/other-binary" and its probe step does not name it`},
+		{"release uploading through a repository script", func(t *testing.T, root string) {
+			writeFiles(t, root, map[string]string{"scripts/ci/upload-assets.sh": "#!/bin/sh\ngh release upload \"$1\" build/iterion-exact\n"})
+			exactEdit(t, root, release, "\n  # No `needs:` — chart packaging", "\n      - name: Upload extra assets\n        run: bash scripts/ci/upload-assets.sh \"${GITHUB_REF_NAME}\"\n\n  # No `needs:` — chart packaging")
+		}, "[route] runs scripts/ci/upload-assets.sh, which runs gh release upload"},
+		{"release uploading through a script another script runs", func(t *testing.T, root string) {
+			writeFiles(t, root, map[string]string{
+				"scripts/ci/release-extras.sh": "#!/bin/sh\nbash scripts/ci/upload-assets.sh \"$1\"\n",
+				"scripts/ci/upload-assets.sh":  "#!/bin/sh\ngh release upload \"$1\" build/iterion-exact\n",
+			})
+			exactEdit(t, root, release, "\n  # No `needs:` — chart packaging", "\n      - name: Release extras\n        run: bash scripts/ci/release-extras.sh \"${GITHUB_REF_NAME}\"\n\n  # No `needs:` — chart packaging")
+		}, "[route] runs scripts/ci/upload-assets.sh, which runs gh release upload"},
+		{"workflow running a script this guard cannot read", func(t *testing.T, root string) {
+			writeFiles(t, root, map[string]string{exactWorkflowDir + "/exact-lane.yml": "on: push\njobs:\n  lane:\n    runs-on: ubuntu-latest\n    steps:\n      - run: bash scripts/ci/generated-at-run-time.sh\n"})
+		}, "exact-lane.yml: [unclassified] ships (runs scripts/ci/generated-at-run-time.sh, which this guard cannot read"},
+		{"release uploading through an action this guard does not know", func(t *testing.T, root string) {
+			exactEdit(t, root, release, "\n  # No `needs:` — chart packaging", "\n      - uses: shogo82148/actions-upload-release-asset@v1\n        with:\n          asset_path: build/iterion-exact\n\n  # No `needs:` — chart packaging")
+		}, "[route] uses shogo82148/actions-upload-release-asset@v1, which is neither a ship action this guard reads nor a known quiet one"},
+		{"SBOM action uploading to the release", func(t *testing.T, root string) {
+			exactEdit(t, root, release, "          output-file: iterion-sbom.cdx.json\n          upload-artifact: false\n          upload-release-assets: false\n", "          output-file: iterion-sbom.cdx.json\n          upload-artifact: false\n          upload-release-assets: true\n")
+		}, "[route] sets upload-release-assets to true, not false"},
+		{"tag in a desktop build task called with a flag", func(t *testing.T, root string) {
+			exactEdit(t, root, desktop, "linux/amd64)      task desktop:build:linux:amd64 ;;", "linux/amd64)      task --silent desktop:build:linux:amd64 ;;")
+			exactEdit(t, root, "Taskfile.yml", "  desktop:build:linux:amd64:\n    desc: Build Iterion Desktop for Linux amd64 (production with DevTools enabled)\n", "  desktop:build:linux:amd64:\n    desc: Build Iterion Desktop for Linux amd64 (production with DevTools enabled)\n    env:\n      GOFLAGS: -tags=iterion_exact\n")
+		}, "Taskfile.yml task desktop:build:linux:amd64"},
 		{"tag in a task nothing that ships calls", func(t *testing.T, root string) {
 			exactEdit(t, root, "Taskfile.yml", "\ntasks:\n", "\ntasks:\n  test:exact:\n    cmds:\n      - go test -tags iterion_exact ./pkg/store/...\n")
 		}, ""},
@@ -1074,6 +1267,52 @@ func TestExactSourceGuardRefusesEachBreach(t *testing.T) {
 				}
 			}
 			t.Fatalf("no finding names %q; findings:\n%s", tc.want, strings.Join(findings, "\n"))
+		})
+	}
+}
+
+// TestExactSourceGuardReadsEveryShipRoute adds a workflow nobody classified
+// that ships through one route each, in a run step or in a github-script
+// script, and requires the [unclassified] finding naming it.
+//
+// Mutations seen red: exactShipCommand back to its former routes — every
+// case passed; the string inputs of a step left unread — the github-script
+// case passed.
+func TestExactSourceGuardReadsEveryShipRoute(t *testing.T) {
+	files := exactSourceFiles(t)
+	lane := func(step string) string {
+		return "on: push\njobs:\n  lane:\n    runs-on: ubuntu-latest\n    steps:\n" + step
+	}
+	run := func(cmd string) string {
+		return lane("      - run: |\n          " + cmd + "\n")
+	}
+	for _, tc := range []struct{ name, workflow, want string }{
+		{"pnpm publish", run("cd sdks/js && corepack pnpm publish --no-git-checks"), "runs pnpm publish"},
+		{"yarn npm publish", run("yarn npm publish"), "runs yarn npm publish"},
+		{"docker compose push", run("docker compose -f compose.yml push"), "runs docker compose -f compose.yml push"},
+		{"docker manifest push", run("docker manifest push ghcr.io/socialgouv/iterion:edge"), "runs docker manifest push"},
+		{"crane cp", run("crane cp ghcr.io/socialgouv/iterion:a ghcr.io/socialgouv/iterion:edge"), "runs crane cp"},
+		{"oras cp", run("oras cp ghcr.io/socialgouv/a:1 ghcr.io/socialgouv/a:edge"), "runs oras cp"},
+		{"skopeo sync", run("skopeo sync --src docker --dest docker a b"), "runs skopeo sync"},
+		{"regctl image copy", run("regctl image copy a b"), "runs regctl image copy"},
+		{"buildctl push=true", run("buildctl build --frontend dockerfile.v0 --output type=image,name=ghcr.io/socialgouv/iterion:edge,push=true"), "runs buildctl build"},
+		{"aws s3 cp", run("aws s3 cp iterion-linux-amd64 s3://bucket/"), "runs aws s3 cp"},
+		{"gsutil cp", run("gsutil cp iterion-linux-amd64 gs://bucket/"), "runs gsutil cp"},
+		{"rclone copy", run("rclone copy dist remote:bucket"), "runs rclone copy"},
+		{"github-script uploadReleaseAsset", lane("      - uses: actions/github-script@v8\n        with:\n          script: |\n            await github.rest.repos.uploadReleaseAsset({ owner: 'o', repo: 'r', release_id: 1, name: 'iterion', data: '' })\n"), "hands its script input uploadReleaseAsset"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFiles(t, root, files)
+			writeFiles(t, root, map[string]string{exactWorkflowDir + "/exact-lane.yml": tc.workflow})
+			findings, _ := exactSourceFindings(t, root)
+			want := "exact-lane.yml: [unclassified] ships (" + tc.want
+			for _, f := range findings {
+				if strings.Contains(f, want) {
+					return
+				}
+			}
+			t.Fatalf("no finding names %q; findings:\n%s", want, strings.Join(findings, "\n"))
 		})
 	}
 }

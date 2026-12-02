@@ -141,10 +141,12 @@ jobs:
         # public Rekor transparency log. Brew + AUR consumers can
         # verify with `cosign verify-blob --certificate <pem> \
         # --signature <sig> --certificate-identity-regexp ...`.
+        # The outputs are written --flag=PATH: the probe step above names
+        # every other word the signing command takes.
         run: |
           cosign sign-blob --yes "${BIN}" \
-            --output-signature "${BIN}.sig" \
-            --output-certificate "${BIN}.pem"
+            --output-signature="${BIN}.sig" \
+            --output-certificate="${BIN}.pem"
 
       - name: Probe what the artifact uploads
         shell: bash
@@ -169,11 +171,12 @@ jobs:
           token-bureau-url: https://token-bureau.fabrique.social.gouv.fr
           audience: socialgouv
 
-      # main's tree, not the tag's: the one file this job reads from a
-      # checkout is the latest predicate. version.yml creates the release
-      # with main's copy's answer, and softprops below passes make_latest
-      # from the same copy, so a release/vN line's own predicate never
-      # answers for its tags.
+      # main's tree, not the tag's. This job reads two files from it: the
+      # latest predicate — version.yml creates the release with main's
+      # copy's answer, and softprops below passes make_latest from the same
+      # copy, so a release/vN line's own predicate never answers for its
+      # tags — and the exact-tag probe, main's copy here, the tag's own copy
+      # in build-binaries.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
