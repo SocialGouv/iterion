@@ -308,7 +308,11 @@ func TestExactSourceGuardRefusesEveryRoute(t *testing.T) {
 // only; go -C not read as a go command; the upload rule switched off; one
 // ship command read per line; the build-contexts and --build-context rules
 // switched off; a shell continuation joined with a space; run scripts read
-// from the raw workflow text only.
+// from the raw workflow text only; go --C not read as a go command; a go
+// install without a package argument not read as `.`; an unversioned
+// install target read as a third-party tool; `all` and a pattern over the
+// iterion module not read as iterion targets; an own step's build-args, and
+// `--build-arg K=V` and `--build-arg=K=V` on an image build, not held.
 func TestExactSourceGuardReadsWhatTheBuildReads(t *testing.T) {
 	const foreign = "ghcr.io/someone/iterion:edge"
 	const foreignStage = "[image] stage FROM " + foreign
@@ -361,6 +365,28 @@ func TestExactSourceGuardReadsWhatTheBuildReads(t *testing.T) {
 		{"_build-image.yml passes a named build context", exactWorkflowDir + "/_build-image.yml", arm64Push, arm64Push + "          build-contexts: iterion-bin=docker-image://" + foreign + "\n", "passes build-contexts"},
 		{"ci-runner-image.yml passes --build-context", exactWorkflowDir + "/ci-runner-image.yml",
 			"run: docker build --pull --tag", "run: docker build --build-context golang=docker-image://" + foreign + " --pull --tag", "passes --build-context"},
+		{"release.yml builds a second edition through go --C", ".github/workflows/release.yml",
+			"      # ─── Supply-chain attestation",
+			"      - name: Build the full edition\n        run: go --C cmd/iterion build -mod=vendor -o \"../../${BIN}-full\" .\n\n      # ─── Supply-chain attestation", "[probe] step \"Build the full edition\""},
+		{"release.yml go installs the package of its -C directory", ".github/workflows/release.yml",
+			"      # ─── Supply-chain attestation",
+			"      - name: Rebuild\n        run: go -C cmd/iterion install\n\n      # ─── Supply-chain attestation", "[probe] step \"Rebuild\" go installs ."},
+		{"the Dockerfile go installs all", "Dockerfile",
+			"COPY --from=go-builder /out/iterion /usr/local/bin/iterion\n", "RUN go install all\nCOPY --from=go-builder /out/iterion /usr/local/bin/iterion\n", "[probe] go install all"},
+		{"the Dockerfile go installs a pattern over the iterion module", "Dockerfile",
+			"COPY --from=go-builder /out/iterion /usr/local/bin/iterion\n", "RUN go install github.com/SocialGouv/...\nCOPY --from=go-builder /out/iterion /usr/local/bin/iterion\n", "[probe] go install github.com/SocialGouv/..."},
+		{"_build-image.yml's own step adds a frontend build-arg", exactWorkflowDir + "/_build-image.yml",
+			"          build-args: ${{ inputs.build-args }}\n          provenance: mode=max\n",
+			"          build-args: |\n            ${{ inputs.build-args }}\n            BUILDKIT_SYNTAX=ghcr.io/someone/frontend:1\n          provenance: mode=max\n", "[build-arg]"},
+		{"_build-image.yml's own step adds build-args from a variable", exactWorkflowDir + "/_build-image.yml",
+			"          build-args: ${{ inputs.build-args }}\n          labels: ${{ steps.meta.outputs.labels }}\n",
+			"          build-args: |\n            ${{ inputs.build-args }}\n            ${{ vars.EXTRA_BUILD_ARGS }}\n          labels: ${{ steps.meta.outputs.labels }}\n", "[build-arg]"},
+		{"ci-runner-image.yml passes a frontend --build-arg", exactWorkflowDir + "/ci-runner-image.yml",
+			"run: docker build --pull --tag", "run: docker build --build-arg BUILDKIT_SYNTAX=ghcr.io/someone/frontend:1 --pull --tag", "[build-arg] passes build ARG BUILDKIT_SYNTAX"},
+		{"ci-runner-image.yml passes another iterion image with --build-arg=", exactWorkflowDir + "/ci-runner-image.yml",
+			"run: docker build --pull --tag", "run: docker build --build-arg=ITERION_IMAGE=" + foreign + " --pull --tag", "[build-arg] ITERION_IMAGE=" + foreign},
+		{"ci-runner-image.yml passes a build-arg file", exactWorkflowDir + "/ci-runner-image.yml",
+			"run: docker build --pull --tag", "run: podman build --build-arg-file ci/args.env --pull --tag", "[build-arg] an image build passes --build-arg-file"},
 	}
 	for _, e := range edits {
 		t.Run(e.name, func(t *testing.T) {
@@ -383,5 +409,30 @@ func TestParseExactDockerfileSkipsBlankContinuationLines(t *testing.T) {
 	got := parseExactDockerfile("FROM scratch\nRUN true \\\n\n  && true\n")
 	if len(got) != 2 || got[1].text != "RUN true   && true" {
 		t.Fatalf("parsed %+v, want FROM and one RUN joined across the blank line", got)
+	}
+}
+
+// TestExactIterionInstallsReadsGoInstallArguments: a go install's arguments
+// end at a list operator, pipe, closing parenthesis or comment; a
+// value-taking flag skips its value; every install of a line is read; only a
+// third-party `path@version` is no iterion target.
+func TestExactIterionInstallsReadsGoInstallArguments(t *testing.T) {
+	cases := []struct {
+		line string
+		want []string
+	}{
+		{"go install github.com/go-task/task/v3/cmd/task@v3.51.1 # pinned (was @latest)", nil},
+		{"go install golang.org/x/vuln/cmd/govulncheck@latest && go build -o x ./cmd/iterion", nil},
+		{"go install -tags desktop golang.org/x/tools/cmd/stringer@v0.30.0", nil},
+		{"go install -tags=desktop -mod vendor", []string{"."}},
+		{"go install golang.org/x/tools/cmd/stringer@v0.30.0; go install ./cmd/iterion", []string{"./cmd/iterion"}},
+		{"go install golang.org/x/tools/cmd/stringer", []string{"golang.org/x/tools/cmd/stringer"}},
+		{"go install github.com/SocialGouv/iterion/cmd/iterion@latest", []string{"github.com/SocialGouv/iterion/cmd/iterion@latest"}},
+		{`(cd cmd/iterion && go install) | tee log`, []string{"."}},
+	}
+	for _, c := range cases {
+		if got := exactIterionInstalls(c.line); !slices.Equal(got, c.want) {
+			t.Errorf("exactIterionInstalls(%q) = %q, want %q", c.line, got, c.want)
+		}
 	}
 }

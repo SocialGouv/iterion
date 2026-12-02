@@ -163,14 +163,16 @@ var (
 )
 
 // exactGoCLI is a go or wails command up to its subcommand: go takes -C
-// (change directory) before it.
-const exactGoCLI = `\b(?:go|wails)(?:\s+-C(?:=|\s+)\S+)?\s+`
+// (change directory) before it, spelled -C or --C, with = or a space.
+const exactGoCLI = `\b(?:go|wails)(?:\s+--?C(?:=|\s+)\S+)?\s+`
 
 var (
 	exactGoCommand = regexp.MustCompile(exactGoCLI + `(?:build|install|run|test|vet|generate|dev)\b`)
 	exactGoBuild   = regexp.MustCompile(exactGoCLI + `build\b`)
-	// exactGoInstall captures go install's targets; an iterion target is a build.
-	exactGoInstall = regexp.MustCompile(exactGoCLI + `install\s+(.*)$`)
+	// exactGoInstall captures go install's arguments, up to the next shell
+	// list operator, pipe, closing parenthesis or comment; an iterion target
+	// is a build.
+	exactGoInstall = regexp.MustCompile(exactGoCLI + `install\b([^;&|)#]*)`)
 	// exactImageBuild is an image build by any of the CLIs a runner carries.
 	exactImageBuild = regexp.MustCompile(`\b(?:docker|podman|buildah)\s+(?:buildx\s+|image\s+)?(?:build|bud)\b`)
 	// exactProbeCall is the one form a probe step runs the probe in: a plain
@@ -371,19 +373,44 @@ func exactEnvFindings(where string, env map[string]any) []string {
 	return findings
 }
 
-// exactIterionInstalls returns the iterion targets a go install line names:
-// a local package or the iterion module. Installing a third-party tool is
-// not a build of anything shipped.
+// exactGoValueFlags are the go install flags that take their value as the
+// next word when written without `=`.
+var exactGoValueFlags = map[string]bool{
+	"C": true, "p": true, "asmflags": true, "buildmode": true, "compiler": true, "gccgoflags": true,
+	"gcflags": true, "installsuffix": true, "ldflags": true, "mod": true, "modfile": true,
+	"overlay": true, "pgo": true, "pkgdir": true, "tags": true, "toolexec": true, "covermode": true,
+	"coverpkg": true, "o": true,
+}
+
+// exactIterionInstalls returns the targets of every go install on a line
+// that may build iterion. Only a `path@version` target outside
+// github.com/SocialGouv is a third-party tool: go installs it apart from the
+// main module. Every other target — none (go reads it as `.`, the package of
+// the working or -C directory), `all`, a pattern, a local or an unversioned
+// path, resolved in the main module's build list — is an iterion build.
 func exactIterionInstalls(line string) []string {
-	m := exactGoInstall.FindStringSubmatch(line)
-	if m == nil {
-		return nil
-	}
 	var targets []string
-	for _, target := range strings.Fields(m[1]) {
-		target = exactUnquote(target)
-		if strings.HasPrefix(target, ".") || strings.HasPrefix(strings.ToLower(target), "github.com/socialgouv/iterion") {
-			targets = append(targets, target)
+	for _, m := range exactGoInstall.FindAllStringSubmatch(line, -1) {
+		words := exactShellWords(m[1])
+		named := 0
+		for i := 0; i < len(words); i++ {
+			word := exactUnquote(words[i])
+			if flag, ok := strings.CutPrefix(word, "-"); ok {
+				flag = strings.TrimPrefix(flag, "-")
+				if !strings.Contains(flag, "=") && exactGoValueFlags[flag] {
+					i++
+				}
+				continue
+			}
+			named++
+			lower := strings.ToLower(word)
+			if pkg, _, versioned := strings.Cut(lower, "@"); versioned && !strings.HasPrefix(pkg, "github.com/socialgouv/") {
+				continue
+			}
+			targets = append(targets, word)
+		}
+		if named == 0 {
+			targets = append(targets, ".")
 		}
 	}
 	return targets
@@ -1044,9 +1071,11 @@ func exactUniversalFindings(where string, build, probe exactStep) []string {
 // context, outside _build-image.yml itself, whose `file:` is its callers'.
 // An image workflow that resolves none, or a build whose Dockerfile it
 // cannot resolve, is a finding. It also holds the build-args each call
-// passes, and refuses a named build context in any image workflow, its own
-// steps included: a `build-contexts` input or a `--build-context` flag
-// replaces a stage or a base image the Dockerfile rules accepted.
+// passes, each own step's build-args (exactOwnBuildArgFindings) and each
+// image build's --build-arg, and refuses a named build context in any image
+// workflow, its own steps included: a `build-contexts` input or a
+// `--build-context` flag replaces a stage or a base image the Dockerfile
+// rules accepted.
 func (tree exactTree) imageBuilds() (dockerfiles []string, findings []string) {
 	for _, name := range slices.Sorted(maps.Keys(exactImageWorkflows)) {
 		where := exactWorkflowDir + "/" + name
@@ -1062,21 +1091,20 @@ func (tree exactTree) imageBuilds() (dockerfiles []string, findings []string) {
 					dockerfiles = append(dockerfiles, file)
 					resolved++
 				}
-				args, _ := job.With["build-args"].(string)
-				for _, line := range strings.Split(args, "\n") {
-					if line = strings.TrimSpace(line); line == "" {
-						continue
+				if raw, ok := job.With["build-args"]; ok {
+					args, isString := raw.(string)
+					if !isString {
+						findings = append(findings, fmt.Sprintf("%s job %s: [build-arg] build-args is not a string this guard reads: %v", where, jobName, raw))
 					}
-					key, value, _ := strings.Cut(line, "=")
-					if !exactImageBuildArgs[key] {
-						findings = append(findings, fmt.Sprintf("%s job %s: [build-arg] passes build ARG %s, outside %v: an ARG reaching the build can carry tags past this guard", where, jobName, key, slices.Sorted(maps.Keys(exactImageBuildArgs))))
-					}
-					if key == "ITERION_IMAGE" && !exactIterionImage.MatchString(value) {
-						findings = append(findings, fmt.Sprintf("%s job %s: [build-arg] ITERION_IMAGE=%s is not the iterion image the probed Dockerfile builds", where, jobName, value))
+					for _, line := range strings.Split(args, "\n") {
+						if line = strings.TrimSpace(line); line != "" {
+							findings = append(findings, exactBuildArgFindings(where+" job "+jobName, line)...)
+						}
 					}
 				}
 			}
 			for _, step := range job.Steps {
+				findings = append(findings, exactOwnBuildArgFindings(fmt.Sprintf("%s job %s step %q", where, jobName, step.Name), name, step)...)
 				if _, ok := step.With["build-contexts"]; ok {
 					findings = append(findings, fmt.Sprintf("%s job %s: [image] step %q passes build-contexts: a named context replaces a stage or base image this guard accepted", where, jobName, step.Name))
 				}
@@ -1117,6 +1145,12 @@ func (tree exactTree) imageBuilds() (dockerfiles []string, findings []string) {
 						case strings.HasPrefix(f, "-f=") || strings.HasPrefix(f, "--file="):
 							_, v, _ := strings.Cut(f, "=")
 							file = exactUnquote(v)
+						case f == "--build-arg" && i+1 < len(fields):
+							findings = append(findings, exactBuildArgFindings(where+" job "+jobName, exactUnquote(fields[i+1]))...)
+						case strings.HasPrefix(f, "--build-arg="):
+							findings = append(findings, exactBuildArgFindings(where+" job "+jobName, exactUnquote(strings.TrimPrefix(f, "--build-arg=")))...)
+						case strings.HasPrefix(f, "--build-arg"):
+							findings = append(findings, fmt.Sprintf("%s job %s: [build-arg] an image build passes %s, whose build ARGs this guard does not read: %q", where, jobName, f, line))
 						}
 					}
 					if len(fields) == 0 {
@@ -1142,6 +1176,55 @@ func (tree exactTree) imageBuilds() (dockerfiles []string, findings []string) {
 	}
 	slices.Sort(dockerfiles)
 	return slices.Compact(dockerfiles), findings
+}
+
+// exactBuildArgFindings holds one KEY=VALUE build-arg an image workflow hands
+// a build: its key in exactImageBuildArgs, an ITERION_IMAGE the iterion image.
+// BuildKit takes the last value of a repeated key, so each one is held.
+func exactBuildArgFindings(where, arg string) []string {
+	var findings []string
+	key, value, _ := strings.Cut(arg, "=")
+	if !exactImageBuildArgs[key] {
+		findings = append(findings, fmt.Sprintf("%s: [build-arg] passes build ARG %s, outside %v: an ARG reaching the build can carry tags past this guard", where, key, slices.Sorted(maps.Keys(exactImageBuildArgs))))
+	}
+	if key == "ITERION_IMAGE" && !exactIterionImage.MatchString(value) {
+		findings = append(findings, fmt.Sprintf("%s: [build-arg] ITERION_IMAGE=%s is not the iterion image the probed Dockerfile builds", where, value))
+	}
+	return findings
+}
+
+// exactOwnBuildArgFindings holds the build-args an image workflow's own step
+// hands its build action. In _build-image.yml it is exactly
+// `${{ inputs.build-args }}`, which imageBuilds holds at every caller;
+// anywhere else each line is a literal KEY=VALUE: an expression can expand to
+// any number of lines.
+func exactOwnBuildArgFindings(where, workflow string, step exactStep) []string {
+	raw, ok := step.With["build-args"]
+	if !ok {
+		return nil
+	}
+	args, isString := raw.(string)
+	if workflow == "_build-image.yml" {
+		if strings.TrimSpace(args) != "${{ inputs.build-args }}" {
+			return []string{fmt.Sprintf("%s: [build-arg] build-args is %q, not exactly ${{ inputs.build-args }}: a build-arg its callers do not pass reaches every image build", where, fmt.Sprint(raw))}
+		}
+		return nil
+	}
+	if !isString {
+		return []string{fmt.Sprintf("%s: [build-arg] build-args is not a string this guard reads: %v", where, raw)}
+	}
+	var findings []string
+	for _, line := range strings.Split(args, "\n") {
+		if line = strings.TrimSpace(line); line == "" {
+			continue
+		}
+		if strings.Contains(line, "${{") {
+			findings = append(findings, fmt.Sprintf("%s: [build-arg] build-args line %q holds an expression, which can expand to build-args this guard never reads", where, line))
+			continue
+		}
+		findings = append(findings, exactBuildArgFindings(where, line)...)
+	}
+	return findings
 }
 
 // dockerInstruction is one logical Dockerfile instruction and the bodies of
