@@ -1,6 +1,6 @@
 # ADR-044 — Adaptive recovery for deterministic ACTION nodes (gates stay deterministic)
 
-Status: **accepted (partial)** (2026-06-23) — the Verified Action quad is
+- **Status**: Accepted (partial) (2026-06-23) — the Verified Action quad is
 implemented on `tool` nodes: layers **A** (postcondition), **E** (policy
 spine), and **C** (self-repair) ship enabled; **B** (agent recovery) is
 wired but opt-in and OFF by default (`recovery.max_agent_attempts: 0`).

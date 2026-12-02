@@ -1,6 +1,6 @@
 # ADR-083 — JSON-typed schema fields compile to a type union, not the empty schema
 
-- Status: accepted
+- **Status**: Accepted
 - Date: 2026-07-22
 - Deciders: devthejo
 

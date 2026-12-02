@@ -1,6 +1,6 @@
 # ADR-057 — Axis-driven work-list sweep (whole-improve-loop's real mechanism)
 
-Status: **accepted** (2026-07-03). Replaces the chunked-review mechanism of
+- **Status**: Accepted (2026-07-03). Replaces the chunked-review mechanism of
 `whole_improve_loop` (ADR-011 chunking + ADR-055 per-unit convergence over
 chunks) with an **axis-driven work-list sweep**. ADR-055's landing/convergence
 machinery (per-item verify gate, incremental commit, bounded loops) is kept;

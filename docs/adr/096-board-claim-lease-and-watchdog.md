@@ -1,6 +1,6 @@
 # ADR-096: Board claim lease + fenced watchdog
 
-- Status: accepted
+- **Status**: Accepted
 - Date: 2026-09-02
 - Extends: ADR-028 (dispatcher actor / tracker-is-claim-authority)
 - Cites: ADR-094 (trigger-effect outbox — the lease+fencing shape),

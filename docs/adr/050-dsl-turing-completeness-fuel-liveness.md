@@ -1,6 +1,6 @@
 # ADR-050 — DSL Turing-completeness: relocate termination to fuel + liveness
 
-Status: **accepted (Layer 0 + Layer B shipped)** (2026-06-30) — the bounded
+- **Status**: Accepted (Layer 0 + Layer B shipped) (2026-06-30) — the bounded
 expression-layer combinators (Layer 0) and the unbounded-loop tier with its
 fuel + liveness safeguard (Layer B) are implemented and tested. The
 recursion tier (Layer A) is **deferred** (it depends on the `subbot` construct,

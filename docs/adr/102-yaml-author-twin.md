@@ -1,6 +1,6 @@
 # ADR-102: The YAML author twin — a draft, never a truth
 
-**Status:** Accepted (2026-09-23, lot 5 of #1010: PRs #1631, #1664, #1720 and the PR that closes #1584)
+- **Status**: Accepted (2026-09-23, lot 5 of #1010: PRs #1631, #1664, #1720 and the PR that closes #1584)
 **Relates to:** [098-dsl-versioning-and-authoring-surface.md](098-dsl-versioning-and-authoring-surface.md) § 4 (the authoring surfaces: a YAML form, "if lot 5 justifies it, is a conversion surface only"), [100-dry-run-at-the-executor-seam.md](100-dry-run-at-the-executor-seam.md) (the dry run a document is validated under), the operator's arbitrations of lot 5 recorded on #1010 and #1584 (a conversion surface only; the surfaces that read a document)
 
 ## Context

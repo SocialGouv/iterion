@@ -1,6 +1,6 @@
 # ADR-094 — Durable effect outbox for cloud board triggers
 
-- Status: accepted (2026-08-31)
+- **Status**: Accepted (2026-08-31)
 - Relates to: ADR-046 (trigger spine), the board direct-mode + `consume_labels`
   work, the lossy-bus doctrine in [docs/merge-gate.md](../merge-gate.md)
   ("every consumer needs a reconciliation net")

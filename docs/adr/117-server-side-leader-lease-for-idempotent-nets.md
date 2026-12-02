@@ -1,6 +1,6 @@
 # ADR-117 — A server-side leader lease for idempotent nets
 
-- Status: accepted
+- **Status**: Accepted
 - Date: 2026-09-30
 - Deciders: jo (direction), Claude (analysis)
 - Relates to: [070-kubernetes-sandbox-orphan-gc.md](070-kubernetes-sandbox-orphan-gc.md)

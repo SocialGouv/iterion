@@ -1,6 +1,6 @@
 # ADR-086 — The pipeline card drawer stays a hand-rolled overlay, and owns its own focus trap
 
-- Status: accepted
+- **Status**: Accepted
 - Date: 2026-07-31
 - Deciders: jo (direction), Claude (analysis + implementation)
 

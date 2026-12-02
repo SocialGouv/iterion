@@ -1,5 +1,7 @@
 # ADR-002: Separating the Run console from the Workflow editor
 
+- **Status**: Accepted
+
 ## Context
 
 The Iterion editor is a React/Vite SPA embedded in the Go binary

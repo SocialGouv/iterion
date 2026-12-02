@@ -1,6 +1,6 @@
 # ADR-070 — Garbage-collect orphaned kubernetes sandbox pods and their plaintext-credential Secrets
 
-- Status: accepted
+- **Status**: Accepted
 - Date: 2026-07-12
 - Deciders: jo (direction), Claude (analysis + implementation)
 

@@ -1,6 +1,6 @@
 # ADR-049 — Forge as an interchangeable substrate (iterion stays a layer, not a forge)
 
-Status: **Accepted**
+- **Status**: Accepted
 
 ## Context
 

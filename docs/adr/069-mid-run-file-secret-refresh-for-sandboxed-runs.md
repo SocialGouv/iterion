@@ -1,6 +1,6 @@
 # ADR-069 — Mid-run file-secret refresh for sandboxed runs
 
-- Status: accepted
+- **Status**: Accepted
 - Date: 2026-07-12
 - Deciders: jo (direction), Claude (analysis + implementation)
 

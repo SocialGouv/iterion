@@ -1,6 +1,6 @@
 # ADR-140: Discovery claims what the bundle package claims, and a nested bundle is nothing
 
-**Status:** Accepted (2026-10-27, the #2537 stream; the operator's arbitration the same day — slices A and C delivered together, the namespace decision is "nothing")
+- **Status**: Accepted (2026-10-27, the #2537 stream; the operator's arbitration the same day — slices A and C delivered together, the namespace decision is "nothing")
 **Relates to:** [103-run-addressed-by-id-across-teams.md](103-run-addressed-by-id-across-teams.md) (no relation in tenancy; cited as the one-resource discipline this stream follows), the promotion 9280244432 that made pkg/bundle "the sole definition of what a bundle is" — the discovery walk was its last defector — and the corner recorded in docs/agents/engine/bot-catalog-regeneration.md
 
 ## Context

@@ -1,6 +1,6 @@
 # ADR-078 — Config-editor role: SSO-team-scoped access to config-share
 
-Status: accepted · 2026-07-18
+- **Status**: Accepted · 2026-07-18
 
 Extends [ADR-076](076-scoped-config-share-editor.md) (scoped config-share
 editor) and [ADR-077](077-declarative-per-bot-config-share-surface.md). ADR-076

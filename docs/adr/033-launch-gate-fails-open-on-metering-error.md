@@ -1,6 +1,7 @@
 # ADR-033: Launch gate fails open on metering error
 
 - **Status**: Accepted
+- **Amended by**: [ADR-162](162-the-fork-review-lane-is-a-gesture-on-floors-that-land-first.md)
 - **Date**: 2026-06-22
 - **Authors**: Adry
 - **Code**: [pkg/server/launch_gate.go](../../pkg/server/launch_gate.go)

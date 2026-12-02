@@ -1,7 +1,7 @@
 # ADR-081 — Async human interaction: ask, keep working, sync later
 
 Date: 2026-07-21
-Status: accepted
+- **Status**: Accepted
 
 ## Context
 

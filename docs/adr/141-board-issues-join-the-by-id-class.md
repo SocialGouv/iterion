@@ -1,6 +1,6 @@
 # ADR-141: Board issues join the by-id class — an issue is served from its team
 
-**Status:** Accepted (2026-10-28, the #1849 epic's lane; the operator's arbitration of 2026-10-27 — "lane dédiée maintenant" — commissioned it)
+- **Status**: Accepted (2026-10-28, the #1849 epic's lane; the operator's arbitration of 2026-10-27 — "lane dédiée maintenant" — commissioned it)
 **Relates to:** [103-run-addressed-by-id-across-teams.md](103-run-addressed-by-id-across-teams.md) (this amends its "What is not promised": board issues no longer keep their active-team rules)
 
 ## Context

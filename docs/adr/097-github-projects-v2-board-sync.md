@@ -1,6 +1,6 @@
 # ADR-097 — GitHub Projects v2 ↔ native board sync
 
-- Status: accepted (2026-09-05)
+- **Status**: Accepted (2026-09-05)
 - Serves: epic [#613](https://github.com/SocialGouv/iterion/issues/613) — plug a
   cloud team onto the [Iterion project board](https://github.com/orgs/SocialGouv/projects/203)
 - Relates to: [AGENTS.md](../../AGENTS.md) (the GitHub board is the roadmap

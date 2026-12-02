@@ -11,8 +11,7 @@
   (`unrestrictedRouteWriteReason`, `fallbackCLIBackendName`),
   [pkg/backend/delegate/delegate.go](../../pkg/backend/delegate/delegate.go)
   (`ErrRateLimited`, `Task`)
-- **Supersedes**: the deferral recorded in
-  [ADR-004](004-provider-fallback-chain.md) §Decision (5) and Alternative #1
+- **Amends**: [ADR-004](004-provider-fallback-chain.md) — supersedes the deferral recorded in its §Decision (5) and Alternative #1
 
 ## Context
 

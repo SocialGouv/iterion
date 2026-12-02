@@ -1,6 +1,6 @@
 # ADR-098 — The connector catalog: MCP for agents, deterministic nodes for workflows
 
-- Status: proposed (2026-09-10)
+- **Status**: Proposed (2026-09-10)
 - Serves: epic [#1072](https://github.com/SocialGouv/iterion/issues/1072) — an
   autonomous, redistributable connector catalog; lot P0 is
   [#1073](https://github.com/SocialGouv/iterion/issues/1073)

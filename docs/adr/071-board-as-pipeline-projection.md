@@ -1,6 +1,6 @@
 # ADR-071 — Board as a projection of a pipeline (additive)
 
-Status: **proposed** (2026-07-12). Records the target direction from
+- **Status**: Proposed (2026-07-12). Records the target direction from
 [issue #125](https://github.com/SocialGouv/iterion/issues/125) and the
 decisions taken on its load-bearing forks. Frames the shift **additively**:
 the pipeline view is a projection layered over the existing shared board, not
