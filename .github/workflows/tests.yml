@@ -563,6 +563,25 @@ jobs:
         if: matrix.shard == 2
         run: go vet -mod=vendor ./...
 
+      - name: A reader change names itself
+        # internal/mdcode's committed-reading golden pins a reading by its
+        # file's content, so a reader change that moves only the reading of
+        # files this pull request edits passes it, and the next release cut
+        # pins it unreviewed (#3979). scripts/ci/readerchange reads those
+        # files with the base's reader and the head's, on the head's content:
+        # a moved reading is red unless the pull request carries the
+        # `reader-change` label, which lists the moved files for the review
+        # instead. Pull requests only: a push has no base to compare with.
+        # The base is fetched alone, one commit deep: the witness reads its
+        # tree, not its history.
+        if: matrix.shard == 2 && github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          ACCEPTED: ${{ contains(github.event.pull_request.labels.*.name, 'reader-change') }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          go run -mod=vendor ./scripts/ci/readerchange -base "$BASE_SHA" -accepted="$ACCEPTED"
+
       - name: Test capability census
         if: always() && matrix.shard == 2
         # Static inventory is identical locally; runner observations contain

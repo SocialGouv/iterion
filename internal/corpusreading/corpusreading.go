@@ -59,9 +59,10 @@ func (e Entry) Reading() string {
 	return fmt.Sprintf("%x %x", e.Mask, e.Code)
 }
 
-// inCorpus reports whether a root-relative slash path has a pinned extension
-// and sits under no skipped tree.
-func inCorpus(rel string) bool {
+// InCorpus reports whether a root-relative slash path has a pinned extension
+// and sits under no skipped tree: the files the golden reads, when the index
+// carries them and git does not mark them generated.
+func InCorpus(rel string) bool {
 	switch filepath.Ext(rel) {
 	case ".md", ".yaml", ".yml":
 	default:
@@ -92,7 +93,7 @@ func Read(root string) ([]Entry, error) {
 	}
 	var candidates []string
 	for rel := range tracked {
-		if inCorpus(rel) {
+		if InCorpus(rel) {
 			candidates = append(candidates, rel)
 		}
 	}
@@ -116,7 +117,7 @@ func Read(root string) ([]Entry, error) {
 			return err
 		}
 		rel = filepath.ToSlash(rel)
-		if !inCorpus(rel) || !tracked[rel] || generated[rel] {
+		if !InCorpus(rel) || !tracked[rel] || generated[rel] {
 			return nil
 		}
 		if strings.ContainsAny(rel, "\n\r") {
@@ -588,7 +589,7 @@ func reportUntracked(root string, w io.Writer) error {
 	}
 	var candidates []string
 	for p := range others {
-		if inCorpus(p) {
+		if InCorpus(p) {
 			candidates = append(candidates, p)
 		}
 	}

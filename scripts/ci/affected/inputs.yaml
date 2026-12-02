@@ -358,6 +358,9 @@ packages:
   scripts/ci/mainwatch:
     reads: [".github/workflows/tests.yml", "scripts/ci/testquarantine/**"]
     why: "logparse and watch tests read tests.yml; validateWithTestquarantine runs go run ./scripts/ci/testquarantine"
+  scripts/ci/readerchange:
+    reads: ["**/*.md", "**/*.yaml", "**/*.yml", "**/.gitattributes", "internal/mdcode/**", "go.mod", "go.sum"]
+    why: "TestTheProbeReadsAsTheGolden reads the corpus through corpusreading.Read from the repository root and runs the probe there (go run builds internal/mdcode); the other tests name internal/mdcode paths and docs of a scratch repository they create, not of this one"
   scripts/ci/testcaps:
     reads: ["**/*.go", ".github/workflows/tests.yml", "Taskfile.yml"]
     why: "TestRepositorySkipsCarryReasons scans every .go file from git ls-files; the census test reads tests.yml and the Taskfile"
