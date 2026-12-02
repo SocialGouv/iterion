@@ -1052,9 +1052,16 @@ shape, and lands the pull requests **without waiting for their CI**:
 
 A pull request lands **reviewed**: `task ci:train -- land` refuses, before
 it pushes or disarms anything, one whose gated head has neither a green
-`revi/review` (its newest status there) nor a recorded local loop
-(`Adversarial-Rounds:` of 1 or more with `Adversarial-Model:`, in its
-description: a commit trailer does not count). `-override-review "<reason>"` lands it anyway
-and writes `review: OVERRIDE (<reason>)` into its `Landing-Train:` line. A
-Revi finding that arrives after the landing is **fixed forward**, in a new
-pull request.
+`revi/review` (its newest status there) nor a recorded local loop at the
+parity bar (`Adversarial-Rounds:` of 2 or more with `Adversarial-Model:`, in
+its description: a commit trailer does not count, and a single round is
+below the [bar](agents/workflow/adversarial-review-loop.md#where-the-loop-meets-the-gate)).
+The evidence is read again, always on the gated head, before the train
+pushes its resolution onto a branch and right before each merge: evidence
+that no longer holds stops the landing there — the record gone with no Revi
+green, or Revi no longer green with no record. A Revi failure does not stop a
+pull request whose description still records a loop.
+`-override-review "<reason>"`, given once, lands it anyway and writes
+`review: OVERRIDE (<reason>)` into its `Landing-Train:` line and the comment
+on the pull request; a recorded loop writes its rounds and model there. A Revi finding
+that arrives after the landing is **fixed forward**, in a new pull request.

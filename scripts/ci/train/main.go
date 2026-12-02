@@ -29,14 +29,16 @@
 // queue, if one exists, holds no entry, every pull request is still the gated one (head, base,
 // draft, the lot rule) and each carries review evidence on the head the
 // train gated: revi/review's newest status there is success, or the pull
-// request's description records a local loop (Adversarial-Rounds: N ≥ 1 and
-// Adversarial-Model:) — a record in a commit message does not count.
-// -override-review "REASON" (one quoted argument) lands the others anyway
-// and writes "review: OVERRIDE (REASON)" into their Landing-Train line.
+// request's description records a local loop at the parity bar
+// (Adversarial-Rounds: N ≥ 2 and Adversarial-Model: — a single round is below
+// it) — a record in a commit message does not count. -override-review
+// "REASON" (one quoted argument, given once) lands the others anyway and
+// writes "review: OVERRIDE (REASON)" into their Landing-Train line.
 // Auto-merge armed on one is disarmed next. Then one
 // `gh pr merge --squash --admin --match-head-commit` per pull request. Before
-// each, main must still be the previous landing, or the landing stops before
-// merging; after each, the pull request must read merged and its merge
+// each, main must still be the previous landing and the pull request's
+// review evidence must still hold, or the landing stops before merging;
+// after each, the pull request must read merged and its merge
 // commit must be a child of the previous landing carrying the gated tree. A
 // pull request whose squash would not reproduce the gated step (a derived
 // file the train regenerated) first gets a merge commit carrying the train's
@@ -64,6 +66,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 type exitError struct {
@@ -391,15 +395,11 @@ func cmdLand(ctx context.Context, args []string, stderr io.Writer) error {
 	id := fs.String("id", "", "the train to land")
 	dry := fs.Bool("dry-run", false, "check everything and simulate the landing locally; push nothing, merge nothing")
 	keep := fs.Bool("keep-worktree", false, "keep the train's worktree after a landing")
-	override := fs.String("override-review", "", "the reason to land pull requests with no review evidence (no green revi/review on the gated head, no recorded local loop); each such landing records it")
+	override := &overrideReason{fs: fs}
+	fs.Var(override, "override-review", "the reason to land pull requests with no review evidence (no green revi/review on the gated head, no recorded local loop); each such landing records it — one quoted argument, given once")
+	fs.SetOutput(stderr)
 	if err := fs.Parse(args); err != nil {
 		return exitError{2, err}
-	}
-	// The flag package takes the next argument as the value, whatever it
-	// is: `-override-review -dry-run` would read "-dry-run" as the reason
-	// and turn a dry run into a real landing.
-	if strings.HasPrefix(strings.TrimSpace(*override), "-") {
-		return exitError{2, fmt.Errorf("-override-review %q looks like a flag, not a reason: give the reason right after -override-review", *override)}
 	}
 	// Parsing stops at the first argument that is not a flag: in
 	// `-override-review revi down -dry-run` the reason is "revi" and
@@ -427,7 +427,7 @@ func cmdLand(ctx context.Context, args []string, stderr io.Writer) error {
 	}
 	defer lock.Close()
 	l := &Lander{
-		Dir: filepath.Join(root, "tree"), Remote: *remote, Git: g, GH: ghCLI{Repo: *repo}, Log: stderr, DryRun: *dry, ReviewOverride: *override,
+		Dir: filepath.Join(root, "tree"), Remote: *remote, Git: g, GH: ghCLI{Repo: *repo}, Log: stderr, DryRun: *dry, ReviewOverride: override.reason,
 		Save: func(r *Report) error { return writeReport(lotPath, r) },
 	}
 	if err := l.Land(ctx, rep); err != nil {
@@ -440,6 +440,66 @@ func cmdLand(ctx context.Context, args []string, stderr io.Writer) error {
 		return nil
 	}
 	return cleanupAfterLanding(ctx, g, root, *id, stderr)
+}
+
+// overrideReason is -override-review's value. The flag package takes the
+// next argument as a flag's value whatever it is, and keeps the last value of
+// a repeated flag: `-override-review -dry-run` would read "-dry-run" as the
+// reason, and `-override-review -dry-run -override-review "revi down"` would
+// keep only "revi down" — both turn a dry run into a real landing. Set
+// refuses a value that reads as a flag, a reason carrying one of land's own
+// flags as a word, and a second occurrence.
+type overrideReason struct {
+	fs     *flag.FlagSet
+	reason string
+	set    bool
+}
+
+func (o *overrideReason) String() string {
+	if o == nil {
+		return ""
+	}
+	return o.reason
+}
+
+func (o *overrideReason) Set(v string) error {
+	if o.set {
+		return fmt.Errorf("given twice (%q, then %q): give one reason, once", o.reason, v)
+	}
+	o.set = true
+	if looksLikeFlag(v) {
+		return fmt.Errorf("%q looks like a flag, not a reason: give the reason right after -override-review", v)
+	}
+	for _, w := range strings.Fields(v) {
+		if name := flagName(w); name != "" && o.fs.Lookup(name) != nil {
+			return fmt.Errorf("the reason %q carries %s, a flag of land that is not read there: quote the reason alone", v, w)
+		}
+	}
+	o.reason = v
+	return nil
+}
+
+// looksLikeFlag reports whether v, trimmed, opens with a dash that a
+// non-space follows: "-dry-run", "--id", "-". A dash and a space ("- revi
+// down") is text — no flag has a space after its dash.
+func looksLikeFlag(v string) bool {
+	v = strings.TrimSpace(v)
+	rest, ok := strings.CutPrefix(v, "-")
+	if !ok {
+		return false
+	}
+	r, _ := utf8.DecodeRuneInString(rest)
+	return rest == "" || !unicode.IsSpace(r)
+}
+
+// flagName returns the name w would set as a flag ("-dry-run", "--id=x"),
+// or "" for a word that is not flag-shaped.
+func flagName(w string) string {
+	if !strings.HasPrefix(w, "-") {
+		return ""
+	}
+	name, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(w, "-"), "-"), "=")
+	return name
 }
 
 // cleanupAfterLanding removes a landed train's worktree. Its failure is a
