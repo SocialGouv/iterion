@@ -1,9 +1,11 @@
 package unparse
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -34,7 +36,9 @@ var namesReferencedNotDeclared = map[string]bool{
 	"AwaitAnswersDecl.From":  true,
 	"WorkflowDecl.Entry":     true,
 	"WorkflowDecl.Contract":  true,
-	"MCPConfigDecl.Servers":  true,
+	// A pool's members are keyed by the name its capacity is written under
+	// (ResourcesBlock.Capacities, checked); the members are quoted.
+	"ResourcesBlock.Members": true,
 	// A path, refused by the parser as a path (E045), not as a name.
 	"ImportDecl.Path": true,
 	// Enumerated values the studio offers as a closed list, refused by the
@@ -79,12 +83,21 @@ func TestVerify_EveryBareNameIsSaidByName(t *testing.T) {
 		t.Fatal("no .bot file found under examples/ or bots/")
 	}
 	// A field is tried at three of its occurrences: one tears the text if
-	// the writer puts it down bare, and three keep the walk fast.
+	// the writer puts it down bare, and three keep the walk fast. The seeds
+	// come first: they carry the fields no bot of the tree fills.
 	seen, tried := map[string]bool{}, map[string]int{}
+	sources := map[string]string{}
+	for i, src := range nameSeeds {
+		sources[fmt.Sprintf("seed%d.bot", i)] = src
+		files = append([]string{fmt.Sprintf("seed%d.bot", i)}, files...)
+	}
 	for _, path := range files {
-		src, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
+		src, ok := []byte(sources[path]), sources[path] != ""
+		if !ok {
+			var err error
+			if src, err = os.ReadFile(path); err != nil {
+				t.Fatal(err)
+			}
 		}
 		res, err := parser.Parse(path, string(src))
 		if err != nil || res.File == nil || hasParseError(res.Diagnostics) {
@@ -100,15 +113,15 @@ func TestVerify_EveryBareNameIsSaidByName(t *testing.T) {
 		if Verify(f, Unparse(f)) != nil {
 			continue // a bot the writer cannot hold as it is says nothing here
 		}
-		forEachString(reflect.ValueOf(f), "", func(field string, v reflect.Value) {
-			if namesReferencedNotDeclared[field] || seen[field] || v.String() == "" || tried[field] >= 3 {
+		forEachString(reflect.ValueOf(f), "", func(field string, v stringSlot) {
+			if namesReferencedNotDeclared[baseField(field)] || seen[field] || v.get() == "" || tried[field] >= 3 {
 				return
 			}
 			tried[field]++
-			old := v.String()
-			v.SetString("x y")
+			old := v.get()
+			v.set("x y")
 			err := Verify(f, Unparse(f))
-			v.SetString(old)
+			v.set(old)
 			if err != nil && strings.Contains(err.Error(), "does not parse") {
 				seen[field] = true
 				t.Errorf("%s: %s = %q tears the text and is not said by name: %v", filepath.Base(path), field, "x y", err)
@@ -126,37 +139,134 @@ func hasParseError(ds []parser.Diagnostic) bool {
 	return false
 }
 
-// forEachString calls fn on every settable string field reachable from v,
-// named Type.Field, skipping spans and comments.
-func forEachString(v reflect.Value, field string, fn func(string, reflect.Value)) {
+// nameSeeds are bots that carry the name fields no bot of the tree fills,
+// walked before the tree's: lists and maps of names, a group's nodes.
+var nameSeeds = []string{namesListsSeed, groupNamesSeed}
+
+// groupNamesSeed carries a group whose body declares every node kind and
+// its own edges, used under a prefix.
+const groupNamesSeed = `schema io:
+  text: string
+  ok: bool
+
+group g(label):
+  agent a:
+    model: "m"
+    input: io
+    output: io
+  judge j:
+    model: "m"
+    input: io
+    output: io
+  compute c:
+    expr:
+      text: "'x'"
+      ok: "true"
+    output: io
+  a -> j
+  j -> c
+
+use g as r1 with {
+  label: "x",
+}
+
+workflow main:
+  entry: r1.a
+  r1.c -> done when ok
+  r1.c -> fail
+`
+
+// stringSlot reads and writes one string of the tree: a field, a slice's
+// element, or a map's key (re-keying the entry).
+type stringSlot struct {
+	get func() string
+	set func(string)
+}
+
+// forEachString calls fn on every settable string reachable from v — a
+// field or slice element, and a string-keyed map's keys — named
+// Type.Field, skipping spans and comments. A map's values are not walked:
+// none is written bare. A field inside a group body is named
+// GroupDecl>Type.Field: the parser reads a group's nodes by rules of their
+// own (no reserved target), so they are tried apart from the top level's.
+func forEachString(v reflect.Value, field string, fn func(string, stringSlot)) {
+	walkStrings(v, field, "", fn)
+}
+
+// baseField is a field's name without its group context, the name
+// namesReferencedNotDeclared lists it under.
+func baseField(field string) string {
+	return strings.TrimPrefix(field, groupContext)
+}
+
+const groupContext = "GroupDecl>"
+
+func walkStrings(v reflect.Value, field, ctx string, fn func(string, stringSlot)) {
 	switch v.Kind() {
+	case reflect.Map:
+		if v.Type().Key().Kind() != reflect.String {
+			return
+		}
+		key := func(s string) reflect.Value { return reflect.ValueOf(s).Convert(v.Type().Key()) }
+		keys := v.MapKeys()
+		sort.Slice(keys, func(i, j int) bool { return keys[i].String() < keys[j].String() })
+		for _, k := range keys {
+			// Re-keying onto another entry's key displaces that entry; it is
+			// put back on the next move, so restoring the key restores the map.
+			cur := k.String()
+			var displacedKey string
+			var displaced reflect.Value
+			fn(field, stringSlot{
+				get: func() string { return cur },
+				set: func(n string) {
+					if n == cur {
+						return
+					}
+					val := v.MapIndex(key(cur))
+					v.SetMapIndex(key(cur), reflect.Value{})
+					if displaced.IsValid() {
+						v.SetMapIndex(key(displacedKey), displaced)
+						displaced = reflect.Value{}
+					}
+					if old := v.MapIndex(key(n)); old.IsValid() {
+						displacedKey, displaced = n, old
+					}
+					v.SetMapIndex(key(n), val)
+					cur = n
+				},
+			})
+		}
 	case reflect.Pointer, reflect.Interface:
 		if !v.IsNil() {
-			forEachString(v.Elem(), field, fn)
+			walkStrings(v.Elem(), field, ctx, fn)
 		}
 	case reflect.Slice:
 		for i := 0; i < v.Len(); i++ {
-			forEachString(v.Index(i), field, fn)
+			walkStrings(v.Index(i), field, ctx, fn)
 		}
 	case reflect.Struct:
 		t := v.Type()
 		if t == reflect.TypeOf(ast.Span{}) || t == reflect.TypeOf(ast.Comment{}) {
 			return
 		}
+		inner := ctx
+		if t == reflect.TypeOf(ast.GroupDecl{}) {
+			inner = groupContext
+		}
 		for i := 0; i < v.NumField(); i++ {
 			sf := t.Field(i)
 			if !sf.IsExported() {
 				continue
 			}
-			name := t.Name() + "." + sf.Name
+			name := ctx + t.Name() + "." + sf.Name
 			if sf.Anonymous {
 				name = field
 			}
-			forEachString(v.Field(i), name, fn)
+			walkStrings(v.Field(i), name, inner, fn)
 		}
 	case reflect.String:
 		if v.CanSet() {
-			fn(field, v)
+			fn(field, stringSlot{get: v.String, set: v.SetString})
 		}
 	}
 }

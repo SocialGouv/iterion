@@ -107,8 +107,9 @@ func parserWords(t *testing.T) []string {
 	return out
 }
 
-// treeBots is every bot under examples/ and bots/ that parses clean and that
-// the writer holds as it is, smallest first.
+// treeBots is the name seeds (nameSeeds), then every bot under examples/
+// and bots/ that parses clean and that the writer holds as it is, smallest
+// first.
 func treeBots(t *testing.T) []*ast.File {
 	t.Helper()
 	root := filepath.Join("..", "..", "..")
@@ -129,6 +130,16 @@ func treeBots(t *testing.T) []*ast.File {
 	}
 	sort.Slice(paths, func(i, j int) bool { return paths[i].size < paths[j].size })
 	var out []*ast.File
+	for i, src := range nameSeeds {
+		res, err := parser.Parse(fmt.Sprintf("seed%d.bot", i), src)
+		if err != nil || res.File == nil || hasParseError(res.Diagnostics) {
+			t.Fatalf("name seed %d does not parse: %v %v", i, err, res.Diagnostics)
+		}
+		if err := Verify(res.File, Unparse(res.File)); err != nil {
+			t.Fatalf("name seed %d is not held by the writer: %v", i, err)
+		}
+		out = append(out, res.File)
+	}
 	for _, p := range paths {
 		src, err := os.ReadFile(p.path)
 		if err != nil {
@@ -159,16 +170,20 @@ func TestVerify_TheNameRuleIsTheParsersRule(t *testing.T) {
 		t.Skip("tries every name of the corpus at every name field of the tree's bots")
 	}
 	corpus := nameCorpus(t)
-	seen := map[string]bool{}
+	// A field is probed at three of its occurrences, as in
+	// TestVerify_EveryBareNameIsSaidByName: a field written quoted is not
+	// a name field, and probing it in every bot of the tree only costs time.
+	seen, tried := map[string]bool{}, map[string]int{}
 	fields := 0
 	for _, f := range treeBots(t) {
-		forEachString(reflect.ValueOf(f), "", func(field string, v reflect.Value) {
-			if seen[field] || namesReferencedNotDeclared[field] || v.String() == "" {
+		forEachString(reflect.ValueOf(f), "", func(field string, v stringSlot) {
+			if seen[field] || namesReferencedNotDeclared[baseField(field)] || v.get() == "" || tried[field] >= 3 {
 				return
 			}
-			old := v.String()
-			defer v.SetString(old)
-			v.SetString("x y")
+			tried[field]++
+			old := v.get()
+			defer v.set(old)
+			v.set("x y")
 			var probe *NameError
 			if !errors.As(Verify(f, Unparse(f)), &probe) {
 				return // not a name field: written quoted, or not written
@@ -176,7 +191,7 @@ func TestVerify_TheNameRuleIsTheParsersRule(t *testing.T) {
 			seen[field] = true
 			fields++
 			for _, name := range corpus {
-				v.SetString(name)
+				v.set(name)
 				text := Unparse(f)
 				err := Verify(f, text)
 				var ne *NameError
@@ -190,7 +205,7 @@ func TestVerify_TheNameRuleIsTheParsersRule(t *testing.T) {
 					if reread(canonicalPrompts(f), text) == nil {
 						t.Errorf("%s = %s: refused, yet the text reads back as the same program", field, quoteShort(name))
 					}
-				case field == "FallbackDecl.Name" && name == "":
+				case baseField(field) == "FallbackDecl.Name" && name == "":
 					// A route with no name is refused by checkFallbackNames,
 					// in its own words.
 				default:

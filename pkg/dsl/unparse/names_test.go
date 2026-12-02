@@ -1,6 +1,7 @@
 package unparse
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -127,5 +128,113 @@ func TestSuggestName(t *testing.T) {
 		if got := suggestName(in); got != want {
 			t.Errorf("suggestName(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// namesListsSeed carries every list and map of names the writer puts down
+// bare: a resources block's names, nodes' needs, mcp servers and disable
+// lists, sandbox env keys and build args.
+const namesListsSeed = `schema io:
+  text: string
+
+agent review:
+  model: "m"
+  input: io
+  output: io
+  needs: [gpu]
+  mcp:
+    inherit: true
+    servers: [github]
+    disable: [codex]
+  sandbox:
+    build:
+      dockerfile: "Containerfile"
+      args:
+        BASE_IMAGE: "alpine"
+
+router pick:
+  mode: fan_out_all
+  needs: [gpu]
+
+tool lint:
+  command: "make lint"
+  needs: [gpu]
+
+subbot child:
+  source: "./child.bot"
+  needs: [gpu]
+  output: io
+
+workflow main:
+  entry: review
+  mcp:
+    autoload_project: true
+    servers: [github]
+    disable: [codex]
+  resources:
+    gpu: 2
+  sandbox:
+    image: "alpine"
+    env:
+      HOME_DIR: "/root"
+  review -> pick
+  pick -> lint
+  lint -> child
+  child -> done
+`
+
+// A list or map of names the studio takes as free text (a resource's name,
+// a node's needs, an mcp block's servers) is written bare: a name with a
+// hyphen or a space is refused by name and where, not as the re-read's
+// parse errors.
+func TestVerify_RefusesAListedNameTheSyntaxDoesNotRead(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(f *ast.File)
+		want string
+	}{
+		{"a resource name", func(f *ast.File) {
+			r := f.Workflows[0].Resources
+			r.Capacities["gpu-a100"] = r.Capacities["gpu"]
+			delete(r.Capacities, "gpu")
+		}, `workflow main resource "gpu-a100"`},
+		{"an agent's needs", func(f *ast.File) { f.Agents[0].Needs[0] = "gpu a100" }, `agent review needs "gpu a100"`},
+		{"a router's needs", func(f *ast.File) { f.Routers[0].Needs[0] = "gpu-a100" }, `router pick needs "gpu-a100"`},
+		{"a tool's needs", func(f *ast.File) { f.Tools[0].Needs[0] = "gpu-a100" }, `tool lint needs "gpu-a100"`},
+		{"a subbot's needs", func(f *ast.File) { f.Subbots[0].Needs[0] = "gpu-a100" }, `subbot child needs "gpu-a100"`},
+		{"an agent's mcp servers", func(f *ast.File) { f.Agents[0].MCP.Servers[0] = "github-mcp" }, `agent review mcp servers "github-mcp"`},
+		{"an agent's mcp disable", func(f *ast.File) { f.Agents[0].MCP.Disable[0] = "chrome devtools" }, `agent review mcp disable "chrome devtools"`},
+		{"the workflow's mcp servers", func(f *ast.File) { f.Workflows[0].MCP.Servers[0] = "github-mcp" }, `workflow main mcp servers "github-mcp"`},
+		{"the workflow's mcp disable", func(f *ast.File) { f.Workflows[0].MCP.Disable[0] = "a.b" }, `workflow main mcp disable "a.b"`},
+		{"a sandbox env key", func(f *ast.File) {
+			env := f.Workflows[0].Sandbox.Env
+			env["HOME-DIR"] = env["HOME_DIR"]
+			delete(env, "HOME_DIR")
+		}, `workflow main sandbox env key "HOME-DIR"`},
+		{"a sandbox build arg", func(f *ast.File) {
+			args := f.Agents[0].Sandbox.Build.Args
+			args["BASE IMAGE"] = args["BASE_IMAGE"]
+			delete(args, "BASE_IMAGE")
+		}, `agent review sandbox build arg "BASE IMAGE"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := parser.Parse("lists.bot", namesListsSeed)
+			if err != nil || res.File == nil || hasParseError(res.Diagnostics) {
+				t.Fatalf("seed does not parse: %v %v", err, res.Diagnostics)
+			}
+			f := res.File
+			if err := Verify(f, Unparse(f)); err != nil {
+				t.Fatalf("the seed is not held by the writer: %v", err)
+			}
+			tc.edit(f)
+			err = Verify(f, Unparse(f))
+			var ne *NameError
+			if !errors.As(err, &ne) {
+				t.Fatalf("Verify = %v, want a *NameError", err)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("Verify = %v\nwant it to say %s", err, tc.want)
+			}
+		})
 	}
 }

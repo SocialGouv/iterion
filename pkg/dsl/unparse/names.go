@@ -2,6 +2,8 @@ package unparse
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"unicode"
 	"unicode/utf8"
 
@@ -168,6 +170,9 @@ func checkNames(f *ast.File) error {
 		if err := checkWithKeys("subbot "+d.Name+" with key", d.With, check); err != nil {
 			return err
 		}
+		if err := checkList("subbot "+d.Name+" needs", d.Needs, check); err != nil {
+			return err
+		}
 	}
 	for _, g := range f.Groups {
 		if err := check("group", g.Name); err != nil {
@@ -206,6 +211,17 @@ func checkNames(f *ast.File) error {
 		if err := checkAttachments("workflow "+w.Name+" attachment", w.Attachments, check); err != nil {
 			return err
 		}
+		if err := checkMCPConfig("workflow "+w.Name, w.MCP, check); err != nil {
+			return err
+		}
+		if w.Resources != nil {
+			if err := checkList("workflow "+w.Name+" resource", slices.Sorted(maps.Keys(w.Resources.Capacities)), check); err != nil {
+				return err
+			}
+		}
+		if err := checkSandbox("workflow "+w.Name, w.Sandbox, check); err != nil {
+			return err
+		}
 		if err := checkEdgeNames("workflow "+w.Name, w.Edges, check); err != nil {
 			return err
 		}
@@ -241,6 +257,15 @@ func checkAttachments(what string, a *ast.AttachmentsBlock, check func(string, s
 // fallback routes' and its cursor settings' keys.
 func checkLLMNames(node string, d *ast.LLMDecl, check func(string, string) error) error {
 	if err := checkPublish(node, d.Publish, check); err != nil {
+		return err
+	}
+	if err := checkList(node+" needs", d.Needs, check); err != nil {
+		return err
+	}
+	if err := checkMCPConfig(node, d.MCP, check); err != nil {
+		return err
+	}
+	if err := checkSandbox(node, d.Sandbox, check); err != nil {
 		return err
 	}
 	if d.SessionSlot != "" {
@@ -297,6 +322,9 @@ func checkNodeNames(where string, agents []*ast.AgentDecl, judges []*ast.JudgeDe
 				return err
 			}
 		}
+		if err := checkList(where+"router "+d.Name+" needs", d.Needs, check); err != nil {
+			return err
+		}
 	}
 	for _, d := range humans {
 		if err := check(where+"human", d.Name); err != nil {
@@ -311,6 +339,12 @@ func checkNodeNames(where string, agents []*ast.AgentDecl, judges []*ast.JudgeDe
 			return err
 		}
 		if err := checkPublish(where+"tool "+d.Name, d.Publish, check); err != nil {
+			return err
+		}
+		if err := checkList(where+"tool "+d.Name+" needs", d.Needs, check); err != nil {
+			return err
+		}
+		if err := checkSandbox(where+"tool "+d.Name, d.Sandbox, check); err != nil {
 			return err
 		}
 	}
@@ -331,6 +365,44 @@ func checkNodeNames(where string, agents []*ast.AgentDecl, judges []*ast.JudgeDe
 		}
 	}
 	return nil
+}
+
+// checkList holds a list of names written bare: a node's needs (resource
+// names), an mcp block's servers and disable lists, a resources block's
+// names. The parser reads each element as a name only (parseIdentList,
+// parseResourceProp), so quoting is not an option.
+func checkList(what string, names []string, check func(string, string) error) error {
+	for _, n := range names {
+		if err := check(what, n); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkMCPConfig(where string, cfg *ast.MCPConfigDecl, check func(string, string) error) error {
+	if cfg == nil {
+		return nil
+	}
+	if err := checkList(where+" mcp servers", cfg.Servers, check); err != nil {
+		return err
+	}
+	return checkList(where+" mcp disable", cfg.Disable, check)
+}
+
+// checkSandbox holds the keys of a sandbox's env and build args, written
+// bare (their values are quoted) and read back as names (parseStringMapBlock).
+func checkSandbox(where string, sb *ast.SandboxBlock, check func(string, string) error) error {
+	if sb == nil {
+		return nil
+	}
+	if err := checkList(where+" sandbox env key", slices.Sorted(maps.Keys(sb.Env)), check); err != nil {
+		return err
+	}
+	if sb.Build == nil {
+		return nil
+	}
+	return checkList(where+" sandbox build arg", slices.Sorted(maps.Keys(sb.Build.Args)), check)
 }
 
 // checkPublish holds a node's artifact name, written bare and read back as
