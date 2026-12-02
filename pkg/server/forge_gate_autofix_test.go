@@ -68,7 +68,7 @@ func TestAutofixRefusesWhatItMust(t *testing.T) {
 			BotIDs: []string{"fixer-bot"}, WebhookID: "w1", AutoFixOnGateFailure: true,
 			LaunchVars: map[string]string{gateContextVar: gateNm},
 		}
-		cfg := webhooks.Config{ID: "w1", TenantID: team, BotIDs: []string{"fixer-bot"}}
+		cfg := webhooks.Config{ID: "w1", TenantID: team, Enabled: true, BotIDs: []string{"fixer-bot"}}
 		if tune != nil {
 			tune(s, &integ, &cfg)
 		}
@@ -176,6 +176,18 @@ func TestAutofixRefusesWhatItMust(t *testing.T) {
 			},
 			botID:   "reviewer-bot",
 			because: "pr_url is a caller-chosen launch var; unchecked it would aim a mutating bot at any repo the connection reaches",
+		},
+		{
+			// Mutation witnessed: the webhookLiveness check in the auto-fix
+			// lane removed → the fixer launches → red (both cases).
+			name: "the webhook is disabled", inputs: gatingInputs, botID: "reviewer-bot",
+			tune:    func(_ *Server, _ *forge.RepoIntegration, c *webhooks.Config) { c.Enabled = false },
+			because: "a disabled webhook launches nothing at ingress, so no lane may launch through it (#4024)",
+		},
+		{
+			name: "the webhook's provisioning epoch is retired", inputs: gatingInputs, botID: "reviewer-bot",
+			tune:    func(_ *Server, _ *forge.RepoIntegration, c *webhooks.Config) { c.ProvisionIntegrationID = "i-retired" },
+			because: "a retired epoch launches nothing at ingress, so no lane may launch through it (#4024)",
 		},
 		{
 			name: "the fixer is not permitted on the webhook", inputs: gatingInputs, botID: "reviewer-bot",
@@ -549,7 +561,7 @@ func TestAutofixLaunchesTheFixerOnARedGate(t *testing.T) {
 	}
 	s.forgeIntegrations = ints
 	if err := s.webhookConfigs.Create(context.Background(), webhooks.Config{
-		ID: "w1", TenantID: team, BotIDs: []string{"fixer-bot"},
+		ID: "w1", TenantID: team, Enabled: true, BotIDs: []string{"fixer-bot"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -694,7 +706,7 @@ func TestAutofixOnGitLabResolvesTheHeadRepo(t *testing.T) {
 			}
 			s.forgeIntegrations = ints
 			if err := s.webhookConfigs.Create(context.Background(), webhooks.Config{
-				ID: "w1", TenantID: team, BotIDs: []string{"fixer-bot"},
+				ID: "w1", TenantID: team, Enabled: true, BotIDs: []string{"fixer-bot"},
 			}); err != nil {
 				t.Fatal(err)
 			}

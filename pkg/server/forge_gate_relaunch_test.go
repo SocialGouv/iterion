@@ -78,7 +78,7 @@ func TestGateRelaunch(t *testing.T) {
 			BotIDs: []string{botID}, WebhookID: "w1",
 			LaunchVars: map[string]string{gateContextVar: gateNm},
 		}
-		cfg := webhooks.Config{ID: "w1", TenantID: team, BotIDs: []string{botID}}
+		cfg := webhooks.Config{ID: "w1", TenantID: team, Enabled: true, BotIDs: []string{botID}}
 		if tune != nil {
 			tune(s, &integ, &cfg)
 		}
@@ -628,6 +628,24 @@ func TestGateRelaunch(t *testing.T) {
 			t.Fatal("relaunched a bot the operator has since removed from the repo")
 		}
 	})
+
+	// Ingress's liveness verdict governs the replay too (#4024).
+	//
+	// Mutation witnessed: the webhookLiveness check in the relaunch lane
+	// removed → relaunched → red (both cases).
+	for name, off := range map[string]func(*webhooks.Config){
+		"disabled":             func(c *webhooks.Config) { c.Enabled = false },
+		"provisioning retired": func(c *webhooks.Config) { c.ProvisionIntegrationID = "i-retired" },
+	} {
+		t.Run("a webhook "+name+" relaunches nothing", func(t *testing.T) {
+			w := build(t, func(_ *Server, _ *forge.RepoIntegration, c *webhooks.Config) { off(c) })
+			runID := seedDeadRun(t, w.s)
+			_ = w.s.reconcileGateForRun(context.Background(), terminalEvent(runID))
+			if *w.launched != 0 {
+				t.Fatalf("relaunched through a webhook that is %s", name)
+			}
+		})
+	}
 
 	// A relaunch that cannot START — a deploy window, a queue blip, the
 	// 2026-08-26 plugin-source parse error — is retried on a backoff and
