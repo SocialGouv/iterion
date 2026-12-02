@@ -5,6 +5,7 @@ package main
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/url"
@@ -472,7 +473,10 @@ func (a *App) RemoveProject(id string) error {
 // stop (stopRegisteredDaemon) and removes its discovery file. Best-effort
 // — the daemon also removes the file on graceful shutdown, but doing it here
 // makes the post-condition explicit and survives a daemon that fails
-// to clean up on its way down.
+// to clean up on its way down. An entry that names another project (two
+// directories can share a registry key) is left alone, and so is the
+// entry of a live daemon the stop did not reach: it still holds the
+// project, and the quit dialog lists daemons from their entries.
 func (a *App) stopDaemonForRemovedProject(projectDir string) {
 	if projectDir == "" {
 		return
@@ -490,9 +494,14 @@ func (a *App) stopDaemonForRemovedProject(projectDir string) {
 		_ = os.Remove(target)
 		return
 	}
-	if info.PID > 0 {
-		if err := stopRegisteredDaemon(info); err != nil {
-			log.Printf("desktop: stop daemon pid=%d of removed project %s: %v", info.PID, projectDir, err)
+	if info.ProjectDir != "" && !sameProjectDir(info.ProjectDir, projectDir) {
+		log.Printf("desktop: registry entry %s names project %s, not the removed %s: left alone", target, info.ProjectDir, projectDir)
+		return
+	}
+	if err := stopRegisteredDaemon(info); err != nil {
+		log.Printf("desktop: stop daemon pid=%d of removed project %s: %v", info.PID, projectDir, err)
+		if !errors.Is(err, errStaleRegistryEntry) {
+			return
 		}
 	}
 	_ = os.Remove(target)

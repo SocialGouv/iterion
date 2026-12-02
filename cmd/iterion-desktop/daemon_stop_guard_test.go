@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -130,5 +131,57 @@ func writeStaleRegistryEntry(t *testing.T, project string, info daemonInfo) {
 	}
 	if err := os.WriteFile(target, payload, 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// listeningURL is a loopback URL a listener answers on until the test ends.
+func listeningURL(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	return "http://" + ln.Addr().String() + "/"
+}
+
+// "/a/b" and "/a-b" share one registry key, so removing the first project
+// reads the second one's entry: its live daemon is not the removed
+// project's, and neither is its entry.
+func TestStopDaemonForRemovedProject_LeavesAnotherProjectsDaemonAlone(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("ITERION_HOME", home)
+	removed := filepath.Join(home, "a", "b")
+	other := filepath.Join(home, "a-b")
+	if daemonInfoPath(removed) != daemonInfoPath(other) {
+		t.Fatalf("test premise: %s and %s no longer share a registry file", removed, other)
+	}
+	pid, done := startStopWaiter(t)
+	writeStaleRegistryEntry(t, other, daemonInfo{URL: listeningURL(t), PID: pid, ProjectDir: other})
+
+	(&App{}).stopDaemonForRemovedProject(removed)
+
+	assertStillRunning(t, done, "stopDaemonForRemovedProject of an aliased project")
+	if _, err := os.Stat(daemonInfoPath(other)); err != nil {
+		t.Fatalf("registry entry of project %s removed with project %s: %v", other, removed, err)
+	}
+}
+
+// A live daemon the stop request does not reach (on Windows, one started
+// by an older Studio) still holds its project: its entry stays, so the
+// quit dialog still lists it.
+func TestStopDaemonForRemovedProject_KeepsTheEntryOfADaemonItCouldNotStop(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("ITERION_HOME", home)
+	project := filepath.Join(home, "project")
+	orig := requestDaemonStop
+	t.Cleanup(func() { requestDaemonStop = orig })
+	requestDaemonStop = func(pid int) error { return fmt.Errorf("daemon pid=%d accepts no stop request", pid) }
+	writeStaleRegistryEntry(t, project, daemonInfo{URL: listeningURL(t), PID: os.Getpid(), ProjectDir: project})
+
+	(&App{}).stopDaemonForRemovedProject(project)
+
+	if _, err := os.Stat(daemonInfoPath(project)); err != nil {
+		t.Fatalf("registry entry of a live daemon the stop did not reach was removed: %v", err)
 	}
 }

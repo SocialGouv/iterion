@@ -4,11 +4,13 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"time"
 )
@@ -195,9 +197,30 @@ func daemonAlive(pid int, url string) bool {
 // alone would reach.
 func stopRegisteredDaemon(info daemonInfo) error {
 	if !daemonAlive(info.PID, info.URL) {
-		return fmt.Errorf("no live daemon at pid=%d url=%s: its registry entry is stale, nothing stopped", info.PID, info.URL)
+		return fmt.Errorf("no live daemon at pid=%d url=%s: %w, nothing stopped", info.PID, info.URL, errStaleRegistryEntry)
 	}
-	return stopDaemonProcess(info.PID)
+	return requestDaemonStop(info.PID)
+}
+
+// requestDaemonStop is stopDaemonProcess; a variable so tests can stand in
+// a stop request the daemon refuses.
+var requestDaemonStop = stopDaemonProcess
+
+// errStaleRegistryEntry marks a registry entry that names no live daemon.
+// Any other stopRegisteredDaemon error comes from a live daemon that the
+// stop request did not reach.
+var errStaleRegistryEntry = errors.New("its registry entry is stale")
+
+// sameProjectDir reports whether a registry entry's recorded project is
+// the given one. encodeProjectDirKey maps distinct directories to one key
+// ("/a/b" and "/a-b"), so one registry file can hold another project's
+// entry. Windows paths compare case-insensitively.
+func sameProjectDir(recorded, projectDir string) bool {
+	a, b := filepath.Clean(recorded), filepath.Clean(projectDir)
+	if goruntime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
 }
 
 // activeRunsOnDaemon probes a daemon's HTTP surface for in-flight runs
