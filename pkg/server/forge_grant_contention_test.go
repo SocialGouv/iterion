@@ -71,7 +71,7 @@ func TestValkeyGrantUpdate_EndlessContentionEndsInAnError(t *testing.T) {
 type releaseFailingStore struct{ ForgePublishTokenStore }
 
 func (s releaseFailingStore) update(token string, fn func(*ForgePublishGrant)) (bool, error) {
-	if g, ok := s.ForgePublishTokenStore.lookup(token); ok {
+	if g, ok := s.lookup(token); ok {
 		probe := g
 		probe.AlertDismissals = slices.Clone(g.AlertDismissals)
 		probe.ReviewLaunches = slices.Clone(g.ReviewLaunches)
