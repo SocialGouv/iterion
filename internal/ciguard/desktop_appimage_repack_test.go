@@ -255,14 +255,19 @@ func TestTheStagedAppDirIsReadableUnderARestrictiveUmask(t *testing.T) {
 	span := stagingSpan(t)
 
 	checkout := t.TempDir()
+	// The sources the staging span copies, relative to the fixture checkout's
+	// build/ directory. The test writes them and reads no repository file; the
+	// read scan of scripts/ci/affected joins a literal path (or a Join tail of
+	// literals) to the repository root, where build/ exists, so the fixture
+	// path is composed before the Join.
 	sources := map[string]fs.FileMode{
-		"build/bin/iterion-desktop-linux-amd64": 0o700,
-		"build/appicon.png":                     0o600,
-		"build/linux/iterion.desktop":           0o600,
-		"build/linux/AppImage/AppRun":           0o600,
+		"bin/iterion-desktop-linux-amd64": 0o700,
+		"appicon.png":                     0o600,
+		"linux/iterion.desktop":           0o600,
+		"linux/AppImage/AppRun":           0o600,
 	}
 	for rel, mode := range sources {
-		path := filepath.Join(checkout, filepath.FromSlash(rel))
+		path := filepath.Join(checkout, filepath.FromSlash("build/"+rel))
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			t.Fatal(err)
 		}
