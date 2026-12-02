@@ -2266,16 +2266,22 @@ HTTP status, so its rendered 400 remains unclassified as a parameter refusal.
 > startup — with `PYTHONHOME`/`PYTHONSTARTUP`, `RUBYOPT`, `PERL5OPT`/
 > `PERL5LIB`, `JAVA_TOOL_OPTIONS`/`JDK_JAVA_OPTIONS`/`CLASSPATH`,
 > `CLOUDSDK_PYTHON`), the agent config homes including opencode's
-> (`OPENCODE_CONFIG*`, `OPENCODE_PERMISSION`), `ANTHROPIC_UNIX_SOCKET`
+> (`OPENCODE_CONFIG*`, `OPENCODE_PERMISSION`), the claude CLI's own shell
+> choices (`CLAUDE_CODE_SHELL_PREFIX` — the program its commands run
+> through, a stdio MCP server's start included, measured —
+> `CLAUDE_CODE_SHELL`, `CLAUDE_CODE_GIT_BASH_PATH`), `ANTHROPIC_UNIX_SOCKET`
 > (the claude CLI's own client dials it — a reader no grep sees), the
 > `XDG_*`/`NIX_*`/`LD_*`/`NPM_CONFIG_*` families, `HOME` and its Windows
 > spellings (`USERPROFILE`, `HOMEDRIVE`/`HOMEPATH` — Git for Windows'
 > `HOME` when none is set — `APPDATA`, `LOCALAPPDATA`; refused on every
-> OS, like every name here), the config-dir names and the TLS trust roots (`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`,
+> OS, like every name here), `PROGRAMDATA` (the vendored MSAL behind
+> azidentity detects Azure Arc and trusts its secret file there), the config-dir names and the TLS trust roots (`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`,
 > `AWS_CA_BUNDLE` — the vendored AWS SDK reads it into the S3 blob
 > store's client; `internal/envtrust`
-> `execution.go`, the execution portion of the devcontainer deny table,
-> one inventory both gates read). The same opt-in answers it — these names
+> `execution.go`, the execution portion of the devcontainer deny table
+> and wider than it — the Windows homes and `PROGRAMDATA` are refused at
+> the plant alone; pkg/sandbox/devcontainer's partition test holds the
+> shared names). The same opt-in answers it — these names
 > have legitimate lives in an operator's own file, and the operator
 > decides. And a VALUE spelling shell execution — `$(...)`,
 > `<(...)`/`>(...)`, backticks, or
