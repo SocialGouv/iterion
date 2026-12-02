@@ -31,7 +31,7 @@ func TestRewind_aRunHeldWarmIsParkedFirst(t *testing.T) {
 	cp := &store.Checkpoint{NodeID: "verify", Outputs: outputsOf("survey", "plan", "implement"), InteractionID: "int-42"}
 	hold := func(t *testing.T, st store.RunStore, runID string) time.Time {
 		t.Helper()
-		now := time.Now().UTC()
+		now := time.Now().UTC().Truncate(time.Millisecond)
 		if ok, err := store.AsWarmHoldStore(st).SetWarmHold(context.Background(), runID, store.WarmHold{Since: now, Until: now.Add(15 * time.Minute), NodeID: "verify", InteractionID: "int-42", RunnerID: "runner-a"}); err != nil || !ok {
 			t.Fatalf("hold: %v %v", ok, err)
 		}
@@ -64,6 +64,22 @@ func TestRewind_aRunHeldWarmIsParkedFirst(t *testing.T) {
 		}
 		if r, _ := st.LoadRun(context.Background(), runID); r.Checkpoint == nil || r.Checkpoint.NodeID != "verify" || r.Checkpoint.InteractionID != "int-42" {
 			t.Fatalf("a refused rewind wrote: %+v", r.Checkpoint)
+		}
+	})
+	t.Run("held again after the park", func(t *testing.T) {
+		svc, st, runID := seedRun(t, linearBot, cp, store.RunStatusPausedWaitingHuman)
+		since := hold(t, st, runID)
+		svc.publisher = &parkingPublisher{park: func(ctx context.Context, id string) error {
+			ws := store.AsWarmHoldStore(st)
+			if err := ws.ClearWarmHold(ctx, id, since); err != nil {
+				return err
+			}
+			next := since.Add(time.Second)
+			_, err := ws.SetWarmHold(ctx, id, store.WarmHold{Since: next, Until: next.Add(time.Hour), NodeID: "verify", InteractionID: "int-42"})
+			return err
+		}}
+		if _, err := svc.Rewind(context.Background(), RewindSpec{RunID: runID, NodeID: "implement"}); !errors.Is(err, ErrRunHeldWarm) {
+			t.Fatalf("Rewind under a new live hold: %v, want ErrRunHeldWarm", err)
 		}
 	})
 	t.Run("no publisher that parks", func(t *testing.T) {

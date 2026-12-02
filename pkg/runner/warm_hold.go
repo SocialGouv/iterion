@@ -143,19 +143,16 @@ type warmRequest struct {
 // continuation's claim does it in the same write (a status transition ends a
 // hold).
 func (r *Runner) awaitWarm(ctx context.Context, msg *queue.RunMessage, held *runtime.HeldSandbox, window time.Duration) (warmWake, time.Time) {
-	since := time.Now().UTC()
+	// Whole milliseconds: what the run document keeps, so the hold this
+	// runner re-reads is the one it wrote (store.ValidateWarmHold).
+	since := time.Now().UTC().Truncate(time.Millisecond)
 	idCtx := store.WithIdentity(context.WithoutCancel(ctx), msg.TenantID, msg.OwnerID)
 	hold := store.WarmHold{
-		Since: since, Until: since.Add(window), NodeID: held.NodeID(), InteractionID: held.InteractionID(),
+		Since: since, Until: since.Add(window).Truncate(time.Millisecond), NodeID: held.NodeID(), InteractionID: held.InteractionID(),
 		Pool: msg.RunnerPool, RunnerID: r.cfg.RunnerID,
 	}
-	ok, err := store.AsWarmHoldStore(r.cfg.Store).SetWarmHold(idCtx, msg.RunID, hold)
-	if err != nil || !ok {
-		if err != nil {
-			r.cfg.Logger.Warn("runner: run %s: record its warm hold: %v — parked", msg.RunID, err)
-		}
-		return warmWake{outcome: warmSuperseded}, since
-	}
+	// Subscribed before the hold is recorded: once the hold reads live, a
+	// request that finds no subscriber means its runner is gone.
 	requests := make(chan warmRequest, 8)
 	unsubscribe, err := r.warmTransport.SubscribeWarm(ctx, msg.RunID, store.LeaseIdentity{TenantID: msg.TenantID, Pool: msg.RunnerPool}, func(cmd queue.WarmCommand, reply func(queue.WarmReply)) {
 		select {
@@ -182,6 +179,13 @@ func (r *Runner) awaitWarm(ctx context.Context, msg *queue.RunMessage, held *run
 			}
 		}
 	}()
+	ok, err := store.AsWarmHoldStore(r.cfg.Store).SetWarmHold(idCtx, msg.RunID, hold)
+	if err != nil || !ok {
+		if err != nil {
+			r.cfg.Logger.Warn("runner: run %s: record its warm hold: %v — parked", msg.RunID, err)
+		}
+		return warmWake{outcome: warmSuperseded}, since
+	}
 	r.emitWarm(idCtx, msg.RunID, store.EventRunWarmHeld, map[string]any{
 		"until": hold.Until.Format(time.RFC3339Nano), "node_id": hold.NodeID, "interaction_id": hold.InteractionID, "pool": hold.Pool,
 	})
@@ -300,7 +304,7 @@ func (r *Runner) continueWarm(ctx context.Context, msg *queue.RunMessage, hold *
 // ended it.
 func (r *Runner) parkWarm(ctx context.Context, msg *queue.RunMessage, engine *runtime.Engine, held *runtime.HeldSandbox, since time.Time, wake warmWake) error {
 	outcome := wake.outcome
-	result := error(runtime.ErrRunPaused)
+	result := runtime.ErrRunPaused
 	if wake.cancelled {
 		outcome = warmSuperseded
 		if errors.Is(context.Cause(ctx), runtime.ErrRunCancelled) {

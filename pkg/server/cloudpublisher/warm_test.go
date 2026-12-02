@@ -18,10 +18,11 @@ import (
 // warmFake is the warm subject as the publisher sees it: the commands sent,
 // and the holder's answer to each kind.
 type warmFake struct {
-	mu     sync.Mutex
-	sent   []queue.WarmCommand
-	answer func(queue.WarmCommand) (queue.WarmReply, error)
-	onPark func()
+	mu      sync.Mutex
+	sent    []queue.WarmCommand
+	answer  func(queue.WarmCommand) (queue.WarmReply, error)
+	onPark  func()
+	parkErr error
 }
 
 func (f *warmFake) run(_ context.Context, _ string, cmd queue.WarmCommand, _ store.LeaseIdentity, _ time.Duration) (queue.WarmReply, error) {
@@ -31,6 +32,9 @@ func (f *warmFake) run(_ context.Context, _ string, cmd queue.WarmCommand, _ sto
 	if cmd.Kind == queue.WarmPark {
 		if f.onPark != nil {
 			f.onPark()
+		}
+		if f.parkErr != nil {
+			return queue.WarmReply{}, f.parkErr
 		}
 		return queue.WarmReply{Outcome: queue.WarmParked}, nil
 	}
@@ -82,7 +86,7 @@ func newWarmPublisherRig(t *testing.T, held bool) *warmPublisherRig {
 		t.Fatal(err)
 	}
 	if held {
-		now := time.Now().UTC()
+		now := time.Now().UTC().Truncate(time.Millisecond)
 		if ok, err := st.SetWarmHold(g.ctx, g.runID, store.WarmHold{Since: now, Until: now.Add(15 * time.Minute), NodeID: "gate", InteractionID: "i-1", RunnerID: "runner-a"}); err != nil || !ok {
 			t.Fatalf("hold: %v %v", ok, err)
 		}
@@ -180,6 +184,8 @@ func TestSubmitResume_onlyAPlainAnswerToAHeldRunGoesWarm(t *testing.T) {
 		{"forced", true, runview.ResumeSpec{Force: true}},
 		{"a frozen re-admission", true, runview.ResumeSpec{Frozen: &runview.FrozenResume{}}},
 		{"automatic", true, runview.ResumeSpec{Automatic: true}},
+		{"a restated budget", true, runview.ResumeSpec{Budget: &ir.BudgetOverrides{UnlimitedWorkflow: true}}},
+		{"a restated codemode bound", true, runview.ResumeSpec{CodemodeBounds: &ir.CodemodeBounds{}}},
 		{"accepting a scratch loss", true, runview.ResumeSpec{AcceptScratchLoss: true}},
 		{"another expected status", true, runview.ResumeSpec{ExpectedStatus: store.RunStatusFailedResumable}},
 	} {
@@ -230,4 +236,83 @@ func TestParkWarmHold(t *testing.T) {
 			t.Fatalf("ParkWarmHold on a run nobody holds: %v, sent %v", err, g.fake.kinds())
 		}
 	})
+}
+
+// The holder claimed the run and its reply was lost: the run left its pause
+// at the answer's revision, so the answer was applied — reported as such,
+// never as a failure of the cold path.
+func TestSubmitResume_aLostReplyAfterTheClaimIsAContinuation(t *testing.T) {
+	g := newWarmPublisherRig(t, true)
+	g.fake.answer = func(queue.WarmCommand) (queue.WarmReply, error) {
+		if err := g.st.UpdateRunStatus(g.ctx, g.runID, store.RunStatusRunning, ""); err != nil {
+			t.Error(err)
+		}
+		return queue.WarmReply{}, natsq.ErrWarmTimeout
+	}
+	if err := g.resume(t, runview.ResumeSpec{}); err != nil {
+		t.Fatalf("SubmitResume: %v, want the continuation reported", err)
+	}
+	if len(g.published) != 0 {
+		t.Fatalf("published %d cold resume(s) for a run that continued", len(g.published))
+	}
+}
+
+// A team moved to another runner pool is refused by name on the cold path:
+// its answer never reaches the warm holder on the old pool.
+func TestSubmitResume_aRemappedPoolNeverGoesWarm(t *testing.T) {
+	g := newWarmPublisherRig(t, true)
+	r := g.load(t)
+	r.RunnerPool = "old-pool"
+	if err := g.st.SaveRun(g.ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	g.fake.answer = func(queue.WarmCommand) (queue.WarmReply, error) {
+		return queue.WarmReply{Outcome: queue.WarmContinued}, nil
+	}
+	_ = g.resume(t, runview.ResumeSpec{})
+	if kinds := g.fake.kinds(); len(kinds) != 0 {
+		t.Fatalf("sent %v to the old pool's holder", kinds)
+	}
+}
+
+// A hold no runner answers for, on a run whose lease nobody holds, is a dead
+// runner's: the park clears it and the mutation proceeds. A live lease waits.
+// A new hold (the run continued and paused again) is parked too, never taken
+// for a cleared one.
+func TestParkWarmHold_deadAndRenewedHolds(t *testing.T) {
+	prevSettle, prevPoll := warmParkSettle, warmPollEvery
+	warmParkSettle, warmPollEvery = 300*time.Millisecond, 10*time.Millisecond
+	t.Cleanup(func() { warmParkSettle, warmPollEvery = prevSettle, prevPoll })
+
+	for _, locked := range []bool{false, true} {
+		g := newWarmPublisherRig(t, true)
+		g.fake.parkErr = natsq.ErrWarmNoHolder
+		g.p.runLocked = func(context.Context, string) (bool, error) { return locked, nil }
+		err := g.p.ParkWarmHold(g.ctx, g.runID)
+		if !locked && (err != nil || g.load(t).WarmHold != nil) {
+			t.Fatalf("dead holder: %v, hold %+v — want it cleared and the mutation free", err, g.load(t).WarmHold)
+		}
+		if locked && !errors.Is(err, runview.ErrRunHeldWarm) {
+			t.Fatalf("no responder under a held lease: %v, want ErrRunHeldWarm", err)
+		}
+	}
+
+	g := newWarmPublisherRig(t, true)
+	parks := 0
+	g.fake.onPark = func() {
+		parks++
+		cur := g.load(t)
+		if err := g.st.ClearWarmHold(g.ctx, g.runID, cur.WarmHold.Since); err != nil {
+			t.Error(err)
+		}
+		if parks == 1 {
+			next := cur.WarmHold.Since.Add(time.Second)
+			if ok, err := g.st.SetWarmHold(g.ctx, g.runID, store.WarmHold{Since: next, Until: next.Add(time.Hour), NodeID: "gate", InteractionID: "i-1"}); err != nil || !ok {
+				t.Errorf("renew: %v %v", ok, err)
+			}
+		}
+	}
+	if err := g.p.ParkWarmHold(g.ctx, g.runID); err != nil || parks != 2 || g.load(t).WarmHoldLive(time.Now()) {
+		t.Fatalf("renewed hold: err=%v parks=%d live=%v — want both holds parked", err, parks, g.load(t).WarmHoldLive(time.Now()))
+	}
 }

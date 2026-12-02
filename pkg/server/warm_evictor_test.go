@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/SocialGouv/iterion/pkg/queue"
+	natsq "github.com/SocialGouv/iterion/pkg/queue/nats"
 	"github.com/SocialGouv/iterion/pkg/store"
 )
 
@@ -142,5 +143,62 @@ func TestWarmEvictor_anUnreadableBacklogEvictsNothing(t *testing.T) {
 	g.ev.pass(context.Background())
 	if got := g.parkedRuns(); len(got) != 0 {
 		t.Fatalf("parked %v on an unreadable backlog", got)
+	}
+}
+
+// A hold no runner answers for (its runner died) frees no runner: the next
+// oldest hold is parked in the same pass, and the dead one never jams the
+// pool. A refusal is passed over the same way.
+func TestWarmEvictor_aDeadOrRefusingHolderYieldsToTheNextOldest(t *testing.T) {
+	for _, dead := range []struct {
+		name  string
+		reply queue.WarmReply
+		err   error
+	}{{"no holder", queue.WarmReply{}, natsq.ErrWarmNoHolder}, {"refused", queue.WarmReply{Outcome: queue.WarmRefused}, nil}} {
+		t.Run(dead.name, func(t *testing.T) {
+			g := newEvictorRig(t)
+			g.hold("run-a-ghost", "", g.now.Add(-10*time.Minute))
+			g.hold("run-b-live", "", g.now.Add(-time.Minute))
+			g.backlog[""] = 1
+			send := g.ev.send
+			g.ev.send = func(ctx context.Context, runID string, cmd queue.WarmCommand, id store.LeaseIdentity, to time.Duration) (queue.WarmReply, error) {
+				if _, err := send(ctx, runID, cmd, id, to); err != nil {
+					return queue.WarmReply{}, err
+				}
+				if runID == "run-a-ghost" {
+					return dead.reply, dead.err
+				}
+				return queue.WarmReply{Outcome: queue.WarmParked}, nil
+			}
+			g.ev.pass(context.Background())
+			if got := g.parkedRuns(); len(got) != 2 || got[1] != "run-b-live" || g.ev.pending[""] != "run-b-live" {
+				t.Fatalf("asked %v, pending %q — want the live hold parked behind the dead one", got, g.ev.pending[""])
+			}
+		})
+	}
+}
+
+// An eviction lands when its runner lets the run's lease go — after its
+// post-engine steps, before the fetch that takes the waiting delivery — not
+// when its hold clears: no second runner for the same waiting launch.
+func TestWarmEvictor_waitsForTheEvictedRunsLeaseBeforeTheNext(t *testing.T) {
+	g := newEvictorRig(t)
+	old := g.now.Add(-10 * time.Minute)
+	g.hold("run-a-old", "", old)
+	g.hold("run-b-young", "", g.now.Add(-time.Minute))
+	g.backlog[""] = 1
+	locked := true
+	g.ev.locked = func(context.Context, string) (bool, error) { return locked, nil }
+	ctx := context.Background()
+	g.ev.pass(ctx)
+	g.release("run-a-old", old)
+	g.ev.pass(ctx)
+	if got := g.parkedRuns(); len(got) != 1 {
+		t.Fatalf("parked %v while the evicted run's lease was still held", got)
+	}
+	locked = false
+	g.ev.pass(ctx)
+	if got := g.parkedRuns(); len(got) != 2 || got[1] != "run-b-young" {
+		t.Fatalf("parked %v, want the next once the lease is free and the launch still waits", got)
 	}
 }

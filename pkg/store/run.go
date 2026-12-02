@@ -1634,9 +1634,8 @@ type Run struct {
 	// The resume replays it: the pool and the strategy freeze, the entry
 	// choice re-resolves per attempt.
 	PoolAttachment *RunPoolAttachment `json:"pool_attachment,omitempty" bson:"pool_attachment,omitempty"`
-	// RunPolicy is the run policy (pkg/runpolicy) resolved for this run:
-	// at launch, and again at every cold resume, so a changed setting
-	// applies from the next attempt. Nil for runs launched before it
+	// RunPolicy is the run policy (pkg/runpolicy) resolved for this run at
+	// its launch, like RetryPolicy. Nil for runs launched before it
 	// existed: they keep the behaviour they were launched with (a pause
 	// parks at once).
 	RunPolicy *RunPolicySnapshot `json:"run_policy,omitempty" bson:"run_policy,omitempty"`

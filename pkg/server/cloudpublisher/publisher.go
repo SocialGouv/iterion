@@ -237,6 +237,8 @@ type Publisher struct {
 	cancelRun          func(string, store.LeaseIdentity) error
 	// warmRun sends a command on a run's warm subject (ADR-183, warm.go).
 	warmRun func(ctx context.Context, runID string, cmd queue.WarmCommand, admitted store.LeaseIdentity, timeout time.Duration) (queue.WarmReply, error)
+	// runLocked reports whether a runner holds the run's lease (natsq).
+	runLocked func(ctx context.Context, runID string) (bool, error)
 	// maxPayload reports the NATS server-negotiated max message size so
 	// the offload path can size a RunMessage against it. Nil (the default
 	// in unit tests) disables IR offload — the message is published as-is.
@@ -572,6 +574,7 @@ func New(cfg Config) (*Publisher, error) {
 	}
 	p.cancelRun = cfg.NATS.CancelRun
 	p.warmRun = cfg.NATS.WarmRun
+	p.runLocked = cfg.NATS.IsRunLocked
 	p.maxPayload = cfg.NATS.MaxPayload
 	return p, nil
 }

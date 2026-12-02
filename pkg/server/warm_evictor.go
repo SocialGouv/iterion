@@ -96,6 +96,7 @@ func (s *Server) newWarmEvictor() *warmEvictor {
 		},
 		send:    sender.WarmRun,
 		now:     time.Now,
+		locked:  s.queue.IsRunLocked,
 		infof:   s.infof,
 		warnf:   s.warnf,
 		pending: map[string]string{},
@@ -128,8 +129,11 @@ type warmEvictor struct {
 	backlog func(ctx context.Context, pool string) (uint64, error)
 	send    func(ctx context.Context, runID string, cmd queue.WarmCommand, admitted store.LeaseIdentity, timeout time.Duration) (queue.WarmReply, error)
 	now     func() time.Time
-	infof   func(format string, args ...any)
-	warnf   func(format string, args ...any)
+	// locked reports whether a runner holds the run's lease; nil when the
+	// queue cannot say, and an eviction then lands with its hold's clear.
+	locked func(ctx context.Context, runID string) (bool, error)
+	infof  func(format string, args ...any)
+	warnf  func(format string, args ...any)
 	// pending is, per pool, the run this net parked last: no second
 	// eviction in the pool while that hold still reads live.
 	pending map[string]string
@@ -151,7 +155,11 @@ func (e *warmEvictor) pass(ctx context.Context) lease.PassVerdict {
 		}
 		verdict.Succeeded()
 		if last, ok := e.pending[pool]; ok {
-			if heldStill(holds, last) {
+			// One eviction at a time: the last one is landing while its
+			// hold reads live, and while its runner still holds the run's
+			// lease — its post-engine steps, then the fetch that takes
+			// the waiting delivery.
+			if heldStill(holds, last) || e.stillLocked(ctx, last) {
 				continue
 			}
 			delete(e.pending, pool)
@@ -167,17 +175,32 @@ func (e *warmEvictor) pass(ctx context.Context) lease.PassVerdict {
 		if waiting == 0 {
 			continue
 		}
-		oldest := holds[0]
-		_, err = e.send(ctx, oldest.RunID, queue.WarmCommand{Kind: queue.WarmPark, Reason: "evicted"},
-			store.LeaseIdentity{TenantID: oldest.TenantID, Pool: pool}, warmEvictParkTimeout)
-		if err != nil && !errors.Is(err, natsq.ErrWarmNoHolder) {
-			e.warnf("warm evictor: park run %s (pool %q): %v", oldest.RunID, pool, err)
-			continue
+		// Oldest first. A hold no runner answers for (its runner died; it
+		// expires at its until) or one its holder refused frees nothing:
+		// the next oldest is parked in the same pass.
+		for _, h := range holds {
+			reply, err := e.send(ctx, h.RunID, queue.WarmCommand{Kind: queue.WarmPark, Reason: "evicted"},
+				store.LeaseIdentity{TenantID: h.TenantID, Pool: pool}, warmEvictParkTimeout)
+			if errors.Is(err, natsq.ErrWarmNoHolder) || (err == nil && reply.Outcome == queue.WarmRefused) {
+				continue
+			}
+			if err != nil {
+				e.warnf("warm evictor: park run %s (pool %q): %v — counted as parking", h.RunID, pool, err)
+			}
+			e.pending[pool] = h.RunID
+			e.infof("warm evictor: pool %q has %d waiting deliver(ies) — parked run %s, held warm since %s", pool, waiting, h.RunID, h.Hold.Since.Format(time.RFC3339))
+			break
 		}
-		e.pending[pool] = oldest.RunID
-		e.infof("warm evictor: pool %q has %d waiting deliver(ies) — parked run %s, held warm since %s", pool, waiting, oldest.RunID, oldest.Hold.Since.Format(time.RFC3339))
 	}
 	return verdict.Verdict()
+}
+
+func (e *warmEvictor) stillLocked(ctx context.Context, runID string) bool {
+	if e.locked == nil {
+		return false
+	}
+	locked, err := e.locked(ctx, runID)
+	return err == nil && locked
 }
 
 func heldStill(holds []store.WarmHoldRef, runID string) bool {

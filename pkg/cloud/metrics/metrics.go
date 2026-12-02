@@ -55,9 +55,9 @@ type Registry struct {
 	// Warm pauses (ADR-183): the runs this runner keeps warm at a human
 	// gate, how each hold ended (continued|expired|evicted|drained|
 	// superseded|cancelled|refused), and how long it lasted.
-	WarmHolds             prometheus.Gauge
-	WarmHoldOutcomesTotal *prometheus.CounterVec
-	WarmHoldSeconds       prometheus.Histogram
+	WarmHolds               prometheus.Gauge
+	WarmHoldOutcomesTotal   *prometheus.CounterVec
+	WarmHoldSeconds         prometheus.Histogram
 	RunnerAdmissionRejected *prometheus.CounterVec // reason (schema|future_epoch)
 	RolloutEpochRegression  *prometheus.CounterVec // component (server|runner)
 

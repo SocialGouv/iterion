@@ -162,6 +162,29 @@ func (g *warmRig) start(ctx context.Context) <-chan error {
 	return done
 }
 
+// awaitHeld waits until the runner both answers the run's warm subject and
+// has recorded its hold: what the server reads before it sends an answer.
+func (g *warmRig) awaitHeld() {
+	g.t.Helper()
+	g.fake.awaitHeld(g.t, g.msg.RunID)
+	awaitHoldLive(g.t, g.st, g.msg.RunID)
+}
+
+func awaitHoldLive(t *testing.T, st store.RunStore, runID string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		r, err := st.LoadRun(context.Background(), runID)
+		if err == nil && r.WarmHoldLive(time.Now()) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("run %s: no live hold recorded (err %v)", runID, err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 func (g *warmRig) wait(done <-chan error) error {
 	g.t.Helper()
 	select {
@@ -207,7 +230,7 @@ func (g *warmRig) answer(cas int64) (queue.WarmReply, error) {
 func TestWarmHold_anAnswerInTheWindowContinuesInPlace(t *testing.T) {
 	g := newWarmRig(t, "run-warm-answer", "15m")
 	done := g.start(context.Background())
-	g.fake.awaitHeld(t, g.msg.RunID)
+	g.awaitHeld()
 	paused := g.run()
 	if !paused.WarmHoldLive(time.Now()) || paused.WarmHold.RunnerID != "runner-a" || paused.WarmHold.NodeID != "gate" {
 		t.Fatalf("hold %+v, want this runner's, live, at gate", paused.WarmHold)
@@ -234,7 +257,7 @@ func TestWarmHold_anAnswerInTheWindowContinuesInPlace(t *testing.T) {
 func TestWarmHold_theWindowsEndParksAndTheAnswerResumesCold(t *testing.T) {
 	g := newWarmRig(t, "run-warm-expire", "50ms")
 	done := g.start(context.Background())
-	g.fake.awaitHeld(t, g.msg.RunID)
+	g.awaitHeld()
 	if err := g.wait(done); !errors.Is(err, runtime.ErrRunPaused) {
 		t.Fatalf("delivery: %v, want ErrRunPaused", err)
 	}
@@ -277,7 +300,7 @@ func TestWarmHold_anEvictionAndADrainPark(t *testing.T) {
 	t.Run("evicted", func(t *testing.T) {
 		g := newWarmRig(t, "run-warm-evicted", "15m")
 		done := g.start(context.Background())
-		g.fake.awaitHeld(t, g.msg.RunID)
+		g.awaitHeld()
 		reply, err := g.fake.send(t, g.msg.RunID, queue.WarmCommand{Kind: queue.WarmPark, Reason: warmEvicted})
 		if err != nil || reply.Outcome != queue.WarmParked {
 			t.Fatalf("park: %+v, %v", reply, err)
@@ -292,7 +315,7 @@ func TestWarmHold_anEvictionAndADrainPark(t *testing.T) {
 	t.Run("drained", func(t *testing.T) {
 		g := newWarmRig(t, "run-warm-drained", "15m")
 		done := g.start(context.Background())
-		g.fake.awaitHeld(t, g.msg.RunID)
+		g.awaitHeld()
 		if err := g.r.Shutdown(context.Background()); err != nil {
 			t.Fatalf("Shutdown: %v", err)
 		}
@@ -321,7 +344,7 @@ func TestWarmHold_anEvictionAndADrainPark(t *testing.T) {
 func TestWarmHold_aLostWakeFallsBackCold(t *testing.T) {
 	g := newWarmRig(t, "run-warm-lost", "15m")
 	done := g.start(context.Background())
-	g.fake.awaitHeld(t, g.msg.RunID)
+	g.awaitHeld()
 	r := g.run()
 	if _, claimed, err := store.AsRevisionQueuedFlipper(g.st).FlipRevisionToQueued(context.Background(), r.ID, store.RunStatusPausedWaitingHuman, time.Now(), r.CASVersion); err != nil || !claimed {
 		t.Fatalf("cold claim: %v %v", claimed, err)
@@ -344,7 +367,7 @@ func TestWarmHold_aWarmAnswerAndAColdClaimNeverBothWin(t *testing.T) {
 	t.Run("warm first", func(t *testing.T) {
 		g := newWarmRig(t, "run-race-warm-first", "15m")
 		done := g.start(context.Background())
-		g.fake.awaitHeld(t, g.msg.RunID)
+		g.awaitHeld()
 		r := g.run()
 		if reply, err := g.answer(r.CASVersion); err != nil || reply.Outcome != queue.WarmContinued {
 			t.Fatalf("answer: %+v %v", reply, err)
@@ -359,7 +382,7 @@ func TestWarmHold_aWarmAnswerAndAColdClaimNeverBothWin(t *testing.T) {
 	t.Run("cold first", func(t *testing.T) {
 		g := newWarmRig(t, "run-race-cold-first", "15m")
 		done := g.start(context.Background())
-		g.fake.awaitHeld(t, g.msg.RunID)
+		g.awaitHeld()
 		r := g.run()
 		if _, claimed, err := store.AsRevisionQueuedFlipper(g.st).FlipRevisionToQueued(context.Background(), r.ID, store.RunStatusPausedWaitingHuman, time.Now(), r.CASVersion); err != nil || !claimed {
 			t.Fatalf("cold claim: %v %v", claimed, err)
@@ -382,7 +405,7 @@ func TestWarmHold_aCancelEndsTheDeliveryCancelled(t *testing.T) {
 	g := newWarmRig(t, "run-warm-cancel", "15m")
 	ctx, cancel := context.WithCancelCause(context.Background())
 	done := g.start(ctx)
-	g.fake.awaitHeld(t, g.msg.RunID)
+	g.awaitHeld()
 	cancel(runtime.ErrRunCancelled)
 	if err := g.wait(done); !errors.Is(err, runtime.ErrRunCancelled) {
 		t.Fatalf("delivery: %v, want ErrRunCancelled", err)
@@ -399,7 +422,7 @@ func TestWarmHold_theDeliveryDeadlineBoundsTheWindow(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), warmDeadlineMargin+time.Minute)
 	defer cancel()
 	done := g.start(ctx)
-	g.fake.awaitHeld(t, g.msg.RunID)
+	g.awaitHeld()
 	r := g.run()
 	if r.WarmHold == nil || r.WarmHold.Until.After(time.Now().Add(time.Minute+time.Second)) {
 		t.Fatalf("hold %+v, want it ended a margin before the delivery's deadline, not at 15m", r.WarmHold)
@@ -416,7 +439,7 @@ func TestWarmHold_theDeliveryDeadlineBoundsTheWindow(t *testing.T) {
 func TestWarmHold_aCancelSeenOnTheRunEndsTheDeliveryCancelled(t *testing.T) {
 	g := newWarmRig(t, "run-warm-cancel-doc", "15m")
 	done := g.start(context.Background())
-	g.fake.awaitHeld(t, g.msg.RunID)
+	g.awaitHeld()
 	if err := g.st.UpdateRunStatus(context.Background(), g.msg.RunID, store.RunStatusCancelled, "cancelled by operator"); err != nil {
 		t.Fatal(err)
 	}
@@ -463,6 +486,7 @@ func TestExecuteRun_aHumanGatePauseStaysWarmAndItsAnswerFinishesTheDelivery(t *t
 	done := make(chan error, 1)
 	go func() { done <- r.executeRun(ctx, msg, nil, nil) }()
 	fake.awaitHeld(t, runID)
+	awaitHoldLive(t, fs, runID)
 	paused, err := fs.LoadRun(ctx, runID)
 	if err != nil {
 		t.Fatal(err)
@@ -509,7 +533,7 @@ func TestWarmHold_aContinuationReassertsTheDeliverysPlaces(t *testing.T) {
 			g.msg.Capacity = &queue.CapacityAdmission{Holds: []store.CapacityHold{{Subject: "fp-1", Token: adm.At}}}
 			ctx := withCapacityGuard(bg, g.r.newCapacityGuard(g.msg, 1, iterlog.Nop()))
 			done := g.start(ctx)
-			g.fake.awaitHeld(t, g.msg.RunID)
+			g.awaitHeld()
 			if lost {
 				if err := ledger.ReleaseCredSlot(bg, "fp-1", g.msg.RunID, adm.At); err != nil {
 					t.Fatal(err)

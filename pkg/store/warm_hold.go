@@ -49,6 +49,11 @@ func ValidateWarmHold(h WarmHold) error {
 		return fmt.Errorf("%w: since and until are required", ErrWarmHoldInvalid)
 	case !h.Until.After(h.Since):
 		return fmt.Errorf("%w: until %s is not after since %s", ErrWarmHoldInvalid, h.Until.Format(time.RFC3339Nano), h.Since.Format(time.RFC3339Nano))
+	case !h.Since.Equal(h.Since.Truncate(time.Millisecond)) || !h.Until.Equal(h.Until.Truncate(time.Millisecond)):
+		// Mongo keeps milliseconds: an instant finer than that reads back
+		// different from what its writer holds, and the writer's own
+		// comparison of since — the identity of its hold — would fail.
+		return fmt.Errorf("%w: since %s and until %s must be whole milliseconds, what every store keeps", ErrWarmHoldInvalid, h.Since.Format(time.RFC3339Nano), h.Until.Format(time.RFC3339Nano))
 	}
 	return nil
 }

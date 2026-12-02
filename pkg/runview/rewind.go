@@ -425,6 +425,9 @@ func (s *Service) Rewind(ctx context.Context, spec RewindSpec) (*RewindResult, e
 		if err := spec.ExpectOrigin.Verify(run); err != nil {
 			return nil, fmt.Errorf("runview: rewind: %w", err)
 		}
+		if run.WarmHoldLive(time.Now()) {
+			return nil, fmt.Errorf("runview: rewind: %w: run %s is held warm again", ErrRunHeldWarm, run.ID)
+		}
 		if !isRewindableStatus(run.Status) {
 			return nil, fmt.Errorf("%w: %s (rewindable: %s)",
 				ErrRewindNotRewindable, run.Status, joinStatuses(rewindableStatuses))

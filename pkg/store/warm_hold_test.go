@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
@@ -45,6 +46,26 @@ func TestHumanPauseWarmWindowReadsTheSnapshotAndRefusesGarbage(t *testing.T) {
 		got, err := c.run.HumanPauseWarmWindow()
 		if (err != nil) != c.err || got != c.want {
 			t.Errorf("%s: got (%s, %v), want (%s, error=%v)", c.name, got, err, c.want, c.err)
+		}
+	}
+}
+
+// Mongo keeps milliseconds: a hold written finer than that reads back
+// different from what its writer holds, and the writer's own comparison of
+// its since would take its hold for another's. Refused at the store's door,
+// on every twin, so a filesystem test sees what only Mongo would.
+func TestValidateWarmHoldRefusesInstantsFinerThanAMillisecond(t *testing.T) {
+	ms := time.Date(2026, 12, 2, 18, 0, 0, 123_000_000, time.UTC)
+	ok := WarmHold{Since: ms, Until: ms.Add(time.Minute), NodeID: "gate"}
+	if err := ValidateWarmHold(ok); err != nil {
+		t.Fatalf("a millisecond hold refused: %v", err)
+	}
+	for _, h := range []WarmHold{
+		{Since: ms.Add(time.Nanosecond), Until: ms.Add(time.Minute), NodeID: "gate"},
+		{Since: ms, Until: ms.Add(time.Minute + time.Microsecond), NodeID: "gate"},
+	} {
+		if err := ValidateWarmHold(h); !errors.Is(err, ErrWarmHoldInvalid) {
+			t.Errorf("hold %v → %v, want ErrWarmHoldInvalid", h, err)
 		}
 	}
 }

@@ -70,7 +70,7 @@ func (d *shutdownCountingDriver) Start(ctx context.Context, p sandbox.PreparedSp
 
 func (d *shutdownCountingDriver) counts() (pods, shutdowns int) {
 	d.podDriver.mu.Lock()
-	pods = len(d.podDriver.pods)
+	pods = len(d.pods)
 	d.podDriver.mu.Unlock()
 	d.mu.Lock()
 	defer d.mu.Unlock()
