@@ -126,6 +126,10 @@ quarantined flakes are skipped as in `tests.yml`.
   a newer push replaces the waiting one.
 - **It is advisory.** No ruleset requires its checks, so a red run blocks no
   merge; nothing in it uses `continue-on-error`, so red means red.
+- **Its build cache.** `actions/setup-go` saves the Go build cache only
+  after a green job (`post-if: success()`), and the lane's three jobs share
+  one cache key: while every job is red, no run saves it, so each run
+  compiles cold, bounded by its job's 60-minute ceiling.
 - **Who reads it.** `main-watch` watches `🧪 Tests` only. The v8 Windows track
   owner reads this lane and files a ticket when a test that passed in the
   previous run on `main` fails (the push witness or the nightly): every job is
@@ -153,13 +157,19 @@ quarantined flakes are skipped as in `tests.yml`.
   package gains a Windows-only file the lane does not test (or does not
   compile on windows/amd64 with its tags) unless the guard exempts the
   package by name with a reason (`e2e`), keeps both `paths` filters equal,
-  free of negations and over every package of the lane, refuses what would
-  make a step test less than it names (a `go test` argument beyond
-  `-mod=vendor`, `-count=1`, `-timeout`, `-tags`, the quarantine `-skip` and
-  package paths; two `go test` in one step; a step condition; a `needs:`),
-  keeps every job's check
-  name off the required and held contexts, and requires `-count=1` on every
-  `go test` of every workflow.
+  free of negations and over every package of the lane, keeps its
+  pull request branch filters equal to `tests.yml`'s, executes every step
+  with a fake Go and refuses what would make a step test less than it names
+  (a `go test` argument beyond `-mod=vendor`, `-count=1`, `-timeout`,
+  `-tags`, the quarantine `-skip` and package paths; a `-skip` other than the
+  one `scripts/ci/testquarantine` printed from
+  `scripts/ci/test-quarantine.tsv`; a `GOFLAGS` at `go test`, an `env:` key
+  other than `CGO_ENABLED`, a write to `$GITHUB_ENV` or `$GITHUB_PATH`, an
+  action other than checkout and setup-go, any other Go command; a step that
+  stays green when its `go test` fails, fails when it passes, or runs it after
+  a refused quarantine read; two `go test` in one step; a step condition; a
+  `needs:`), keeps every job's check name off the required and held contexts,
+  and requires `-count=1` on every `go test` of every workflow.
 
 Reproduce a compile check from Linux: `GOOS=windows CGO_ENABLED=0 go vet
 -mod=vendor ./pkg/store/...` (add `-tags desktop` for `./cmd/iterion-desktop/`).

@@ -2,10 +2,13 @@ package ciguard
 
 import (
 	"cmp"
+	"fmt"
 	"go/build"
 	"go/build/constraint"
 	"io/fs"
+	"maps"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -44,8 +47,10 @@ var windowsLaneExempt = map[string]string{
 type windowsWorkflow struct {
 	On struct {
 		PullRequest struct {
-			Types []string `yaml:"types"`
-			Paths []string `yaml:"paths"`
+			Types          []string `yaml:"types"`
+			Branches       []string `yaml:"branches"`
+			BranchesIgnore []string `yaml:"branches-ignore"`
+			Paths          []string `yaml:"paths"`
 		} `yaml:"pull_request"`
 		Push struct {
 			Branches []string `yaml:"branches"`
@@ -59,18 +64,29 @@ type windowsWorkflow struct {
 		Group            string `yaml:"group"`
 		CancelInProgress string `yaml:"cancel-in-progress"`
 	} `yaml:"concurrency"`
+	Defaults struct {
+		Run struct {
+			Shell string `yaml:"shell"`
+		} `yaml:"run"`
+	} `yaml:"defaults"`
+	Env  map[string]string `yaml:"env"`
 	Jobs map[string]struct {
-		Name            string `yaml:"name"`
-		If              string `yaml:"if"`
-		RunsOn          string `yaml:"runs-on"`
-		TimeoutMinutes  int    `yaml:"timeout-minutes"`
-		Needs           any    `yaml:"needs"`
-		ContinueOnError any    `yaml:"continue-on-error"`
+		Name            string            `yaml:"name"`
+		If              string            `yaml:"if"`
+		RunsOn          string            `yaml:"runs-on"`
+		TimeoutMinutes  int               `yaml:"timeout-minutes"`
+		Needs           any               `yaml:"needs"`
+		Defaults        any               `yaml:"defaults"`
+		Env             map[string]string `yaml:"env"`
+		ContinueOnError any               `yaml:"continue-on-error"`
 		Steps           []struct {
-			Name            string `yaml:"name"`
-			If              string `yaml:"if"`
-			Run             string `yaml:"run"`
-			ContinueOnError any    `yaml:"continue-on-error"`
+			Name            string            `yaml:"name"`
+			If              string            `yaml:"if"`
+			Uses            string            `yaml:"uses"`
+			Run             string            `yaml:"run"`
+			Shell           string            `yaml:"shell"`
+			Env             map[string]string `yaml:"env"`
+			ContinueOnError any               `yaml:"continue-on-error"`
 		} `yaml:"steps"`
 	} `yaml:"jobs"`
 }
@@ -143,8 +159,9 @@ func testsOnDemandClause(t *testing.T) string {
 // TestWindowsLaneAsksForCIAsTestsDoes pins the Windows lane's pull request
 // predicate to tests.yml's (#3738): a pull request runs the lane exactly when
 // it runs the light layer — labelled `ci:run` or `ci:full`, opened by a bot,
-// or from a fork — and on the same activity types, so labelling `ci:run`
-// starts both. Every other event runs it. A lane that drifted would either
+// or from a fork — on the same activity types, so labelling `ci:run`
+// starts both, and on the same base-branch filters, so a pull request to
+// `main` meets both. Every other event runs it. A lane that drifted would either
 // spend a Windows runner on every session push or stay silent on the pull
 // request that asked for CI.
 func TestWindowsLaneAsksForCIAsTestsDoes(t *testing.T) {
@@ -160,7 +177,9 @@ func TestWindowsLaneAsksForCIAsTestsDoes(t *testing.T) {
 	var tests struct {
 		On struct {
 			PullRequest struct {
-				Types []string `yaml:"types"`
+				Types          []string `yaml:"types"`
+				Branches       []string `yaml:"branches"`
+				BranchesIgnore []string `yaml:"branches-ignore"`
 			} `yaml:"pull_request"`
 		} `yaml:"on"`
 	}
@@ -169,6 +188,10 @@ func TestWindowsLaneAsksForCIAsTestsDoes(t *testing.T) {
 	}
 	if len(tests.On.PullRequest.Types) == 0 || !slices.Equal(wf.On.PullRequest.Types, tests.On.PullRequest.Types) {
 		t.Errorf("%s fires on pull_request types %v, %s on %v: labelling a pull request would start one and not the other", windowsWorkflowPath, wf.On.PullRequest.Types, workflowPaths[0], tests.On.PullRequest.Types)
+	}
+	lane, light := wf.On.PullRequest, tests.On.PullRequest
+	if !slices.Equal(lane.Branches, light.Branches) || !slices.Equal(lane.BranchesIgnore, light.BranchesIgnore) {
+		t.Errorf("%s filters pull_request on branches %v and branches-ignore %v, %s on %v and %v: a pull request to a base one filter drops would run one and not the other", windowsWorkflowPath, lane.Branches, lane.BranchesIgnore, workflowPaths[0], light.Branches, light.BranchesIgnore)
 	}
 }
 
@@ -231,79 +254,258 @@ func (r laneRun) covers(dir string) bool {
 // red tree never hides the next.
 const laneStepAfterAnother = "${{ !cancelled() }}"
 
-// laneQuarantineSkip is the one -skip value a lane `go test` may carry: the
-// quarantine list the step reads from scripts/ci/test-quarantine.tsv.
-const laneQuarantineSkip = `"$quarantine"`
+// laneEnvAllowed are the environment variables the lane's workflow, jobs and
+// steps may declare. Every other one is refused: GOFLAGS carries -run or
+// -skip into every `go test` without appearing on its command line, and
+// GOENV, GOTOOLCHAIN or PATH change which settings or which Go a step runs.
+var laneEnvAllowed = map[string]bool{"CGO_ENABLED": true}
 
-// windowsLaneRuns parses every `go test` command of the Windows lane. It
-// refuses what would make the lane test less than it names: a `needs:`,
-// which skips a job when the job it waits on fails; a step running two
-// `go test` commands, the second of which never runs once the first fails
-// under `set -e`; a step condition other than none on a job's first `go test`
-// step and laneStepAfterAnother on the steps after it; and any `go test`
-// argument but -mod=vendor, -count=1, -timeout, -tags, -skip
-// laneQuarantineSkip and ./package paths — a test filter (-run, -test.run,
-// -skip), a listing (-list), a compile-only flag (-c, -o, -exec) or a shell
-// operator (`|| true`) alike.
+// laneSetupActions are the actions a lane job may use, by reference prefix:
+// any other action could write the job's environment, GOFLAGS among it,
+// before its tests run.
+var laneSetupActions = []string{"actions/checkout@", "actions/setup-go@"}
+
+// laneFakeSkip is what the fake Go prints for the quarantine list.
+const laneFakeSkip = "^(TestQuarantined)$"
+
+// laneFakeGo stands in for Go when a lane step is executed: `go run` of
+// scripts/ci/testquarantine records its arguments, prints laneFakeSkip and
+// exits $QUARANTINE_EXIT; `go test` records its arguments and $GOFLAGS and
+// exits $TEST_EXIT; every other Go command fails, so a step that rewrites
+// Go's settings (`go env -w GOFLAGS=…`) does not pass.
+const laneFakeGo = `#!/bin/sh
+case "$1" in
+  run)
+    case "$*" in
+      *./scripts/ci/testquarantine*)
+        printf '%s\n' "$@" > "$QUARANTINE_ARGS"
+        printf '%s\n' '` + laneFakeSkip + `'
+        exit "$QUARANTINE_EXIT"
+        ;;
+    esac
+    exit 92
+    ;;
+  test)
+    shift
+    { printf '%s\n' "$@"; printf 'GOFLAGS=%s\n' "$GOFLAGS"; printf '%s\n' '--end--'; } >> "$TEST_ARGS"
+    exit "$TEST_EXIT"
+    ;;
+esac
+exit 93
+`
+
+// laneExec is what one execution of a lane step showed.
+type laneExec struct {
+	err    error
+	output string
+	// tests holds the arguments after `test` of each `go test`, and goflags
+	// the $GOFLAGS each one ran under.
+	tests   [][]string
+	goflags []string
+	// quarantine holds the arguments of the testquarantine `go run`, nil
+	// when the step never ran it.
+	quarantine []string
+	// envWrites is what the step appended to $GITHUB_ENV and $GITHUB_PATH,
+	// which reach the job's later steps.
+	envWrites string
+}
+
+// execLaneStep runs a lane step's script the way GitHub's `shell: bash` does
+// (`bash --noprofile --norc -eo pipefail`), in a scratch directory, with the
+// environment the workflow, its job and the step declare and laneFakeGo
+// first on PATH: what it observes is the argv and environment the shell
+// hands to `go test`, and the step's exit status for a given `go test` exit.
+func execLaneStep(t *testing.T, bash, script string, env map[string]string, testExit, quarantineExit string) laneExec {
+	t.Helper()
+	dir := t.TempDir()
+	at := func(name string) string { return filepath.Join(dir, name) }
+	if err := os.WriteFile(at("go"), []byte(laneFakeGo), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(at("step.sh"), []byte(script), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(bash, "--noprofile", "--norc", "-eo", "pipefail", at("step.sh"))
+	cmd.Dir = dir
+	for k, v := range env {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	cmd.Env = append(cmd.Env,
+		"PATH="+dir+string(os.PathListSeparator)+"/usr/bin:/bin",
+		"HOME="+dir,
+		"GITHUB_ENV="+at("github-env"),
+		"GITHUB_PATH="+at("github-path"),
+		"TEST_ARGS="+at("test-args"),
+		"QUARANTINE_ARGS="+at("quarantine-args"),
+		"TEST_EXIT="+testExit,
+		"QUARANTINE_EXIT="+quarantineExit,
+	)
+	out, err := cmd.CombinedOutput()
+	ex := laneExec{err: err, output: string(out)}
+	readIfAny := func(name string) string {
+		raw, err := os.ReadFile(at(name))
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		return string(raw)
+	}
+	for block := range strings.SplitSeq(readIfAny("test-args"), "--end--\n") {
+		if block == "" {
+			continue
+		}
+		lines := strings.Split(strings.TrimSuffix(block, "\n"), "\n")
+		last := lines[len(lines)-1]
+		flags, ok := strings.CutPrefix(last, "GOFLAGS=")
+		if !ok {
+			t.Fatalf("the fake go recorded %q without its GOFLAGS line", block)
+		}
+		ex.tests = append(ex.tests, lines[:len(lines)-1])
+		ex.goflags = append(ex.goflags, flags)
+	}
+	if q := readIfAny("quarantine-args"); q != "" {
+		ex.quarantine = strings.Split(strings.TrimSuffix(q, "\n"), "\n")
+	}
+	ex.envWrites = readIfAny("github-env") + readIfAny("github-path")
+	return ex
+}
+
+// checkLaneEnv refuses an `env:` key of the lane outside laneEnvAllowed.
+func checkLaneEnv(t *testing.T, where string, env map[string]string) {
+	t.Helper()
+	for key := range env {
+		if !laneEnvAllowed[key] {
+			t.Errorf("%s: %s declares `env: %s`, outside the variables the lane allows (laneEnvAllowed): an environment variable such as GOFLAGS filters every `go test` without appearing on its command line", windowsWorkflowPath, where, key)
+		}
+	}
+}
+
+// windowsLaneRuns EXECUTES every `run:` step of the Windows lane with a fake
+// Go (execLaneStep) and returns the `go test` each one ran. It refuses what
+// would make the lane test less than it names:
+//   - a `needs:`, which skips a job when the job it waits on fails;
+//   - a step condition other than none on a job's first `run:` step and
+//     laneStepAfterAnother on the steps after it;
+//   - a shell other than the workflow's bash default, an action outside
+//     laneSetupActions, an `env:` key outside laneEnvAllowed, a write to
+//     $GITHUB_ENV or $GITHUB_PATH, a $GOFLAGS set at `go test`, or any Go
+//     command but the quarantine read and `go test` — each a channel that
+//     filters the tests off their command line;
+//   - a `run:` step that runs other than exactly one `go test`, succeeds when
+//     its `go test` fails (`set +e`, an EXIT trap, `|| true`), fails when it
+//     passes, or reaches `go test` when the quarantine list is refused;
+//   - a quarantine not read from scripts/ci/test-quarantine.tsv in -skip
+//     mode, or a -skip other than the value that read printed;
+//   - and any `go test` argument but -mod=vendor, -count=1 (required),
+//     -timeout, -tags, that -skip and ./package paths: a test filter (-run,
+//     -test.run), a listing (-list) or a compile-only flag (-c, -o, -exec)
+//     alike.
 func windowsLaneRuns(t *testing.T, wf windowsWorkflow) []laneRun {
 	t.Helper()
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Fatalf("the Windows lane guard executes the lane's steps with bash: %v", err)
+	}
+	if wf.Defaults.Run.Shell != "bash" {
+		t.Errorf("%s runs its steps with the default shell %q, want bash: this guard executes them with bash", windowsWorkflowPath, wf.Defaults.Run.Shell)
+	}
+	checkLaneEnv(t, "the workflow", wf.Env)
 	var runs []laneRun
 	for name, job := range wf.Jobs {
 		if job.Needs != nil {
 			t.Errorf("%s job %q declares `needs: %v`: a lane job waiting on another is skipped when that one fails, so one red tree would hide the next", windowsWorkflowPath, name, job.Needs)
 		}
-		testSteps := 0
+		if job.Defaults != nil {
+			t.Errorf("%s job %q declares `defaults:`, which can change the shell this guard executes its steps with", windowsWorkflowPath, name)
+		}
+		checkLaneEnv(t, "job "+name, job.Env)
+		runSteps := 0
 		for _, st := range job.Steps {
-			cmds := slices.DeleteFunc(shellCommands(st.Run), func(cmd string) bool { return !goTestCommand.MatchString(cmd) })
-			if len(cmds) == 0 {
+			where := fmt.Sprintf("job %q step %q", name, cmp.Or(st.Name, st.Uses))
+			checkLaneEnv(t, where, st.Env)
+			if st.Run == "" {
+				if !slices.ContainsFunc(laneSetupActions, func(a string) bool { return strings.HasPrefix(st.Uses, a) }) {
+					t.Errorf("%s %s uses %q, outside the actions the lane allows (laneSetupActions): an action can write the job's environment, GOFLAGS among it", windowsWorkflowPath, where, st.Uses)
+				}
 				continue
 			}
-			if len(cmds) > 1 {
-				t.Errorf("%s job %q step %q runs %d `go test` commands: under `set -e` a failing one ends the step before the next runs — one `go test` per step", windowsWorkflowPath, name, st.Name, len(cmds))
+			if st.Shell != "" {
+				t.Errorf("%s %s sets `shell: %s`: this guard executes the lane's steps with the workflow's bash", windowsWorkflowPath, where, st.Shell)
 			}
 			want := ""
-			if testSteps > 0 {
+			if runSteps > 0 {
 				want = laneStepAfterAnother
 			}
-			testSteps++
+			runSteps++
 			if st.If != want {
-				t.Errorf("%s job %q step %q runs `go test` on `if:` %q, want %q: a step condition would skip a tree the lane names", windowsWorkflowPath, name, st.Name, st.If, want)
+				t.Errorf("%s %s runs on `if:` %q, want %q: a step condition would skip a tree the lane names", windowsWorkflowPath, where, st.If, want)
 			}
-			for _, cmd := range cmds {
-				r := laneRun{job: name, tags: map[string]bool{}}
-				fields := strings.Fields(cmd)
-				if len(fields) < 2 || fields[0] != "go" || fields[1] != "test" {
-					t.Errorf("%s job %q step %q: the command does not start with `go test`, so this guard cannot read what it tests: %s", windowsWorkflowPath, name, st.Name, cmd)
-					continue
-				}
-				for i := 2; i < len(fields); i++ {
-					f := fields[i]
-					switch {
-					case f == "-mod=vendor" || f == "-count=1":
-					case f == "-timeout" && i+1 < len(fields):
-						i++
-					case f == "-skip" && i+1 < len(fields) && fields[i+1] == laneQuarantineSkip:
-						i++
-					case f == "-tags" && i+1 < len(fields):
-						i++
-						for tag := range strings.SplitSeq(fields[i], ",") {
-							r.tags[tag] = true
-						}
-					case strings.HasPrefix(f, "-tags="):
-						for tag := range strings.SplitSeq(strings.TrimPrefix(f, "-tags="), ",") {
-							r.tags[tag] = true
-						}
-					case strings.HasPrefix(f, "./"):
-						r.patterns = append(r.patterns, strings.TrimPrefix(f, "./"))
-					default:
-						t.Errorf("%s job %q runs `go test` with %q, outside the arguments the lane allows (windowsLaneRuns): a filter, a listing, a compile-only flag or a shell operator tests less than the packages it names: %s", windowsWorkflowPath, name, f, cmd)
+			env := maps.Clone(wf.Env)
+			if env == nil {
+				env = map[string]string{}
+			}
+			maps.Copy(env, job.Env)
+			maps.Copy(env, st.Env)
+
+			pass := execLaneStep(t, bash, st.Run, env, "0", "0")
+			if pass.err != nil {
+				t.Errorf("%s %s fails though its `go test` passes (%v): a command after it would hide a package or a test:\n%s", windowsWorkflowPath, where, pass.err, pass.output)
+				continue
+			}
+			if pass.envWrites != "" {
+				t.Errorf("%s %s writes %q to $GITHUB_ENV or $GITHUB_PATH, which reaches the job's later steps unseen by this guard", windowsWorkflowPath, where, pass.envWrites)
+			}
+			if len(pass.tests) != 1 {
+				t.Errorf("%s %s runs %d `go test` commands, want exactly one: under `set -e` a failing one ends the step before the next runs", windowsWorkflowPath, where, len(pass.tests))
+				continue
+			}
+			if at := slices.Index(pass.quarantine, "-list"); at < 0 || at+1 == len(pass.quarantine) || pass.quarantine[at+1] != quarantineList || !slices.Contains(pass.quarantine, "-skip") {
+				t.Errorf("%s %s does not read the quarantine from %s in -skip mode (testquarantine ran with %q)", windowsWorkflowPath, where, quarantineList, pass.quarantine)
+			}
+			if pass.goflags[0] != "" {
+				t.Errorf("%s %s runs `go test` under GOFLAGS=%q, which filters it off its command line", windowsWorkflowPath, where, pass.goflags[0])
+			}
+			argv := pass.tests[0]
+			r := laneRun{job: name, tags: map[string]bool{}}
+			counted := false
+			for i := 0; i < len(argv); i++ {
+				f := argv[i]
+				switch {
+				case f == "-count=1":
+					counted = true
+				case f == "-mod=vendor":
+				case f == "-timeout" && i+1 < len(argv):
+					i++
+				case f == "-skip" && i+1 < len(argv) && argv[i+1] == laneFakeSkip:
+					i++
+				case f == "-tags" && i+1 < len(argv):
+					i++
+					for tag := range strings.SplitSeq(argv[i], ",") {
+						r.tags[tag] = true
 					}
+				case strings.HasPrefix(f, "-tags="):
+					for tag := range strings.SplitSeq(strings.TrimPrefix(f, "-tags="), ",") {
+						r.tags[tag] = true
+					}
+				case strings.HasPrefix(f, "./"):
+					r.patterns = append(r.patterns, strings.TrimPrefix(f, "./"))
+				default:
+					t.Errorf("%s %s runs `go test` with %q, outside the arguments the lane allows (windowsLaneRuns): a filter, a listing, a compile-only flag or a -skip other than the quarantine tests less than the packages it names: go test %q", windowsWorkflowPath, where, f, argv)
 				}
-				if len(r.patterns) == 0 {
-					t.Fatalf("%s job %q runs `go test` with no ./package argument: %s", windowsWorkflowPath, name, cmd)
-				}
-				runs = append(runs, r)
 			}
+			if !counted {
+				t.Errorf("%s %s runs `go test` without -count=1: a result cached by another run would be replayed as a pass: go test %q", windowsWorkflowPath, where, argv)
+			}
+			if len(r.patterns) == 0 {
+				t.Fatalf("%s %s runs `go test` with no ./package argument: go test %q", windowsWorkflowPath, where, argv)
+			}
+
+			if fail := execLaneStep(t, bash, st.Run, env, "1", "0"); fail.err == nil {
+				t.Errorf("%s %s succeeds when its `go test` fails: a red tree would read green:\n%s", windowsWorkflowPath, where, fail.output)
+			}
+			if refused := execLaneStep(t, bash, st.Run, env, "0", "7"); refused.err == nil || len(refused.tests) != 0 {
+				t.Errorf("%s %s runs `go test` (%d times, step error %v) after the quarantine list was refused: an empty -skip would put every flake back", windowsWorkflowPath, where, len(refused.tests), refused.err)
+			}
+			runs = append(runs, r)
 		}
 	}
 	if len(runs) == 0 {

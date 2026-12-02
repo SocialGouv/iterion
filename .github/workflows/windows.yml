@@ -140,8 +140,11 @@ jobs:
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
-          # GitHub-hosted: the build cache restores; -count=1 keeps every
-          # test result out of it (ADR-105).
+          # setup-go saves the build cache only after a green job (its
+          # `post-if: success()`), and the three jobs share one key: while
+          # every job of the lane is red, no run saves it and each run
+          # compiles cold. -count=1 keeps every test result out of the cache
+          # (ADR-105).
           cache: true
       - name: Store tests
         # The quarantined flakes (scripts/ci/test-quarantine.tsv) are skipped
