@@ -12,17 +12,21 @@ import (
 type workspaceHostRoute struct {
 	Method  string // "" = any method
 	Pattern string // the path a client calls, in ServeMux pattern spelling
-	// Sources are the path literals workspace.go matches the request
-	// against to reach this route: an exact path, or the prefix of a forward.
+	// Sources are the path literals the WorkspaceHost sources match the
+	// request against to reach this route: an exact path, or the prefix of
+	// a forward.
 	Sources []string
 	Answer  string
 }
 
 // workspaceHostAPIRoutes is the inventory of WorkspaceHost's /api surface.
 // No mux records it, so the mux walk cannot hold it: the AST scan of
-// TestTheWorkspaceHostRoutesAreInventoried holds this list to the path
-// literals of workspace.go both ways, so a route added to the switch is
-// unlisted until it is written here.
+// TestTheWorkspaceHostRoutesAreInventoried holds this list, both ways, to
+// the path literals of every non-test source declaring a WorkspaceHost
+// method, and the Method of the entries sharing a literal to the methods
+// the case clause or if condition matching it names, so a path or a method
+// added to the switch is unlisted until it is written here. A path the code
+// computes (a prefix stripped, then compared) is out of the scan's reach.
 var workspaceHostAPIRoutes = []workspaceHostRoute{
 	{Method: "GET", Pattern: "/api/projects", Sources: []string{"/api/projects"}, Answer: "the host: the registered projects"},
 	{Method: "POST", Pattern: "/api/projects", Sources: []string{"/api/projects"}, Answer: "the host: register a project (a cross-origin `Origin` is refused)"},
@@ -50,12 +54,15 @@ func renderWorkspaceHostSection(b *strings.Builder) {
 		"project server per registered project. It answers the routes below\n" +
 		"through its own path switch, not a recording mux: no table above holds\n" +
 		"them and the mux walk does not reach them. The AST scan of\n" +
-		"pkg/server/openapi_mux_walk_test.go holds this list to the path literals\n" +
-		"of workspace.go both ways. The routes the host answers itself carry no\n" +
-		"operator gate; a forwarded route meets its project server's. The table\n" +
-		"has no Spec column: the `/api/projects` rows share their paths with the\n" +
-		"published project routes above and a forward reaches what its server\n" +
-		"publishes, while the host's other routes are in no spec.\n\n")
+		"pkg/server/openapi_mux_walk_test.go holds this list, both ways, to the\n" +
+		"path literals of every source declaring a WorkspaceHost method, and each\n" +
+		"matched literal to the methods its case clause or if condition names; a\n" +
+		"path the code computes is out of its reach. The routes the host answers\n" +
+		"itself carry no operator gate; a forwarded route meets its project\n" +
+		"server's. The table has no Spec column: the `/api/projects` rows share\n" +
+		"their paths with the published project routes above and a forward\n" +
+		"reaches what its server publishes, while the host's other routes are in\n" +
+		"no spec.\n\n")
 	b.WriteString("| Method | Path | Answered by |\n|---|---|---|\n")
 	for _, r := range workspaceHostAPIRoutes {
 		fmt.Fprintf(b, "| `%s` | `%s` | %s |\n", displayMethod(r.Method), r.Pattern, r.Answer)

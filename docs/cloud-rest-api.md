@@ -34,7 +34,7 @@ tree both ways by `pkg/server/docs_rest_inventory_test.go` and to what the
 server's muxes actually serve by the runtime mux walk of
 `pkg/server/openapi_mux_walk_test.go`. The routes the `iterion studio`
 workspace host answers through its own path switch, outside every mux, are
-the annex's last section, held to `pkg/server/workspace.go` by the same
+the annex's last section, held to its WorkspaceHost sources by the same
 test file.
 
 (The `/api/v1/native`, `/api/v1/dispatcher` and run-token

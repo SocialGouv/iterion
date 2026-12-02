@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -350,21 +351,18 @@ func TestTheRecorderProbeBites(t *testing.T) {
 		t.Fatalf("a fully recorded mux reddened: %v", problems)
 	}
 	// Mounted on the router itself, past both tables.
-	m.router.Handle("GET /api/v1/native/board", ok)
+	m.recordedRouter.Handle("GET /api/v1/native/board", ok)
 	problems := unrecordedServedRoutes("probe", m, candidates)
 	if len(problems) != 1 || !strings.Contains(problems[0], "GET /api/v1/native/board") {
 		t.Fatalf("a route mounted past the recorder was not named: %v", problems)
 	}
 }
 
-// muxEscapes names every reach, in one parsed source file, past the
-// recording mux: a selector on the unexported router field (the
-// `s.mux.router.HandleFunc(...)` shape) and any use of net/http's own mux —
-// its type or its constructor, called or not, under whatever name the file
-// imports net/http by. The check is structural (go/ast), so a comment or a
-// string never trips it and no spelling slips past it.
-func muxEscapes(fset *token.FileSet, f *ast.File) []string {
-	httpNames := map[string]bool{}
+// httpImportNames returns the names a parsed file imports net/http under,
+// or a problem naming a dot-import, under which net/http's identifiers read
+// unqualified and no selector scan sees them.
+func httpImportNames(fset *token.FileSet, f *ast.File) (map[string]bool, string) {
+	names := map[string]bool{}
 	for _, imp := range f.Imports {
 		if imp.Path.Value != `"net/http"` {
 			continue
@@ -374,9 +372,35 @@ func muxEscapes(fset *token.FileSet, f *ast.File) []string {
 			name = imp.Name.Name
 		}
 		if name == "." {
-			return []string{fset.Position(imp.Pos()).String() + ": dot-imports net/http — its mux is reachable unqualified"}
+			return nil, fset.Position(imp.Pos()).String() + ": dot-imports net/http — its identifiers are reachable unqualified"
 		}
-		httpNames[name] = true
+		names[name] = true
+	}
+	return names, ""
+}
+
+// isHTTPSelector reports whether sel is net/http's name, under one of the
+// names the file imports net/http by.
+func isHTTPSelector(sel *ast.SelectorExpr, httpNames map[string]bool, name string) bool {
+	id, ok := sel.X.(*ast.Ident)
+	return ok && httpNames[id.Name] && sel.Sel.Name == name
+}
+
+// recordedRouterField is the recording mux's router field. A selector
+// naming it is a reach to the router: the name is distinctive, so no
+// unrelated field or method of the package trips the guard by sharing it.
+const recordedRouterField = "recordedRouter"
+
+// muxEscapes names every reach, in one parsed source file, past the
+// recording mux: a selector on its recordedRouter field (the
+// `s.mux.recordedRouter.HandleFunc(...)` shape) and any use of net/http's
+// own mux — its type or its constructor, called or not, under whatever name
+// the file imports net/http by. The check is structural (go/ast), so a
+// comment or a string never trips it and no spelling slips past it.
+func muxEscapes(fset *token.FileSet, f *ast.File) []string {
+	httpNames, dot := httpImportNames(fset, f)
+	if dot != "" {
+		return []string{dot}
 	}
 	var out []string
 	ast.Inspect(f, func(n ast.Node) bool {
@@ -384,33 +408,143 @@ func muxEscapes(fset *token.FileSet, f *ast.File) []string {
 		if !ok {
 			return true
 		}
-		switch sel.Sel.Name {
-		case "router":
+		switch {
+		case sel.Sel.Name == recordedRouterField:
 			out = append(out, fset.Position(sel.Sel.Pos()).String()+": reaches the recording mux's router")
-		case "ServeMux", "NewServeMux":
-			if id, ok := sel.X.(*ast.Ident); ok && httpNames[id.Name] {
-				out = append(out, fset.Position(sel.Sel.Pos()).String()+": uses net/http's "+sel.Sel.Name)
-			}
+		case isHTTPSelector(sel, httpNames, "ServeMux"), isHTTPSelector(sel, httpNames, "NewServeMux"):
+			out = append(out, fset.Position(sel.Sel.Pos()).String()+": uses net/http's "+sel.Sel.Name)
 		}
 		return true
 	})
 	return out
 }
 
+// recorderRouterCalls is the one router method each function of
+// route_recorder.go may call: the registrars, which record what they mount,
+// and the two serving reads. A new function that touches the router is
+// refused until it is written here.
+var recorderRouterCalls = map[string]string{
+	"recordingMux.Handle":     "Handle",
+	"recordingMux.HandleFunc": "HandleFunc",
+	"recordingMux.ServeHTTP":  "ServeHTTP",
+	"recordingMux.Handler":    "Handler",
+	"rawRegistrar.Handle":     "Handle",
+	"rawRegistrar.HandleFunc": "HandleFunc",
+}
+
+// enclosingDeclName names the declaration a node stack is inside:
+// "Recv.Method", "Func", or "package scope".
+func enclosingDeclName(stack []ast.Node) string {
+	for _, n := range stack {
+		fd, ok := n.(*ast.FuncDecl)
+		if !ok {
+			continue
+		}
+		if fd.Recv == nil || len(fd.Recv.List) == 0 {
+			return fd.Name.Name
+		}
+		recv := fd.Recv.List[0].Type
+		if star, ok := recv.(*ast.StarExpr); ok {
+			recv = star.X
+		}
+		if id, ok := recv.(*ast.Ident); ok {
+			return id.Name + "." + fd.Name.Name
+		}
+		return fd.Name.Name
+	}
+	return "package scope"
+}
+
+// inRecordedRouterField reports whether a node stack sits in the type of
+// the recordingMux.recordedRouter field.
+func inRecordedRouterField(stack []ast.Node) bool {
+	inType := false
+	for _, n := range stack {
+		if ts, ok := n.(*ast.TypeSpec); ok {
+			inType = ts.Name.Name == "recordingMux"
+		}
+		if fl, ok := n.(*ast.Field); ok && inType && len(fl.Names) == 1 && fl.Names[0].Name == recordedRouterField {
+			return true
+		}
+	}
+	return false
+}
+
+// recorderLeaks names every way route_recorder.go itself could hand the
+// router out past its tables: a function calling a router method
+// recorderRouterCalls does not grant it, the router taken as a value
+// (returned, assigned, passed, converted, a method value), a net/http mux
+// built outside newRecordingMux or more than once, and net/http's ServeMux
+// type named anywhere but the router field.
+func recorderLeaks(fset *token.FileSet, f *ast.File) []string {
+	httpNames, dot := httpImportNames(fset, f)
+	if dot != "" {
+		return []string{dot}
+	}
+	var out []string
+	built := 0
+	var stack []ast.Node
+	ast.Inspect(f, func(n ast.Node) bool {
+		if n == nil {
+			stack = stack[:len(stack)-1]
+			return true
+		}
+		stack = append(stack, n)
+		sel, ok := n.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		decl := enclosingDeclName(stack)
+		pos := fset.Position(sel.Sel.Pos()).String()
+		switch {
+		case sel.Sel.Name == recordedRouterField:
+			var method string
+			if len(stack) >= 3 {
+				if outer, ok := stack[len(stack)-2].(*ast.SelectorExpr); ok && outer.X == sel {
+					if call, ok := stack[len(stack)-3].(*ast.CallExpr); ok && call.Fun == outer {
+						method = outer.Sel.Name
+					}
+				}
+			}
+			switch {
+			case method == "":
+				out = append(out, pos+": "+decl+" takes the router as a value — it would leave the recorder")
+			case recorderRouterCalls[decl] != method:
+				out = append(out, pos+": "+decl+" calls the router's "+method+" — recorderRouterCalls does not grant it")
+			}
+		case isHTTPSelector(sel, httpNames, "NewServeMux"):
+			built++
+			if decl != "newRecordingMux" {
+				out = append(out, pos+": "+decl+" builds a net/http mux — only newRecordingMux may")
+			}
+		case isHTTPSelector(sel, httpNames, "ServeMux"):
+			if !inRecordedRouterField(stack) {
+				out = append(out, pos+": "+decl+" names net/http's ServeMux outside the recordingMux."+recordedRouterField+" field")
+			}
+		}
+		return true
+	})
+	if built != 1 {
+		out = append(out, fmt.Sprintf("%s: builds %d net/http mux(es) — want exactly the one newRecordingMux builds", fset.Position(f.Package).Filename, built))
+	}
+	return out
+}
+
 // The router is reachable only through the recording mux: no non-test
-// source of the package but route_recorder.go names the router field or
-// net/http's mux, so no registrar can mount a pattern the inventory and the
-// walk do not see.
+// source of the package but route_recorder.go names the recordedRouter
+// field or net/http's mux, and route_recorder.go calls the router only from
+// the functions recorderRouterCalls grants, so no registrar can mount a
+// pattern the inventory and the walk do not see.
 func TestEveryServerMuxIsARecordingMux(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatalf("read the server package: %v", err)
 	}
 	fset := token.NewFileSet()
-	read := 0
+	read, recorderRead := 0, false
 	for _, e := range entries {
 		name := e.Name()
-		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || name == "route_recorder.go" {
+		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 			continue
 		}
 		f, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
@@ -418,29 +552,39 @@ func TestEveryServerMuxIsARecordingMux(t *testing.T) {
 			t.Fatalf("parse %s: %v", name, err)
 		}
 		read++
+		if name == "route_recorder.go" {
+			recorderRead = true
+			for _, leak := range recorderLeaks(fset, f) {
+				t.Errorf("%s — the router leaves the recorder there, so a route can be mounted past its tables, the REST inventory and the mux walk", leak)
+			}
+			continue
+		}
 		for _, escape := range muxEscapes(fset, f) {
 			t.Errorf("%s — a route mounted there escapes the recording mux's tables, the REST inventory and the mux walk; mount through newRecordingMux's Handle/HandleFunc or its ServeMux registrar", escape)
 		}
 	}
-	if read < 100 {
-		t.Fatalf("read %d source file(s) of the server package — the guard went blind", read)
+	if read < 100 || !recorderRead {
+		t.Fatalf("read %d source file(s) of the server package, route_recorder.go read: %v — the guard went blind", read, recorderRead)
 	}
 }
 
 // The escape scan must name each spelling of a mount past the recorder and
-// stay silent on the recording mux's own registrars.
+// stay silent on the recording mux's own registrars and on an unrelated
+// field named router.
 func TestTheMuxEscapeScanBites(t *testing.T) {
 	const clean = `package server
 import "net/http"
-func (s *Server) ok() {
+type spine struct{ router func() string }
+func (s *Server) ok(sp spine) {
 	s.mux.HandleFunc("GET /api/a", nil)
 	s.mux.ServeMux.HandleFunc("GET /api/b", nil) // http.NewServeMux() in a comment
-	_ = "s.mux.router.Handle"
+	_ = "s.mux.recordedRouter.Handle"
+	_ = sp.router()
 	var _ http.Handler
 }
 `
 	cases := []struct{ name, body, want string }{
-		{"the router field", `s.mux.router.HandleFunc("GET /api/hidden", nil)`, "reaches the recording mux's router"},
+		{"the router field", `s.mux.recordedRouter.HandleFunc("GET /api/hidden", nil)`, "reaches the recording mux's router"},
 		{"the constructor", `_ = http.NewServeMux()`, "uses net/http's NewServeMux"},
 		{"the constructor as a value", `f := http.NewServeMux; _ = f`, "uses net/http's NewServeMux"},
 		{"new of the type", `_ = new(http.ServeMux)`, "uses net/http's ServeMux"},
@@ -456,7 +600,7 @@ func (s *Server) ok() {
 		return muxEscapes(fset, f)
 	}
 	if got := scan(clean); len(got) > 0 {
-		t.Fatalf("the recording mux's own registrars reddened: %v", got)
+		t.Fatalf("the recording mux's own registrars or an unrelated router field reddened: %v", got)
 	}
 	for _, c := range cases {
 		src := strings.Replace(clean, "\tvar _ http.Handler\n", "\tvar _ http.Handler\n\t"+c.body+"\n", 1)
@@ -474,95 +618,333 @@ func (s *Server) ok() {
 	}
 }
 
+// The recorder scan must stay silent on route_recorder.go as it stands and
+// name each way the file could hand the router out.
+func TestTheRecorderLeakScanBites(t *testing.T) {
+	source, err := os.ReadFile("route_recorder.go")
+	if err != nil {
+		t.Fatalf("read route_recorder.go: %v", err)
+	}
+	scan := func(src string) []string {
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, "route_recorder.go", src, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatalf("parse the probe: %v\n%s", err, src)
+		}
+		return recorderLeaks(fset, f)
+	}
+	if got := scan(string(source)); len(got) > 0 {
+		t.Fatalf("route_recorder.go as it stands reddened: %v", got)
+	}
+	cases := []struct{ name, old, new, want string }{
+		{"an accessor", "", "func (m *recordingMux) Router() *http.ServeMux { return m.recordedRouter }", "recordingMux.Router takes the router as a value"},
+		{"an unrecorded registrar", "", "func (m *recordingMux) Quiet(p string, h http.Handler) { m.recordedRouter.Handle(p, h) }", "recordingMux.Quiet calls the router's Handle"},
+		{"a conversion in a granted function", "m.recordedRouter.ServeHTTP(w, r)", "http.Handler(m.recordedRouter).ServeHTTP(w, r)", "recordingMux.ServeHTTP takes the router as a value"},
+		{"a second mux", "", "var spare = http.NewServeMux()", "package scope builds a net/http mux"},
+	}
+	for _, c := range cases {
+		src := string(source) + "\n" + c.new + "\n"
+		if c.old != "" {
+			if !strings.Contains(string(source), c.old) {
+				t.Fatalf("%s: route_recorder.go no longer holds %q — rewrite the probe", c.name, c.old)
+			}
+			src = strings.Replace(string(source), c.old, c.new, 1)
+		}
+		got := scan(src)
+		found := false
+		for _, g := range got {
+			found = found || strings.Contains(g, c.want)
+		}
+		if !found {
+			t.Errorf("%s: want a leak containing %q, got %v", c.name, c.want, got)
+		}
+	}
+}
+
 // workspaceAPILiteral is a path literal that addresses the API: absolute
 // ("/api/...") as WorkspaceHost.ServeHTTP spells it, or relative to the
 // "/x/{id}/" scope ("api/...") as serveScoped spells it.
 var workspaceAPILiteral = regexp.MustCompile(`^/?api(/|$)`)
 
-// workspaceHostSources diffs the API path literals of a parsed source file
-// against the sources workspaceHostAPIRoutes declares, both ways.
-func workspaceHostSources(fset *token.FileSet, f *ast.File, routes []workspaceHostRoute) []string {
-	declared := map[string]bool{}
-	for _, r := range routes {
-		for _, src := range r.Sources {
-			declared[src] = true
+// httpMethodNames maps net/http's method constants, and the method names a
+// source may spell out, to the method they name.
+var httpMethodNames = map[string]string{
+	"MethodGet": "GET", "MethodHead": "HEAD", "MethodPost": "POST", "MethodPut": "PUT",
+	"MethodPatch": "PATCH", "MethodDelete": "DELETE", "MethodConnect": "CONNECT",
+	"MethodOptions": "OPTIONS", "MethodTrace": "TRACE",
+	"GET": "GET", "HEAD": "HEAD", "POST": "POST", "PUT": "PUT", "PATCH": "PATCH",
+	"DELETE": "DELETE", "CONNECT": "CONNECT", "OPTIONS": "OPTIONS", "TRACE": "TRACE",
+}
+
+// workspaceMatchSite returns the nodes of the innermost match site of the
+// literal on top of stack — the case clause whose list holds it, or the if
+// statement whose condition holds it — or nil when the literal matches
+// nothing there (a prefix trimmed, a path built).
+func workspaceMatchSite(stack []ast.Node) []ast.Node {
+	lit := stack[len(stack)-1]
+	holds := func(e ast.Node) bool { return e.Pos() <= lit.Pos() && lit.End() <= e.End() }
+	for i := len(stack) - 2; i >= 0; i-- {
+		switch s := stack[i].(type) {
+		case *ast.CaseClause:
+			for _, e := range s.List {
+				if holds(e) {
+					site := make([]ast.Node, 0, len(s.List)+len(s.Body))
+					for _, e := range s.List {
+						site = append(site, e)
+					}
+					for _, b := range s.Body {
+						site = append(site, b)
+					}
+					return site
+				}
+			}
+		case *ast.IfStmt:
+			if holds(s.Cond) {
+				return []ast.Node{s.Cond, s.Body}
+			}
+		case *ast.FuncDecl, *ast.FuncLit:
+			return nil
 		}
 	}
-	found := map[string]bool{}
+	return nil
+}
+
+// methodsNamed collects the HTTP methods a match site names: net/http's
+// method constants and the method names spelled as strings.
+func methodsNamed(site []ast.Node, httpNames map[string]bool) map[string]bool {
+	out := map[string]bool{}
+	for _, n := range site {
+		ast.Inspect(n, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.SelectorExpr:
+				if id, ok := x.X.(*ast.Ident); ok && httpNames[id.Name] && strings.HasPrefix(x.Sel.Name, "Method") {
+					if m, ok := httpMethodNames[x.Sel.Name]; ok {
+						out[m] = true
+					}
+				}
+			case *ast.BasicLit:
+				if v, err := strconv.Unquote(x.Value); err == nil && x.Kind == token.STRING {
+					if m, ok := httpMethodNames[v]; ok && m == v {
+						out[m] = true
+					}
+				}
+			}
+			return true
+		})
+	}
+	return out
+}
+
+// methodSet renders a method set, "any" standing for the empty method.
+func methodSet(set map[string]bool) string {
+	var out []string
+	for m := range set {
+		if m == "" {
+			m = "any"
+		}
+		out = append(out, m)
+	}
+	sort.Strings(out)
+	return strings.Join(out, ", ")
+}
+
+// workspaceHostSources diffs the API path literals of the WorkspaceHost
+// sources against the Sources workspaceHostAPIRoutes declares, both ways,
+// and, for each literal a case clause or an if condition matches, the
+// methods that site names (none = any method) against the Methods of the
+// entries declaring the literal. A site that names a method to refuse it
+// reads as serving it, so the scan errs loud there; a path the code
+// computes (a prefix stripped, then compared) is out of its reach.
+func workspaceHostSources(fset *token.FileSet, files []*ast.File, routes []workspaceHostRoute) []string {
+	declared := map[string]map[string]bool{}
+	for _, r := range routes {
+		for _, src := range r.Sources {
+			if declared[src] == nil {
+				declared[src] = map[string]bool{}
+			}
+			declared[src][r.Method] = true
+		}
+	}
+	served := map[string]map[string]bool{}
+	where := map[string]string{}
 	var problems []string
-	ast.Inspect(f, func(n ast.Node) bool {
-		lit, ok := n.(*ast.BasicLit)
-		if !ok || lit.Kind != token.STRING {
+	for _, f := range files {
+		httpNames, dot := httpImportNames(fset, f)
+		if dot != "" {
+			problems = append(problems, dot)
+			continue
+		}
+		var stack []ast.Node
+		ast.Inspect(f, func(n ast.Node) bool {
+			if n == nil {
+				stack = stack[:len(stack)-1]
+				return true
+			}
+			stack = append(stack, n)
+			lit, ok := n.(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+			v, err := strconv.Unquote(lit.Value)
+			if err != nil || !workspaceAPILiteral.MatchString(v) {
+				return true
+			}
+			if served[v] == nil {
+				served[v] = map[string]bool{}
+				where[v] = fset.Position(lit.Pos()).String()
+			}
+			if site := workspaceMatchSite(stack); site != nil {
+				methods := methodsNamed(site, httpNames)
+				if len(methods) == 0 {
+					methods[""] = true
+				}
+				for m := range methods {
+					served[v][m] = true
+				}
+			}
 			return true
+		})
+	}
+	for v, methods := range served {
+		want, ok := declared[v]
+		if !ok {
+			problems = append(problems, fmt.Sprintf("%s: WorkspaceHost matches the path %q and no workspaceHostAPIRoutes entry (rest_inventory_workspace.go) declares it — inventory the route, then `task restapi:gen`", where[v], v))
+			continue
 		}
-		v, err := strconv.Unquote(lit.Value)
-		if err != nil || !workspaceAPILiteral.MatchString(v) {
-			return true
+		if len(methods) > 0 && methodSet(methods) != methodSet(want) {
+			problems = append(problems, fmt.Sprintf("%s: WorkspaceHost serves the path %q for %s and workspaceHostAPIRoutes declares %s — make the entries say what the code serves, then `task restapi:gen`", where[v], v, methodSet(methods), methodSet(want)))
 		}
-		found[v] = true
-		if !declared[v] {
-			problems = append(problems, fmt.Sprintf("%s: WorkspaceHost matches the path %q and no workspaceHostAPIRoutes entry (rest_inventory_workspace.go) declares it — inventory the route, then `task restapi:gen`", fset.Position(lit.Pos()), v))
-		}
-		return true
-	})
+	}
 	for src := range declared {
-		if !found[src] {
-			problems = append(problems, fmt.Sprintf("workspaceHostAPIRoutes declares the path %q and workspace.go never matches it — a ghost entry", src))
+		if served[src] == nil {
+			problems = append(problems, fmt.Sprintf("workspaceHostAPIRoutes declares the path %q and no WorkspaceHost source matches it — a ghost entry", src))
 		}
 	}
 	sort.Strings(problems)
 	return problems
 }
 
+// declaresWorkspaceHostMethod reports whether a parsed file declares a
+// method on WorkspaceHost.
+func declaresWorkspaceHostMethod(f *ast.File) bool {
+	for _, d := range f.Decls {
+		fd, ok := d.(*ast.FuncDecl)
+		if !ok || fd.Recv == nil || len(fd.Recv.List) == 0 {
+			continue
+		}
+		recv := fd.Recv.List[0].Type
+		if star, ok := recv.(*ast.StarExpr); ok {
+			recv = star.X
+		}
+		if id, ok := recv.(*ast.Ident); ok && id.Name == "WorkspaceHost" {
+			return true
+		}
+	}
+	return false
+}
+
 // WorkspaceHost routes through a path switch, not a mux, so neither the
-// recorder nor the walk sees it: its inventory is held to the path literals
-// of workspace.go instead, both ways.
+// recorder nor the walk sees it: its inventory is held, both ways, to the
+// path literals of every non-test source that declares a WorkspaceHost
+// method, and each matched literal to the methods its site names.
 func TestTheWorkspaceHostRoutesAreInventoried(t *testing.T) {
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "workspace.go", nil, parser.SkipObjectResolution)
+	entries, err := os.ReadDir(".")
 	if err != nil {
-		t.Fatalf("parse workspace.go: %v", err)
+		t.Fatalf("read the server package: %v", err)
+	}
+	fset := token.NewFileSet()
+	var files []*ast.File
+	var names []string
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatalf("parse %s: %v", name, err)
+		}
+		if declaresWorkspaceHostMethod(f) {
+			files = append(files, f)
+			names = append(names, name)
+		}
+	}
+	if !slices.Contains(names, "workspace.go") || !slices.Contains(names, "workspace_handoff.go") {
+		t.Fatalf("the WorkspaceHost sources read are %v, without workspace.go or workspace_handoff.go — the scan went blind", names)
 	}
 	if len(workspaceHostAPIRoutes) < 10 {
 		t.Fatalf("workspaceHostAPIRoutes holds %d route(s) — the inventory went blind", len(workspaceHostAPIRoutes))
 	}
-	for _, p := range workspaceHostSources(fset, f, workspaceHostAPIRoutes) {
+	for _, p := range workspaceHostSources(fset, files, workspaceHostAPIRoutes) {
 		t.Error(p)
 	}
 }
 
-// The source diff must name an undeclared literal and a ghost entry, and
-// stay silent on an agreeing pair.
+// The source diff must name an undeclared literal in any WorkspaceHost
+// source, a method the code serves and the inventory does not declare (or
+// the reverse), and a ghost entry, and stay silent on an agreeing set.
 func TestTheWorkspaceHostScanBites(t *testing.T) {
-	const src = `package server
-func route(p, sub string) {
+	const host = `package server
+import "net/http"
+func (h *WorkspaceHost) route(r *http.Request, p, sub string) {
 	switch p {
 	case "/api/workspace/runtimes": // "/api/in-a-comment"
+		if r.Method != http.MethodGet {
+			return
+		}
 	}
-	_ = sub == "api/project/identity"
+	if sub == "api/project/identity" {
+		return
+	}
 	_ = "not/api/a-path"
 }
 `
+	const sibling = `package server
+func (h *WorkspaceHost) sibling(p string) bool {
+	return false
+}
+`
 	routes := []workspaceHostRoute{
-		{Pattern: "/api/workspace/runtimes", Sources: []string{"/api/workspace/runtimes"}},
+		{Method: "GET", Pattern: "/api/workspace/runtimes", Sources: []string{"/api/workspace/runtimes"}},
 		{Pattern: "/x/{id}/api/project/identity", Sources: []string{"api/project/identity"}},
 	}
-	scan := func(src string, routes []workspaceHostRoute) []string {
+	scan := func(hostSrc, siblingSrc string, routes []workspaceHostRoute) []string {
 		fset := token.NewFileSet()
-		f, err := parser.ParseFile(fset, "workspace.go", src, parser.SkipObjectResolution)
-		if err != nil {
-			t.Fatalf("parse the probe: %v", err)
+		var files []*ast.File
+		for name, src := range map[string]string{"workspace.go": hostSrc, "workspace_handoff.go": siblingSrc} {
+			f, err := parser.ParseFile(fset, name, src, parser.SkipObjectResolution)
+			if err != nil {
+				t.Fatalf("parse the %s probe: %v\n%s", name, err, src)
+			}
+			files = append(files, f)
 		}
-		return workspaceHostSources(fset, f, routes)
+		return workspaceHostSources(fset, files, routes)
 	}
-	if got := scan(src, routes); len(got) > 0 {
-		t.Fatalf("an agreeing pair reddened: %v", got)
+	if got := scan(host, sibling, routes); len(got) > 0 {
+		t.Fatalf("an agreeing set reddened: %v", got)
 	}
-	if got := scan(strings.Replace(src, `_ = "not/api/a-path"`, `_ = sub == "api/workspace/handoffs"`, 1), routes); len(got) != 1 || !strings.Contains(got[0], `"api/workspace/handoffs" and no workspaceHostAPIRoutes entry`) {
-		t.Errorf("an undeclared literal: want one problem naming it, got %v", got)
+	edit := func(src, old, new string) string {
+		if !strings.Contains(src, old) {
+			t.Fatalf("the probe no longer holds %q", old)
+		}
+		return strings.Replace(src, old, new, 1)
+	}
+	cases := []struct {
+		name, host, sibling, want string
+	}{
+		{"an undeclared literal", edit(host, `_ = "not/api/a-path"`, `_ = sub == "api/workspace/handoffs"`), sibling, `"api/workspace/handoffs" and no workspaceHostAPIRoutes entry`},
+		{"an undeclared literal in a sibling source", host, edit(sibling, "return false", `return p == "/api/workspace/zz-sibling"`), `workspace_handoff.go:3:`},
+		{"a method served and not declared", edit(host, "r.Method != http.MethodGet {", "r.Method != http.MethodGet && r.Method != http.MethodDelete {"), sibling, `serves the path "/api/workspace/runtimes" for DELETE, GET and workspaceHostAPIRoutes declares GET`},
+		{"a method check dropped", edit(host, "r.Method != http.MethodGet {", `r.URL == nil {`), sibling, `serves the path "/api/workspace/runtimes" for any and workspaceHostAPIRoutes declares GET`},
+		{"a method spelled out", edit(host, `sub == "api/project/identity" {`, `sub == "api/project/identity" && r.Method == "POST" {`), sibling, `serves the path "api/project/identity" for POST and workspaceHostAPIRoutes declares any`},
+	}
+	for _, c := range cases {
+		if got := scan(c.host, c.sibling, routes); len(got) != 1 || !strings.Contains(got[0], c.want) {
+			t.Errorf("%s: want one problem containing %q, got %v", c.name, c.want, got)
+		}
 	}
 	ghost := append(append([]workspaceHostRoute(nil), routes...), workspaceHostRoute{Pattern: "/api/gone", Sources: []string{"/api/gone"}})
-	if got := scan(src, ghost); len(got) != 1 || !strings.Contains(got[0], `"/api/gone" and workspace.go never matches it`) {
+	if got := scan(host, sibling, ghost); len(got) != 1 || !strings.Contains(got[0], `"/api/gone" and no WorkspaceHost source matches it`) {
 		t.Errorf("a ghost entry: want one problem naming it, got %v", got)
 	}
 }

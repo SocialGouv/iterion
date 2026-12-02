@@ -9,10 +9,12 @@ import (
 
 // recordingMux is the ONE routing table of the server, and the choke point
 // every registration crosses: the *http.ServeMux that serves requests is
-// unexported, and TestEveryServerMuxIsARecordingMux refuses any other source
-// of the package that names this router field or builds an *http.ServeMux
-// of its own, so a pattern cannot be mounted without being recorded. It
-// keeps two tables over the same router:
+// the unexported recordedRouter field. TestEveryServerMuxIsARecordingMux
+// refuses any other source of the package that names this field or uses an
+// *http.ServeMux of its own, and holds this file to calling the router only
+// from its registrars, which record what they mount, and its two serving
+// reads, so a pattern cannot be mounted without being recorded. It keeps two
+// tables over the same router:
 //
 //   - the PUBLISHED table, filled through Handle/HandleFunc — the source of
 //     truth behind GET /api/openapi.json and GET /api/routes, so the
@@ -25,7 +27,7 @@ import (
 //     (openapi_mux_walk_test.go) read it, so a sub-tree is inventoried even
 //     though it is not published.
 type recordingMux struct {
-	router *http.ServeMux
+	recordedRouter *http.ServeMux
 
 	// ServeMux is the raw registrar. The field keeps the spelling the
 	// route witnesses parse at the mount sites (`s.mux.ServeMux`,
@@ -53,40 +55,40 @@ type RouteInfo struct {
 }
 
 func newRecordingMux() *recordingMux {
-	m := &recordingMux{router: http.NewServeMux()}
+	m := &recordingMux{recordedRouter: http.NewServeMux()}
 	m.ServeMux = &rawRegistrar{m: m}
 	return m
 }
 
 func (m *recordingMux) Handle(pattern string, h http.Handler) {
-	m.router.Handle(pattern, h)
+	m.recordedRouter.Handle(pattern, h)
 	m.record(&m.routes, pattern)
 }
 
 func (m *recordingMux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Request)) {
-	m.router.HandleFunc(pattern, h)
+	m.recordedRouter.HandleFunc(pattern, h)
 	m.record(&m.routes, pattern)
 }
 
 // ServeHTTP routes the request through the one router both tables mount on.
 func (m *recordingMux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	m.router.ServeHTTP(w, r)
+	m.recordedRouter.ServeHTTP(w, r)
 }
 
 // Handler reports the handler and the registered pattern a request routes
 // to (http.ServeMux.Handler), for the readers that label a request by its
 // route.
 func (m *recordingMux) Handler(r *http.Request) (http.Handler, string) {
-	return m.router.Handler(r)
+	return m.recordedRouter.Handler(r)
 }
 
 func (r *rawRegistrar) Handle(pattern string, h http.Handler) {
-	r.m.router.Handle(pattern, h)
+	r.m.recordedRouter.Handle(pattern, h)
 	r.m.record(&r.m.raw, pattern)
 }
 
 func (r *rawRegistrar) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Request)) {
-	r.m.router.HandleFunc(pattern, h)
+	r.m.recordedRouter.HandleFunc(pattern, h)
 	r.m.record(&r.m.raw, pattern)
 }
 
