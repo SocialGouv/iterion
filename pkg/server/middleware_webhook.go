@@ -318,9 +318,10 @@ func (s *Server) webhookActing(r *http.Request, cfg webhooks.Config, team *ident
 func (s *Server) markWebhookUsed(cfg webhooks.Config) {
 	actor := webhookActor(cfg.ID)
 	id, now := cfg.ID, time.Now().UTC()
+	configs := s.webhookConfigs
 	s.goSafe("webhook-markused", func() {
 		bg, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = s.webhookConfigs.MarkUsed(store.WithIdentity(bg, cfg.TenantID, actor), id, now)
+		_ = configs.MarkUsed(store.WithIdentity(bg, cfg.TenantID, actor), id, now)
 	})
 }

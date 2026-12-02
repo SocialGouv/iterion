@@ -707,10 +707,14 @@ func patReadFailure(what string, err error, refusal string) error {
 // a revoked token, an inactive owner) refuses the credential; a row the
 // store could not READ is a patIdentityFailure, the server's own failure.
 func (s *Server) identityFromPAT(ctx context.Context, presented string) (auth.Identity, error) {
-	if s.pats == nil {
+	// The store is read once: the lookup and the detached last_used_at write
+	// below go to the same store, and the detached goroutine reads no Server
+	// field.
+	pats := s.pats
+	if pats == nil {
 		return auth.Identity{}, errors.New("personal access tokens not enabled")
 	}
-	t, err := s.pats.GetByTokenHash(ctx, pat.HashToken(presented))
+	t, err := pats.GetByTokenHash(ctx, pat.HashToken(presented))
 	if err != nil {
 		// Same message either way: the refusal says nothing about whether a
 		// row exists for this hash.
@@ -768,12 +772,13 @@ func (s *Server) identityFromPAT(ctx context.Context, presented string) (auth.Id
 		}
 		orgID = team.OrgID
 	}
-	// last_used_at is observability — detached write off the hot path.
+	// last_used_at is observability — detached write off the hot path, to
+	// the store that authenticated the token.
 	tokenID := t.ID
 	s.goSafe("pat-markused", func() {
 		bg, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = s.pats.MarkUsed(bg, tokenID, now)
+		_ = pats.MarkUsed(bg, tokenID, now)
 	})
 	var expires time.Time
 	if t.ExpiresAt != nil {

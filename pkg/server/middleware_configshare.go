@@ -85,8 +85,9 @@ func (s *Server) configShareAuth(next http.Handler) http.Handler {
 		ctx = store.WithTenant(ctx, sh.TenantID)
 		ctx = context.WithValue(ctx, configShareCtxKey{}, sh)
 
+		shares := s.configShares
 		s.goSafe("configshare-touch", func() {
-			_ = s.configShares.Touch(context.Background(), sh.ID, time.Now().UTC())
+			_ = shares.Touch(context.Background(), sh.ID, time.Now().UTC())
 		})
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
