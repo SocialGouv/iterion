@@ -411,8 +411,7 @@ func TestIterionHome_ExplicitWinsAbsolute(t *testing.T) {
 		}
 	}
 
-	// The writers of a refused ITERION_HOME keep the operator's own home
-	// tier: the <tmp>/iterion-data fallback is a shared directory any local
+	// The writers of a refused ITERION_HOME keep the home tier: the <tmp>/iterion-data fallback is a shared directory any local
 	// user can create first, with a secrets.key the sealer then adopts, so
 	// it is only taken when no home resolves at all.
 	ResolveIterionHomeAsInProductionForTests(t)
@@ -421,6 +420,15 @@ func TestIterionHome_ExplicitWinsAbsolute(t *testing.T) {
 		if got, want := GlobalIterionDataDir(), filepath.Join(home, StoreDirName); got != want {
 			t.Errorf("root ITERION_HOME, production resolution: GlobalIterionDataDir() = %q; want the home tier %q, never the shared <tmp>/iterion-data", got, want)
 		}
+	}
+	// The writers read the home tier from the live environment, as
+	// IterionHome's writers do: a home dir a project .env planted still
+	// names their home, where the inherited environment would name none and
+	// send them to the shared <tmp>/iterion-data.
+	envtrust.MarkPlanted(homeEnvName())
+	t.Setenv("ITERION_HOME", root)
+	if got, want := GlobalIterionDataDir(), filepath.Join(home, StoreDirName); got != want {
+		t.Errorf("root ITERION_HOME and a planted %s: GlobalIterionDataDir() = %q; want the live home tier %q, never the shared <tmp>/iterion-data", homeEnvName(), got, want)
 	}
 	t.Setenv(homeEnvName(), "")
 	t.Setenv("ITERION_HOME", root)

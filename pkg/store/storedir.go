@@ -116,9 +116,10 @@ func globalProjectStoreDir(absWorkDir string) string {
 // fallback is a shared location anyone on the host can pre-create.
 //
 // An ITERION_HOME naming a filesystem root, which IterionHome refuses, does
-// not count as "no home": its writers keep the home tier (~/.iterion), the
-// operator's own, and reach <tmp>/iterion-data only when no home dir
-// resolves either — a secrets.key planted there would seal their secrets.
+// not count as "no home": its writers keep the home tier (~/.iterion), read
+// from the live environment as IterionHome's writers read it, and reach
+// <tmp>/iterion-data only when no home dir resolves either — a secrets.key
+// planted there would seal their secrets.
 // IterionHome and InheritedIterionHome return the refusal; the global runs
 // view and the InheritedIterionDataDir consumers do not surface it yet
 // (#3078).
