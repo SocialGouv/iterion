@@ -93,13 +93,25 @@ func TestMaintenanceNoticeArmedForATeamlessCaller(t *testing.T) {
 	}
 	s, _ := noticeServer(t, st)
 	for name, id := range map[string]auth.Identity{
-		"no team":                  {UserID: "submitter"},
-		"super-admin with no team": {UserID: "root", IsSuperAdmin: true},
+		"no team": {UserID: "submitter"},
+		// "admin" is the active super-admin newOrgTestServer seeds: the
+		// identity middleware re-derives the claim from that account.
+		"super-admin with no team": {UserID: "admin", IsSuperAdmin: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			bearer, _, err := s.signer.IssueAccess(id)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if id.IsSuperAdmin {
+				verified, err := s.signer.Verify(bearer)
+				if err != nil {
+					t.Fatal(err)
+				}
+				standing, refusal, err := s.revokeSuperAdminClaim(context.Background(), verified)
+				if err != nil || refusal != nil || !standing.IsSuperAdmin {
+					t.Fatalf("super-admin claim of %q does not stand (identity %+v, refusal %v, err %v): the subtest would run as a plain user", id.UserID, standing, refusal, err)
+				}
 			}
 			w := serveNotice(s, "GET", maintenanceNoticePath, bearer, "")
 			if w.Code != http.StatusOK {
