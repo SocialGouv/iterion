@@ -80,20 +80,23 @@ func TestTheFloorRefusesWhatThisBinaryCannotServe(t *testing.T) {
 		caps    migrate.Capabilities
 		entries []migrate.Entry
 		refuse  []string
+		// recorded is how the refusal names the refused step's ledger
+		// entry; empty when the refusal names none.
+		recorded string
 	}{
-		{name: "an unknown applied step", entries: []migrate.Entry{applied("from-a-newer-binary")}, refuse: []string{"from-a-newer-binary"}},
-		{name: "an unknown applying step", entries: []migrate.Entry{{StepID: "half-done", State: migrate.StateApplying, Apply: &migrate.ApplyRecord{}}}, refuse: []string{"half-done"}},
+		{name: "an unknown applied step", entries: []migrate.Entry{applied("from-a-newer-binary")}, refuse: []string{"from-a-newer-binary"}, recorded: "applied"},
+		{name: "an unknown applying step", entries: []migrate.Entry{{StepID: "half-done", State: migrate.StateApplying, Apply: &migrate.ApplyRecord{}}}, refuse: []string{"half-done"}, recorded: "applying"},
 		{name: "an unknown censused step passes", entries: []migrate.Entry{{StepID: "rehearsal", State: migrate.StateCensused, Census: &migrate.CensusRecord{Fingerprint: "fp"}}}},
-		{name: "an unknown step censused after an apply", entries: []migrate.Entry{recensused("from-a-newer-binary")}, refuse: []string{"from-a-newer-binary"}},
+		{name: "an unknown step censused after an apply", entries: []migrate.Entry{recensused("from-a-newer-binary")}, refuse: []string{"from-a-newer-binary"}, recorded: "censused after an apply"},
 		{name: "a known step censused after an apply passes", reg: []migrate.Step{known}, entries: []migrate.Entry{recensused("known")}},
-		{name: "a step censused after an apply under a capability not compiled in", reg: []migrate.Step{capped}, entries: []migrate.Entry{recensused("capped", "cap-x")}, refuse: []string{"capped"}},
+		{name: "a step censused after an apply under a capability not compiled in", reg: []migrate.Step{capped}, entries: []migrate.Entry{recensused("capped", "cap-x")}, refuse: []string{"capped"}, recorded: "censused after an apply"},
 		{name: "a known applied step passes", reg: []migrate.Step{known}, entries: []migrate.Entry{applied("known")}},
-		{name: "an applied step under a capability not compiled in", reg: []migrate.Step{capped}, entries: []migrate.Entry{applied("capped", "cap-x")}, refuse: []string{"capped"}},
+		{name: "an applied step under a capability not compiled in", reg: []migrate.Step{capped}, entries: []migrate.Entry{applied("capped", "cap-x")}, refuse: []string{"capped"}, recorded: "applied"},
 		{name: "an applied step under a compiled capability passes", reg: []migrate.Step{capped}, caps: migrate.NewCapabilities("cap-x"), entries: []migrate.Entry{applied("capped", "cap-x")}},
 		{name: "a boot step never recorded", reg: []migrate.Step{boot}, refuse: []string{"boot-step"}},
-		{name: "a boot step only censused", reg: []migrate.Step{boot}, entries: []migrate.Entry{{StepID: "boot-step", State: migrate.StateCensused, Census: &migrate.CensusRecord{Fingerprint: "fp"}}}, refuse: []string{"boot-step"}},
+		{name: "a boot step only censused", reg: []migrate.Step{boot}, entries: []migrate.Entry{{StepID: "boot-step", State: migrate.StateCensused, Census: &migrate.CensusRecord{Fingerprint: "fp"}}}, refuse: []string{"boot-step"}, recorded: "censused"},
 		{name: "a boot step applied passes", reg: []migrate.Step{boot}, entries: []migrate.Entry{applied("boot-step")}},
-		{name: "a boot step censused after an apply", reg: []migrate.Step{boot}, entries: []migrate.Entry{recensused("boot-step")}, refuse: []string{"boot-step"}},
+		{name: "a boot step censused after an apply", reg: []migrate.Step{boot}, entries: []migrate.Entry{recensused("boot-step")}, refuse: []string{"boot-step"}, recorded: "censused after an apply"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -117,12 +120,11 @@ func TestTheFloorRefusesWhatThisBinaryCannotServe(t *testing.T) {
 				t.Fatalf("floor refused %v (%v), want %v", got, violations, tc.refuse)
 			}
 			// A refusal of a recorded entry names it as `migrate epoch`
-			// reports it (Entry.Recorded).
+			// reports it: a census that kept an apply record reads as a
+			// migrated store, not a rehearsal.
 			for _, v := range violations {
-				for _, e := range tc.entries {
-					if e.StepID == v.StepID && !strings.Contains(v.Reason, "the ledger records it "+e.Recorded()) {
-						t.Fatalf("the refusal %q does not name the entry as recorded %q", v, e.Recorded())
-					}
+				if label, named := recordedAs(v.Reason); named != (tc.recorded != "") || label != tc.recorded {
+					t.Fatalf("the refusal %q names the entry as recorded %q (named %v), want %q", v, label, named, tc.recorded)
 				}
 			}
 			err = migrate.EnforceFloor(context.Background(), l, floorReg(t, tc.reg...), caps, false, nil)
@@ -137,6 +139,42 @@ func TestTheFloorRefusesWhatThisBinaryCannotServe(t *testing.T) {
 				t.Fatalf("EnforceFloor = %v, want a FloorError naming --%s", err, migrate.FloorHatchFlag)
 			}
 		})
+	}
+}
+
+// recordedAs returns the words a floor refusal names the ledger entry by:
+// what follows "the ledger records it " up to the refusal's next clause.
+func recordedAs(reason string) (string, bool) {
+	_, rest, ok := strings.Cut(reason, "the ledger records it ")
+	if !ok {
+		return "", false
+	}
+	for _, clause := range []string{" and this binary does not know", " under capabilities"} {
+		if label, _, cut := strings.Cut(rest, clause); cut {
+			return label, true
+		}
+	}
+	return rest, true
+}
+
+func TestAnEntryIsRecordedAsTheFloorReadsIt(t *testing.T) {
+	cases := []struct {
+		state migrate.State
+		apply *migrate.ApplyRecord
+		want  string
+	}{
+		{migrate.StateCensused, nil, "censused"},
+		{migrate.StateCensused, &migrate.ApplyRecord{}, "censused after an apply"},
+		{migrate.StateApplying, nil, "applying"},
+		{migrate.StateApplying, &migrate.ApplyRecord{}, "applying"},
+		{migrate.StateApplied, nil, "applied"},
+		{migrate.StateApplied, &migrate.ApplyRecord{}, "applied"},
+	}
+	for _, tc := range cases {
+		e := migrate.Entry{StepID: "s", State: tc.state, Apply: tc.apply}
+		if got := e.Recorded(); got != tc.want {
+			t.Errorf("an entry %s with apply record %v is recorded %q, want %q", tc.state, tc.apply != nil, got, tc.want)
+		}
 	}
 }
 
