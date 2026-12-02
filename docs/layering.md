@@ -36,8 +36,9 @@ rule.
   four left uncompiled still ask for, ANYWHERE in the module, read off the
   listing instead of listed in the test: `desktop`, `dev`, `goldens_record`,
   `netbsd` and `openbsd` on 2026-10-30, where `pkg/botreplay`'s three edges
-  and `cmd/iterion-desktop`'s three live. That list is not the promise: a
-  file no context compiles is refused by
+  and `cmd/iterion-desktop`'s three live, and `iterion_exact`, the
+  qualification lane's `pkg/store/exact_capability_exact.go`. That list is
+  not the promise: a file no context compiles is refused by
   `TestEveryNonTestFileIsSeenByAListingContext`, and `testdata/crossbuild`
   replays both attacks on a module of its own.
 - **Which build compiles a file is the go tool's answer; whether ANY build

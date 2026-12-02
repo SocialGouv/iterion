@@ -6,6 +6,7 @@ import (
 	"github.com/SocialGouv/iterion/pkg/cli"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 	"github.com/SocialGouv/iterion/pkg/store"
+	"github.com/SocialGouv/iterion/pkg/store/storetest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,9 +30,7 @@ func (e *independentExternalExecutor) Execute(context.Context, ir.Node, map[stri
 }
 func independentResumeOwnership(t *testing.T, external bool) {
 	if !external {
-		if err := store.RequireRunDataStorage(store.IncarnationRunData); err != nil {
-			t.Skip("incarnation admission remains disabled")
-		}
+		storetest.RequireIncarnation(t)
 	}
 	hermeticSandbox(t)
 	ctx := context.Background()

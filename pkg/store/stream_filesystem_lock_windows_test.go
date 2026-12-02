@@ -123,9 +123,7 @@ func TestFilesystemStreamWindowsWriterUnlock(t *testing.T) {
 
 func TestFilesystemStreamWindowsStrictRefusal(t *testing.T) {
 	t.Parallel()
-	if err := RequireRunDataStorage(IncarnationRunData); err != nil {
-		t.Skipf("protocol-one admission disabled: %v", err)
-	}
+	requireIncarnation(t)
 	s := filesystemSelectionProbeStore(t)
 	filesystemSelectionProbeHeader(t, s, 1, 2)
 	n, observed, err := s.OpenFilesystemStream(t.Context(), "r", FilesystemStreamOpenOptions{})

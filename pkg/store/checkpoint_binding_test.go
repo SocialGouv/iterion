@@ -13,9 +13,7 @@ import (
 func checkpointBindingFixture(t *testing.T, f ValueFormat, p RunDataProtocol) (*FilesystemRunStore, context.Context) {
 	t.Helper()
 	if p == IncarnationRunData {
-		if e := RequireRunDataStorage(p); e != nil {
-			t.Skip(e)
-		}
+		requireIncarnation(t)
 	}
 	s, e := New(t.TempDir())
 	if e != nil {

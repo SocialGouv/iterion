@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/SocialGouv/iterion/pkg/store"
+	"github.com/SocialGouv/iterion/pkg/store/storetest"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/event"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -300,10 +301,5 @@ func requireStreamProtocol(t *testing.T, protocol store.RunDataProtocol) {
 	if protocol != store.IncarnationRunData {
 		return
 	}
-	if err := store.RequireRunDataStorage(protocol); err != nil {
-		if !errors.Is(err, store.ErrRunDataCapability) {
-			t.Fatal(err)
-		}
-		t.Skip("incarnation payload admission is not enabled")
-	}
+	storetest.RequireIncarnation(t)
 }

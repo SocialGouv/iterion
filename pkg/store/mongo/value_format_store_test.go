@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/SocialGouv/iterion/pkg/store"
+	"github.com/SocialGouv/iterion/pkg/store/storetest"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"os"
 	"path/filepath"
@@ -61,7 +62,7 @@ func valueFormatMongo(t *testing.T, capable bool) (*Store, context.Context) {
 	t.Helper()
 	uri := os.Getenv("ITERION_TEST_MONGO_URI")
 	if uri == "" {
-		t.Skip("requires Mongo conformance fixture")
+		storetest.MissingInfrastructure(t, "ITERION_TEST_MONGO_URI")
 	}
 	ctx := store.WithIdentity(t.Context(), "format-tenant", "tester")
 	cfg := Config{URI: uri, Database: "value_format_" + bsonNonce(t), Blob: newInMemoryBlob(), RunFilesScratchDir: filepath.Join(t.TempDir(), "runfiles")}

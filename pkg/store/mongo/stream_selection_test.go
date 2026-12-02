@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/SocialGouv/iterion/pkg/store"
+	"github.com/SocialGouv/iterion/pkg/store/storetest"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/event"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -18,9 +19,7 @@ import (
 func streamSelectionTestCreate(t *testing.T, s *Store, c context.Context, f store.ValueFormat, p store.RunDataProtocol) (*store.Run, context.Context) {
 	t.Helper()
 	if p == store.IncarnationRunData {
-		if e := store.RequireRunDataStorage(p); e != nil {
-			t.Skip("incarnation admission remains disabled")
-		}
+		storetest.RequireIncarnation(t)
 	}
 	r, e := s.CreateRunWithValueFormat(c, store.RunCreateSpec{ID: "selected", WorkflowName: "wf", Format: f, DataProtocol: p})
 	if e != nil {

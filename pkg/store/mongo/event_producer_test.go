@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/SocialGouv/iterion/pkg/store"
+	"github.com/SocialGouv/iterion/pkg/store/storetest"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/event"
 	"sync/atomic"
@@ -15,11 +16,8 @@ import (
 
 func producerBirth(t *testing.T, s *Store, c context.Context, f store.ValueFormat, p store.RunDataProtocol) (*store.Run, context.Context) {
 	t.Helper()
-	if e := store.RequireRunDataStorage(p); e != nil {
-		if p == 1 && errors.Is(e, store.ErrRunDataCapability) {
-			t.Skip("admission OFF")
-		}
-		t.Fatal(e)
+	if p == store.IncarnationRunData {
+		storetest.RequireIncarnation(t)
 	}
 	r, e := s.CreateRunWithValueFormat(c, store.RunCreateSpec{ID: "r", WorkflowName: "wf", Format: f, DataProtocol: p})
 	if e != nil {

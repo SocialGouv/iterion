@@ -21,11 +21,8 @@ func TestReaderOriginFilesystemMatrix(t *testing.T) {
 	for _, p := range []RunDataProtocol{0, 1} {
 		for _, f := range []ValueFormat{1, 2} {
 			t.Run(fmt.Sprintf("p%d-f%d", p, f), func(t *testing.T) {
-				if e := RequireRunDataStorage(p); e != nil {
-					if p == 1 && errors.Is(e, ErrRunDataCapability) {
-						t.Skip("admission OFF")
-					}
-					t.Fatal(e)
+				if p == IncarnationRunData {
+					requireIncarnation(t)
 				}
 				dir := t.TempDir()
 				s, e := New(dir)

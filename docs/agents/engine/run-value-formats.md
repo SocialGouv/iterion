@@ -5,7 +5,8 @@
 malformed header is refused. Null, arrays, floating point headers, and repeated
 JSON/BSON header keys do not mean legacy. Selector aliases (including Unicode case folds) refuse in reads and Mongo atomic predicates; projections preserve their original spelling. This storage layer is inactive at
 runtime: new format-2 births remain disabled until transport, runtime, API and
-reader composition is completed and reviewed.
+reader composition is completed and reviewed. Protocol 1 is storage only under
+[`iterion_exact`](exact-qualification-lane.md).
 
 A format binding copies the original run ID and normalized format into the
 context. It is not execution, tenant, or financial authority. Delayed work and

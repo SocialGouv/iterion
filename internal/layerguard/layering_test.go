@@ -1395,6 +1395,7 @@ var theTagsThisModuleDemands = map[string]string{
 	"goldens_record": "pkg/botreplay/record.go, and its three edges to pkg/log, pkg/runview and pkg/store",
 	"desktop":        "the 35 non-test files of cmd/iterion-desktop behind a `desktop` constraint, with a `!desktop` stub beside them, and its edges to internal/httpx, pkg/alert and pkg/cli",
 	"dev":            "cmd/iterion-desktop's devtools menu and its release twin, behind `desktop && dev` and `desktop && !dev`",
+	"iterion_exact":  "pkg/store/exact_capability_exact.go, the qualification lane's protocol-1 admission, with its `!iterion_exact` twin exact_capability_dormant.go beside it",
 	"netbsd":         "cmd/iterion-desktop/single_instance_unix.go, a platform this guard lists no context for",
 	"openbsd":        "the same file's fifth platform",
 }

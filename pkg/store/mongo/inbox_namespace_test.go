@@ -11,6 +11,7 @@ import (
 
 	"github.com/SocialGouv/iterion/pkg/store"
 	"github.com/SocialGouv/iterion/pkg/store/blob"
+	"github.com/SocialGouv/iterion/pkg/store/storetest"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
@@ -27,12 +28,7 @@ func (b *namespaceInboxBlob) ArtifactsForScope(store.IncarnationDataScope) (blob
 // overlay. The production capability fence must remain closed until every data
 // domain is qualified; once enabled, this test runs in Mongo conformance.
 func TestIncarnationInboxPublicNamespaceQualification(t *testing.T) {
-	if err := store.RequireRunDataStorage(store.IncarnationRunData); err != nil {
-		if !errors.Is(err, store.ErrRunDataCapability) {
-			t.Fatal(err)
-		}
-		t.Skip("incarnation payload admission is not enabled")
-	}
+	storetest.RequireIncarnation(t)
 
 	for _, format := range []store.ValueFormat{store.LegacyValueFormat, store.ExactValueFormat} {
 		t.Run(fmt.Sprint(format), func(t *testing.T) {

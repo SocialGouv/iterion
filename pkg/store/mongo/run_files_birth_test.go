@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/SocialGouv/iterion/pkg/store"
 	"github.com/SocialGouv/iterion/pkg/store/blob"
+	"github.com/SocialGouv/iterion/pkg/store/storetest"
 	"io"
 	"os"
 	"path/filepath"
@@ -66,9 +67,7 @@ func r53ScratchCreate(t *testing.T, s *Store, ctx context.Context, f store.Value
 	return r, ctx, prefix
 }
 func TestR53MongoScratchGrantedPathMustRemainBirthDisjoint(t *testing.T) {
-	if err := store.RequireRunDataStorage(store.IncarnationRunData); err != nil {
-		t.Skip("incarnation admission remains disabled")
-	}
+	storetest.RequireIncarnation(t)
 	for _, f := range []store.ValueFormat{store.LegacyValueFormat, store.ExactValueFormat} {
 		t.Run(fmt.Sprint(f), func(t *testing.T) {
 			s, ctx := valueFormatMongo(t, true)

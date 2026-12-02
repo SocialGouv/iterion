@@ -7,6 +7,7 @@ import (
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 	"github.com/SocialGouv/iterion/pkg/sandbox"
 	"github.com/SocialGouv/iterion/pkg/store"
+	"github.com/SocialGouv/iterion/pkg/store/storetest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -115,9 +116,7 @@ func TestRunFilesGrantSharedChildWritesParent(t *testing.T)  { privateSharedChil
 func TestRunFilesGrantSharedChildStrictRefusal(t *testing.T) { privateSharedChild(t, true) }
 func privateSharedChild(t *testing.T, strict bool) {
 	if strict {
-		if err := store.RequireRunDataStorage(store.IncarnationRunData); err != nil {
-			t.Skip(err)
-		}
+		storetest.RequireIncarnation(t)
 	}
 	st := tmpStore(t)
 	ctx := context.Background()

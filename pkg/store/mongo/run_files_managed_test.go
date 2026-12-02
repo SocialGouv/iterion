@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/SocialGouv/iterion/pkg/store"
+	"github.com/SocialGouv/iterion/pkg/store/storetest"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,9 +13,7 @@ import (
 )
 
 func TestMongoRunFilesGrantRetainsSourceAndRefusesReplacementCleanup(t *testing.T) {
-	if err := store.RequireRunDataStorage(store.IncarnationRunData); err != nil {
-		t.Skip("incarnation admission remains disabled")
-	}
+	storetest.RequireIncarnation(t)
 
 	for _, format := range []store.ValueFormat{1, 2} {
 		t.Run(fmt.Sprint(format), func(t *testing.T) {
@@ -60,9 +59,7 @@ func TestMongoRunFilesGrantRetainsSourceAndRefusesReplacementCleanup(t *testing.
 	}
 }
 func TestMongoRunFilesGrantAllowsOriginalPostTerminalUpload(t *testing.T) {
-	if err := store.RequireRunDataStorage(store.IncarnationRunData); err != nil {
-		t.Skip("incarnation admission remains disabled")
-	}
+	storetest.RequireIncarnation(t)
 
 	s, ctx := valueFormatMongo(t, true)
 	s.blob = &r53ScratchBlob{valueFormatTestBlob: &valueFormatTestBlob{newInMemoryBlob(), newInMemoryBlob()}, scopes: map[string]*inMemoryBlob{}}
