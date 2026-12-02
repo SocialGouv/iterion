@@ -119,7 +119,9 @@ func globalProjectStoreDir(absWorkDir string) string {
 // not count as "no home": its writers keep the home tier (~/.iterion), the
 // operator's own, and reach <tmp>/iterion-data only when no home dir
 // resolves either — a secrets.key planted there would seal their secrets.
-// The refusal itself is IterionHome's error, which the readers surface.
+// IterionHome and InheritedIterionHome return the refusal; the global runs
+// view and the InheritedIterionDataDir consumers do not surface it yet
+// (#3078).
 func GlobalIterionDataDir() string {
 	dir, err := IterionHome()
 	if errors.Is(err, errRootIterionHome) {

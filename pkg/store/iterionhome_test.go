@@ -309,6 +309,34 @@ func TestABuiltBinaryResolvesTheOperatorsHome(t *testing.T) {
 			}
 		})
 	}
+
+	// A root ITERION_HOME is refused, and its writers keep the home tier in
+	// a production binary too: only there does GlobalIterionDataDir's
+	// fallback take the production resolution, which no test binary reaches.
+	cmd := exec.Command(bin)
+	cmd.Env = []string{tempDirEnvName() + "=" + t.TempDir(), "ITERION_HOME=" + rootDir(), homeEnvName() + "=" + user}
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("homeprobe, root ITERION_HOME: %v\n%s", err, out)
+	}
+	var got struct {
+		IterionHomeError string `json:"iterion_home_error"`
+		Global           string `json:"global"`
+		Inherited        string `json:"inherited"`
+		InheritedHomeErr string `json:"inherited_home_error"`
+	}
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("homeprobe output %q: %v", out, err)
+	}
+	if !strings.Contains(got.IterionHomeError, "filesystem root") || !strings.Contains(got.InheritedHomeErr, "filesystem root") {
+		t.Errorf("root ITERION_HOME in a production binary: IterionHome error %q, InheritedIterionHome error %q; want both a filesystem-root error", got.IterionHomeError, got.InheritedHomeErr)
+	}
+	if got.Global != dotIterion {
+		t.Errorf("root ITERION_HOME in a production binary: GlobalIterionDataDir = %q; want the home tier %q", got.Global, dotIterion)
+	}
+	if got.Inherited != "" {
+		t.Errorf("root ITERION_HOME in a production binary: InheritedIterionDataDir = %q; want \"\"", got.Inherited)
+	}
 }
 
 // An explicit ITERION_HOME wins inside and outside a test binary, its
@@ -340,10 +368,12 @@ func TestIterionHome_ExplicitWinsAbsolute(t *testing.T) {
 
 	// A filesystem root is refused, not resolved: the home's consumers bound
 	// what lies under it with home+separator, which a root already ends
-	// with, so a root home would switch their containment checks off. Nor
-	// is it replaced by another home: trimming its separator away left ""
-	// (the home tier) on / and "C:" — the working directory of drive C — on
-	// C:\. "." spells the root only once made absolute.
+	// with, so a root home would switch their containment checks off.
+	// IterionHome does not replace it with another home either: trimming its
+	// separator away would leave "" (the home tier) on / and "C:" — the
+	// working directory of drive C — on C:\. Only GlobalIterionDataDir's
+	// writers keep the home tier, below. "." spells the root only once made
+	// absolute.
 	envtrust.ResetForTest()
 	t.Cleanup(envtrust.ResetForTest)
 	t.Setenv(envtrust.EnvPlantedNames, "")
