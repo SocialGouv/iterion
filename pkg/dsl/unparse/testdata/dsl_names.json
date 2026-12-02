@@ -1,0 +1,1441 @@
+{
+  "max_runes": 1024,
+  "names": [
+    {
+      "name": "a",
+      "reads": true
+    },
+    {
+      "name": "_",
+      "reads": true
+    },
+    {
+      "name": "_1",
+      "reads": true
+    },
+    {
+      "name": "a1",
+      "reads": true
+    },
+    {
+      "name": "Review",
+      "reads": true
+    },
+    {
+      "name": "fix_loop",
+      "reads": true
+    },
+    {
+      "name": "цикл_правок",
+      "reads": true
+    },
+    {
+      "name": "名前",
+      "reads": true
+    },
+    {
+      "name": "x٣",
+      "reads": true
+    },
+    {
+      "name": "ǅx",
+      "reads": true
+    },
+    {
+      "name": "ʰa",
+      "reads": true
+    },
+    {
+      "name": "ß",
+      "reads": true
+    },
+    {
+      "name": "ﬁ",
+      "reads": true
+    },
+    {
+      "name": "",
+      "reads": false
+    },
+    {
+      "name": "2nd",
+      "reads": false
+    },
+    {
+      "name": "١a",
+      "reads": false
+    },
+    {
+      "name": "a b",
+      "reads": false
+    },
+    {
+      "name": "a\tb",
+      "reads": false
+    },
+    {
+      "name": "a-b",
+      "reads": false
+    },
+    {
+      "name": "a.b",
+      "reads": false
+    },
+    {
+      "name": "a:b",
+      "reads": false
+    },
+    {
+      "name": "a#b",
+      "reads": false
+    },
+    {
+      "name": "a'b",
+      "reads": false
+    },
+    {
+      "name": "\"q\"",
+      "reads": false
+    },
+    {
+      "name": "{{a}}",
+      "reads": false
+    },
+    {
+      "name": "a{b",
+      "reads": false
+    },
+    {
+      "name": "é",
+      "reads": false
+    },
+    {
+      "name": "é́x",
+      "reads": false
+    },
+    {
+      "name": "é",
+      "reads": true
+    },
+    {
+      "name": "Ⅻ",
+      "reads": false
+    },
+    {
+      "name": "x²",
+      "reads": false
+    },
+    {
+      "name": " a",
+      "reads": false
+    },
+    {
+      "name": "a​",
+      "reads": false
+    },
+    {
+      "name": "á",
+      "reads": false
+    },
+    {
+      "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+      "reads": true
+    },
+    {
+      "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+      "reads": false
+    },
+    {
+      "name": "Comment",
+      "reads": true
+    },
+    {
+      "name": "DEDENT",
+      "reads": true
+    },
+    {
+      "name": "E001",
+      "reads": true
+    },
+    {
+      "name": "E002",
+      "reads": true
+    },
+    {
+      "name": "E003",
+      "reads": true
+    },
+    {
+      "name": "E004",
+      "reads": true
+    },
+    {
+      "name": "E005",
+      "reads": true
+    },
+    {
+      "name": "E006",
+      "reads": true
+    },
+    {
+      "name": "E010",
+      "reads": true
+    },
+    {
+      "name": "E011",
+      "reads": true
+    },
+    {
+      "name": "E012",
+      "reads": true
+    },
+    {
+      "name": "E013",
+      "reads": true
+    },
+    {
+      "name": "E014",
+      "reads": true
+    },
+    {
+      "name": "E020",
+      "reads": true
+    },
+    {
+      "name": "E021",
+      "reads": true
+    },
+    {
+      "name": "E030",
+      "reads": true
+    },
+    {
+      "name": "E031",
+      "reads": true
+    },
+    {
+      "name": "E032",
+      "reads": true
+    },
+    {
+      "name": "E040",
+      "reads": true
+    },
+    {
+      "name": "E041",
+      "reads": true
+    },
+    {
+      "name": "E042",
+      "reads": true
+    },
+    {
+      "name": "E043",
+      "reads": true
+    },
+    {
+      "name": "E044",
+      "reads": true
+    },
+    {
+      "name": "E045",
+      "reads": true
+    },
+    {
+      "name": "E046",
+      "reads": true
+    },
+    {
+      "name": "E047",
+      "reads": true
+    },
+    {
+      "name": "E048",
+      "reads": true
+    },
+    {
+      "name": "E050",
+      "reads": true
+    },
+    {
+      "name": "E051",
+      "reads": true
+    },
+    {
+      "name": "E052",
+      "reads": true
+    },
+    {
+      "name": "E053",
+      "reads": true
+    },
+    {
+      "name": "E054",
+      "reads": true
+    },
+    {
+      "name": "E055",
+      "reads": true
+    },
+    {
+      "name": "E056",
+      "reads": true
+    },
+    {
+      "name": "E057",
+      "reads": true
+    },
+    {
+      "name": "EOF",
+      "reads": true
+    },
+    {
+      "name": "Error",
+      "reads": true
+    },
+    {
+      "name": "Float",
+      "reads": true
+    },
+    {
+      "name": "INDENT",
+      "reads": true
+    },
+    {
+      "name": "Ident",
+      "reads": true
+    },
+    {
+      "name": "Int",
+      "reads": true
+    },
+    {
+      "name": "Newline",
+      "reads": true
+    },
+    {
+      "name": "PromptLine",
+      "reads": true
+    },
+    {
+      "name": "String",
+      "reads": true
+    },
+    {
+      "name": "_inline_",
+      "reads": true
+    },
+    {
+      "name": "accept_mime",
+      "reads": true
+    },
+    {
+      "name": "action",
+      "reads": true
+    },
+    {
+      "name": "agent",
+      "reads": true
+    },
+    {
+      "name": "agent_tools",
+      "reads": true
+    },
+    {
+      "name": "allow",
+      "reads": true
+    },
+    {
+      "name": "ambient_context",
+      "reads": true
+    },
+    {
+      "name": "args",
+      "reads": true
+    },
+    {
+      "name": "artifact_labels",
+      "reads": true
+    },
+    {
+      "name": "artifacts_only",
+      "reads": true
+    },
+    {
+      "name": "as",
+      "reads": true
+    },
+    {
+      "name": "ask",
+      "reads": true
+    },
+    {
+      "name": "async",
+      "reads": true
+    },
+    {
+      "name": "attachment",
+      "reads": true
+    },
+    {
+      "name": "attachments",
+      "reads": true
+    },
+    {
+      "name": "auth",
+      "reads": true
+    },
+    {
+      "name": "auth_url",
+      "reads": true
+    },
+    {
+      "name": "auto_memory",
+      "reads": true
+    },
+    {
+      "name": "auto_merge",
+      "reads": true
+    },
+    {
+      "name": "autoload",
+      "reads": true
+    },
+    {
+      "name": "autoload_project",
+      "reads": true
+    },
+    {
+      "name": "await",
+      "reads": true
+    },
+    {
+      "name": "await_answers",
+      "reads": true
+    },
+    {
+      "name": "backend",
+      "reads": true
+    },
+    {
+      "name": "bands",
+      "reads": true
+    },
+    {
+      "name": "best_effort",
+      "reads": true
+    },
+    {
+      "name": "bool",
+      "reads": true
+    },
+    {
+      "name": "budget",
+      "reads": true
+    },
+    {
+      "name": "build",
+      "reads": true
+    },
+    {
+      "name": "business_store",
+      "reads": true
+    },
+    {
+      "name": "business_stores",
+      "reads": true
+    },
+    {
+      "name": "capabilities",
+      "reads": true
+    },
+    {
+      "name": "capability",
+      "reads": true
+    },
+    {
+      "name": "client_id",
+      "reads": true
+    },
+    {
+      "name": "code",
+      "reads": true
+    },
+    {
+      "name": "codemode",
+      "reads": true
+    },
+    {
+      "name": "command",
+      "reads": true
+    },
+    {
+      "name": "compaction",
+      "reads": true
+    },
+    {
+      "name": "compress",
+      "reads": true
+    },
+    {
+      "name": "compute",
+      "reads": true
+    },
+    {
+      "name": "concurrent_tool_calls",
+      "reads": true
+    },
+    {
+      "name": "condition",
+      "reads": true
+    },
+    {
+      "name": "connection",
+      "reads": true
+    },
+    {
+      "name": "context",
+      "reads": true
+    },
+    {
+      "name": "contract",
+      "reads": true
+    },
+    {
+      "name": "cooldown",
+      "reads": true
+    },
+    {
+      "name": "cpu",
+      "reads": true
+    },
+    {
+      "name": "criteria",
+      "reads": true
+    },
+    {
+      "name": "cursor",
+      "reads": true
+    },
+    {
+      "name": "cursors",
+      "reads": true
+    },
+    {
+      "name": "default",
+      "reads": true
+    },
+    {
+      "name": "default_backend",
+      "reads": true
+    },
+    {
+      "name": "defer",
+      "reads": true
+    },
+    {
+      "name": "deliverables",
+      "reads": true
+    },
+    {
+      "name": "deny",
+      "reads": true
+    },
+    {
+      "name": "depends_on",
+      "reads": true
+    },
+    {
+      "name": "description",
+      "reads": true
+    },
+    {
+      "name": "disable",
+      "reads": true
+    },
+    {
+      "name": "display_name",
+      "reads": true
+    },
+    {
+      "name": "dockerfile",
+      "reads": true
+    },
+    {
+      "name": "done",
+      "reads": true
+    },
+    {
+      "name": "dsl",
+      "reads": true
+    },
+    {
+      "name": "edge",
+      "reads": true
+    },
+    {
+      "name": "effects",
+      "reads": true
+    },
+    {
+      "name": "else",
+      "reads": true
+    },
+    {
+      "name": "emit",
+      "reads": true
+    },
+    {
+      "name": "enabled",
+      "reads": true
+    },
+    {
+      "name": "entry",
+      "reads": true
+    },
+    {
+      "name": "enum",
+      "reads": true
+    },
+    {
+      "name": "env",
+      "reads": true
+    },
+    {
+      "name": "env_expansion",
+      "reads": true
+    },
+    {
+      "name": "error",
+      "reads": true
+    },
+    {
+      "name": "errors",
+      "reads": true
+    },
+    {
+      "name": "escape",
+      "reads": true
+    },
+    {
+      "name": "event",
+      "reads": true
+    },
+    {
+      "name": "expr",
+      "reads": true
+    },
+    {
+      "name": "fail",
+      "reads": true
+    },
+    {
+      "name": "fallback",
+      "reads": true
+    },
+    {
+      "name": "fallbacks",
+      "reads": true
+    },
+    {
+      "name": "false",
+      "reads": true
+    },
+    {
+      "name": "fan_out_all",
+      "reads": true
+    },
+    {
+      "name": "fan_out_each",
+      "reads": true
+    },
+    {
+      "name": "file",
+      "reads": true
+    },
+    {
+      "name": "float",
+      "reads": true
+    },
+    {
+      "name": "fmt",
+      "reads": true
+    },
+    {
+      "name": "foreach",
+      "reads": true
+    },
+    {
+      "name": "fork",
+      "reads": true
+    },
+    {
+      "name": "fresh",
+      "reads": true
+    },
+    {
+      "name": "from",
+      "reads": true
+    },
+    {
+      "name": "full_access",
+      "reads": true
+    },
+    {
+      "name": "goal",
+      "reads": true
+    },
+    {
+      "name": "group",
+      "reads": true
+    },
+    {
+      "name": "guard",
+      "reads": true
+    },
+    {
+      "name": "high",
+      "reads": true
+    },
+    {
+      "name": "host_state",
+      "reads": true
+    },
+    {
+      "name": "hosts",
+      "reads": true
+    },
+    {
+      "name": "http",
+      "reads": true
+    },
+    {
+      "name": "human",
+      "reads": true
+    },
+    {
+      "name": "human_or_host",
+      "reads": true
+    },
+    {
+      "name": "image",
+      "reads": true
+    },
+    {
+      "name": "images",
+      "reads": true
+    },
+    {
+      "name": "import",
+      "reads": true
+    },
+    {
+      "name": "in",
+      "reads": true
+    },
+    {
+      "name": "inherit",
+      "reads": true
+    },
+    {
+      "name": "inherit_if_available",
+      "reads": true
+    },
+    {
+      "name": "inline",
+      "reads": true
+    },
+    {
+      "name": "input",
+      "reads": true
+    },
+    {
+      "name": "inputs",
+      "reads": true
+    },
+    {
+      "name": "instructions",
+      "reads": true
+    },
+    {
+      "name": "int",
+      "reads": true
+    },
+    {
+      "name": "interaction",
+      "reads": true
+    },
+    {
+      "name": "interaction_model",
+      "reads": true
+    },
+    {
+      "name": "interaction_prompt",
+      "reads": true
+    },
+    {
+      "name": "isolated",
+      "reads": true
+    },
+    {
+      "name": "json",
+      "reads": true
+    },
+    {
+      "name": "judge",
+      "reads": true
+    },
+    {
+      "name": "key",
+      "reads": true
+    },
+    {
+      "name": "kind",
+      "reads": true
+    },
+    {
+      "name": "language",
+      "reads": true
+    },
+    {
+      "name": "llm",
+      "reads": true
+    },
+    {
+      "name": "llm_or_human",
+      "reads": true
+    },
+    {
+      "name": "loop_budget_guard",
+      "reads": true
+    },
+    {
+      "name": "low",
+      "reads": true
+    },
+    {
+      "name": "matching",
+      "reads": true
+    },
+    {
+      "name": "math",
+      "reads": true
+    },
+    {
+      "name": "max",
+      "reads": true
+    },
+    {
+      "name": "max_agent_attempts",
+      "reads": true
+    },
+    {
+      "name": "max_cost_usd",
+      "reads": true
+    },
+    {
+      "name": "max_duration",
+      "reads": true
+    },
+    {
+      "name": "max_evals",
+      "reads": true
+    },
+    {
+      "name": "max_items",
+      "reads": true
+    },
+    {
+      "name": "max_iterations",
+      "reads": true
+    },
+    {
+      "name": "max_parallel_branches",
+      "reads": true
+    },
+    {
+      "name": "max_repair_attempts",
+      "reads": true
+    },
+    {
+      "name": "max_tokens",
+      "reads": true
+    },
+    {
+      "name": "max_turns",
+      "reads": true
+    },
+    {
+      "name": "mcp",
+      "reads": true
+    },
+    {
+      "name": "mcp_server",
+      "reads": true
+    },
+    {
+      "name": "media_type",
+      "reads": true
+    },
+    {
+      "name": "medium",
+      "reads": true
+    },
+    {
+      "name": "memory",
+      "reads": true
+    },
+    {
+      "name": "merge_into",
+      "reads": true
+    },
+    {
+      "name": "merge_strategy",
+      "reads": true
+    },
+    {
+      "name": "message",
+      "reads": true
+    },
+    {
+      "name": "metered",
+      "reads": true
+    },
+    {
+      "name": "min_answers",
+      "reads": true
+    },
+    {
+      "name": "min_bytes",
+      "reads": true
+    },
+    {
+      "name": "min_items",
+      "reads": true
+    },
+    {
+      "name": "mode",
+      "reads": true
+    },
+    {
+      "name": "model",
+      "reads": true
+    },
+    {
+      "name": "monitors",
+      "reads": true
+    },
+    {
+      "name": "mount_path",
+      "reads": true
+    },
+    {
+      "name": "mounts",
+      "reads": true
+    },
+    {
+      "name": "multi",
+      "reads": true
+    },
+    {
+      "name": "namespace",
+      "reads": true
+    },
+    {
+      "name": "needs",
+      "reads": true
+    },
+    {
+      "name": "network",
+      "reads": true
+    },
+    {
+      "name": "none",
+      "reads": true
+    },
+    {
+      "name": "not",
+      "reads": true
+    },
+    {
+      "name": "null",
+      "reads": true
+    },
+    {
+      "name": "nullable",
+      "reads": true
+    },
+    {
+      "name": "on",
+      "reads": true
+    },
+    {
+      "name": "on_exceeded",
+      "reads": true
+    },
+    {
+      "name": "optional",
+      "reads": true
+    },
+    {
+      "name": "output",
+      "reads": true
+    },
+    {
+      "name": "outputs",
+      "reads": true
+    },
+    {
+      "name": "over",
+      "reads": true
+    },
+    {
+      "name": "paid",
+      "reads": true
+    },
+    {
+      "name": "paragraph",
+      "reads": true
+    },
+    {
+      "name": "parallel_safe",
+      "reads": true
+    },
+    {
+      "name": "params",
+      "reads": true
+    },
+    {
+      "name": "pause",
+      "reads": true
+    },
+    {
+      "name": "permission",
+      "reads": true
+    },
+    {
+      "name": "persist",
+      "reads": true
+    },
+    {
+      "name": "policy",
+      "reads": true
+    },
+    {
+      "name": "port",
+      "reads": true
+    },
+    {
+      "name": "post_create",
+      "reads": true
+    },
+    {
+      "name": "postcondition",
+      "reads": true
+    },
+    {
+      "name": "posture",
+      "reads": true
+    },
+    {
+      "name": "pre_compact_inject",
+      "reads": true
+    },
+    {
+      "name": "preserve_recent",
+      "reads": true
+    },
+    {
+      "name": "preset",
+      "reads": true
+    },
+    {
+      "name": "presets",
+      "reads": true
+    },
+    {
+      "name": "project_root",
+      "reads": true
+    },
+    {
+      "name": "prompt",
+      "reads": true
+    },
+    {
+      "name": "provider",
+      "reads": true
+    },
+    {
+      "name": "publish",
+      "reads": true
+    },
+    {
+      "name": "read",
+      "reads": true
+    },
+    {
+      "name": "readonly",
+      "reads": true
+    },
+    {
+      "name": "reasoning_effort",
+      "reads": true
+    },
+    {
+      "name": "recovery",
+      "reads": true
+    },
+    {
+      "name": "regexp",
+      "reads": true
+    },
+    {
+      "name": "repo_devbox",
+      "reads": true
+    },
+    {
+      "name": "require",
+      "reads": true
+    },
+    {
+      "name": "required",
+      "reads": true
+    },
+    {
+      "name": "resources",
+      "reads": true
+    },
+    {
+      "name": "responsibility",
+      "reads": true
+    },
+    {
+      "name": "result_bytes",
+      "reads": true
+    },
+    {
+      "name": "resumable",
+      "reads": true
+    },
+    {
+      "name": "retry",
+      "reads": true
+    },
+    {
+      "name": "review",
+      "reads": true
+    },
+    {
+      "name": "review_url",
+      "reads": true
+    },
+    {
+      "name": "revoke_url",
+      "reads": true
+    },
+    {
+      "name": "round_robin",
+      "reads": true
+    },
+    {
+      "name": "router",
+      "reads": true
+    },
+    {
+      "name": "rules",
+      "reads": true
+    },
+    {
+      "name": "s",
+      "reads": true
+    },
+    {
+      "name": "sandbox",
+      "reads": true
+    },
+    {
+      "name": "schema",
+      "reads": true
+    },
+    {
+      "name": "scope",
+      "reads": true
+    },
+    {
+      "name": "scopes",
+      "reads": true
+    },
+    {
+      "name": "script",
+      "reads": true
+    },
+    {
+      "name": "script_bytes",
+      "reads": true
+    },
+    {
+      "name": "secret",
+      "reads": true
+    },
+    {
+      "name": "secrets",
+      "reads": true
+    },
+    {
+      "name": "servers",
+      "reads": true
+    },
+    {
+      "name": "session",
+      "reads": true
+    },
+    {
+      "name": "session_slot",
+      "reads": true
+    },
+    {
+      "name": "sinks",
+      "reads": true
+    },
+    {
+      "name": "sized_by",
+      "reads": true
+    },
+    {
+      "name": "skills",
+      "reads": true
+    },
+    {
+      "name": "slices",
+      "reads": true
+    },
+    {
+      "name": "sort",
+      "reads": true
+    },
+    {
+      "name": "source",
+      "reads": true
+    },
+    {
+      "name": "sse",
+      "reads": true
+    },
+    {
+      "name": "stdio",
+      "reads": true
+    },
+    {
+      "name": "store_bytes",
+      "reads": true
+    },
+    {
+      "name": "store_entries",
+      "reads": true
+    },
+    {
+      "name": "strategy",
+      "reads": true
+    },
+    {
+      "name": "strconv",
+      "reads": true
+    },
+    {
+      "name": "string",
+      "reads": true
+    },
+    {
+      "name": "strings",
+      "reads": true
+    },
+    {
+      "name": "subagents_concurrent",
+      "reads": true
+    },
+    {
+      "name": "subagents_steps_per_agent",
+      "reads": true
+    },
+    {
+      "name": "subagents_tokens",
+      "reads": true
+    },
+    {
+      "name": "subagents_tokens_per_agent",
+      "reads": true
+    },
+    {
+      "name": "subbot",
+      "reads": true
+    },
+    {
+      "name": "supervisor",
+      "reads": true
+    },
+    {
+      "name": "system",
+      "reads": true
+    },
+    {
+      "name": "threshold",
+      "reads": true
+    },
+    {
+      "name": "timeout",
+      "reads": true
+    },
+    {
+      "name": "token_url",
+      "reads": true
+    },
+    {
+      "name": "tool",
+      "reads": true
+    },
+    {
+      "name": "tool_calls",
+      "reads": true
+    },
+    {
+      "name": "tool_max_steps",
+      "reads": true
+    },
+    {
+      "name": "tool_policy",
+      "reads": true
+    },
+    {
+      "name": "tool_result_bytes",
+      "reads": true
+    },
+    {
+      "name": "tools",
+      "reads": true
+    },
+    {
+      "name": "transport",
+      "reads": true
+    },
+    {
+      "name": "true",
+      "reads": true
+    },
+    {
+      "name": "type",
+      "reads": true
+    },
+    {
+      "name": "ultracode",
+      "reads": true
+    },
+    {
+      "name": "unbounded",
+      "reads": true
+    },
+    {
+      "name": "unicode",
+      "reads": true
+    },
+    {
+      "name": "url",
+      "reads": true
+    },
+    {
+      "name": "use",
+      "reads": true
+    },
+    {
+      "name": "user",
+      "reads": true
+    },
+    {
+      "name": "value",
+      "reads": true
+    },
+    {
+      "name": "values",
+      "reads": true
+    },
+    {
+      "name": "vars",
+      "reads": true
+    },
+    {
+      "name": "version",
+      "reads": true
+    },
+    {
+      "name": "visibility",
+      "reads": true
+    },
+    {
+      "name": "wait",
+      "reads": true
+    },
+    {
+      "name": "wait_all",
+      "reads": true
+    },
+    {
+      "name": "wall",
+      "reads": true
+    },
+    {
+      "name": "warn_tokens",
+      "reads": true
+    },
+    {
+      "name": "warning",
+      "reads": true
+    },
+    {
+      "name": "watches",
+      "reads": true
+    },
+    {
+      "name": "when",
+      "reads": true
+    },
+    {
+      "name": "with",
+      "reads": true
+    },
+    {
+      "name": "workflow",
+      "reads": true
+    },
+    {
+      "name": "workspace_checkpoint",
+      "reads": true
+    },
+    {
+      "name": "workspace_folder",
+      "reads": true
+    },
+    {
+      "name": "worktree",
+      "reads": true
+    },
+    {
+      "name": "write",
+      "reads": true
+    },
+    {
+      "name": "xhigh",
+      "reads": true
+    }
+  ],
+  "reserved": {
+    "declaration": [
+      "done",
+      "fail"
+    ],
+    "loop": [
+      "foreach"
+    ],
+    "when": [
+      "not"
+    ]
+  }
+}

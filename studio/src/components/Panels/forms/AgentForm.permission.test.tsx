@@ -320,3 +320,21 @@ describe.each(["agent", "judge"] as const)("AgentForm permission controls (%s)",
     }
   });
 });
+
+// A node's needs are resource names written bare (`needs: [gpu]`) and read
+// back as names only: a name the .bot syntax cannot read is refused in the
+// field and never reaches the document.
+describe("AgentForm needs", () => {
+  it("refuses a resource name the .bot syntax does not read", () => {
+    const { current } = mount("agent");
+    const input = fieldInput("Needs (resources)");
+    fireEvent.change(input, { target: { value: "gpu a100" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(current().needs).toBeUndefined();
+    expect(screen.getByRole("alert").textContent).toContain("gpu_a100");
+
+    fireEvent.change(input, { target: { value: "gpu_a100" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(current().needs).toEqual(["gpu_a100"]);
+  });
+});

@@ -32,6 +32,7 @@ import NodeRunsChip from "./NodeRunsChip";
 import ProvenanceChip from "@/components/shared/ProvenanceChip";
 import { Button, IconButton } from "@/components/ui";
 import { TrashIcon } from "@radix-ui/react-icons";
+import { dslDeclNameError } from "@/lib/dslName";
 
 const TERMINAL_DESCRIPTIONS: Record<string, string> = {
   __start__: "Marks the workflow entry point.",
@@ -124,6 +125,16 @@ export default function InspectorNode({ nodeId }: { nodeId: string }) {
     setConfirmDelete(false);
   };
 
+  // The header's rename holds the same rules as the forms' Name field: a
+  // name the .bot syntax reads, and not another node's.
+  const validateRename = (newName: string): string | null => {
+    const syntax = dslDeclNameError(newName);
+    if (syntax) return syntax;
+    const names = getAllNodeNames(document!);
+    names.delete(nodeId);
+    return names.has(newName) ? "Name already exists" : null;
+  };
+
   const handleRename = (newName: string) => {
     if (!newName.trim() || newName === nodeId) return;
     renameNode(nodeId, newName);
@@ -132,10 +143,15 @@ export default function InspectorNode({ nodeId }: { nodeId: string }) {
 
   return (
     <div className="h-full flex flex-col">
+      {/* Keyed by the node: an edit left open on one node (a refused name
+          keeps the field open) is dropped when the selection moves, so it
+          never renames the next node. */}
       <NodeHeader
+        key={nodeId}
         kind={match.kind}
         name={nodeId}
         onRename={handleRename}
+        validate={validateRename}
         onDelete={() => setConfirmDelete(true)}
       />
       {unit && match.decl.file ? <ProvenanceChip file={match.decl.file} /> : null}
@@ -160,15 +176,18 @@ function NodeHeader({
   kind,
   name,
   onRename,
+  validate,
   onDelete,
 }: {
   kind: NodeKind;
   name: string;
   onRename: (newName: string) => void;
+  validate: (newName: string) => string | null;
   onDelete: () => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(name);
+  const [error, setError] = useState<string | null>(null);
   // Re-sync `draft` whenever the canonical `name` prop changes from
   // the outside (e.g. an AgentForm CommittedTextField rename routed
   // through the store). Without this, clicking the header to edit
@@ -180,8 +199,19 @@ function NodeHeader({
   const color = NODE_COLORS[kind];
   const icon = NODE_ICONS[kind];
 
+  // A name the check refuses is not committed: the field stays open with
+  // the refusal under it until the name is fixed or the edit is dropped.
   const commit = () => {
-    if (draft.trim() && draft !== name) onRename(draft.trim());
+    const next = draft.trim();
+    if (next && next !== name) {
+      const err = validate(next);
+      if (err) {
+        setError(err);
+        return;
+      }
+      onRename(next);
+    }
+    setError(null);
     setEditing(false);
   };
 
@@ -196,24 +226,37 @@ function NodeHeader({
       </span>
       <div className="min-w-0 flex-1">
         {editing ? (
-          <input
-            autoFocus
-            aria-label="Rename node"
-            className="w-full bg-surface-2 border border-border-control focus:border-accent rounded px-1.5 py-0.5 text-sm text-fg-default outline-none"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onBlur={commit}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                commit();
-              } else if (e.key === "Escape") {
-                e.preventDefault();
-                setDraft(name);
-                setEditing(false);
-              }
-            }}
-          />
+          <>
+            <input
+              autoFocus
+              aria-label="Rename node"
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? "rename-node-error" : undefined}
+              className="w-full bg-surface-2 border border-border-control focus:border-accent rounded px-1.5 py-0.5 text-sm text-fg-default outline-none"
+              value={draft}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                setError(null);
+              }}
+              onBlur={commit}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  commit();
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  setDraft(name);
+                  setError(null);
+                  setEditing(false);
+                }
+              }}
+            />
+            {error ? (
+              <p id="rename-node-error" role="alert" className="mt-0.5 text-caption text-danger">
+                {error}
+              </p>
+            ) : null}
+          </>
         ) : (
           <button
             type="button"
@@ -343,7 +386,7 @@ function SubbotForm({ decl }: { decl: SubbotDecl }) {
         onCommit={(v) => setSelectedNode(v)}
         validate={(v) => {
           if (!v.trim()) return "Name cannot be empty";
-          if (/\s/.test(v)) return "Name cannot contain spaces";
+          if (dslDeclNameError(v)) return dslDeclNameError(v);
           const names = getAllNodeNames(document!);
           names.delete(decl.name);
           if (names.has(v)) return "Name already exists";
