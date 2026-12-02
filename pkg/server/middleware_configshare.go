@@ -52,7 +52,7 @@ func (s *Server) configShareAuth(next http.Handler) http.Handler {
 		// Per-IP guard BEFORE any store lookup — bounds id-guessing + flooding
 		// cheaply (a miss costs only this check, not a DB round-trip).
 		if s.authLimiter != nil {
-			if ok, _ := s.authLimiter.allow("csip:"+s.rateBucket(r), configShareRateBucket); !ok {
+			if ok, _, _ := s.rateLimit("csip", "csip:"+s.rateBucket(r), configShareRateBucket); !ok {
 				httpError(w, http.StatusTooManyRequests, "rate limited")
 				return
 			}
@@ -72,7 +72,7 @@ func (s *Server) configShareAuth(next http.Handler) http.Handler {
 		// Per-share guard once the token is proven — bounds a leaked token's
 		// commit spam / forge-rate burn.
 		if s.authLimiter != nil {
-			if ok, _ := s.authLimiter.allow("cs:"+sh.ID, configShareRateBucket); !ok {
+			if ok, _, _ := s.rateLimit("cs", "cs:"+sh.ID, configShareRateBucket); !ok {
 				httpError(w, http.StatusTooManyRequests, "rate limited")
 				return
 			}

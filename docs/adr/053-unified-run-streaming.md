@@ -1,6 +1,6 @@
 # ADR-053 — Unified, store-agnostic run streaming (events + logs, local + cloud)
 
-Status: **accepted** (2026-07-03; amended same day — see Amendment). The
+- **Status**: Accepted (2026-07-03; amended same day — see Amendment). The
 immediate asymmetry that motivated it is already fixed (`EnsureLogSource`,
 commit `d4f12e39d` — see Context); this ADR records the target architecture
 and the migration so the next streaming change lands on one seam instead of

@@ -1,6 +1,6 @@
 # ADR-072 — Web search as a sovereign capability ladder (SearXNG → Firecrawl)
 
-Status: **accepted** (2026-07-13). Ships with the implementation
+- **Status**: Accepted (2026-07-13). Ships with the implementation
 (claw SearXNG backend + `ITERION_WEB_SEARCH` resolver + `firecrawl`
 builtin plugin + [docs/web-search.md](../web-search.md)).
 

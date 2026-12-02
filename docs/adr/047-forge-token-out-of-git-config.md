@@ -1,6 +1,6 @@
 # ADR-047 — Keep the forge token out of the cloned repo's `.git/config`
 
-Status: **accepted → implemented 2026-07-20 by a different mechanism, amended 2026-10-28** (no kill-switch — see Amendment)
+- **Status**: Accepted → implemented 2026-07-20 by a different mechanism, amended 2026-10-28 (no kill-switch — see Amendment)
 
 ## Context
 

@@ -1,6 +1,6 @@
 # ADR-148: run visibility — an org sharing axis, not a second tenancy
 
-Status: accepted (plan reviewed by codex gpt-6-astra xhigh, 9 findings, 2026-10-27)
+- **Status**: Accepted (plan reviewed by codex gpt-6-astra xhigh, 9 findings, 2026-10-27)
 Date: 2026-10-27
 Issue: SocialGouv/iterion#2744
 

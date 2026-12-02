@@ -1,6 +1,6 @@
 # ADR-118 — Merge-gate settle marks, and the verdict attributed at publish time
 
-- Status: accepted
+- **Status**: Accepted
 - Date: 2026-09-30
 - Deciders: jo (direction: "the most powerful, flexible, lasting and reliable" of the options below), Claude (analysis)
 - Relates to: [117-server-side-leader-lease-for-idempotent-nets.md](117-server-side-leader-lease-for-idempotent-nets.md)

@@ -29,27 +29,27 @@ func TestValkeyRefundRestoresAToken(t *testing.T) {
 	a, b := newLimiter(), newLimiter()
 	cfg := authBucketCfg{rate: 1.0 / 60.0, burst: 1}
 
-	if ok, _ := a.allow("orglaunch:t1", cfg); !ok {
+	if ok, _ := allowNoErr(t, a, "orglaunch:t1", cfg); !ok {
 		t.Fatal("first allow refused on a full bucket")
 	}
-	if ok, _ := b.allow("orglaunch:t1", cfg); ok {
+	if ok, _ := allowNoErr(t, b, "orglaunch:t1", cfg); ok {
 		t.Fatal("second allow (other replica) passed an emptied bucket")
 	}
 	a.refund("orglaunch:t1", cfg)
-	if ok, _ := b.allow("orglaunch:t1", cfg); !ok {
+	if ok, _ := allowNoErr(t, b, "orglaunch:t1", cfg); !ok {
 		t.Fatal("allow after refund refused — the token did not come back across Valkey")
 	}
-	if ok, _ := a.allow("orglaunch:t1", cfg); ok {
+	if ok, _ := allowNoErr(t, a, "orglaunch:t1", cfg); ok {
 		t.Fatal("allow after the refunded token was spent passed an empty bucket")
 	}
 
 	// A key the limiter never held refunds nothing — and the next allow on
 	// a fresh key starts from a FULL bucket, not burst+1.
 	b.refund("orglaunch:ghost", cfg)
-	if ok, _ := a.allow("orglaunch:ghost", cfg); !ok {
+	if ok, _ := allowNoErr(t, a, "orglaunch:ghost", cfg); !ok {
 		t.Fatal("allow on a refunded-but-never-held key refused")
 	}
-	if ok, _ := b.allow("orglaunch:ghost", cfg); ok {
+	if ok, _ := allowNoErr(t, b, "orglaunch:ghost", cfg); ok {
 		t.Fatal("the ghost refund minted a second token")
 	}
 }

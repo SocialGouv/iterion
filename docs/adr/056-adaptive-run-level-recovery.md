@@ -1,6 +1,6 @@
 # ADR-056 — Adaptive transient retry + bounded auto-resume
 
-Status: **accepted** (2026-07-03; shipped `f84ad6af6`).
+- **Status**: Accepted (2026-07-03; shipped `f84ad6af6`).
 
 ## Context
 

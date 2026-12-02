@@ -459,11 +459,12 @@ func TestTheBucketIsAPrefixAndTheAuditRowIsTheAddress(t *testing.T) {
 // cross a function boundary: a one-line helper returning s.clientIP(r)
 // put the full address back into the config-share key with the taint
 // walk green and every behavioural witness green — no witness drove that
-// site with an IPv6 client. So every allow() site must show where its
-// key comes from: through s.rateBucket, or from one of the namespaces
-// that name something other than a client. A key that shows neither
-// fails here, whatever helper built it. The behavioural side of the same
-// defect is TestAnIPv6ClientsPrefixDoesNotBuyFreshConfigShareProbes.
+// site with an IPv6 client. So every limiter key — each rateLimit call's,
+// each refund's — must show where it comes from: through s.rateBucket, or
+// from one of the namespaces that name something other than a client. A
+// key that shows neither fails here, whatever helper built it. The
+// behavioural side of the same defect is
+// TestAnIPv6ClientsPrefixDoesNotBuyFreshConfigShareProbes.
 var limiterKeyNamespacesNotAClient = []string{`"wh:"`, `"cs:"`, `"orglaunch:"`}
 
 // limiterKeyFullAddressSeeds are the expressions that read a full client
@@ -519,24 +520,36 @@ func TestNoLimiterKeyIsBuiltFromTheFullAddress(t *testing.T) {
 					return true
 				}
 				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok || (sel.Sel.Name != "allow" && sel.Sel.Name != "refund") {
+				if !ok {
+					return true
+				}
+				// The limiter is charged through Server.rateLimit(bucket,
+				// key, cfg), whose own allow forwards the key it was handed:
+				// the key that matters is the one each rateLimit call names.
+				keyArg := 0
+				switch {
+				case sel.Sel.Name == "rateLimit" && len(call.Args) >= 2:
+					keyArg = 1
+				case sel.Sel.Name == "allow" && fn.Name.Name == "rateLimit":
+					return true
+				case sel.Sel.Name != "allow" && sel.Sel.Name != "refund":
 					return true
 				}
 				sites++
-				key := text(call.Args[0])
+				key := text(call.Args[keyArg])
 				// Counted on the FUNCTION, not on the argument: the
 				// chokepoint is as likely to be read into a local as
 				// the address it replaced.
 				if strings.Contains(text(fn), "rateBucket(") {
 					chokepoint++
 				}
-				if fullAddress(call.Args[0]) {
+				if fullAddress(call.Args[keyArg]) {
 					t.Errorf("%s:%d charges the limiter with %s, which carries the full client address: that address is the AUDIT identity, and an IPv6 client rotates it inside its own /64 — a limiter key goes through s.rateBucket",
 						name, fset.Position(call.Pos()).Line, key)
 				}
 				// A refund returns what an allow charged, to the key it
 				// charged: the positive requirement is on the charge.
-				if sel.Sel.Name == "allow" && !bucketed(call.Args[0]) && !namespaced(call.Args[0]) {
+				if sel.Sel.Name != "refund" && !bucketed(call.Args[keyArg]) && !namespaced(call.Args[keyArg]) {
 					t.Errorf("%s:%d charges the limiter with %s, which neither goes through s.rateBucket nor starts with a namespace that names no client (%s): a key naming the client goes through s.rateBucket so an IPv6 client is charged by its /64, however many helpers sit between; a key naming something else starts with one of those literals, or this guard learns the new one",
 						name, fset.Position(call.Pos()).Line, key, strings.Join(limiterKeyNamespacesNotAClient, " "))
 				}

@@ -11,6 +11,10 @@ export default {
   npm: {
     publish: false
   },
+  // makeLatest is decided per run, not here: version.yml passes
+  // --github.makeLatest=true|false from scripts/ci/release-line-latest.sh, so
+  // a release/vN maintenance release cut below a higher major never becomes
+  // the repository's latest.
   github: {
     release: true,
     releaseName: 'v${version}'
@@ -27,13 +31,11 @@ export default {
     // written the infile yet, so the aligner would judge notes that do not
     // exist on disk.
     //
-    // The corpus reading runs second, over the same staging slot: the cut
-    // edits CHANGELOG.md and the chart, both pinned by internal/mdcode's
-    // committed-reading golden, so the golden re-pins them in this same
-    // commit — last, after every other writer of the slot, so it pins the
-    // bytes the commit ships. --cut re-pins only what the cut itself edited
-    // and aborts it on any other drift: an unattended commit never pins a
-    // reading change nobody reviewed.
+    // The corpus reading runs second, over the same staging slot: last,
+    // after every other writer of the slot, so it pins the bytes the commit
+    // ships. --cut re-pins the whole corpus, the golden's periodic re-pin,
+    // and aborts on a reading that moved on unchanged content: an
+    // unattended commit never pins a reader change nobody reviewed.
     'before:git:beforeRelease': ['go run ./cmd/release-floors --apply', 'go run ./cmd/corpus-reading --cut']
   },
   plugins: {

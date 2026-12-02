@@ -1,6 +1,6 @@
 # ADR-155: reserved capacity is a durable allocation — one ledger, one atomic acquire, a settle and a sweep
 
-Status: accepted — the decisions are taken: the operator decided on 2026-11-03 that the shape stands as written and that a reservation's identity is tier-qualified (decision 11); amended on 2026-11-24 (status note below). Nothing of the decision is built; #950 is closed, and the open units are tracked as #2971, #2973, #2974, #2975 and #2980.
+- **Status**: Accepted — the decisions are taken: the operator decided on 2026-11-03 that the shape stands as written and that a reservation's identity is tier-qualified (decision 11); amended on 2026-11-24 (status note below). Nothing of the decision is built; #950 is closed, and the open units are tracked as #2971, #2973, #2974, #2975 and #2980.
 Date: 2026-11-03
 Issue: SocialGouv/iterion#950
 

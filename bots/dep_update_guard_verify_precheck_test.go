@@ -567,12 +567,19 @@ func TestDepUpdateGuardVerifySizing(t *testing.T) {
 	})
 
 	// The production shape before the sandbox CPU limit: a CPU request, no
-	// CPU limit, an 8Gi memory limit. The memory cap holds the budget to 4.
+	// CPU limit, an 8Gi memory limit. The memory cap is named only when it
+	// sits strictly below the CPU budget, which is nproc here: at 4096 MiB
+	// per job it holds the budget to 2, below every host this test runs on,
+	// a 4-CPU CI runner included (at the 2048 MiB default it would be 4, a
+	// tie with such a runner's nproc, and the verdict would name nproc).
 	t.Run("GOMAXPROCS=16 with no CPU quota is rejected by the memory cap", func(t *testing.T) {
+		if nproc <= 2 {
+			t.Skipf("the memory cap of 2 jobs must sit below nproc, this host has %d", nproc)
+		}
 		ws, scratch := t.TempDir(), t.TempDir()
 		write(t, scratch, "#!/bin/sh\nset -e\nexport GOMAXPROCS=16\necho build\n")
 		root := cgroup(t, map[string]string{"cgroup.controllers": "cpu memory", "cpu.max": "max 100000", "memory.max": "8589934592"})
-		res := runDugVerify(t, command, dugVerifyEnv{ws: ws, scratch: scratch, cgroupRoot: root})
+		res := runDugVerify(t, command, dugVerifyEnv{ws: ws, scratch: scratch, cgroupRoot: root, memPerJobMiB: "4096"})
 		if !res.PrecheckRejected || res.Passed {
 			t.Fatalf("GOMAXPROCS=16 in 8Gi must be rejected, got exit %d: %s", res.ExitCode, res.LogTail)
 		}

@@ -1,6 +1,6 @@
 # 045 — whole-improve-loop: progressive context disclosure for the reviewer
 
-Status: Accepted (2026-06-23) — implemented behind `context_mode`, default `explore`, validated by run (see docs/bot-runs/whole-improve-loop.md).
+- **Status**: Accepted (2026-06-23) — implemented behind `context_mode`, default `explore`, validated by run (see docs/bot-runs/whole-improve-loop.md).
 
 ## Context
 

@@ -3,6 +3,7 @@ package webpush
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -30,7 +31,10 @@ type SinkOptions struct {
 	// Subscriber is the VAPID contact (mailto: or https: URL) push services
 	// may use to reach the operator.
 	Subscriber string
-	// HTTPClient overrides the client used to reach push services (tests).
+	// HTTPClient is the client every push goes through. An endpoint is a URL
+	// a user registered, so the server passes its SSRF-guarded client
+	// (httpdial.SafeClient). Required: a push without one is refused, never
+	// sent through webpush-go's default client.
 	HTTPClient *http.Client
 }
 
@@ -123,6 +127,9 @@ func (s *Sink) push(ctx context.Context, body []byte, sub *Subscription) error {
 	// TestSinkDeliverAndPrune). Give each send its own copy.
 	msg := make([]byte, len(body))
 	copy(msg, body)
+	if s.opts.HTTPClient == nil {
+		return errors.New("webpush: the sink has no HTTP client: refusing to send through webpush-go's default one")
+	}
 	resp, err := wp.SendNotificationWithContext(ctx, msg, &wp.Subscription{
 		Endpoint: sub.Endpoint,
 		Keys:     wp.Keys{P256dh: sub.P256dh, Auth: sub.Auth},

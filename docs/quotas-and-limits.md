@@ -154,6 +154,31 @@ boundary. The one nuance: when `AllowRun` errors at step 5 the launch
 still proceeds **unmetered** (logged WARN) instead of being denied; the
 denial path is only the deliberate "this would exceed the cap" case.
 
+Every check passed that way is **counted**, on
+`iterion_launch_gate_fail_open_total{arm}` (ADR-175 D5). One increment is
+one check skipped: a launch can count an arm more than once (the gate,
+then a webhook target's concurrency recheck), and a launch a later check
+refuses has still counted the checks it passed. The arms, with the log
+line each one leaves:
+
+| Arm | The check it skipped | Log |
+|---|---|---|
+| `team_read` | The team could not be read. At admission: every check — the launch runs ungated, with no suspend, quota, concurrency, rate or metering check. At a webhook target's concurrency recheck (admission already metered it): the recheck; a team the store answers is gone is refused there, as at admission. | `launch gate: team … unreadable` |
+| `org_read` | The org could not be read — a store error, or a team naming an org that no longer exists: its suspend check and its caps are skipped, and the run is metered on the **team's** key with the platform defaults. | `launch gate: org … unreadable`, naming the key charged |
+| `budget_floor_read` | A check applied the budget-floor policy while no read of it had landed on this replica (its first read failed or has not answered): the repository quota, the slot reserve under a concurrency cap, or the dollar reserve under a cost cap held nothing back. Counted by each check that applies it, past the guards that make it irrelevant (no repository, no cap, no meter, a super-admin). | `budget floor: platformcfg: settings read failed` when the read failed; none while the first read has not answered yet |
+| `repo_usage` | The repository's monthly usage could not be read: its quota is unchecked. | `launch gate: repo usage for …` |
+| `active_count` | The team's active runs could not be counted: the concurrency cap is unchecked. | `launch gate: active-run count for …` |
+| `rate_limiter` | The limiter behind the launch rate did not answer: the rate is unchecked. | `rate limit: bucket orglaunch` |
+| `allow_run` | The monthly counter errored: the launch is neither checked against the monthly caps nor metered. | `launch gate: run metering for …` |
+
+An untrusted subject (the fork lane, below) is **refused** where the arm
+would admit it unmetered — `team_read` and `org_read` at admission, and
+`allow_run` — and a refusal is not counted. The other arms leave the
+launch metered, so they pass an untrusted subject too, and count it. The
+rate limiters fail open the same way: a Valkey that does not answer admits
+the request, logs once a minute per bucket and counts
+`iterion_ratelimit_fail_open_total{bucket}`, once per tier asked.
+
 ## Which surfaces are gated
 
 Every launch of a new workflow passes `gateLaunch` with the identity of
@@ -972,6 +997,9 @@ accounting lives in the Mongo counters above.
 | `iterion_launch_denied_total` | `reason` (denial token, `member_role_required` included) | The refusals of the **admission gate** that it renders on an HTTP response (`writeLaunchDenial`) — the rung it takes as well as the six limits; a refusal the WebSocket answer envelope or a daemon records on the socket, the card, the subscription or the schedule is not in this series. The same rung taken at a board / trigger **mount** answers the same envelope and is deliberately **not** counted here: a refused board write is not a refused launch. The two launch routes that sit behind such a mount — `POST /api/v1/pipeline-board/tasks/{id}/launch` and `POST /api/v1/triggers/emit` — refuse a caller below the rung at the mount, before the gate runs, so those refusals are not counted either: the series moves only when the gate itself refuses on an HTTP response; the alert below excludes the authorization reason |
 | `iterion_webhook_throttled_total` | `provider`, `reason` (`rate_limited` / `quota_exceeded` / `backlog_full`) | Inbound deliveries throttled before processing; `backlog_full` a connector ingress refused because its team's unprocessed backlog reached its cap |
 | `iterion_webhook_deliveries_total` | `provider`, `status` | Every inbound delivery's terminal status |
+| `iterion_launch_gate_fail_open_total` | `arm` (`team_read` / `org_read` / `budget_floor_read` / `repo_usage` / `active_count` / `rate_limiter` / `allow_run`) | The admission checks a launch passed because a store or the limiter errored (ADR-033, counted by ADR-175 D5): one increment per check skipped, so a launch can count an arm more than once and may still be refused by a later check. Flat at 0 is a gate that made every check it was asked to ([the arms](#the-launch-admission-order)) |
+| `iterion_ratelimit_fail_open_total` | `bucket` (the limited route or surface — the namespace of its IP-keyed tier: `login`, `register`, `refresh`, `pwproof`, `legal`, `pushsub`, `pushtest`, `orglaunch`, `wh`, `wcip`, `csip`, `cs`) | Limiter tiers that admitted a request because the backend (Valkey) did not answer: a route with an account tier (`login`, `pwproof`, `pushsub`, `pushtest`) asks twice per request, both under its bucket |
+| `iterion_ratelimit_denied_total` | `bucket` (as above) | Requests a rate limiter refused with a 429. A refused launch (`orglaunch`) and a refused webhook delivery (`wh`) are also in their own series (`iterion_launch_denied_total`, `iterion_webhook_throttled_total`); a refused connector ingress (`wcip`) is only here |
 | `iterion_auth_logins_total` | `result` (`success` / `invalid` / `locked` / `password_change_required` / `error`) | Login attempts |
 | `iterion_auth_password_resets_total` | `step` (`requested` / `confirmed`) | Self-service reset flow |
 | `iterion_dlq_depth` | — | Runs parked on the DLQ (the orphan / max-deliver bridge) |
@@ -998,6 +1026,8 @@ fires:
 
 - **IterionLaunchDeniesSpiking** at `sum(rate(iterion_launch_denied_total{reason!="member_role_required"}[10m])) > 0.5` — the authorization reason is excluded, so a viewer retrying a launch is not a quota page.
 - **IterionWebhookThrottling** at `increase(iterion_webhook_throttled_total[1h]) > 50`.
+- **IterionLaunchGateFailingOpen** at `sum by (arm) (increase(iterion_launch_gate_fail_open_total[15m])) > 0` for 10 minutes: launches pass checks a store or the limiter kept the gate from making; the arm's log line is in [the table above](#the-launch-admission-order).
+- **IterionRateLimiterFailingOpen** at `sum by (bucket) (increase(iterion_ratelimit_fail_open_total[15m])) > 0` for 10 minutes: a limiter's backend does not answer, so its bucket passes requests unchecked — login, register and refresh included.
 - **IterionDLQNotEmpty** when `iterion_dlq_depth > 0` for 10 minutes.
 - **IterionRunnerHeartbeatErrors** on `increase(iterion_runner_heartbeat_errors_total[5m]) > 3`.
 - **IterionOrphanRunsRecovered** on `increase(iterion_runs_orphan_recovered_total[30m]) > 0`.
@@ -1011,7 +1041,8 @@ fires:
 Every child these rules read through `increase()` or `rate()` — each
 denial reason, each accepted webhook provider under each throttle reason,
 the capacity `error` and `legacy` children, each frozen-program source
-under `freeze_failed` and `hash_mismatch` — is served at 0 by every pod
+under `freeze_failed` and `hash_mismatch`, each fail-open arm of the gate
+and each rate-limit bucket's fail-open child — is served at 0 by every pod
 from its boot: a child created by its first increment is first scraped at
 1, and `increase()` never sees that event, so a single freeze failure
 would not page and a single legacy resume per pod would record 0. An event

@@ -134,8 +134,6 @@ review-pr/reviewer_glance	tools: bash
 rgaa-audit/adjudicate	claude_code takes the `tools:` list as --disallowedTools over a closed native roster iterion does not own, so a declared list bounds nothing (#1652)
 rgaa-audit/refute	claude_code takes the `tools:` list as --disallowedTools over a closed native roster iterion does not own, so a declared list bounds nothing (#1652)
 rgaa-review/adjudicate	claude_code takes the `tools:` list as --disallowedTools over a closed native roster iterion does not own, so a declared list bounds nothing (#1652)
-scripts/adhoc/whats-next-prompts-review:review_prompts	tools: bash
-scripts/adhoc/whats-next-skills-gen:generate_skills	tools: bash, write_file
 sec-audit-deps/enumerate_deps	tools: bash
 sec-audit-deps/llm_review	capability board.create
 sec-audit-deps/llm_review	capability board.label

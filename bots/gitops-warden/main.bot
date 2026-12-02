@@ -154,6 +154,23 @@ secrets:
     as: file
     optional: true
 
+## A run that held the merge-gate claim and did not answer it, typed on the
+## RUN: the run list, the studio and the server's gate reconciler read
+## `failure_code`, and a run that ended `finished` read as a verdict that
+## answered. The reconciler answers the claim with a status that says the
+## verdict is on the pull request, then relaunches once for the head.
+## Terminal: a resume re-reads the same publish answer.
+fail gate_status_not_posted:
+  description: "the verdict landed on the pull request, but its merge-gate status did not"
+  code: GATE_STATUS_NOT_POSTED
+  message: "{{outputs.publish_health.gate_reason}}"
+
+## Neither the verdict nor the status reached the pull request.
+fail verdict_not_published:
+  description: "neither the verdict nor the merge-gate status reached the pull request"
+  code: VERDICT_NOT_PUBLISHED
+  message: "{{outputs.publish_health.gate_reason}}"
+
 ## ─── Workflow ───────────────────────────────────────────────────
 workflow gitops_warden:
   ## A gate READS the target repo; it never builds it.
@@ -260,11 +277,19 @@ workflow gitops_warden:
     gate_posted: "{{outputs.publish_verdict.gate_posted}}",
     gate_state: "{{outputs.publish_verdict.gate_state}}",
     gate_skipped_reason: "{{outputs.publish_verdict.gate_skipped_reason}}",
+    gate_disposition: "{{outputs.publish_verdict.gate_disposition}}",
+    review_url: "{{outputs.publish_verdict.review_url}}",
     escalate_reasons: "{{outputs.publish_verdict.escalate_reasons}}",
     blocking: "{{outputs.publish_verdict.blocking}}",
     approve_posted: "{{outputs.publish_verdict.approve_posted}}",
     merge_armed: "{{outputs.publish_verdict.merge_armed}}",
     reviewers_added: "{{outputs.publish_verdict.reviewers_added}}",
   }
+
+  ## The gate claim left unanswered, typed on the run (publish_health says
+  ## which). Everything else ends as before.
+  publish_health -> gate_status_not_posted when "outputs.publish_health.gate_outcome == 'status_not_posted'"
+
+  publish_health -> verdict_not_published when "outputs.publish_health.gate_outcome == 'nothing_published'"
 
   publish_health -> done

@@ -1,6 +1,6 @@
 # ADR-068 — Persist per-file diff *content* so cloud file/commit diff clicks resolve
 
-- Status: accepted
+- **Status**: Accepted
 - Date: 2026-07-12
 - Deciders: jo (direction), Claude (analysis + implementation)
 

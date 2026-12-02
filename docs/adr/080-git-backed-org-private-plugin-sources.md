@@ -1,6 +1,6 @@
 # ADR-080 — Git-backed, org-private plugin sources
 
-Status: **accepted** (2026-07-20).
+- **Status**: Accepted (2026-07-20).
 
 ## Context
 

@@ -1,6 +1,6 @@
 # ADR-060 — Conversational single-agent bots: the chat loop pattern
 
-Status: **accepted** (2026-07-07, amended 2026-10-29 — the durable-brief half of the dialogue contract is withdrawn, see Amendment)
+- **Status**: Accepted (2026-07-07, amended 2026-10-29 — the durable-brief half of the dialogue contract is withdrawn, see Amendment)
 Extends ADR-058 (minimal framing — lean on the agent) from code-writing
 campaign bots to **interactive** bots. Piloted by
 rewriting `whats-next` (Nexie) v1 (form state machine, 15 nodes / 21 edges /

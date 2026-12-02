@@ -693,6 +693,7 @@ tasks:
   check:
     desc: Run all checks (bot format + lint + test + golden replay + studio + pi extension + chart render gate)
     cmds:
+      # gen:check carries map:check, so the map freshness gate runs once.
       - task: gen:check
       - task: chart:check
       - task: fmt:check
@@ -706,7 +707,6 @@ tasks:
       - task: brand:og:check
       - task: prompt:parity
       - task: dsl:check
-      - task: map:check
 
   prompt:parity:
     desc: Fail if the cloud setup prompt drifted apart between the studio landing and the docs walkthrough
@@ -728,8 +728,8 @@ tasks:
       - task: prompt:parity
       - golangci-lint run --fast-only
 
-  # The reading golden is review-only at the release cut (corpus-reading --cut).
-  # Never include corpus/golden rewrites in these everyday generators.
+  # The reading golden is re-pinned by the release cut (corpus-reading --cut)
+  # and by a deliberate reader change, never by these everyday generators.
   gen:
     desc: Regenerate repository maps, OpenAPI, the shared skills and the embedded dispatcher catalogue
     cmds:
@@ -793,7 +793,7 @@ tasks:
       - go run -mod=vendor ./cmd/iterion map gen
 
   ci:gate:
-    desc: "The local gate the operator direct-landing lane asks for — runs the members `.github/ci-gate-map.yaml` names, reads each exit code separately, and reports `ran N of N`, any REQUIRED context with no member, and every reached row whose coverage is only `partial`. Exit 3 = green but incomplete, not the lane's proof; exit 2 = a precondition refused, either the runner's (no yq, a map it cannot trust) or a MEMBER's (`refusing_members`: no docker for mongo, a dirty vendor tree) — and a refusal is not a verdict. `task ci:gate -- --list` prints the plan without running it"
+    desc: "The local gate the operator direct-landing lane asks for — prepares the tree it judges first (the map's `prepare`: the Helm chart's untracked sub-chart archives, fetched as CI does before its Go suites; a step that fails refuses, exit 2), then runs the members `.github/ci-gate-map.yaml` names, reads each exit code separately, and reports `ran N of N`, any REQUIRED context with no member, and every reached row whose coverage is only `partial`. Exit 3 = green but incomplete, not the lane's proof; exit 2 = a precondition refused, either the runner's (no yq, a map it cannot trust, a `prepare` step that failed) or a MEMBER's (`refusing_members`: no docker for mongo, a dirty vendor tree) — and a refusal is not a verdict. `task ci:gate -- --list` prints the plan without running it"
     cmds:
       - bash scripts/ci/gate.sh {{.CLI_ARGS}}
 
@@ -1518,7 +1518,7 @@ tasks:
       - go run ./cmd/release-floors {{.CLI_ARGS}}
 
   corpus:reading:
-    desc: "Check the committed-reading golden internal/mdcode's witness pins over every tracked .md, .yaml and .yml; `task corpus:reading -- --write` rewrites it — a change that edits a pinned file carries the update, and the release cut runs `cmd/corpus-reading --cut` from release-it's before:git:beforeRelease hook, re-pinning only its own edits"
+    desc: "Check the committed-reading golden internal/mdcode's witness pins over every tracked .md, .yaml and .yml, each pin keyed by its file's content hash: a doc edit needs no re-pin, only a reading that moved on unchanged content (a reader change) or a golden under the floor fails; `task corpus:reading -- --write` re-pins the whole corpus (a moved reading also needs `--accept-moved`), and the release cut re-pins it on every release (`cmd/corpus-reading --cut`, release-it's before:git:beforeRelease hook)"
     cmds:
       - go run ./cmd/corpus-reading {{.CLI_ARGS}}
 

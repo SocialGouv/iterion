@@ -181,6 +181,19 @@ func TestGitopsWardenFold_UnparseableJSONListIsNotAGreenVerdict(t *testing.T) {
 // endpoint received plus the node's own verdict_output.
 func runWardenPublish(t *testing.T, over map[string]string) (wardenPublish, wardenVerdict) {
 	t.Helper()
+	got, out := runWardenPublishAnswering(t, over, nil)
+	var res wardenVerdict
+	if err := json.Unmarshal(out, &res); err != nil {
+		t.Fatalf("output is not verdict_output JSON: %v (%q)", err, out)
+	}
+	return got, res
+}
+
+// runWardenPublishAnswering is runWardenPublish against an endpoint whose
+// answer, when answer is not nil, is answer's status and body instead of the
+// real server's success; it returns publish_verdict's raw output.
+func runWardenPublishAnswering(t *testing.T, over map[string]string, answer func() (int, string)) (wardenPublish, []byte) {
+	t.Helper()
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 not on PATH")
 	}
@@ -193,6 +206,12 @@ func runWardenPublish(t *testing.T, over map[string]string) (wardenPublish, ward
 		// the request carries and reports those — never gestures the bot
 		// did not ask for.
 		w.Header().Set("Content-Type", "application/json")
+		if answer != nil {
+			code, body := answer()
+			w.WriteHeader(code)
+			_, _ = w.Write([]byte(body))
+			return
+		}
 		_, _ = w.Write([]byte(`{"published":true,"review_url":"https://pic.example/o/r/-/merge_requests/7#note-1",
 			"gate_posted":true,"gate_state":"success","gate_error":"",
 			"verdict":{"approve_posted":` + fmt.Sprintf("%v", got.Verdict.Approve) + `,"merge_armed":` + fmt.Sprintf("%v", got.Verdict.Arm) + `,"merge_state":"mwps"}}`))
@@ -251,11 +270,7 @@ func runWardenPublish(t *testing.T, over map[string]string) (wardenPublish, ward
 	if err != nil && len(out) == 0 {
 		t.Fatalf("publish_verdict failed: %v (out %q) stderr: %.800s CMD: %.600s", err, out, sherr, rendered)
 	}
-	var res wardenVerdict
-	if err := json.Unmarshal(out, &res); err != nil {
-		t.Fatalf("output is not verdict_output JSON: %v (%q)", err, out)
-	}
-	return got, res
+	return got, out
 }
 
 func TestGitopsWardenPublish_DryRunSendsNoVerb(t *testing.T) {

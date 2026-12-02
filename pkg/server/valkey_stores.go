@@ -491,9 +491,12 @@ func newValkeyAuthRateLimiter(rdb redis.UniversalClient) *valkeyAuthRateLimiter 
 	return &valkeyAuthRateLimiter{rdb: rdb, now: time.Now}
 }
 
-func (r *valkeyAuthRateLimiter) allow(key string, cfg authBucketCfg) (bool, time.Duration) {
+// allow runs the token bucket and returns Valkey's error, or a reply it
+// cannot read, as an error: the caller (Server.rateLimit) decides what an
+// unanswered limiter means, and counts it.
+func (r *valkeyAuthRateLimiter) allow(key string, cfg authBucketCfg) (bool, time.Duration, error) {
 	if cfg.rate <= 0 {
-		return true, 0
+		return true, 0, nil
 	}
 	ctx, cancel := valkeyCtx()
 	defer cancel()
@@ -502,19 +505,21 @@ func (r *valkeyAuthRateLimiter) allow(key string, cfg authBucketCfg) (bool, time
 	res, err := rateLimitScript.Run(ctx, r.rdb, []string{rateLimitKeyPrefix + key},
 		cfg.rate, cfg.burst, r.now().UnixMilli(), ttlMs).Result()
 	if err != nil {
-		// Fail-open: a Valkey blip must not lock everyone out of login.
-		return true, 0
+		return false, 0, fmt.Errorf("valkey rate limit script: %w", err)
 	}
 	arr, ok := res.([]any)
 	if !ok || len(arr) != 2 {
-		return true, 0
+		return false, 0, fmt.Errorf("valkey rate limit script: unexpected reply %T %v", res, res)
 	}
-	allowed, _ := arr[0].(int64)
-	retryMs, _ := arr[1].(int64)
+	allowed, okA := arr[0].(int64)
+	retryMs, okR := arr[1].(int64)
+	if !okA || !okR {
+		return false, 0, fmt.Errorf("valkey rate limit script: unexpected reply elements %T, %T", arr[0], arr[1])
+	}
 	if allowed == 1 {
-		return true, 0
+		return true, 0, nil
 	}
-	return false, time.Duration(retryMs) * time.Millisecond
+	return false, time.Duration(retryMs) * time.Millisecond, nil
 }
 
 // refund gives one token back to the named bucket (see refundScript). An

@@ -104,7 +104,7 @@ type shippedWorkflow struct {
 // is keyed by its path relative to `bots/` without the extension, closed with
 // `:` — a bundle's sibling entrypoint (`golden-master/extend:`), an example
 // (`examples/ultracode/sample:`), an operator script
-// (`scripts/adhoc/whats-next-skills-gen:`) — so one file's node can never be
+// (`scripts/adhoc/<name>:`) — so one file's node can never be
 // mistaken for another's, and no key of a tree outside bots/ can collide with
 // a bundle name. The dispatcher fallback is the one exception: it keeps the
 // historical `cli/dispatch_bots_default:` rather than the

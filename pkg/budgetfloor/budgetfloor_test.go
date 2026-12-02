@@ -1,6 +1,7 @@
 package budgetfloor
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -311,5 +312,17 @@ func TestRepoCap_TheEmptyRepositoryIsNotAWildcard(t *testing.T) {
 	}
 	if usd, _ := p.RepoCap("o/other"); usd != 0 {
 		t.Fatalf("an unquotaed repository = $%.2f, want unlimited", usd)
+	}
+}
+
+// The resolver's warning names the budget-floor family; a nil warn stays nil.
+func TestResolverWarn_NamesTheFamily(t *testing.T) {
+	var got string
+	ResolverWarn(func(f string, a ...any) { got = fmt.Sprintf(f, a...) })("read failed: %v", "store down")
+	if got != "budget floor: read failed: store down" {
+		t.Fatalf("warning = %q", got)
+	}
+	if ResolverWarn(nil) != nil {
+		t.Fatal("a nil warn was wrapped")
 	}
 }

@@ -1,6 +1,6 @@
 # ADR-076 — Pipeline hard blockers, waiting_deps, and unified launch admission
 
-Status: **accepted** (2026-07-18). Follow-up to [ADR-074](074-dedicated-pipeline-board-projection.md)
+- **Status**: Accepted (2026-07-18). Follow-up to [ADR-074](074-dedicated-pipeline-board-projection.md)
 and the multi-pipeline “design-first” product brief (Town production bus).
 
 ## Context

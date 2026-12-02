@@ -1,6 +1,6 @@
 # ADR-076 — Scoped config-share editor (self-service, per-field, per-repo)
 
-Status: proposed · 2026-07-17
+- **Status**: Proposed · 2026-07-17
 
 ## Context
 

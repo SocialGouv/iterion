@@ -1,6 +1,6 @@
 # ADR-073 — Cloud twins for the three filesystem-only run-detail store seams (turns, tool blobs, artifact files)
 
-- Status: accepted
+- **Status**: Accepted
 - Date: 2026-07-12
 - Deciders: jo (direction), Claude (analysis + implementation)
 

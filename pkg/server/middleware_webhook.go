@@ -210,7 +210,7 @@ func (s *Server) webhookRateAllowed(w http.ResponseWriter, cfg webhooks.Config) 
 	if bucket.rate <= 0 || bucket.burst <= 0 {
 		bucket = authBucketCfg{rate: defaultWebhookRate.Rate, burst: defaultWebhookRate.Burst}
 	}
-	if ok, retry := s.authLimiter.allow("wh:"+cfg.ID, bucket); !ok {
+	if ok, retry, _ := s.rateLimit("wh", "wh:"+cfg.ID, bucket); !ok {
 		if s.cfg.Metrics != nil {
 			s.cfg.Metrics.WebhookThrottledTotal.WithLabelValues(string(cfg.Provider), metrics.WebhookThrottledRateLimited).Inc()
 		}

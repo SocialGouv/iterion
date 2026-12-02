@@ -1,6 +1,7 @@
 # ADR-119 — `ambient_context`: what an agent node inherits besides its prompt, declared and the same on every backend
 
-- Status: proposed
+- **Status**: Proposed
+- **Amends**: [ADR-061](061-per-backend-system-prompt-composition-mode.md)
 - Date: 2026-10-01
 - Deciders: jo (direction: neither interactive-session doctrine nor the
   operator's personal setup should reach a bot; full backend parity in one

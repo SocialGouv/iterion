@@ -1,6 +1,6 @@
 # ADR-151 — board.* behind the action seam: a native action transport, one capability surface for every node kind
 
-- Status: accepted (ARB-105 = A découpée, 2026-10-29; authorization rule ARB #78=A, operator answer 2026-11-02)
+- **Status**: Accepted (ARB-105 = A découpée, 2026-10-29; authorization rule ARB #78=A, operator answer 2026-11-02)
 - Date: 2026-11-02
 - Issue: SocialGouv/iterion#2834 (part one), epic #2343
 - Relates to: [098-connector-catalog](098-connector-catalog.md) (the recipe

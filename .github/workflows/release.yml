@@ -155,17 +155,48 @@ jobs:
           token-bureau-url: https://token-bureau.fabrique.social.gouv.fr
           audience: socialgouv
 
+      # main's tree, not the tag's: the one file this job reads from a
+      # checkout is the latest predicate. version.yml creates the release
+      # with main's copy's answer, and softprops below passes make_latest
+      # from the same copy, so a release/vN line's own predicate never
+      # answers for its tags.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
 
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           path: artifacts
           merge-multiple: true
 
+      - name: Is this tag the latest release?
+        # A tag of a release/vN maintenance line cut once a higher major
+        # exists is not the latest: the release softprops edits below must
+        # say make_latest false, or the edit takes GitHub's default and the
+        # older major becomes "Latest release". The decision is
+        # scripts/ci/release-line-latest.sh's — main's copy, the one
+        # version.yml asks before release-it creates the release — over
+        # origin's tags.
+        id: line
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          export VERSION
+          tags="$(git ls-remote --tags --refs origin 'v*')"
+          printf '%s\n' "$tags" | bash scripts/ci/release-line-latest.sh >> "$GITHUB_OUTPUT"
+
       - name: Create GitHub release
         uses: softprops/action-gh-release@3d0d9888cb7fd7b750713d6e236d1fcb99157228 # v3.0.2
         with:
-          generate_release_notes: true
+          # GitHub's generated notes compare the tag with the release GitHub
+          # picks as previous — on a maintenance tag, the newest major's —
+          # and softprops appends them to the body release-it wrote: only the
+          # latest release carries them. make_latest is always explicit
+          # (true or false, from the step above).
+          generate_release_notes: ${{ steps.line.outputs.latest == 'true' }}
+          make_latest: ${{ steps.line.outputs.latest }}
           files: artifacts/*
           # GITHUB_TOKEN-created releases do not fire `release: published`
           # for downstream workflows (GitHub blocks the recursion); the

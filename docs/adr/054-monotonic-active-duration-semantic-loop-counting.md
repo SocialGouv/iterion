@@ -1,6 +1,6 @@
 # ADR-054 — Monotonic active-duration + semantic loop counting
 
-Status: **accepted** (2026-07-03; shipped `85ea12d7f`).
+- **Status**: Accepted (2026-07-03; shipped `85ea12d7f`).
 
 ## Context
 

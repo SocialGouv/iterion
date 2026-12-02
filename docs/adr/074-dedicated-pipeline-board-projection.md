@@ -1,6 +1,6 @@
 # ADR-074 — A dedicated pipeline board projection
 
-Status: **proposed** (2026-07-14, revised same day). Refines ADR-071 and
+- **Status**: Proposed (2026-07-14, revised same day). Refines ADR-071 and
 implements the core product direction described in
 [issue #125](https://github.com/SocialGouv/iterion/issues/125) without replacing
 the native backlog board.

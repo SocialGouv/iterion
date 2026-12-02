@@ -918,6 +918,11 @@ schema feedback_output:
   ## gate_skipped_reason: why no status landed. A gate that is required and
   ## absent blocks the PR forever, so the reason has to be visible.
   gate_skipped_reason: string
+  ## gate_disposition: what the iterion server says became of the gate —
+  ## posted | deferred | superseded | refused | failed ('' when the server
+  ## was not reached or asked no gate). Only a gate no one will answer is
+  ## this run's to type (feedback_health).
+  gate_disposition: string
   ## gate_sha: the head the status was posted on, as the FORGE reported it at
   ## publish time. Not by itself proof of what was audited — a push landing in
   ## between would carry the status onto a foreign commit — so a merge must
@@ -935,10 +940,18 @@ schema feedback_health_input:
   gate_enabled: bool
   gate_posted: bool
   gate_skipped_reason: string
+  gate_disposition: string
 
 schema feedback_health_output:
   degraded: bool
   banner: string
+  ## gate_outcome: how the merge-gate claim ended, read by the run's last
+  ## edges. '' = answered, or no gate was asked for; 'status_not_posted' = the
+  ## verdict comment landed and its status did not; 'nothing_published' =
+  ## neither did. gate_reason: the cause, then where the verdict is — the
+  ## message the run's failure carries.
+  gate_outcome: string
+  gate_reason: string
 
 schema automerge_input:
   pr_url: string
@@ -3026,13 +3039,15 @@ tool post_feedback:
     # commit, or the head a repin carried it onto. arm_automerge vouches the
     # gate against it.
     def out(posted, comment_url="", skipped_reason="", summary="",
-            gate_posted=False, gate_state="", gate_skipped_reason="", gate_sha=""):
+            gate_posted=False, gate_state="", gate_skipped_reason="", gate_sha="",
+            gate_disposition=""):
         print(json.dumps({"verdict": s(verdict),
                           "posted": bool(posted), "comment_url": comment_url or "",
                           "skipped_reason": skipped_reason or "", "summary": summary or "",
                           "gate_posted": bool(gate_posted), "gate_state": gate_state or "",
                           "gate_skipped_reason": gate_skipped_reason or "",
-                          "gate_sha": gate_sha or "", "pinned_sha": s(audited_sha)}))
+                          "gate_sha": gate_sha or "", "pinned_sha": s(audited_sha),
+                          "gate_disposition": gate_disposition or ""}))
         raise SystemExit(0)
 
     if not s(pr_url):
@@ -3828,6 +3843,10 @@ tool post_feedback:
 
     # The server's publish endpoint is the ONLY path that can post a status:
     # the run's own forge_token is minted without the statuses permission.
+    # What the server said of the gate when the publish itself failed (a 502
+    # still carries it): the fallback comment below must not report a status
+    # the server posted, or holds, as lost.
+    gate_answer = {}
     if s(pub_url) and s(pub_token):
         # The server injects the FULL endpoint URL, not a base — use it
         # verbatim. Appending a path produces a URL that misses the
@@ -3901,11 +3920,22 @@ tool post_feedback:
                 gate_posted=bool(res.get("gate_posted")),
                 gate_state=str(res.get("gate_state") or ""),
                 gate_skipped_reason=str(res.get("gate_error") or ""),
-                gate_sha=str(res.get("gate_sha") or ""))
+                gate_sha=str(res.get("gate_sha") or ""),
+                gate_disposition=str(res.get("gate_disposition") or ""))
         except urllib.error.HTTPError as e:
-            detail = ""
-            try: detail = e.read().decode("utf-8")[:300]
+            raw = ""
+            try: raw = e.read().decode("utf-8")
             except Exception: pass
+            detail = raw[:300]
+            try:
+                answered = json.loads(raw) if raw else {}
+            except ValueError:
+                answered = {}
+            if isinstance(answered, dict) and answered.get("gate_disposition"):
+                gate_answer = {"gate_posted": bool(answered.get("gate_posted")),
+                               "gate_state": str(answered.get("gate_state") or ""),
+                               "gate_sha": str(answered.get("gate_sha") or ""),
+                               "gate_disposition": str(answered.get("gate_disposition") or "")}
             final = ""
             try: final = e.geturl()
             except Exception: pass
@@ -3929,11 +3959,11 @@ tool post_feedback:
     if tref:
         token = (open(tref).read().strip() if os.path.exists(tref) else tref)
     if not token:
-        out(False, skipped_reason="no forge_token bound — cannot post", gate_skipped_reason=gate_fallback)
+        out(False, skipped_reason="no forge_token bound — cannot post", gate_skipped_reason=gate_fallback, **gate_answer)
 
     m = re.match(r"https?://([^/]+)/([^/]+)/([^/]+)/(?:pull|pulls|-/merge_requests|merge_requests)/(\d+)", s(pr_url))
     if not m:
-        out(False, skipped_reason="unparseable pr_url: " + s(pr_url), gate_skipped_reason=gate_fallback)
+        out(False, skipped_reason="unparseable pr_url: " + s(pr_url), gate_skipped_reason=gate_fallback, **gate_answer)
     host, owner, repo, num = m.group(1), m.group(2), m.group(3), m.group(4)
     if host == "github.com":
         api = "https://api.github.com/repos/%s/%s/issues/%s/comments" % (owner, repo, num)
@@ -3948,14 +3978,14 @@ tool post_feedback:
             created = json.loads(resp.read().decode("utf-8"))
         out(True, comment_url=(created.get("html_url") or created.get("url") or ""),
             summary="verdict=" + s(verdict) + "; comment posted",
-            gate_skipped_reason=gate_fallback)
+            gate_skipped_reason=gate_fallback, **gate_answer)
     except urllib.error.HTTPError as e:
         detail = ""
         try: detail = e.read().decode("utf-8")[:300]
         except Exception: pass
-        out(False, skipped_reason="forge POST HTTP %s: %s" % (e.code, detail), gate_skipped_reason=gate_fallback)
+        out(False, skipped_reason="forge POST HTTP %s: %s" % (e.code, detail), gate_skipped_reason=gate_fallback, **gate_answer)
     except Exception as e:
-        out(False, skipped_reason="forge POST error: " + str(e), gate_skipped_reason=gate_fallback)
+        out(False, skipped_reason="forge POST error: " + str(e), gate_skipped_reason=gate_fallback, **gate_answer)
 
   language: py
   input: feedback_input
@@ -3964,7 +3994,7 @@ tool post_feedback:
 ## Deterministic anti-façade gate: a PR target was given but nothing
 ## posted → loud banner (informational; the audit/align already ran).
 tool feedback_health:
-  command: `POSTED={{input.posted}} URL={{input.comment_url}} SKIPPED={{input.skipped_reason}} PR={{input.pr_url}} GATE_ON={{input.gate_enabled}} GATE_POSTED={{input.gate_posted}} GATE_SKIPPED={{input.gate_skipped_reason}} python3 -I -c "
+  command: `POSTED={{input.posted}} URL={{input.comment_url}} SKIPPED={{input.skipped_reason}} PR={{input.pr_url}} GATE_ON={{input.gate_enabled}} GATE_POSTED={{input.gate_posted}} GATE_SKIPPED={{input.gate_skipped_reason}} GATE_DISPOSITION={{input.gate_disposition}} CLAIMED={{vars.forge_publish_url}} python3 -I -c "
 import os, json, sys
 posted = os.environ.get('POSTED','false') == 'true'
 pr = os.environ.get('PR','')
@@ -3983,8 +4013,32 @@ elif gate_degraded:
     banner = chr(9888) + ' MERGE GATE NOT POSTED: the verdict comment landed but no commit status did (reason: ' + (gate_skipped or 'none') + '). If the context is a required check, the PR stays blocked until a re-run posts it.'
 else:
     banner = 'feedback OK: ' + (os.environ.get('URL','') or ('skipped — ' + (skipped or 'no pr_url')))
+# The run's own end says whether its gate claim was answered: a run that held
+# one and posted no status does not end as a plain success. The outcome is
+# typed by the edges after arm_automerge (GATE_STATUS_NOT_POSTED,
+# VERDICT_NOT_PUBLISHED), so the run list, the studio and the reconciler
+# read it from the run instead of from this banner.
+# A gate the server holds (deferred: posted when the forge allows), or answers
+# (superseded: a newer verdict owns the head; refused: the reconciler answers
+# a stale pin with its own diagnosis) is not this run's to type: a head that
+# moved while the review ran is the ordinary case, never a failure.
+answered_elsewhere = os.environ.get('GATE_DISPOSITION','') in ('deferred', 'superseded', 'refused')
+# A run without the server's publish grant (a local run) holds no claim:
+# nothing answers or relaunches it, and the banner above already says what
+# did not land.
+claimed = os.environ.get('CLAIMED', '').strip() != ''
+gate_outcome, gate_reason = '', ''
+if gate_degraded and not answered_elsewhere and claimed:
+    cause = gate_skipped or 'no reason recorded'
+    if posted:
+        gate_outcome = 'status_not_posted'
+        gate_reason = cause + '; the verdict is in ' + (os.environ.get('URL','') or 'the pull request comment')
+    else:
+        gate_outcome = 'nothing_published'
+        gate_reason = cause + '; no verdict comment landed either (' + (skipped or 'no reason recorded') + ')'
 sys.stderr.write(banner + chr(10))
-print(json.dumps({'degraded': degraded or gate_degraded, 'banner': banner}))
+print(json.dumps({'degraded': degraded or gate_degraded, 'banner': banner,
+                  'gate_outcome': gate_outcome, 'gate_reason': gate_reason}))
 "`
   input: feedback_health_input
   output: feedback_health_output
@@ -4990,6 +5044,30 @@ fail delivery_preflight_unavailable:
   code: FORGE_PREFLIGHT_UNAVAILABLE
   message: "{{outputs.delivery_probe.reason}} — nothing was committed and nothing was pushed, and no verdict about the credential was published. Auto-merge: {{outputs.arm_automerge.reason}}"
 
+## A run that held the merge-gate claim and did not answer it, typed on the
+## RUN. The banner of feedback_health says it to whoever reads the log; the
+## run list, the studio and the server's gate reconciler read `failure_code`,
+## and a run that ended `finished` read as a review that answered. The
+## reconciler answers the claim with a status that says the verdict is on the
+## pull request, then relaunches the review once for the head. Terminal: a
+## resume re-reads the same publish answer.
+##
+## Reached AFTER arm_automerge, like the two refusals above: it is what takes
+## a commitment an earlier pass placed back down, and a gate that did not
+## land never arms one.
+fail gate_status_not_posted:
+  description: "the verdict comment landed on the pull request, but its merge-gate status did not"
+  code: GATE_STATUS_NOT_POSTED
+  message: "{{outputs.feedback_health.gate_reason}} (verdict {{outputs.post_feedback.verdict}}). Auto-merge: {{outputs.arm_automerge.reason}}"
+
+## Neither the verdict comment nor the status reached the pull request: the
+## review ran and nobody can read its answer. The reconciler's generic
+## "review died" status, quoting this reason, is true here.
+fail verdict_not_published:
+  description: "neither the verdict comment nor the merge-gate status reached the pull request"
+  code: VERDICT_NOT_PUBLISHED
+  message: "{{outputs.feedback_health.gate_reason}} (verdict {{outputs.post_feedback.verdict}}). Auto-merge: {{outputs.arm_automerge.reason}}"
+
 ## ─── Workflow ───────────────────────────────────────────────────
 workflow dep_update_guard:
   ## Scanners + build toolchain live in the sec sandbox image. One
@@ -5295,6 +5373,7 @@ workflow dep_update_guard:
     gate_enabled: "{{vars.gate_enabled}}",
     gate_posted: "{{outputs.post_feedback.gate_posted}}",
     gate_skipped_reason: "{{outputs.post_feedback.gate_skipped_reason}}",
+    gate_disposition: "{{outputs.post_feedback.gate_disposition}}",
   }
 
   ## audited_sha is the revision post_feedback pinned the verdict to: after a
@@ -5320,5 +5399,13 @@ workflow dep_update_guard:
   ## mutually exclusive by construction (one call site each). A path where
   ## the probe never ran carries no code at all and takes neither edge.
   arm_automerge -> delivery_preflight_unavailable when "outputs.delivery_probe.code == 'FORGE_PREFLIGHT_UNAVAILABLE'"
+
+  ## The gate claim left unanswered. After the two refusals, whose own cure
+  ## is the more specific one; a path that skipped feedback_health (the
+  ## continuity and preflight stand-downs) carries no outcome and takes
+  ## neither edge.
+  arm_automerge -> gate_status_not_posted when "outputs.feedback_health.gate_outcome == 'status_not_posted'"
+
+  arm_automerge -> verdict_not_published when "outputs.feedback_health.gate_outcome == 'nothing_published'"
 
   arm_automerge -> done else

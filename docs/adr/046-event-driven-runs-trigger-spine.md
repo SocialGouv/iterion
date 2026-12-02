@@ -1,6 +1,6 @@
 # ADR-046 — Event-driven runs: a unified trigger spine (board events first)
 
-Status: **accepted (phases 1–4)** (2026-06-25) — shipped end-to-end, local +
+- **Status**: Accepted (phases 1–4) (2026-06-25) — shipped end-to-end, local +
 cloud-ready: the spine (`pkg/trigger` + `pkg/eventbus`); **board events**
 (board-mode promote); a **direct-mode launcher** over `runview.Service`;
 **run-completion chaining** (`run.finished`/`failed`/`cancelled`);

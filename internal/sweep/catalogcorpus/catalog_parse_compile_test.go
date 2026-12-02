@@ -76,18 +76,20 @@ func exampleEntryFiles(t *testing.T) []string { return catalogRootFiles(t, examp
 // sixteen guards over the corpus stay green; the two that redden are the
 // `bounded` census and the frozen class list, which names the five prompts
 // that left (149 against 154) — neither is a floor on the discovery itself.
-// Each floor is read against what the root CONTRIBUTES to the corpus (42, 7,
-// 18, 1, 2 — the declaration fragments already dropped) and sits under
+// Each floor is read against what the root CONTRIBUTES to the corpus (44, 7,
+// 18, 1, 0 — the declaration fragments already dropped) and sits under
 // today's count, so a workflow may be retired without touching this table
 // while a wholesale loss of its root cannot pass; the dispatcher fallback is
 // an exact path, so its floor of 1 says the file must be there.
-// catalogRootFiles is where they redden.
+// catalogRootFiles is where they redden. scripts/adhoc/ ships no workflow, so
+// its floor is 0: the root stays so that a `.bot` an operator drops there is
+// held by every guard of the corpus, the frozen class list first.
 var catalogRoots = []catalogRoot{
 	bundleRoot,
 	{"../examples/*.bot", 5, "the standalone examples"},
 	{"../examples/*/*.bot", 15, "the examples that ship a directory, subbot children included"},
 	{dispatchFallbackPath, 1, "the dispatcher's `default` assignee, copied into the //go:embed tree at build — a parse regression there breaks `iterion dispatch` in every binary"},
-	{"../scripts/adhoc/*.bot", 1, "the operator scripts under scripts/adhoc/"},
+	{"../scripts/adhoc/*.bot", 0, "the operator scripts under scripts/adhoc/"},
 }
 
 // dispatchFallbackPath is the dispatcher's zero-config fallback. Shipped like

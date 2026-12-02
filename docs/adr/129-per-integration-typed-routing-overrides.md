@@ -1,6 +1,6 @@
 # ADR-129 — Per-integration routing: typed node overrides and a provider allowlist ride the routing policy, and the launch pre-flights read the run's vars by provenance
 
-- **Status**: Arbitrated (2026-10-12 — the operator chose options 2+3 of § Options; this record designs
+- **Status**: Accepted (2026-10-12 — the operator chose options 2+3 of § Options; this record designs
   them, amended by three adversarial reviews of the first draft, § Objections)
 - **Date**: 2026-10-12
 - **Deciders**: jo (direction, arbitration), Claude (analysis, design)

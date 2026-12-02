@@ -1,6 +1,6 @@
 # ADR-100: The dry run at the executor seam
 
-**Status:** Accepted (2026-09-16, lot 4 of #1010, PR #1292)
+- **Status**: Accepted (2026-09-16, lot 4 of #1010, PR #1292)
 **Relates to:** ADR-098 (the authoring surface), ADR-099 (contracts), the framing plan's dispositions F11, F12, F13
 
 ## Context

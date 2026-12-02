@@ -29,11 +29,18 @@ devbox run -- pnpm -C studio install --prefer-offline
 # Stage intended new/deleted documentation: generators enumerate git ls-files.
 devbox run -- task gen
 devbox run -- task corpus:reading
-# Only if a deliberately edited pinned document changes the reading corpus:
+# A doc edit needs no re-pin. Only for a golden the check reports under its floor:
 devbox run -- task corpus:reading -- --write
+# A deliberate reader change (internal/mdcode): --write refuses it, naming the
+# moved files, until the flag accepts it; review those lines.
+devbox run -- task corpus:reading -- --write --accept-moved
 # Inspect generated diffs before validation.
 devbox run -- task check
 ```
+
+`task ci:gate` fetches the Helm chart's untracked sub-chart archives itself,
+before its first member (its map's `prepare`, one network step the first
+time); a fetch that fails refuses the gate, exit 2 (#3892).
 
 `--prefer-offline` uses the package cache where possible; a cold cache still
 needs an explicitly provisioned setup network. A gate run keeps egress denied

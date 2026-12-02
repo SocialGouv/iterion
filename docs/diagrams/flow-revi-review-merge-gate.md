@@ -28,7 +28,7 @@ stateDiagram-v2
     pending --> pending: superseded - a strictly newer decision owns the check, nothing is written
     success: success - no blocking findings above the threshold, N total
     failure_verdict: failure - N blocking findings above the threshold, address them or a maintainer overrides
-    failure_synthetic: failure - review died, parked on the DLQ, declined, or refused to certify
+    failure_synthetic: failure - review died, parked on the DLQ, declined, refused to certify, or verdict on the PR with its status not posted
     failure_verdict --> success: a push re-reviews under review_on_sync, or a maintainer runs /revi approve
     failure_verdict --> failure_verdict: the auto-fix lane reads this red once per head - its push is a new revision, never a rewrite here
     failure_synthetic --> success: the relaunched run posts its real verdict, or a maintainer approves
@@ -42,7 +42,8 @@ Reading notes:
 
 - **One head, one diagram.** A push is a *new* revision with its own `absent` start state, and the gate refuses to retarget a verdict whose `audited_sha` no longer matches the head. One exception: a **recorded refusal** answers the head the pull request is at *now*. The repair reads and writes that head, and posts a `failure` naming the refusal on a revision this run never reviewed — because the premise behind standing down, "the newer head has its own review", is exactly what a refused pin leaves unproven when `review_on_sync` is off.
 - **A claim is not an answer.** `isGateInFlight` keeps the two apart: a guard reading "this head has a status, so someone answered" would silence the repair, and a guard reading every claim as unanswered would paint `review died` over a live review.
-- **`failure` is two states, not one.** `isSyntheticGateInterruption` matches the reconciler's own descriptions; the auto-fix lane refuses to run on one, because there are no findings behind it.
+- **`failure` is two states, not one.** `isSyntheticGateInterruption` matches the reconciler's own descriptions; the auto-fix lane refuses to run on one, because it is not a verdict — even when the bot's verdict sits on the pull request beside it.
+- **A run that held the claim and did not answer it does not end `finished`.** The publish endpoint returns `gate_disposition` (`posted`, `deferred`, `superseded`, `refused`, `failed`), and each gating bot types its own end from it: `GATE_STATUS_NOT_POSTED` when its verdict landed and the status did not, `VERDICT_NOT_PUBLISHED` when neither did. A gate the server holds or answers is not the run's to type, nor is a run with no publish grant (a local run holds no claim). The reconciler answers `GATE_STATUS_NOT_POSTED` with "verdict on the PR, status not posted (…)", never with "review died".
 - **Four of the six writers claim.** The publish endpoint, a deferred replay, `/revi approve` and the synthetic failure all take `claimGateDecision` on the forge, repo, head and check before writing; `reassertNewerVerdict` writes under the claim it already holds, and the launch's claim is a deliberately unguarded read-then-write — self-healing, because the verdict that follows it always claims the authority and lands on top.
 - `forge.CommitStateError` is reserved: no writer here constructs one. It exists on the read side — `commitStateFromGitLab` maps a canceled or skipped job to it, and a non-empty state that is neither the claim nor a synthetic marker is read as a real verdict, so the repair stands down on it.
 

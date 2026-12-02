@@ -127,24 +127,22 @@ local smoke check is not a full `go test -race ./...`, not a `services:` job,
 and does not establish the cause of cloud-e2e's historical failure. Record each
 of those proofs on #981; this image PR alone does not close it.
 
-`race` and `mongo-conformance` moved on 2026-09-29 (#1955). `cloud-e2e` has
-not, and the reason is still a measurement nobody has taken — the image's
-docker access is not it (two sibling jobs use it). Take it before touching
-anything:
-
-```
-gh workflow run arc-kind-probe.yml   # then read the run's summary
-```
-
-[`.github/workflows/arc-kind-probe.yml`](../../.github/workflows/arc-kind-probe.yml)
-brings a kind cluster up on an `arc-runners` pod through the same pinned
-action `cloud-e2e` uses, captures what kind wrote into the kubeconfig and what
-the runner container can actually reach — including whether an egress proxy
-takes a loopback API server with it, which `kubectl` would honour and the
-docker CLI would not — and names the hypothesis those facts support
-(`scripts/ci/arc-kind-probe.sh`, exit 0 only on `usable`). Its routing is a
-plain label on purpose: a probe of the scale set must not follow the
-`CI_SELF_HOSTED` lever away from it.
+`race` and `mongo-conformance` moved on 2026-09-29 (#1955). `cloud-e2e`
+followed once the 2026-11-03 kind probe on an `arc-runners` pod found kind
+and kubectl usable (#981; the routing commit records it, see
+`git show 7ab0bcfb6 -- .github/workflows/tests.yml`): it routes through the
+same guarded base as the other `tests.yml` jobs on the ARC scale sets, with
+its runner class's tail (the class table in `docs/merge-policy.md`;
+`TestSelfHostedRoutingExpressionsAgree` pins which job carries which).
+The probe (`arc-kind-probe`: a workflow, its classifier script and their
+ciguard test) left the tree in #3560; its last runs qualified the #3701
+pools from a branch. To diagnose a recurrence on a real pod, take both
+halves from their last revision on main, whose `runs-on` pins the plain
+`arc-runners` label:
+`git show 25f74bf34:.github/workflows/arc-kind-probe.yml` brings the kind
+cluster up through the same pinned action `cloud-e2e` uses, and
+`git show 25f74bf34:scripts/ci/arc-kind-probe.sh` names the hypothesis the
+capture supports.
 
 ## Freshness on the pools
 

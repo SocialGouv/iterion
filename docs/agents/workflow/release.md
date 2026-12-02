@@ -83,17 +83,23 @@ ships or reviews one ([merge and gate](review-and-merge.md)).
   (`git checkout -- package.json CHANGELOG.md charts/iterion/Chart.yaml internal/mdcode/testdata/committed-reading.txt`)
   before retrying. CI is unaffected: `version.yml` runs on a fresh checkout
   and nothing was committed or pushed.
-- **The cut pins its own corpus edits.** internal/mdcode's committed-reading
-  golden pins every tracked `.md`, `.yaml` and `.yml` git does not mark `linguist-generated`, and the cut edits
-  `CHANGELOG.md` and the chart, so the same slot then runs
-  `go run ./cmd/corpus-reading --cut`
-  ([internal/corpusreading](../../../internal/corpusreading)): it re-pins
-  exactly the files the cut edited, in the release commit. Any other drift —
-  a pinned file main changed without its golden line, even one the cut also
-  edits — refuses the cut and names the paths. Land that golden through a
-  reviewed change (`task corpus:reading -- --write`, then review the moved
-  lines) and cut again. A change that edits a pinned file carries its golden
-  update in its own diff the same way.
+- **The cut re-pins the corpus reading.** internal/mdcode's committed-reading
+  golden pins every tracked `.md`, `.yaml` and `.yml` git does not mark
+  `linguist-generated`, each pin keyed by its file's content hash: a file
+  edited since the pin is not checked, so a doc edit needs no re-pin. The
+  same slot then runs `go run ./cmd/corpus-reading --cut`
+  ([internal/corpusreading](../../../internal/corpusreading)), the golden's
+  periodic re-pin: it re-pins the whole corpus in the release commit, which
+  keeps the witness above its floor. A reading that moved on a file whose
+  content the golden pins unchanged — a reader change main carries without
+  its re-pin — refuses the cut and names the paths, and so does a pinned file
+  git still tracks that the walk no longer reads. Land the re-pin through a
+  reviewed change (`task corpus:reading -- --write --accept-moved` for a
+  moved reading, which `--write` alone refuses; then review the moved lines)
+  and cut again. While the major hold stops automatic cuts, nothing re-pins:
+  after about ten days without a cut the check falls under its 75 % floor on
+  every pull request. One pull request running `task corpus:reading --
+  --write` re-pins the corpus; a moved reading still needs `--accept-moved`.
 - **tests.yml** — on push/PR: gofmt, go vet, unit tests, e2e tests
 - **release.yml** — on git tags (v*): multi-platform builds (linux/darwin/windows × amd64/arm64), GitHub release
 - **version.yml** — conventional changelog via release-it, version from `package.json`.
@@ -106,14 +112,10 @@ ships or reviews one ([merge and gate](review-and-merge.md)).
   `N+1.0.0` cuts ([the major hold](../../merge-policy.md#the-major-hold)).
   release-it writes the new section into [CHANGELOG.md](../../../CHANGELOG.md) as part of the
   release commit itself (`infile` + `git add . --update`), so the file cannot drift
-  from the tags — never hand-edit it. The same hook slot regenerates
-  internal/mdcode's committed-corpus golden FIRST, before the aligner moves any
-  pin, because the cut rewrites two files that golden pins (CHANGELOG.md here,
-  `charts/iterion/Chart.yaml` in `after:bump`) — the regeneration runs with
-  `-v` so its stderr announcement reaches the release log (cmd/go swallows a
-  passing package's output without it), and a `git diff --stat` line right
-  after logs the golden's move: without it every release would reopen the
-  corpus red. It holds the **current major only**; earlier
+  from the tags — never hand-edit it. The same hook slot then re-pins
+  internal/mdcode's committed-corpus golden LAST, after the aligner, with
+  `go run ./cmd/corpus-reading --cut` (above), so the golden pins the bytes
+  the release commit ships. CHANGELOG.md holds the **current major only**; earlier
   ones are archived under [docs/changelog/](../../changelog) because GitHub stops
   rendering markdown past 512 KB. Each entry carries a collapsed `why` excerpt taken
   from the commit body — the rendering lives in

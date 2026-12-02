@@ -48,6 +48,7 @@ type gateJob struct {
 type gateMap struct {
 	Jobs            map[string]gateJob `yaml:"jobs"`
 	RefusingMembers []string           `yaml:"refusing_members"`
+	Prepare         []string           `yaml:"prepare"`
 }
 
 func readGateMap(t *testing.T) gateMap {
@@ -543,6 +544,145 @@ func TestTheGateRunnerReadsEveryMemberOwnExitCode(t *testing.T) {
 	}
 }
 
+// TestTheGatePreparesTheTreeBeforeItsFirstMember is #3892. The Helm chart's
+// sub-chart archives are not tracked, CI fetches them before its Go suites,
+// and the gate did not: on a fresh tree its first member, `task test`, was red
+// on every chart test ("helm dependency build"), and the train — which gates
+// a tree of its own — read that red as the lot's and ejected a docs-only pull
+// request. The map's `prepare` steps run in the tree the gate judges, before
+// any member, and a step that cannot run is a REFUSAL (2): no member may
+// judge a tree nobody prepared.
+//
+// Every member's stub demands the prepared file and is RED without it — the
+// terms of the real chart tests, which fail rather than skip when helm is
+// there and the archives are not.
+func TestTheGatePreparesTheTreeBeforeItsFirstMember(t *testing.T) {
+	t.Parallel()
+
+	prepared := "prepare: [\"sh scripts/prep.sh\"]\n" + stubGateMap
+	for _, tc := range []struct {
+		name      string
+		prep      string
+		wantCode  int
+		wantInOut string
+		wantRun   bool
+	}{
+		{"the step prepares the tree", "mkdir -p prepared && : > prepared/ok\n", 0, "prepare [1/1] sh scripts/prep.sh", true},
+		// A network failure, or a declared dependency nobody can fetch: the
+		// members never run, and the verdict is "no verdict", never "red".
+		{"the step fails", "echo 'prep: no network' >&2\nexit 1\n", 2, "failed (rc=1)", false},
+		// The step's own refusal code is not promoted to anything else either.
+		{"the step refuses", "echo 'prep: helm is not on PATH' >&2\nexit 2\n", 2, "failed (rc=2)", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			out, code, matrix := runGate(t, gateHarness{
+				gateMap:  prepared,
+				files:    map[string]string{"scripts/prep.sh": "#!/bin/sh\n" + tc.prep},
+				requires: []string{"prepared/ok"},
+			})
+			if code != tc.wantCode {
+				t.Errorf("the runner exited %d, want %d — a member judged a tree the map's `prepare` step had not prepared, or a failed preparation read as a verdict\n%s", code, tc.wantCode, out)
+			}
+			if !strings.Contains(out, tc.wantInOut) {
+				t.Errorf("the runner does not say %q:\n%s", tc.wantInOut, out)
+			}
+			if tc.wantRun && strings.Count(matrix, "\n") != stubGateMembers {
+				t.Errorf("the matrix holds %d row(s) for a %d-member plan: %q\n%s", strings.Count(matrix, "\n"), stubGateMembers, matrix, out)
+			}
+			if !tc.wantRun {
+				if matrix != "" {
+					t.Errorf("the runner ran member(s) after its preparation failed: %q\n%s", matrix, out)
+				}
+				if !strings.Contains(out, "Refusing is not a verdict") || strings.Contains(out, "FAILED") {
+					t.Errorf("a failed preparation must read as a refusal, never as a red member:\n%s", out)
+				}
+			}
+		})
+	}
+}
+
+// TestTheGatePreparesARealChartWithTheShippedScript runs the map's actual
+// kind of step — the shipped scripts/chart-check-deps.sh on a chart whose
+// archive is absent — so the property is held against the real producer, not
+// only a stub. The dependency is a `file://` one: no network, same code path
+// (`helm dependency update`). Skipped without helm, like the chart tests it
+// protects; ITERION_CHART_RENDER_REQUIRE=1 makes a missing helm red.
+func TestTheGatePreparesARealChartWithTheShippedScript(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("helm"); err != nil {
+		if os.Getenv("ITERION_CHART_RENDER_REQUIRE") == "1" {
+			t.Fatalf("helm is required here (ITERION_CHART_RENDER_REQUIRE=1) and not in PATH: %v", err)
+		}
+		t.Skip("helm not in PATH")
+	}
+	deps := string(mustRead(t, scriptUnderTest(t, "../../scripts/chart-check-deps.sh")))
+	gateMap := "prepare: [\"sh scripts/chart-check-deps.sh charts/demo\"]\n" + stubGateMap
+	chart := func(repo string) map[string]string {
+		return map[string]string{
+			"scripts/chart-check-deps.sh": deps,
+			"charts/sub/Chart.yaml":       "apiVersion: v2\nname: sub\nversion: 0.1.0\n",
+			"charts/demo/Chart.yaml": "apiVersion: v2\nname: demo\nversion: 0.1.0\ndependencies:\n" +
+				"  - name: sub\n    version: 0.1.0\n    repository: " + repo + "\n",
+		}
+	}
+	t.Run("the archive is fetched before the first member", func(t *testing.T) {
+		t.Parallel()
+		out, code, matrix := runGate(t, gateHarness{
+			gateMap:  gateMap,
+			files:    chart("file://../sub"),
+			requires: []string{"charts/demo/charts/sub-0.1.0.tgz"},
+		})
+		if code != 0 || strings.Count(matrix, "\n") != stubGateMembers {
+			t.Errorf("the runner exited %d with matrix %q, want 0 over %d members that each found the archive\n%s", code, matrix, stubGateMembers, out)
+		}
+	})
+	t.Run("a dependency nobody can fetch refuses", func(t *testing.T) {
+		t.Parallel()
+		out, code, matrix := runGate(t, gateHarness{
+			gateMap:  gateMap,
+			files:    chart("file://../absent"),
+			requires: []string{"charts/demo/charts/sub-0.1.0.tgz"},
+		})
+		if code != 2 || matrix != "" {
+			t.Errorf("the runner exited %d with matrix %q, want a refusal (2) before any member\n%s", code, matrix, out)
+		}
+	})
+}
+
+// TestTheGatePreparesWhatCIPreparesBeforeItsGoSuites holds the map's
+// `prepare` EQUAL to the workflow's chart-preparation lines, both directions:
+// a step CI gains and the gate lacks is #3892 again, and a step the gate runs
+// that CI dropped is a refusal over nothing CI needs.
+func TestTheGatePreparesWhatCIPreparesBeforeItsGoSuites(t *testing.T) {
+	t.Parallel()
+
+	var wf workflowSteps
+	if err := yaml.Unmarshal(mustRead(t, workflowPaths[0]), &wf); err != nil {
+		t.Fatalf("parse %s: %v", workflowPaths[0], err)
+	}
+	var ci []string
+	for _, job := range wf.Jobs {
+		for _, step := range job.Steps {
+			for _, line := range strings.Split(step.Run, "\n") {
+				if line = strings.TrimSpace(line); strings.Contains(line, "scripts/chart-check-deps.sh") {
+					ci = append(ci, line)
+				}
+			}
+		}
+	}
+	if len(ci) == 0 {
+		t.Fatalf("%s runs scripts/chart-check-deps.sh nowhere — either CI stopped preparing the chart or this guard reads the wrong file", workflowPaths[0])
+	}
+	gate := slices.Clone(readGateMap(t).Prepare)
+	slices.Sort(ci)
+	slices.Sort(gate)
+	ci, gate = slices.Compact(ci), slices.Compact(gate)
+	if !slices.Equal(ci, gate) {
+		t.Errorf("CI prepares %q before its Go suites and the gate map's `prepare` holds %q: the gate must prepare the tree it judges exactly as CI does (#3892)", ci, gate)
+	}
+}
+
 // stubGateMembers is how many members stubGateMap declares. The runner's
 // `ran N of N` is checked against THIS, never against the matrix it wrote.
 const stubGateMembers = 5
@@ -594,6 +734,25 @@ jobs:
 // now covers.
 func runGateWithStubTask(t *testing.T, bad []string, gateMap string, args ...string) (output string, code int, matrix string) {
 	t.Helper()
+	return runGate(t, gateHarness{bad: bad, gateMap: gateMap, args: args})
+}
+
+// gateHarness is what runGate builds the scratch repository from. `files` are
+// written into it (a `.sh` executable), `requires` are paths every member's
+// stub demands — absent, the member is RED, which is what a chart test does
+// on a tree whose archives nobody prepared — and `env` is appended.
+type gateHarness struct {
+	bad      []string
+	gateMap  string
+	args     []string
+	files    map[string]string
+	requires []string
+	env      []string
+}
+
+func runGate(t *testing.T, h gateHarness) (output string, code int, matrix string) {
+	t.Helper()
+	bad, gateMap, args := h.bad, h.gateMap, h.args
 
 	root := t.TempDir()
 	// A real repository, because the script asks git for its top level — and
@@ -618,6 +777,14 @@ func runGateWithStubTask(t *testing.T, bad []string, gateMap string, args ...str
 		gateMap = stubGateMap
 	}
 	mustWrite(t, filepath.Join(root, ".github", "ci-gate-map.yaml"), gateMap, 0o644)
+	for path, body := range h.files {
+		mode := os.FileMode(0o644)
+		if strings.HasSuffix(path, ".sh") {
+			mode = 0o755
+		}
+		mustMkdir(t, filepath.Dir(filepath.Join(root, path)))
+		mustWrite(t, filepath.Join(root, path), body, mode)
+	}
 
 	// The SHIPPED script, copied rather than re-implemented: the property is
 	// its behaviour.
@@ -635,6 +802,9 @@ func runGateWithStubTask(t *testing.T, bad []string, gateMap string, args ...str
 	stub := "#!/bin/sh\n" +
 		"pass=0\nfor a in \"$@\"; do case \"$a\" in -x|--exit-code) pass=1 ;; esac; done\n" +
 		"for a in \"$@\"; do m=\"$a\"; done\n"
+	for _, r := range h.requires {
+		stub += fmt.Sprintf("[ -e %q ] || { echo 'stub: %s is missing'; [ \"$pass\" = 1 ] && exit 7; exit 201; }\n", r, r)
+	}
 	for _, m := range bad {
 		rc := 7
 		if strings.HasPrefix(m, "refuse-") {
@@ -652,6 +822,7 @@ func runGateWithStubTask(t *testing.T, bad []string, gateMap string, args ...str
 		"PATH="+filepath.Join(root, "stub")+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"ITERION_CI_GATE_EVIDENCE="+evidence,
 	)
+	cmd.Env = append(cmd.Env, h.env...)
 	var buf strings.Builder
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf
@@ -769,6 +940,14 @@ func TestTheGateRunnerRefusesAMapItCannotTrust(t *testing.T) {
 		// `false` as absent — so the key is tested with `has`.
 		{"a false refusing_members", "refusing_members: false\n" + stubGateMap[strings.Index(stubGateMap, "jobs:"):], nil, 2, "is not a non-empty sequence", true},
 		{"an empty refusing_members", "refusing_members: []\n" + stubGateMap[strings.Index(stubGateMap, "jobs:"):], nil, 2, "is not a non-empty sequence", true},
+		// `prepare` is the fourth list the runner splats: a scalar or an empty
+		// sequence would leave every member judging an unprepared tree, and a
+		// two-line entry would come back from `mapfile` as two commands.
+		{"a scalar prepare", "prepare: sh scripts/prep.sh\n" + stubGateMap, nil, 2, "is not a non-empty sequence", true},
+		{"an empty prepare", "prepare: []\n" + stubGateMap, nil, 2, "is not a non-empty sequence", true},
+		{"a null prepare entry", "prepare: [null]\n" + stubGateMap, nil, 2, "one-line command string", true},
+		{"a blank prepare entry", "prepare: [\" \"]\n" + stubGateMap, nil, 2, "one-line command string", true},
+		{"a two-line prepare entry", "prepare: [\"true\\ntrue\"]\n" + stubGateMap, nil, 2, "one-line command string", true},
 		{"an unknown argument", "", []string{"--dry-run"}, 2, "unknown argument", true},
 		{"two arguments", "", []string{"--list", "--list"}, 2, "at most one", true},
 	} {

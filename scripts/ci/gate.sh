@@ -21,7 +21,8 @@
 #           of every leg it names
 #   exit 1  a member is red
 #   exit 2  nothing was judged: a precondition refused — this runner's own (yq
-#           missing, the map unreadable or unusable) or a MEMBER's
+#           missing, the map unreadable or unusable, a `prepare` step that
+#           failed) or a MEMBER's
 #           (`refusing_members`) — or the invocation was wrong (an unknown
 #           argument), or the runner did not finish its own plan. A refusal is
 #           not a verdict
@@ -32,6 +33,9 @@
 # required or staged context, or a leg a required aggregator speaks for.
 # A member is not an equivalence: those jobs hold a residual this runner does
 # not execute, and a verdict that hid them would read as a claim about CI.
+#
+# Before the first member it runs the map's `prepare` steps in the tree it
+# judges — what CI does before its Go suites (the Helm chart's archives).
 #
 # --list prints the plan and exits 0 without running anything.
 set -euo pipefail
@@ -164,6 +168,25 @@ yq -e '[ (.refusing_members // [])[] | select(type != "!!str" or (test("^\S+$") 
 	say "as red. Refusing is not a verdict."
 	exit 2
 }
+# `prepare` is the fourth list, the same shape rule for the same reason: a
+# scalar empties it inside the process substitution that reads it, and the
+# members would then run against a tree CI never tests — the red the list
+# exists to prevent. An ABSENT key stays legal: nothing to prepare.
+yq -e '[ select(has("prepare")) | .prepare | select(type != "!!seq" or length == 0) ] | length == 0' \
+	"$MAP" > /dev/null 2>&1 || {
+	say "ci:gate: \`prepare\` in $MAP is present but is not a non-empty sequence. The query that"
+	say "reads it would come back empty, and every member would run on a tree nobody prepared."
+	say "Omit the key to declare none. Refusing is not a verdict."
+	exit 2
+}
+# One LINE each: the list is read with `mapfile`, so an entry spanning two
+# lines would come back as two commands nobody wrote.
+yq -e '[ (.prepare // [])[] | select(type != "!!str" or test("^\s*$") or test("\n")) ] | length == 0' \
+	"$MAP" > /dev/null 2>&1 || {
+	say "ci:gate: a \`prepare\` entry in $MAP is not a non-empty one-line command string. The"
+	say "runner would hand bash something nobody wrote. Refusing is not a verdict."
+	exit 2
+}
 
 # ---------------------------------------------------------------------------
 # The plan, read from the map. Mutating members LAST.
@@ -238,10 +261,18 @@ for p in "${PARTIAL[@]}"; do
 	done
 done
 
+# The steps CI runs in the tree it tests BEFORE its Go suites — today the Helm
+# chart's sub-chart archives, which are not tracked: a fresh tree holds none,
+# and CI fetches them with `scripts/chart-check-deps.sh` ahead of test-unit and
+# the race shards. internal/ciguard holds this list EQUAL to those workflow
+# steps. Run before the first member, in THIS tree: the train gates a tree of
+# its own, so preparing the operator's checkout never reached it (#3892).
+mapfile -t PREPARE < <(yq -r '(.prepare // []) | .[]' "$MAP")
+
 MEMBERS=("${PLAIN[@]}" "${MUTATING[@]}")
 total=${#MEMBERS[@]}
 
-say "ci:gate: $total member(s) from $MAP (${#MUTATING[@]} mutating, run last)"
+say "ci:gate: $total member(s) from $MAP (${#MUTATING[@]} mutating, run last), after ${#PREPARE[@]} preparation step(s)"
 if [ "$total" -eq 0 ]; then
 	say "ci:gate: the map parsed and yielded NO member. In this repository that is a broken read —"
 	say "a shape the preconditions above do not name — not a tree with nothing to check."
@@ -257,6 +288,7 @@ if [ "${#CAVEATS[@]}" -gt 0 ]; then
 fi
 if [ "$LIST_ONLY" = "1" ]; then
 	printf 'plan:\n'
+	for p in "${PREPARE[@]}"; do printf '  prepare: %s   (first; a failure refuses)\n' "$p"; done
 	for m in "${PLAIN[@]}"; do printf '  task %s\n' "$m"; done
 	for m in "${MUTATING[@]}"; do printf '  task %s   (mutates, last)\n' "$m"; done
 	printf 'uncovered required:  %s\n' "${UNCOVERED[*]:-none}"
@@ -287,6 +319,31 @@ MATRIX="$EVIDENCE/matrix.tsv"
 	printf 'cgo\t%s\n' "$(go env CGO_ENABLED 2> /dev/null || echo unknown)"
 	printf 'dirty\t%s\n' "$(git status --porcelain | wc -l)"
 } > "$EVIDENCE/posture.tsv"
+
+# Preparation, before the first member. A step that fails is a REFUSAL, not a
+# red member: the members have not run, and running them anyway is what made a
+# fresh tree report the Helm chart's tests red — "helm dependency build" — and
+# drove a train to eject a docs-only pull request (#3892). The cause is the
+# machine (no network, no helm) or a Chart.yaml dependency that cannot be
+# fetched; either way the gate has judged nothing. The matrix stays empty.
+pstep=0
+for p in "${PREPARE[@]}"; do
+	pstep=$((pstep + 1))
+	plog="$EVIDENCE/prepare-$pstep.log"
+	say "ci:gate: prepare [$pstep/${#PREPARE[@]}] $p"
+	set +e
+	bash -c "$p" > "$plog" 2>&1
+	rc=$?
+	set -e
+	if [ "$rc" -ne 0 ]; then
+		tail -20 "$plog" >&2 || true
+		say "ci:gate: preparation \`$p\` failed (rc=$rc) — $plog"
+		say "CI runs it before its Go suites; without it the members would judge a tree CI never"
+		say "tests (no network for \`helm dependency update\`, helm not on PATH, or a declared"
+		say "dependency that cannot be fetched). No member ran. Refusing is not a verdict."
+		exit 2
+	fi
+done
 
 # The members that answer exit 2 for "a precondition refused — not a verdict",
 # read from the map so this runner and internal/ciguard share one list. The

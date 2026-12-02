@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -37,7 +38,9 @@ type docRow struct {
 	Title   string
 	Summary string
 	Status  string
-	IsADR   bool
+	// ADR is the header grammar's reading of a decision record; nil for
+	// every other page.
+	ADR *adrHeader
 }
 
 func (d docsPages) Extract(root string) (string, error) {
@@ -100,6 +103,20 @@ func (d docsPages) Extract(root string) (string, error) {
 		rows = append(rows, row)
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Path < rows[j].Path })
+
+	// A record whose header the grammar cannot read fails the generation:
+	// its status column would otherwise render a dash, or a word nothing
+	// checks, and the map would be the one place the defect hides.
+	var headers []*adrHeader
+	for _, r := range rows {
+		if r.ADR != nil {
+			headers = append(headers, r.ADR)
+		}
+	}
+	if problems := checkADRCorpus(headers); len(problems) > 0 {
+		return "", fmt.Errorf("%d unreadable ADR header problem(s) — the grammar is docs/adr/README.md#header-grammar:\n  %s",
+			len(problems), strings.Join(problems, "\n  "))
+	}
 
 	var b strings.Builder
 	b.WriteString("One row per page under `docs/`, ADRs included. An ADR's **status** " +
@@ -186,16 +203,23 @@ func reanchor(summary, page string) (string, error) {
 }
 
 // readDocRow pulls a page's H1, its first prose sentence, and — for an
-// ADR — the Status bullet the template puts under the title.
+// ADR — the header the grammar of adrheader.go reads.
 func readDocRow(abs, rel string) (docRow, error) {
 	f, err := os.Open(abs)
 	if err != nil {
 		return docRow{}, fmt.Errorf("open %s: %w", rel, err)
 	}
 	defer func() { _ = f.Close() }()
+	return readDocRowFrom(f, rel)
+}
 
-	row := docRow{Path: rel, IsADR: strings.HasPrefix(rel, "docs/adr/")}
-	scanner := bufio.NewScanner(f)
+// readDocRowFrom is readDocRow over an open page.
+func readDocRowFrom(r io.Reader, rel string) (docRow, error) {
+	row := docRow{Path: rel}
+	if isADRFile(rel) {
+		row.ADR = newADRHeader(rel)
+	}
+	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	// The fence rule is internal/mdcode's — the whole machine, not the half
 	// that says which lines are delimiters. Recognising `~~~` and blockquoted
@@ -204,20 +228,32 @@ func readDocRow(abs, rel string) (docRow, error) {
 	// hands to reanchor is quoted code.
 	var fence mdcode.FenceScanner
 	var front mdcode.FrontMatterScanner
+	n := 0
 	for scanner.Scan() {
+		n++
 		// The scanner reads the RAW line: a fence closes at its opener's own
 		// blockquote depth and indentation, and trimming erases both before
 		// it can measure them.
 		raw := scanner.Text()
 		line := strings.TrimSpace(raw)
-		if front.Skip(raw) || fence.Code(raw) || line == "" {
+		if front.Skip(raw) || fence.Code(raw) {
+			continue
+		}
+		// A header bullet and the lines continuing it are metadata: the
+		// status, a date, the code a record cites — never its opening
+		// sentence.
+		if row.ADR != nil && row.ADR.consume(n, raw) {
+			if row.Status == "" && strings.HasPrefix(raw, adrStatusPrefix) {
+				row.Status = firstSentence(strings.TrimPrefix(raw, adrStatusPrefix), 60)
+			}
+			continue
+		}
+		if line == "" {
 			continue
 		}
 		switch {
 		case row.Title == "" && strings.HasPrefix(line, "# "):
 			row.Title = firstSentence(strings.TrimPrefix(line, "# "), 90)
-		case row.IsADR && row.Status == "" && strings.HasPrefix(line, "- **Status**:"):
-			row.Status = firstSentence(strings.TrimPrefix(line, "- **Status**:"), 60)
 		case row.Summary == "" && isProse(line):
 			summary, err := reanchor(firstSentence(line, 140), rel)
 			if err != nil {
@@ -225,12 +261,15 @@ func readDocRow(abs, rel string) (docRow, error) {
 			}
 			row.Summary = summary
 		}
-		if row.Title != "" && row.Summary != "" && (!row.IsADR || row.Status != "") {
+		if row.Title != "" && row.Summary != "" && (row.ADR == nil || row.ADR.done) {
 			break
 		}
 	}
 	if err := scanner.Err(); err != nil {
 		return row, fmt.Errorf("read %s: %w", rel, err)
+	}
+	if row.ADR != nil {
+		row.ADR.finish(n)
 	}
 	return row, nil
 }

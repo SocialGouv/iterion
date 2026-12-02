@@ -157,11 +157,11 @@ func TestLegalDocument_RateLimitDoesNotRefillTheLoginBudget(t *testing.T) {
 	ipKey := srv.clientIP(probe)
 	login := authBucketCfg{rate: 1.0 / 12.0, burst: 5} // auth_routes.go loginLimit
 	for i := 0; i < int(login.burst); i++ {
-		if ok, _ := limiter.allow(ipKey, login); !ok {
+		if ok, _ := allowNoErr(t, limiter, ipKey, login); !ok {
 			t.Fatalf("login attempt %d refused before the budget was spent", i+1)
 		}
 	}
-	if ok, _ := limiter.allow(ipKey, login); ok {
+	if ok, _ := allowNoErr(t, limiter, ipKey, login); ok {
 		t.Fatal("login budget not spent after its burst")
 	}
 
@@ -169,7 +169,7 @@ func TestLegalDocument_RateLimitDoesNotRefillTheLoginBudget(t *testing.T) {
 	if rec := getLegal(t, h, "/api/legal/accessibilite", nil); rec.Code != http.StatusOK {
 		t.Fatalf("GET /api/legal/accessibilite = %d, want 200", rec.Code)
 	}
-	if ok, _ := limiter.allow(ipKey, login); ok {
+	if ok, _ := allowNoErr(t, limiter, ipKey, login); ok {
 		t.Fatal("a legal read refilled the login budget of its IP: the legal bucket must not share the bare-IP key")
 	}
 }

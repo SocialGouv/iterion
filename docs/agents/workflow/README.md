@@ -8,9 +8,10 @@
 | [adversarial-review-loop.md](adversarial-review-loop.md) | Before any push: why the round is required, budget, who pays, trailers. |
 | [billy.md](billy.md) | The paused fixer lane, and its re-arm procedure. |
 | [release.md](release.md) | Symbolic `next` floors, C168, mirrors, refused cuts, the changelog pipeline. |
+| [release-line.md](release-line.md) | Shipping a hotfix while main is held for a major: the `release/vN` line, its creation, the double-landing rule. |
 | [dogfood.md](dogfood.md) | Launching a catalog bot against this repo for real. |
 
 Board mechanics live in [../../board-epics.md](../../board-epics.md); the
 work-tracking contract is the root [AGENTS.md](../../../AGENTS.md).
 
-After a change that affects generated artifacts, STAGE your doc additions and deletions first — the generators read the index (`git ls-files`), so an unstaged page is invisible to them — then run `task gen`, then commit the artifacts; `task gen:check` checks freshness (the reading golden stays review-only at the release cut via `cmd/corpus-reading --cut`).
+After a change that affects generated artifacts, STAGE your doc additions and deletions first — the generators read the index (`git ls-files`), so an unstaged page is invisible to them — then run `task gen`, then commit the artifacts; `task gen:check` checks freshness. A doc edit needs no reading-golden re-pin: it pins by content, and the release cut re-pins it (`cmd/corpus-reading --cut`).

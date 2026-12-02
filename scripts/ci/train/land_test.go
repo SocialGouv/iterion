@@ -971,6 +971,15 @@ func TestLoopRounds(t *testing.T) {
 		{"Adversarial-Rounds: 2\nAdversarial-Model: none", 0},
 		{"Adversarial-Rounds: 2 · Adversarial-Model: N/A", 0},
 		{"Adversarial-Rounds: 2\nAdversarial-Model: -", 0},
+		// The colon after the bold, the layout descriptions also write.
+		{"**Adversarial-Rounds**: 2\n**Adversarial-Model**: claude-opus-5-5", 2},
+		{"**Adversarial-Rounds**: 2 · **Adversarial-Model**: claude-opus-5-5", 2},
+		// A rounds line that wraps, or a blank line between the two, is one
+		// record (#3334, #3348).
+		{"Adversarial-Rounds: 3 local rounds (4 reviewers, then the fix diff\nre-attacked by one)\nAdversarial-Model: claude-opus-5-5 (effort xhigh)", 3},
+		{"Adversarial-Rounds: 2\n\nAdversarial-Model: claude-opus-5-5", 2},
+		// On another line the model key must open its line: mid-line it is prose.
+		{"Adversarial-Rounds: 2\nWe then asked Adversarial-Model: claude-opus-5-5 to run it.", 0},
 	} {
 		if got := loopRounds(tc.msg); got != tc.want {
 			t.Errorf("loopRounds(%q) = %d, want %d", tc.msg, got, tc.want)
@@ -1093,5 +1102,22 @@ func TestLandRefusesPositionalArguments(t *testing.T) {
 	var ee exitError
 	if !errors.As(err, &ee) || ee.code != 2 || !strings.Contains(err.Error(), `got ["down" "-dry-run"]`) || !strings.Contains(err.Error(), "quote") {
 		t.Fatalf("err %v, want a usage error (exit 2) naming the leftover words and asking to quote the reason", err)
+	}
+}
+
+// TestARefusalSaysARecordDidNotRead: a description that carries a loop record
+// the door cannot read is refused with a message saying so and how to write
+// it, not with "no local loop", which would send the author looking for a
+// record that is there.
+func TestARefusalSaysARecordDidNotRead(t *testing.T) {
+	l := &Lander{GH: &fakeGitHub{t: t, statuses: map[string][]CommitStatus{}}}
+	for _, tc := range []struct{ description, want string }{
+		{"Fix.\n\nAdversarial-Rounds: 2\n\n\n\nAdversarial-Model: claude-opus-5-5", "a loop record in its description that does not read"},
+		{"Fix, no loop.", "no local loop in its description"},
+	} {
+		evidence, ok, err := l.reviewEvidence(context.Background(), "abc1234567890", tc.description)
+		if err != nil || ok || !strings.Contains(evidence, tc.want) {
+			t.Errorf("reviewEvidence(%q) = %q, %v, %v; want a refusal saying %q", tc.description, evidence, ok, err, tc.want)
+		}
 	}
 }

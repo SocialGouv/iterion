@@ -1,6 +1,6 @@
 # ADR-095 — Canonical terminal-state contract and persisted failure taxonomy
 
-- Status: accepted (2026-09-01)
+- **Status**: Accepted (2026-09-01)
 - Relations: ADR-014 (paused-run semantics — deliberately NOT a transition
   state machine; this ADR adds classification only, zero new transitions),
   ADR-028 (dispatcher lifecycle), ADR-015 (FailNode handling — the FAIL_NODE

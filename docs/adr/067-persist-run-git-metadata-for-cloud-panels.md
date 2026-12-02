@@ -1,6 +1,6 @@
 # ADR-067 — Persist run git metadata to the store so cloud Commits/Files panels survive the runner pod
 
-- Status: accepted
+- **Status**: Accepted
 - Date: 2026-07-10
 - Deciders: jo (direction), Claude (analysis + implementation)
 

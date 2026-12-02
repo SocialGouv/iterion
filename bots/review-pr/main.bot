@@ -522,6 +522,25 @@ supervisor pacer_gpt:
   max_evals: 12
   monitors: ["cost_gt=32"]
 
+## A run that held the merge-gate claim and did not answer it, typed on the
+## RUN: the run list, the studio and the server's gate reconciler read
+## `failure_code`, and a run that ended `finished` read as a review that
+## answered. The reconciler answers the claim with a status that says the
+## verdict is on the pull request, then relaunches the review once for the
+## head. Terminal: a resume re-reads the same publish answer.
+fail gate_status_not_posted:
+  description: "the review landed on the pull request, but its merge-gate status did not"
+  code: GATE_STATUS_NOT_POSTED
+  message: "{{outputs.publish_health.gate_reason}}"
+
+## Neither the review nor the status reached the pull request: the reviewers
+## ran and nobody can read their answer. The reconciler's generic "review
+## died" status, quoting this reason, is true here.
+fail verdict_not_published:
+  description: "neither the review nor the merge-gate status reached the pull request"
+  code: VERDICT_NOT_PUBLISHED
+  message: "{{outputs.publish_health.gate_reason}}"
+
 ## ─── Workflow ───────────────────────────────────────────────────
 workflow review_pr:
   ## A review READS the target repo; it never builds it. Installing the
@@ -743,7 +762,14 @@ workflow review_pr:
     gate_requested: "{{outputs.publish_review.gate_requested}}",
     gate_posted: "{{outputs.publish_review.gate_posted}}",
     gate_skipped_reason: "{{outputs.publish_review.gate_skipped_reason}}",
+    gate_disposition: "{{outputs.publish_review.gate_disposition}}",
     evaluation: "{{outputs.publish_review.evaluation}}",
   }
+
+  ## The gate claim left unanswered, typed on the run (publish_health says
+  ## which). Everything else ends as before.
+  publish_health -> gate_status_not_posted when "outputs.publish_health.gate_outcome == 'status_not_posted'"
+
+  publish_health -> verdict_not_published when "outputs.publish_health.gate_outcome == 'nothing_published'"
 
   publish_health -> done

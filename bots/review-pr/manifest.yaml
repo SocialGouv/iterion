@@ -1,7 +1,7 @@
 name: review-pr
 display_name: Revi
 icon: 🔎
-version: 0.11.2
+version: 0.12.0
 ## 0.11.2 — the merge step reads the reviewers, not the repository:
 ## `emit_system` says its evidence is the reviewers' output, that
 ## `read_file` and `glob` serve the board skill and its own report, and that

@@ -616,7 +616,7 @@ for the command's own shell. Local runs are unaffected.
 - [settings-precedence.md](settings-precedence.md) — compression / permission / backend precedence.
 - [backends.md](backends.md) — backend, provider, and OAuth-forfait variables.
 - [sandbox.md](sandbox.md) — sandbox default, override, and host-state variables.
-- [notifications.md](notifications.md) — `ITERION_WEBPUSH_VAPID_{PUBLIC,PRIVATE}_KEY`; the user-addressed counterpart to the deployment-wide `ITERION_ALERTS_*` above.
+- [notifications.md](notifications.md) — `ITERION_WEBPUSH_VAPID_{PUBLIC,PRIVATE}_KEY`, `ITERION_WEBPUSH_MAX_SUBSCRIPTIONS`; the user-addressed counterpart to the deployment-wide `ITERION_ALERTS_*` above.
 - [worktree-pool.md](worktree-pool.md) — the worktree pool bound and `ITERION_WORKTREE_POOL_MAX`.
 - [usage-caps.md](usage-caps.md) — `ITERION_USAGE_CAP`, `ITERION_USAGE_CAP_5H_{MODE,PCT}`, `ITERION_USAGE_CAP_WEEK_{MODE,PCT}`.
 - [scheduling.md](scheduling.md#retry--a-provider-quota-window-is-waited-out-not-re-attempted) — the retry policy's machine defaults (`ITERION_RETRY_*`) and the platform ceiling (`ITERION_CLOUD_RETRY_*`).

@@ -1,6 +1,6 @@
 # ADR-028 — Dispatcher actor: offload blocking tracker I/O
 
-Status: Accepted. **Steps 1-4 shipped** — Step 1 on its own ticket, Steps 2-4 operator-triggered 2026-06-17 (the "advance past Step 1" trigger below was exercised by an explicit operator decision rather than an observed production symptom). Step 4 landed as the **reduced/safe variant** (claim stays atomic on the actor — see the Step 4 section). `RefreshStates`/`refreshRunningStates` offload remains the one deliberately-deferred item. Per-step implementation notes are appended below.
+- **Status**: Accepted. **Steps 1-4 shipped** — Step 1 on its own ticket, Steps 2-4 operator-triggered 2026-06-17 (the "advance past Step 1" trigger below was exercised by an explicit operator decision rather than an observed production symptom). Step 4 landed as the **reduced/safe variant** (claim stays atomic on the actor — see the Step 4 section). `RefreshStates`/`refreshRunningStates` offload remains the one deliberately-deferred item. Per-step implementation notes are appended below.
 
 ## Context
 The dispatcher is an actor: a single goroutine (`actorLoop`, `pkg/dispatcher/dispatcher.go`) owns all mutable state (`c.state`); other goroutines send typed commands on `c.cmds`. No locks, deterministic ordering — deliberately simple.

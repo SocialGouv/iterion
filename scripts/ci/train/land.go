@@ -83,17 +83,29 @@ var (
 	// A record line may sit in a quote, a list item (bulleted or numbered)
 	// or bold, as a description writes it; prose that mentions the key
 	// mid-line is no record.
-	roundsLine = regexp.MustCompile(`(?im)^[ \t>*_-]*(?:\d+[.)][ \t]+)?[*_]*adversarial-rounds:[*_ \t]*(\d+)`)
-	// The model key is not anchored: descriptions write the record on one
-	// line, "Adversarial-Rounds: 2 · Adversarial-Model: claude-opus-5-5".
-	modelKey = regexp.MustCompile(`(?i)adversarial-model:[*_ \t]*([^\s*_]+)`)
+	// The colon may sit inside the bold or after it: "**Adversarial-Rounds:** 2"
+	// and "**Adversarial-Rounds**: 2" are both written.
+	roundsLine = regexp.MustCompile(`(?im)^[ \t>*_-]*(?:\d+[.)][ \t]+)?[*_]*adversarial-rounds[*_]*:[*_ \t]*(\d+)`)
+	// On the rounds line itself the model key is not anchored: descriptions
+	// write the record on one line, "Adversarial-Rounds: 2 · Adversarial-Model:
+	// claude-opus-5-5".
+	modelKey = regexp.MustCompile(`(?i)adversarial-model[*_]*:[*_ \t]*([^\s*_]+)`)
+	// On another line the model key opens its line, as a record line does:
+	// prose that mentions the key mid-line is no record.
+	modelLine = regexp.MustCompile(`(?i)^[ \t>*_-]*(?:\d+[.)][ \t]+)?[*_]*adversarial-model[*_]*:[*_ \t]*([^\s*_]+)`)
 )
+
+// modelReach is how many lines from a rounds line its model line may sit: a
+// rounds line that wraps, or a blank line between the two, still reads as one
+// record.
+const modelReach = 2
 
 // loopRounds returns the local adversarial rounds a pull request description
 // records: the largest N of its `Adversarial-Rounds: N` lines that have a
 // model beside them — an `Adversarial-Model:` naming who ran the loop on the
-// same line or on the line just before or after. A model key further away is
-// prose about the record, not a record. 0 is no recorded loop, the explicit
+// same line, or opening a line at most modelReach lines before or after. A
+// model key further away, or mid-line on another line, is prose about the
+// record, not a record. 0 is no recorded loop, the explicit
 // `Adversarial-Rounds: 0 (trivial: …)` included.
 func loopRounds(description string) int {
 	lines := strings.Split(description, "\n")
@@ -107,8 +119,12 @@ func loopRounds(description string) int {
 		if err != nil || n <= rounds {
 			continue
 		}
-		for j := max(i-1, 0); j <= min(i+1, len(lines)-1); j++ {
-			if namesModel(lines[j]) {
+		if namesModel(modelKey, line) {
+			rounds = n
+			continue
+		}
+		for j := max(i-modelReach, 0); j <= min(i+modelReach, len(lines)-1); j++ {
+			if j != i && namesModel(modelLine, lines[j]) {
 				rounds = n
 				break
 			}
@@ -117,10 +133,11 @@ func loopRounds(description string) int {
 	return rounds
 }
 
-// namesModel reports whether line carries an `Adversarial-Model:` whose
-// value names a model: "none", "n/a" or "-" name none.
-func namesModel(line string) bool {
-	for _, m := range modelKey.FindAllStringSubmatch(line, -1) {
+// namesModel reports whether line carries, as key reads it, an
+// `Adversarial-Model:` whose value names a model: "none", "n/a" or "-" name
+// none.
+func namesModel(key *regexp.Regexp, line string) bool {
+	for _, m := range key.FindAllStringSubmatch(line, -1) {
 		switch strings.ToLower(strings.TrimRight(m[1], ".,;:")) {
 		case "none", "n/a", "-", "":
 		default:
@@ -154,7 +171,11 @@ func (l *Lander) reviewEvidence(ctx context.Context, head, description string) (
 	if state == "" {
 		state = "absent"
 	}
-	return fmt.Sprintf("%s %s on %s, no local loop in its description", reviContext, state, short(head)), false, nil
+	loop := "no local loop in its description"
+	if strings.Contains(strings.ToLower(description), "adversarial-rounds") {
+		loop = "a loop record in its description that does not read: write `Adversarial-Rounds: N` (N >= 1) and, on the same line or opening a line at most two lines away, `Adversarial-Model: <model>`"
+	}
+	return fmt.Sprintf("%s %s on %s, %s", reviContext, state, short(head), loop), false, nil
 }
 
 func (l *Lander) logf(format string, args ...any) {

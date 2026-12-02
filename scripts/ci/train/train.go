@@ -476,11 +476,11 @@ func firstLine(s string) string {
 	return s
 }
 
-// staleOnHead regenerates the derived files on a pull request's own head.
-// The train re-pins what a COMBINATION leaves stale; a pull request that did
-// not re-pin its own change is red on its own CI run, and the train must not
-// fix it silently — the golden moves deliberately, in the change that moves
-// it, never on its own.
+// staleOnHead regenerates the derived files (the repository maps) on a pull
+// request's own head. The train regenerates what a COMBINATION leaves stale;
+// a pull request that left its own maps stale is red on its own CI run, and
+// the train must not fix it silently: a derived file moves in the change
+// that moves its sources, never on its own.
 func (t *Train) staleOnHead(ctx context.Context, pr PR) (string, error) {
 	if t.Regen == nil {
 		return "", nil

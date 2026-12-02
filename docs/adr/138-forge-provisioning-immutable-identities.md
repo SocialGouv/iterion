@@ -1,6 +1,6 @@
 # ADR-138: immutable webhook identities and hybrid reconciliation
 
-Status: accepted. Scope: forge-write-integrity (#2452, #2475).
+- **Status**: Accepted. Scope: forge-write-integrity (#2452, #2475).
 
 ## Decision
 

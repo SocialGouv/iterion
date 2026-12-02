@@ -2,7 +2,6 @@
 
 - **Status**: Accepted (revision 8 — Codex review)
 - **Date**: 2026-08-21
-- **Supersedes**: nothing
 - **Extends**: ADR-060, ADR-058, ADR-087, ADR-073
 - **Non-goal**: inner judge/human oracles inside an agent node; claw
   transcript rehydration (reserved `conversation_ref`, not this PR)

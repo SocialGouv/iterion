@@ -24,7 +24,7 @@
 - [175 — The org is the envelope of budget and capacity](175-the-org-is-the-envelope-of-budget-and-capacity.md): amends ADR-048. Limits share one value convention (0 inherits, −1 unbounded) and one resolver: team, org, plan (database, then a Helm file), env. The org bounds capacity as well as the monthly budget (`MaxConcurrentRuns`, `LaunchRatePerMin`, `MaxTeams`, org-keyed webhook and memory counters). A team carries an optional ceiling, charged by the gate and by the runner. Ceilings may oversubscribe the org, and guarantees are floors. On concurrency the gate chooses and the publisher enforces through `CredSlotStore`, after ADR-167's stamping, which the operator brought forward. Every fail-open is counted. Authenticated requests are rate-limited per principal, then per team. Each piece is built on a named trigger.
 - [176 — A launch past capacity waits as a run](176-a-launch-past-capacity-waits-as-a-run.md): amends ADR-175 D4, and ADR-167's park and ledger-error clauses, for every concurrency axis. Every launch surface creates the run at once, and a run past capacity waits in a new status, `waiting_capacity`, that names its axis. Resumes wait too, with a durable `resume_spec` and their place kept. Such a run is never refused, lost or replayed. A leased scheduler admits it through `CredSlotStore`, whose rows gain typed subjects (`bot:`, `team:`, `org:`, `rate:`, beside keys and `gw:`), FIFO per subject, round-robin across teams and at a bounded pace, and only then publishes it. A ledger error waits on `ledger_error`. A deadline ends the wait `failed_resumable`. A charge is refunded on every end that never started, and `MaxWaitingRuns` bounds creation. Non-time-resolvable refusals stay refusals. The per-bot ceiling of #3845 is the first subject. Proposed; the operator's decisions of 2026-11-27 are recorded.
 - [177 — Security posture is a dedicated bot that consumes the forge's alerts](177-security-posture-is-a-dedicated-bot-that-consumes-the-forges-alerts.md) (Accepted): Vetty keeps the per-PR lane; a new scheduled bot reads the forge's alerts (code scanning, Dependabot) instead of re-scanning, triages only the delta with one LLM pass, proposes dismissals with their reason (`dry_run` before `enforce`), files remediation lots whose PRs Vetty judges, and reports posture metrics, a dead scan channel and a blocked Renovate group included.
-- [178 — The bot is the unit of connection, and its setup is a read model](178-the-bot-is-the-unit-of-connection-and-its-setup-is-a-read-model.md) (Proposed): the bot page is the hub (a Setup checklist of six steps, one add-to-repo flow shared with the repository page); the setup is a read model over the existing stores that stores nothing, reads the team in the path and reports a failing source as unknown; facts it shows travel with their producer (a typed credential-preview refusal, `UsesLLM`); a custom bot enters the team store by the editor's write path (import, CLI push).
+- [181 — Exact runs are born behind a compiled capability, and the v8 cut is the drain](181-exact-runs-are-born-behind-a-compiled-capability-and-the-v8-cut-is-the-drain.md) (Proposed): activates #3013's exact structured values. Protocol 1 and Exact births compile only under the `iterion_exact` tag, and a versioned token that only the v8 flip mints gates them. One birth policy (token, ledger state, platform) is read at the creation boundary. A birth is a phased insert of a frozen preimage, and children inherit the full binding. The v8 window's drain is enforced from outside (scale-to-0, credential rotation), and an `exact-births` census on the migration ledger witnesses it. Readers and value transports are in scope, and the qualification lane cannot pass vacuously. The numbers 178–180 are reserved for the v8 plan's records (claw only, fold, v8 train).
 
 One decision per file, named `NNN-kebab-title.md`, where `NNN` is the next
 free number. The number is the record's **identifier**: it is cited from code
@@ -33,6 +33,77 @@ repository cannot reach — a chat thread, a ticket on another forge, someone's
 notes. That is why a number, once published, is never reassigned and never
 renumbered: doing so repairs the links inside this tree by silently breaking
 every citation outside it.
+
+## Header grammar
+
+A record's header is everything above its first `## ` section. The map
+generator reads it (`pkg/repomap/adrheader.go`) and refuses a header it cannot
+read, naming the file and the line: `task map:gen` and `task map:check` fail
+until the header is fixed.
+
+- **One status line**, exactly once:
+
+  ```markdown
+  - **Status**: <Word>
+  ```
+
+  `<Word>` is one of `Proposed`, `Accepted`, `Deprecated`, `Superseded`,
+  written so. A note may follow the word after a non-letter — a date in
+  parentheses, a dash and a sentence — and the next lines may continue it;
+  a status or a relation declared with a colon inside the note
+  (`Accepted — Superseded by: x`) is refused.
+  The word follows the colon after one space: none, two, a tab or a no-break
+  space is refused. Any other spelling of a status (`Status: accepted`,
+  `- Status:`, `**Status:**`, `_Status_:`, a status after blockquote
+  markers, spaced or not, or list markers, stacked or not, a status inside
+  the date sentence) is refused.
+- **Relation lines**, optional, one key per line, as many lines as needed:
+
+  ```markdown
+  - **Supersedes**: [ADR-NNN](NNN-slug.md)
+  - **Superseded by**: [ADR-NNN](NNN-slug.md)
+  - **Amends**: [ADR-NNN](NNN-slug.md)
+  - **Amended by**: [ADR-NNN](NNN-slug.md)
+  ```
+
+  The value opens with links to the records' **files**, separated by `, `,
+  ` and ` or `, and `; a link after one of these separators is read as a
+  target, so a note that follows opens otherwise (` — `, a parenthesis). An
+  inline link to a record's file anywhere else in the bullet's paragraph —
+  the note or a line continuing the bullet; by file name, `./`, a path
+  through an `adr/` directory or a URL of this repository through one,
+  with a scheme or `www.`, dot segments resolved; markdown, HTML, an
+  autolink or a bare URL — is refused, so a record the
+  line names is a record it checks. Another repository's `docs/adr/` is not
+  this tree's. A link quoted in a code span is text; a backslash-escaped
+  backtick opens no code span, nor does a backtick inside an HTML tag, an
+  autolink or a link destination that opens before it. Reference-style links and a later paragraph
+  of the bullet are not read: targets never go there.
+  Any other spelling of a relation is refused: another key spelling
+  (`Superseded-by`, `superseded_by`, `AmendedBy`), a `Superseded … by` or
+  `Amended … by` key with words inside it, bare or emphasised
+  (`Superseded in part by:`, `**Superseded in part by**:`),
+  the key opening a `-` or `*` bullet
+  (`- Supersedes: x`, `- amends the flow`), an emphasised key followed by
+  anything but a letter, by a record number or by nothing (`*Amends*: x`,
+  `_Amends_ [x](y)`, `**Supersedes** — [x](y)`, `**Amended by** ADR-9`,
+  `**Superseded by** → [x](y)`), a key and a colon after `+`, numbered or
+  blockquote markers (`>x` too), stacked or not,
+  or inside a sentence (`Date: …. Supersedes: x`). Prose that merely opens
+  with a relation's verb — emphasised, quoted or numbered — is not a field
+  and is not read, nor is text a code span quotes or the page's `# ` title
+  (its first `# ` line; a later one is header prose).
+  A relation is keyed on the file name, never on the number: the numbers
+  below are used twice, so `ADR-098` alone names no record.
+- **Relations are reciprocal.** `Supersedes` pairs with `Superseded by`, and
+  `Amends` with `Amended by`: when one record names another, the other names
+  it back, so a reader on either side finds the link.
+- **Superseded means replaced whole.** A record's status is `Superseded`
+  exactly when it carries a `Superseded by` line. A record that stays in force
+  in part is `Amended by` the newer one, and keeps its status.
+
+Other header bullets (`- **Date**:`, `- **Authors**:`, `- **Code**:`,
+`- **Relates to**:`, …) are free metadata the grammar does not read.
 
 ## Numbers used twice
 

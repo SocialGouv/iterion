@@ -1,6 +1,6 @@
 # ADR-077 — Declarative per-bot config-share surface
 
-Status: accepted · 2026-07-18
+- **Status**: Accepted · 2026-07-18
 
 Extends [ADR-076](076-scoped-config-share-editor.md) (the scoped config-share
 editor). ADR-076 shipped the isolation core; this ADR records how a bot

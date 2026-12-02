@@ -193,7 +193,7 @@ on the integrated tree.
   `native_exec_runner_test.go` to the same base with its own
   `CI_NATIVE_EXEC_RUNNER` tail, whatever class its neighbours take: no class
   variable can send its Bubblewrap mount to an ARC pod. The other workflows on
-  `arc-runners` (`arc-canary`, `arc-kind-probe`, `test-quarantine`) are
+  `arc-runners` (`test-quarantine`) are
   outside this guard and stay on `arc-runners`. `arc-canary` probes
   `arc-runners` only: once a class variable is set, a dead scale set behind
   it stalls that class unpaged — for `CI_SMALL_RUNNER`, the required `test`,
@@ -638,14 +638,20 @@ gate.** What it owes:
    chasing. So **build the integrated tree locally and run the gate on it**: a
    fresh worktree on `origin/main`, `git merge --no-ff` each branch going in, then
    `task ci:gate` on that tree — not `task check` alone, which runs nothing
-   under `-race`. That tests the merge ref, which the non-strict
+   under `-race`. The gate prepares that tree before its first member — the
+   map's `prepare`, which fetches the chart's untracked sub-chart archives as
+   CI does before its Go suites — and a step that fails is a refusal (exit 2),
+   never a red member (#3892). That tests the merge ref, which the non-strict
    policy never does. Measured on 2026-11-10 with four branches: `main` had
    re-pinned `docs/merge-gate.md` in the reading golden and one branch changed the
    **adjacent** line (`docs/merge-policy.md`), so the hunks overlapped — green
-   apart, conflicting combined. Resolve a golden conflict by regenerating it
-   (`git checkout --ours`, then `corpus-reading --write`, then check only your own
-   files moved), never by picking a side; and note `rerere` will offer a replay
-   from the train merge that is not valid for a rebase.
+   apart, conflicting combined. Since #3932 the golden pins by content and a
+   doc edit no longer moves it; it conflicts only between two re-pins (a
+   reader change against a release cut). Resolve such a conflict by
+   regenerating it (`git checkout --ours`, then `corpus-reading --write`, then
+   check the moved readings are your own), never by picking a side; and note
+   `rerere` will offer a replay from the train merge that is not valid for a
+   rebase.
 4. **The trailers, greppable** — `Adversarial-Rounds:` / `Adversarial-Model:`
    (the reviewer marked **self** when the loop was a self-review), plus
    `Gate-Bypass: revi/review parked (quota) — #<pr>` in the squash body, since
@@ -799,12 +805,30 @@ exercised by `internal/ciguard/release_major_hold_test.go`:
   blank input on `main` is **refused** (red) while a major is pending;
 - only the dispatch of the **exact** `N+1.0.0` cuts the major; the word
   `major` and any higher version are refused with that message;
-- a ref other than `main` is not guarded here — the hold protects main alone,
-  and the `release/*` line owns its own rules.
+- on a `release/vN` maintenance line, no major is ever cut. A dispatch
+  releases `patch`, `minor` or an explicit `vN.x.y`. It is refused when it
+  asks for a major, when the line itself recommends one, or when the line's
+  last release is not a `vN`. An automatic run never releases a line
+  ([release line](agents/workflow/release-line.md));
+- any other ref is refused.
 
-With no breaking change pending, every run releases exactly as before. The
-release hold decides *whether this run may tag* — how the major is cut, and
-when, is a separate decision, not this hold's.
+On every ref, the hold also refuses two inputs:
+- before any rule reads it, an input that is not blank, `patch`, `minor`,
+  `major` or an explicit `X.Y.Z` with at most eight digits per number and no
+  leading zero;
+- an explicit version that is not above the branch's last release, because
+  release-it would make it the base of every later bump.
+
+Beyond those refusals, a run with no breaking change pending releases exactly
+as before. The release hold decides *whether this run may tag*. How the major
+is cut, and when, is a separate decision, not this hold's.
+
+A hold also stops the reading golden's periodic re-pin: each cut re-pins
+internal/mdcode's committed-reading golden (`cmd/corpus-reading --cut`), and
+after about ten days without one the witness falls under its 75 % floor on
+every pull request. During a long hold, one pull request running `task
+corpus:reading -- --write` re-pins the corpus; a reading that moved on
+unchanged content still needs `--accept-moved`, and its review.
 
 ## A rebuilt group's older runs are cancelled
 
@@ -1015,8 +1039,8 @@ shape, and lands the pull requests **without waiting for their CI**:
    meanwhile means a new train. A `chore: release` commit the release bot
    pushes during the landing is not such an advance only when `git show
    --stat` lists `CHANGELOG.md`, `charts/iterion/Chart.yaml`, `package.json`
-   and the reading golden alone (the cut moves two of its reading-golden
-   lines). A cut that realigns a `"next"` floor — a Go pin under `pkg/`, or a
+   and the reading golden alone (the cut may move any of its reading-golden
+   lines: it re-pins the whole corpus). A cut that realigns a `"next"` floor — a Go pin under `pkg/`, or a
    bot or example manifest; see [release](agents/workflow/release.md) — moves
    code, and the pull requests not yet landed are trained again on it. The
    landing carries the lane's trailers
