@@ -647,3 +647,168 @@ func TestRun_CheckCountsDeletedPinsAgainstTheFloor(t *testing.T) {
 		t.Fatalf("check passed with half the pins gone: %v", err)
 	}
 }
+
+// A deletion not yet staged (`rm` before `git rm`) leaves the path in the
+// index but not in the tree: the walk cannot read it, and it is a gone pin,
+// not a walk that shrank — the check an agent runs before staging must not
+// ask for a whole-corpus re-pin.
+func TestRun_CheckReadsAnUnstagedDeletionAsGone(t *testing.T) {
+	files := map[string]string{}
+	for i := range 8 {
+		files[string(rune('a'+i))+".md"] = "# page " + string(rune('a'+i)) + "\n"
+	}
+	root := corpusRepo(t, files, nil)
+	if _, err := run(t, Options{Root: root, Write: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "h.md")); err != nil {
+		t.Fatal(err)
+	}
+	out, err := run(t, Options{Root: root})
+	if err != nil {
+		t.Fatalf("check refused a deletion not yet staged: %v", err)
+	}
+	if !strings.Contains(out, "1 gone") || !strings.Contains(out, "0 pinned and tracked but no longer walked") {
+		t.Fatalf("the unstaged deletion must count as gone, got %q", out)
+	}
+	if _, err := run(t, Options{Root: root, Cut: true}); err != nil {
+		t.Fatalf("the cut refused a deletion not yet staged as a shrunken walk: %v", err)
+	}
+}
+
+// TrackedInTree is what both the check and the witness test read: a tracked
+// path whose file is gone from the tree is left out, one still there is kept.
+func TestTrackedInTree_LeavesOutWhatTheTreeLost(t *testing.T) {
+	root := corpusRepo(t, map[string]string{"kept.md": "# kept\n", "lost.md": "# lost\n"}, nil)
+	if err := os.Remove(filepath.Join(root, "lost.md")); err != nil {
+		t.Fatal(err)
+	}
+	inTree, err := TrackedInTree(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !inTree["kept.md"] || inTree["lost.md"] {
+		t.Fatalf("TrackedInTree = %v, want kept.md and not lost.md", inTree)
+	}
+}
+
+// A conflicted golden rebuilt with no baseline would pin a reader change
+// unnamed: every file new, nothing moved. The rebuild judges the readings
+// against HEAD's golden instead, so a moved reading is refused there as on a
+// parseable golden, and named apart once accepted.
+func TestRun_WriteJudgesAConflictedGoldenAgainstHEAD(t *testing.T) {
+	root := corpusRepo(t, fourDocs, nil)
+	if _, err := run(t, Options{Root: root, Write: true}); err != nil {
+		t.Fatal(err)
+	}
+	tamper(t, root, "b.md")
+	commitAll(t, root, "chore: seed, b.md pinned under another reader")
+	head := goldenOf(t, root)
+	writeFiles(t, root, map[string]string{Golden: "<<<<<<< HEAD\n" + string(head) + "=======\n>>>>>>> theirs\n"})
+	conflicted := goldenOf(t, root)
+	_, err := run(t, Options{Root: root, Write: true})
+	if err == nil || !strings.Contains(err.Error(), "b.md") || !strings.Contains(err.Error(), "--accept-moved") {
+		t.Fatalf("the rebuild of a conflicted golden re-pinned a moved reading unnamed: %v", err)
+	}
+	if !bytes.Equal(goldenOf(t, root), conflicted) {
+		t.Fatal("the refused rebuild still rewrote the golden")
+	}
+	out, err := run(t, Options{Root: root, Write: true, AcceptMoved: true})
+	if err != nil {
+		t.Fatalf("an accepted rebuild: %v", err)
+	}
+	if !strings.Contains(out, "judged against HEAD's golden") || !strings.Contains(out, "ACCEPTED reader change") || !strings.Contains(out, ": b.md") {
+		t.Fatalf("the accepted rebuild must say its baseline and name the moved reading, got %q", out)
+	}
+}
+
+// With no parseable golden at HEAD either, nothing can tell a reader change
+// from an edit: the rebuild needs --accept-moved, and says it judged nothing.
+func TestRun_WriteRefusesABaselessRebuildUnlessAccepted(t *testing.T) {
+	root := corpusRepo(t, fourDocs, nil)
+	writeFiles(t, root, map[string]string{Golden: "<<<<<<< HEAD\n=======\n>>>>>>> theirs\n"})
+	commitAll(t, root, "chore: seed, a conflicted golden committed")
+	_, err := run(t, Options{Root: root, Write: true})
+	if err == nil || !strings.Contains(err.Error(), "nor does HEAD's") || !strings.Contains(err.Error(), "--accept-moved") {
+		t.Fatalf("a rebuild with no baseline went through without --accept-moved: %v", err)
+	}
+	out, err := run(t, Options{Root: root, Write: true, AcceptMoved: true})
+	if err != nil {
+		t.Fatalf("an accepted rebuild with no baseline: %v", err)
+	}
+	if !strings.Contains(out, "no baseline") {
+		t.Fatalf("the rebuild must say it had no baseline, got %q", out)
+	}
+	if _, err := run(t, Options{Root: root}); err != nil {
+		t.Fatalf("check after the rebuild: %v", err)
+	}
+}
+
+// --accept-moved belongs to a reviewed re-pin: given to the check or the cut
+// it would be ignored, so it is refused there.
+func TestRun_RefusesAcceptMovedOutsideAWrite(t *testing.T) {
+	root := corpusRepo(t, fourDocs, nil)
+	if _, err := run(t, Options{Root: root, Write: true}); err != nil {
+		t.Fatal(err)
+	}
+	for name, opts := range map[string]Options{
+		"check":          {Root: root, AcceptMoved: true},
+		"cut":            {Root: root, Cut: true, AcceptMoved: true},
+		"cut with write": {Root: root, Cut: true, Write: true, AcceptMoved: true},
+	} {
+		if _, err := run(t, opts); err == nil || !strings.Contains(err.Error(), "--accept-moved applies to --write alone") {
+			t.Fatalf("%s: --accept-moved was not refused: %v", name, err)
+		}
+	}
+}
+
+// A move keeps the bytes, and a reading depends on the bytes alone: the gone
+// pin witnesses the file at its new path, so a rename is checked, not counted
+// twice against the floor (new and gone) — moving half the pages would
+// otherwise fail it.
+func TestRun_CheckReadsARenameAgainstItsOldPin(t *testing.T) {
+	root := corpusRepo(t, fourDocs, nil)
+	if _, err := run(t, Options{Root: root, Write: true}); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Run(t, root, "mv", "c.md", "docs-c.md")
+	gittest.Run(t, root, "mv", "d.md", "docs-d.md")
+	out, err := run(t, Options{Root: root})
+	if err != nil {
+		t.Fatalf("check refused two renames: %v", err)
+	}
+	if !strings.Contains(out, "4 of 4 file(s) checked") || !strings.Contains(out, "2 renamed") || !strings.Contains(out, "0 new") || !strings.Contains(out, "0 gone") {
+		t.Fatalf("the renames must be checked against their old pins, got %q", out)
+	}
+}
+
+// A renamed file read differently from its old pin is a reader change like
+// any other: refused, under its new path.
+func TestRun_CheckRefusesARenameWhoseReadingMoved(t *testing.T) {
+	root := corpusRepo(t, fourDocs, nil)
+	if _, err := run(t, Options{Root: root, Write: true}); err != nil {
+		t.Fatal(err)
+	}
+	tamper(t, root, "c.md")
+	gittest.Run(t, root, "mv", "c.md", "docs-c.md")
+	_, err := run(t, Options{Root: root})
+	if err == nil || !strings.Contains(err.Error(), "docs-c.md") || strings.Contains(err.Error(), "floor") {
+		t.Fatalf("check passed, or blamed the floor for, a renamed file whose reading moved: %v", err)
+	}
+}
+
+// Two files of the same content renamed at once pair with the two pins of
+// that content, whatever order the walk and the pins come in.
+func TestCompare_PairsRenamesOfTheSameContentOnce(t *testing.T) {
+	e := func(path string) Entry { return readingOf(path, []byte("# same\n")) }
+	pins := []Entry{e("a.md"), e("b.md")}
+	for name, entries := range map[string][]Entry{
+		"walk order":    {e("x.md"), e("y.md"), e("z.md")},
+		"reverse order": {e("z.md"), e("y.md"), e("x.md")},
+	} {
+		v := Compare(pins, entries, nil)
+		if v.Checked != 2 || len(v.Renamed) != 2 || len(v.New) != 1 || len(v.Gone) != 0 {
+			t.Fatalf("%s: %+v, want 2 renames checked and 1 new", name, v)
+		}
+	}
+}

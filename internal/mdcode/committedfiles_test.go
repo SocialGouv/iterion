@@ -53,11 +53,11 @@ func TestTheCommittedCorpusKeepsItsReading(t *testing.T) {
 	if md < 600 || yaml < 100 {
 		t.Fatalf("the walk found %d .md and %d .yaml — it is not reaching the tree", md, yaml)
 	}
-	tracked, err := corpusreading.Tracked(filepath.Join("..", ".."))
+	inTree, err := corpusreading.TrackedInTree(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatalf("list the index: %v", err)
 	}
-	v := corpusreading.Compare(pins, entries, tracked)
+	v := corpusreading.Compare(pins, entries, inTree)
 	t.Log(v.Summary())
 	if err := v.Err(); err != nil {
 		t.Fatal(err)
@@ -74,7 +74,7 @@ func TestTheGoldenIsInTheGeneratorsForm(t *testing.T) {
 	golden := goldenBytes(t)
 	pins, err := corpusreading.Parse(golden)
 	if err != nil {
-		t.Fatalf("parse the golden: %v — re-pin it: task corpus:reading -- --write", err)
+		t.Fatalf("parse the golden: %v — a conflict in it: take main's side (`git checkout --ours` in a rebase onto main), then `task corpus:reading`; a branch that is itself a reader change re-pins with `task corpus:reading -- --write --accept-moved`", err)
 	}
 	if written := corpusreading.Format(pins); !bytes.Equal(written, golden) {
 		t.Fatalf("the golden parses but is not the bytes the generator writes for its own pins — re-pin it: task corpus:reading -- --write")

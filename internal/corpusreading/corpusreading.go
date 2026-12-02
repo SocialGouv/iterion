@@ -298,36 +298,60 @@ type Verdict struct {
 	Moved   []string // pinned, content unchanged, reading moved: the readers changed their verdict
 	Edited  []string // pinned, content changed since the pin: not checked
 	New     []string // walked, not pinned: not checked
-	Gone    []string // pinned, no longer tracked
-	// Unreached are pinned files git still tracks that the walk no longer
-	// reads: the walk shrank (a tree newly skipped, a file newly marked
-	// generated), which a check over what is left would never see.
+	Gone    []string // pinned, no longer in the tree
+	// Renamed are walked files no pin names whose content a gone pin holds:
+	// a move (`git mv`) keeps the bytes, and a reading depends on the bytes
+	// alone, so the gone pin witnesses the file at its new path. Each counts
+	// as checked, or as moved when it reads differently.
+	Renamed []string
+	// Unreached are pinned files git still tracks, and the working tree
+	// still holds, that the walk no longer reads: the walk shrank (a tree
+	// newly skipped, a file newly marked generated), which a check over what
+	// is left would never see.
 	Unreached []string
 }
 
-// Tracked returns the paths the index under root carries.
-func Tracked(root string) (map[string]bool, error) {
-	return gitPaths(root, "ls-files", "-z")
+// TrackedInTree returns the paths the index under root carries whose file
+// the working tree still holds. A file deleted but not yet staged (`rm`
+// before `git rm`), or left out of a sparse checkout, is gone from what the
+// walk can read, not a walk that shrank.
+func TrackedInTree(root string) (map[string]bool, error) {
+	tracked, err := gitPaths(root, "ls-files", "-z")
+	if err != nil {
+		return nil, err
+	}
+	for p := range tracked {
+		_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(p)))
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			delete(tracked, p)
+		case err != nil:
+			return nil, fmt.Errorf("stat the tracked file %s: %w", p, err)
+		}
+	}
+	return tracked, nil
 }
 
 // Compare sets entries against the pins. A pin holds for its content: a
 // file whose bytes changed since the pin says nothing about the readers, a
-// file whose bytes did not must read exactly as pinned. tracked is the
-// index's paths (Tracked): a pin the walk misses is Gone when the index
-// dropped it, Unreached when the index still carries it.
-func Compare(pins, entries []Entry, tracked map[string]bool) Verdict {
+// file whose bytes did not must read exactly as pinned. inTree is the
+// tracked paths the working tree holds (TrackedInTree): a pin the walk
+// misses is Unreached when its file is still there, Gone otherwise — unless
+// a walked file no pin names carries its content, a rename.
+func Compare(pins, entries []Entry, inTree map[string]bool) Verdict {
 	byPath := make(map[string]Entry, len(pins))
 	for _, p := range pins {
 		byPath[p.Path] = p
 	}
 	v := Verdict{Walked: len(entries)}
 	seen := make(map[string]bool, len(entries))
+	var unpinned []Entry
 	for _, e := range entries {
 		seen[e.Path] = true
 		p, ok := byPath[e.Path]
 		switch {
 		case !ok:
-			v.New = append(v.New, e.Path)
+			unpinned = append(unpinned, e)
 		case p.Content != e.Content:
 			v.Edited = append(v.Edited, e.Path)
 		case p.Mask != e.Mask || p.Code != e.Code:
@@ -336,12 +360,37 @@ func Compare(pins, entries []Entry, tracked map[string]bool) Verdict {
 			v.Checked++
 		}
 	}
-	for _, p := range pins {
+	goneByContent := map[[32]byte][]int{}
+	for i, p := range pins {
 		switch {
 		case seen[p.Path]:
-		case tracked[p.Path]:
+		case inTree[p.Path]:
 			v.Unreached = append(v.Unreached, p.Path)
 		default:
+			goneByContent[p.Content] = append(goneByContent[p.Content], i)
+		}
+	}
+	// A rename pairs a walked file with a gone pin of the same content, each
+	// pin used once, both taken in order (walk order, pin order): the pairing
+	// is the same on every run.
+	renamedFrom := map[int]bool{}
+	for _, e := range unpinned {
+		idx := goneByContent[e.Content]
+		if len(idx) == 0 {
+			v.New = append(v.New, e.Path)
+			continue
+		}
+		goneByContent[e.Content] = idx[1:]
+		renamedFrom[idx[0]] = true
+		v.Renamed = append(v.Renamed, e.Path)
+		if p := pins[idx[0]]; p.Mask != e.Mask || p.Code != e.Code {
+			v.Moved = append(v.Moved, e.Path)
+		} else {
+			v.Checked++
+		}
+	}
+	for i, p := range pins {
+		if !seen[p.Path] && !inTree[p.Path] && !renamedFrom[i] {
 			v.Gone = append(v.Gone, p.Path)
 		}
 	}
@@ -370,7 +419,7 @@ func (v Verdict) Err() error {
 
 // Summary is the verdict's counts, one line.
 func (v Verdict) Summary() string {
-	return fmt.Sprintf("%d of %d file(s) checked against their pin; %d edited and %d new since the pin, %d gone — not checked until the next re-pin; %d pinned and tracked but no longer walked", v.Checked, v.Walked, len(v.Edited), len(v.New), len(v.Gone), len(v.Unreached))
+	return fmt.Sprintf("%d of %d file(s) checked against their pin; %d renamed since the pin, read against it; %d edited and %d new since the pin, %d gone — not checked until the next re-pin; %d pinned and tracked but no longer walked", v.Checked, v.Walked, len(v.Renamed), len(v.Edited), len(v.New), len(v.Gone), len(v.Unreached))
 }
 
 // sample names at most 20 paths, then how many it left out.
@@ -389,13 +438,15 @@ type Options struct {
 	// Write re-pins the whole corpus: every file's current content and
 	// reading. A doc edit does not need it; a golden below the floor does. A
 	// golden that no longer parses — a merge conflict in it — is rebuilt from
-	// the corpus.
+	// the corpus, its moved readings judged against HEAD's golden; when HEAD's
+	// does not parse either, the rebuild needs AcceptMoved.
 	Write bool
 
 	// AcceptMoved lets Write re-pin a reading that moved on a file whose
 	// content the golden pins unchanged — a reader change. Without it Write
 	// refuses, naming those files: buried among the edited files a re-pin
-	// also moves, they would be one line in hundreds of the diff.
+	// also moves, they would be one line in hundreds of the diff. It is
+	// refused without Write, and with Cut.
 	AcceptMoved bool
 
 	// Cut is the release cut's rewrite, the golden's periodic re-pin: it
@@ -410,12 +461,16 @@ type Options struct {
 
 // Run sets the corpus's reading against the golden. A check refuses what
 // Verdict.Err refuses, and a golden that does not parse; Write refuses a
-// moved reading unless AcceptMoved, and Cut refuses it always. Write and Cut
-// rewrite the golden in place (a sibling temporary file renamed over it); a
-// golden that already matches byte for byte is left untouched. Corpus
-// candidates the index does not carry yet are listed, since they are pinned
-// only once added.
+// moved reading unless AcceptMoved, and Cut refuses it always, along with a
+// walk that shrank and a golden that does not parse. Write and Cut rewrite
+// the golden in place (a sibling temporary file renamed over it); a golden
+// that already matches byte for byte is left untouched. Corpus candidates
+// the index does not carry yet are listed, since they are pinned only once
+// added.
 func Run(opts Options) error {
+	if opts.AcceptMoved && (!opts.Write || opts.Cut) {
+		return fmt.Errorf("--accept-moved applies to --write alone: it accepts a reader change into a reviewed re-pin, and the check and the release cut never re-pin one")
+	}
 	root, err := filepath.EvalSymlinks(opts.Root)
 	if err != nil {
 		return fmt.Errorf("resolve the repository root: %w", err)
@@ -440,16 +495,29 @@ func Run(opts Options) error {
 	pins, parseErr := Parse(old)
 	switch {
 	case parseErr != nil && opts.Write && !opts.Cut:
-		fmt.Fprintf(opts.Stdout, "the golden does not parse (%v); rebuilding it from the corpus — review the whole diff\n", parseErr)
-		pins = nil
+		// Rebuilt against nothing, every file would be new and a reader
+		// change would re-pin unnamed. HEAD's golden is the baseline the
+		// conflict started from: it names the moved readings as a parseable
+		// golden would.
+		headPins, headErr := headGolden(root)
+		switch {
+		case headErr == nil:
+			fmt.Fprintf(opts.Stdout, "the golden does not parse (%v); rebuilding it from the corpus, its readings judged against HEAD's golden\n", parseErr)
+			pins = headPins
+		case opts.AcceptMoved:
+			fmt.Fprintf(opts.Stdout, "the golden does not parse (%v), nor does HEAD's (%v); rebuilding it from the corpus with no baseline — every reading is accepted, review the whole diff\n", parseErr, headErr)
+			pins = nil
+		default:
+			return fmt.Errorf("the golden does not parse (%v), nor does HEAD's (%v): a rebuild could not tell a reader change from an edit. Resolve the conflict by taking one side (`git checkout --ours %s` in a rebase keeps main's), or rebuild with `--write --accept-moved` and review the whole diff", parseErr, headErr, Golden)
+		}
 	case parseErr != nil:
 		return fmt.Errorf("parse the golden %s: %w", Golden, parseErr)
 	}
-	tracked, err := Tracked(root)
+	inTree, err := TrackedInTree(root)
 	if err != nil {
 		return err
 	}
-	v := Compare(pins, entries, tracked)
+	v := Compare(pins, entries, inTree)
 	switch {
 	case opts.Cut:
 		if len(v.Unreached) > 0 {
@@ -475,19 +543,39 @@ func Run(opts Options) error {
 	if err := writeAtomic(goldenPath, fresh); err != nil {
 		return err
 	}
-	fmt.Fprintf(opts.Stdout, "corpus reading re-pinned (%d files): %d reading(s) moved with unchanged content, %d edited, %d new, %d gone, %d no longer walked\n", len(entries), len(v.Moved), len(v.Edited), len(v.New), len(v.Gone), len(v.Unreached))
+	fmt.Fprintf(opts.Stdout, "corpus reading re-pinned (%d files): %d reading(s) moved with unchanged content, %d edited, %d renamed, %d new, %d gone, %d no longer walked\n", len(entries), len(v.Moved), len(v.Edited), len(v.Renamed), len(v.New), len(v.Gone), len(v.Unreached))
 	if len(v.Moved) > 0 {
 		fmt.Fprintf(opts.Stdout, "ACCEPTED reader change — review these %d line(s) of the diff: %s\n", len(v.Moved), strings.Join(v.Moved, ", "))
 	}
 	for _, group := range []struct {
 		label string
 		paths []string
-	}{{"reading moved", v.Moved}, {"edited", v.Edited}, {"new", v.New}, {"gone", v.Gone}, {"no longer walked", v.Unreached}} {
+	}{{"reading moved", v.Moved}, {"edited", v.Edited}, {"renamed", v.Renamed}, {"new", v.New}, {"gone", v.Gone}, {"no longer walked", v.Unreached}} {
 		for _, p := range group.paths {
 			fmt.Fprintf(opts.Stdout, "  %s: %s\n", group.label, p)
 		}
 	}
 	return nil
+}
+
+// headGolden returns the pins of the golden HEAD commits.
+func headGolden(root string) ([]Entry, error) {
+	cmd := exec.Command("git", gitlib.NoRunHooks("-C", root, "show", "HEAD:"+Golden)...)
+	cmd.Env = gitlib.SanitizeEnv(os.Environ())
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("git show HEAD:%s: %v: %s", Golden, err, strings.TrimSpace(stderr.String()))
+	}
+	pins, err := Parse(stdout.Bytes())
+	if err != nil {
+		return nil, fmt.Errorf("HEAD's golden: %w", err)
+	}
+	if len(pins) == 0 {
+		return nil, fmt.Errorf("HEAD's golden pins nothing")
+	}
+	return pins, nil
 }
 
 // reportUntracked names the corpus candidates the index does not carry: a

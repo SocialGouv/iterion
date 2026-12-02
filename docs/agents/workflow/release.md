@@ -93,7 +93,7 @@ ships or reviews one ([merge and gate](review-and-merge.md)).
   keeps the witness above its floor. A reading that moved on a file whose
   content the golden pins unchanged — a reader change main carries without
   its re-pin — refuses the cut and names the paths, and so does a pinned file
-  git still tracks that the walk no longer reads. Land the re-pin through a
+  git still tracks, and the tree still holds, that the walk no longer reads. Land the re-pin through a
   reviewed change (`task corpus:reading -- --write --accept-moved` for a
   moved reading, which `--write` alone refuses; then review the moved lines)
   and cut again. While the major hold stops automatic cuts, nothing re-pins:
