@@ -728,15 +728,18 @@ const ForgeScopeSecurityAlerts = "security_alerts"
 // The schedule-row vars the server reads for a bot declaring
 // ForgeScopeSecurityAlerts at write. SecurityAlertsModeVar must read
 // SecurityAlertsModeEnforce on the row that launched the run for the
-// server to make a dismissal. Any other value (the bot's dry_run included)
-// leaves dismissals proposed. SecurityAlertsMaxDismissalsVar caps the
-// dismissals one run's grant may make. Both are an operator's, written on
-// the schedule row by a team admin: a manifest never defaults the mode to
-// enforce (validateSecurityAlertsModeDefault).
+// server to make a dismissal. Any other value, or none, leaves dismissals
+// proposed. SecurityAlertsMaxDismissalsVar caps the dismissals one run's
+// grant may make. Both are an operator's, written on the schedule row by a
+// team admin. They are RESERVED names, distinct from any bot's own `mode`:
+// no manifest defaults them, whatever scope it declares
+// (validateSecurityAlertsModeDefault), because provisioning carries a row's
+// vars across versions, and a default stamped by an earlier version would
+// otherwise switch dismissals on when a later one adds the scope.
 const (
-	SecurityAlertsModeVar          = "mode"
+	SecurityAlertsModeVar          = "security_alerts_mode"
 	SecurityAlertsModeEnforce      = "enforce"
-	SecurityAlertsMaxDismissalsVar = "max_dismissals"
+	SecurityAlertsMaxDismissalsVar = "security_alerts_max_dismissals"
 )
 
 // DispatchWorkflowVar is the launch var naming the workflow file a bot
@@ -1966,19 +1969,13 @@ func validateDispatchWorkflowDefault(m *Manifest) error {
 }
 
 // validateSecurityAlertsModeDefault refuses an invocation default_vars that
-// sets SecurityAlertsModeVar to SecurityAlertsModeEnforce, or names
-// SecurityAlertsMaxDismissalsVar, in a manifest that declares
-// ForgeScopeSecurityAlerts. Provisioning stamps a schedule invocation's
-// default_vars onto the schedule row, and the server reads the dismissal
-// authority from that row. A default there would let the bot's author, not
-// the team admin, switch dismissals on or raise their cap.
+// names SecurityAlertsModeVar or SecurityAlertsMaxDismissalsVar, in ANY
+// manifest. Provisioning stamps a schedule invocation's default_vars onto the
+// schedule row and keeps them across later versions (mergeScheduleVars), and
+// the server reads the dismissal authority from that row. A default there,
+// even from a version that did not declare the scope yet, would let the
+// bot's author, not the team admin, switch dismissals on or raise their cap.
 func validateSecurityAlertsModeDefault(m *Manifest) error {
-	if m.Forge == nil {
-		return nil
-	}
-	if _, declared := m.Forge.TokenScopes[ForgeScopeSecurityAlerts]; !declared {
-		return nil
-	}
 	for idx, inv := range m.Invocations {
 		var defaults map[string]string
 		switch {
@@ -1987,13 +1984,11 @@ func validateSecurityAlertsModeDefault(m *Manifest) error {
 		case inv.Keepalive != nil:
 			defaults = inv.Keepalive.DefaultVars
 		}
-		if strings.TrimSpace(defaults[SecurityAlertsModeVar]) == SecurityAlertsModeEnforce {
-			return fmt.Errorf("invocations[%d]: default_vars sets %s=%s for a bot declaring the %s scope: a team admin switches dismissals on, on the schedule row; a manifest never does",
-				idx, SecurityAlertsModeVar, SecurityAlertsModeEnforce, ForgeScopeSecurityAlerts)
-		}
-		if _, ok := defaults[SecurityAlertsMaxDismissalsVar]; ok {
-			return fmt.Errorf("invocations[%d]: default_vars names %q for a bot declaring the %s scope: the dismissal cap is a team admin's, on the schedule row",
-				idx, SecurityAlertsMaxDismissalsVar, ForgeScopeSecurityAlerts)
+		for _, name := range []string{SecurityAlertsModeVar, SecurityAlertsMaxDismissalsVar} {
+			if _, ok := defaults[name]; ok {
+				return fmt.Errorf("invocations[%d]: default_vars names %q, a schedule-row var reserved to a team admin (the %s dismissal authority): a manifest never sets it",
+					idx, name, ForgeScopeSecurityAlerts)
+			}
 		}
 	}
 	return nil

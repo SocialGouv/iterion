@@ -43,7 +43,7 @@ import (
 // an alert's text tells it.
 //
 // The dismissal's authority is the schedule row that launched the run,
-// re-read at every call: its `mode` var must be "enforce", which only a team
+// re-read at every call: its `security_alerts_mode` var must be "enforce", which only a team
 // admin can write. A bot cannot dismiss on its own say-so, and an operator
 // who flips the row back to dry_run or deletes it stops the next call.
 // ---------------------------------------------------------------------------

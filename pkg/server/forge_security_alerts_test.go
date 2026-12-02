@@ -259,6 +259,21 @@ func newFakeAlertsForge(t *testing.T) *fakeAlertsForge {
 		f.mu.Lock()
 		disabled := f.disabled["code_scanning"]
 		records := byState(f.codeScanning[r.PathValue("repo")], []string{r.URL.Query().Get("state")})
+		// Like GitHub, the list serves the alerts with an instance on the
+		// requested ref.
+		if want := r.URL.Query().Get("ref"); want != "" {
+			var onRef []map[string]any
+			for _, a := range records {
+				refs := f.instances[r.PathValue("repo")][a["number"].(int)]
+				if refs == nil {
+					refs = []string{a["most_recent_instance"].(map[string]any)["ref"].(string)}
+				}
+				if slices.Contains(refs, want) {
+					onRef = append(onRef, a)
+				}
+			}
+			records = onRef
+		}
 		f.mu.Unlock()
 		if disabled {
 			reply(w, http.StatusNotFound, map[string]any{"message": "no analysis found"})
@@ -506,7 +521,11 @@ func newAlertsWorld(t *testing.T) *alertsWorld {
 	both["most_recent_instance"].(map[string]any)["ref"] = "refs/pull/12/merge"
 	f.codeScanning["widgets"] = append(f.codeScanning["widgets"], feature, both)
 	f.instances["widgets"] = map[int][]string{6: {"refs/heads/feature"}, 7: {"refs/heads/main", "refs/pull/12/merge"}}
-	f.codeScanning["gadgets"] = []map[string]any{csAlert("gadgets", 1, "open", "high", alertsEpoch)}
+	gadget := csAlert("gadgets", 1, "open", "high", alertsEpoch)
+	// gadgets' default branch is trunk: the read must ask for the branch the
+	// forge names, never assume main.
+	gadget["most_recent_instance"].(map[string]any)["ref"] = "refs/heads/trunk"
+	f.codeScanning["gadgets"] = []map[string]any{gadget}
 	f.dependabot["widgets"] = []map[string]any{
 		dbAlert("widgets", 11, "open", "high", alertsEpoch),
 		dbAlert("widgets", 12, "open", "critical", alertsEpoch.Add(-time.Hour)),
@@ -639,7 +658,7 @@ func (w *alertsWorld) assertForgeUntouched(t *testing.T) {
 func enforced(t *testing.T, rowVars map[string]string) (*alertsWorld, string) {
 	t.Helper()
 	w := newAlertsWorld(t)
-	vars := map[string]string{"mode": "enforce"}
+	vars := map[string]string{securityAlertsModeVar: "enforce"}
 	maps.Copy(vars, rowVars)
 	sb := w.schedule(t, "sch-1", "integ1", vars)
 	minted := w.launch(t, sb, securityManifest("write"), "run-1")
@@ -660,7 +679,7 @@ func enforced(t *testing.T, rowVars map[string]string) (*alertsWorld, string) {
 // endpoint → red on the read case's absent var.
 func TestSecurityAlerts_TheScheduleGrantCarriesTheScopesCapabilities(t *testing.T) {
 	w := newAlertsWorld(t)
-	sb := w.schedule(t, "sch-w", "integ1", map[string]string{"mode": "dry_run"})
+	sb := w.schedule(t, "sch-w", "integ1", map[string]string{securityAlertsModeVar: "dry_run"})
 	vars := w.launch(t, sb, securityManifest("write"), "run-w")
 	g, _ := w.s.forgePublishTokens.lookup(vars[forgePublishVarToken])
 	if want := []string{publishCapSecurityAlertsDismiss, publishCapSecurityAlertsRead}; !slices.Equal(g.Capabilities, want) {
@@ -700,7 +719,7 @@ func TestSecurityAlerts_TheScheduleGrantCarriesTheScopesCapabilities(t *testing.
 // → red on the surviving capability.
 func TestSecurityAlerts_TheKillSwitchStripsTheDismissalAndKeepsTheRead(t *testing.T) {
 	w := newAlertsWorld(t)
-	sb := w.schedule(t, "sch-ks", "integ1", map[string]string{"mode": "enforce", publishMutationKillSwitchVar: "false"})
+	sb := w.schedule(t, "sch-ks", "integ1", map[string]string{securityAlertsModeVar: "enforce", publishMutationKillSwitchVar: "false"})
 	vars := w.launch(t, sb, securityManifest("write"), "run-ks")
 	g, _ := w.s.forgePublishTokens.lookup(vars[forgePublishVarToken])
 	if !slices.Equal(g.Capabilities, []string{publishCapSecurityAlertsRead}) {
@@ -761,14 +780,14 @@ func TestSecurityAlerts_TheReadMintsAPerCallTokenNarrowedToTheGrantRepository(t 
 	w.f.reset()
 
 	code, out, raw := w.readAlerts(t, vars[forgePublishVarToken], "run-1", "acme/widgets", "code_scanning", nil)
-	if code != http.StatusOK || out.Code != "" || out.Count == nil || *out.Count != 6 {
-		t.Fatalf("read = %d %s, want 200 with the 6 open alerts", code, raw)
+	if code != http.StatusOK || out.Code != "" || out.Count == nil || *out.Count != 5 {
+		t.Fatalf("read = %d %s, want 200 with the 5 open alerts of the default branch (not #6, a feature branch's)", code, raw)
 	}
 	sev := map[int]string{}
 	for _, a := range alertsOf(out) {
 		sev[a.Number] = a.SecuritySeverity
 	}
-	if want := map[int]string{1: "high", 2: "critical", 3: "", 4: "medium", 6: "high", 7: "high"}; !maps.Equal(sev, want) {
+	if want := map[int]string{1: "high", 2: "critical", 3: "", 4: "medium", 7: "high"}; !maps.Equal(sev, want) {
 		t.Fatalf("severities = %v, want %v (no security level is unknown, whatever the rule's lint severity)", sev, want)
 	}
 	mints, _, requests := w.f.snapshot()
@@ -848,8 +867,8 @@ func TestSecurityAlerts_AListIsCompleteOrRefused(t *testing.T) {
 	w.f.mu.Unlock()
 
 	code, out, raw := w.readAlerts(t, tok, "run-1", "acme/widgets", "code_scanning", nil)
-	if code != http.StatusOK || out.Count == nil || *out.Count != 6 {
-		t.Fatalf("paged read = %d %s, want all 6 open alerts across 3 pages", code, raw)
+	if code != http.StatusOK || out.Count == nil || *out.Count != 5 {
+		t.Fatalf("paged read = %d %s, want the 5 open alerts of the default branch across 3 pages", code, raw)
 	}
 
 	w.f.mu.Lock()
@@ -1035,7 +1054,7 @@ func TestSecurityAlerts_AdmissionIsStrictAndModeAware(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			sb := w.schedule(t, "sch-1", "integ1", map[string]string{"mode": tc.mode})
+			sb := w.schedule(t, "sch-1", "integ1", map[string]string{securityAlertsModeVar: tc.mode})
 			_, minted, err := w.s.scheduledRunGrant(context.Background(), sb, securityManifest("write"), maps.Clone(sb.Vars))
 			if tc.wantCode == "" {
 				if err != nil || minted == "" {
@@ -1130,8 +1149,8 @@ func TestSecurityAlerts_TheRowIsTheModesAuthorityAtTheCall(t *testing.T) {
 		code   string
 		reason string
 	}{
-		{name: "row back on dry_run", code: dismissRefusedNotEnforce, reason: `pins mode="dry_run"`, edit: func(t *testing.T, w *alertsWorld) {
-			v := map[string]string{"mode": "dry_run"}
+		{name: "row back on dry_run", code: dismissRefusedNotEnforce, reason: `pins security_alerts_mode="dry_run"`, edit: func(t *testing.T, w *alertsWorld) {
+			v := map[string]string{securityAlertsModeVar: "dry_run"}
 			if _, err := w.scheds.Update(context.Background(), "sch-1", cloudsched.SchedulePatch{Vars: &v}); err != nil {
 				t.Fatal(err)
 			}
@@ -1161,12 +1180,12 @@ func TestSecurityAlerts_TheRowIsTheModesAuthorityAtTheCall(t *testing.T) {
 			if err := w.scheds.Delete(context.Background(), "sch-1"); err != nil {
 				t.Fatal(err)
 			}
-			if err := w.scheds.Create(context.Background(), cloudsched.ScheduledBot{ID: "sch-1", TenantID: "team1", BotID: "other-bot", RepoIntegrationID: "integ1", Cron: "17 6 * * 1", Vars: map[string]string{"mode": "enforce"}}); err != nil {
+			if err := w.scheds.Create(context.Background(), cloudsched.ScheduledBot{ID: "sch-1", TenantID: "team1", BotID: "other-bot", RepoIntegrationID: "integ1", Cron: "17 6 * * 1", Vars: map[string]string{securityAlertsModeVar: "enforce"}}); err != nil {
 				t.Fatal(err)
 			}
 		}},
 		{name: "invalid cap", code: dismissRefusedCapInvalid, reason: "not a non-negative integer", edit: func(t *testing.T, w *alertsWorld) {
-			v := map[string]string{"mode": "enforce", "max_dismissals": "lots"}
+			v := map[string]string{securityAlertsModeVar: "enforce", securityAlertsMaxDismissalsVar: "lots"}
 			if _, err := w.scheds.Update(context.Background(), "sch-1", cloudsched.SchedulePatch{Vars: &v}); err != nil {
 				t.Fatal(err)
 			}
@@ -1234,7 +1253,7 @@ func TestSecurityAlerts_TheGrantClaimsEachAlertOnceUnderTheRowsCap(t *testing.T)
 				_, rdb := newTestRedis(t)
 				w.s.forgePublishTokens = newValkeyForgePublishTokenStore(rdb, nil)
 			}
-			sb := w.schedule(t, "sch-1", "integ1", map[string]string{"mode": "enforce", "max_dismissals": "1"})
+			sb := w.schedule(t, "sch-1", "integ1", map[string]string{securityAlertsModeVar: "enforce", securityAlertsMaxDismissalsVar: "1"})
 			vars := w.launch(t, sb, securityManifest("write"), "run-1")
 			tok := vars[forgePublishVarToken]
 			g, _ := w.s.forgePublishTokens.lookup(tok)
@@ -1247,7 +1266,7 @@ func TestSecurityAlerts_TheGrantClaimsEachAlertOnceUnderTheRowsCap(t *testing.T)
 			if code != http.StatusOK || len(out.Results) != 2 || !out.Results[0].Dismissed || out.Results[1].Code != dismissItemCapReached {
 				t.Fatalf("dismissal = %d %s, want the first dismissed and the second at the cap", code, raw)
 			}
-			v := map[string]string{"mode": "enforce", "max_dismissals": "5"}
+			v := map[string]string{securityAlertsModeVar: "enforce", securityAlertsMaxDismissalsVar: "5"}
 			if _, err := w.scheds.Update(context.Background(), "sch-1", cloudsched.SchedulePatch{Vars: &v}); err != nil {
 				t.Fatal(err)
 			}
@@ -1284,7 +1303,7 @@ func TestSecurityAlerts_ARefusalBeforeThePatchReleasesItsClaim(t *testing.T) {
 			_, rdb := newTestRedis(t)
 			w.s.forgePublishTokens = newValkeyForgePublishTokenStore(rdb, nil)
 		}
-		vars := map[string]string{"mode": "enforce"}
+		vars := map[string]string{securityAlertsModeVar: "enforce"}
 		maps.Copy(vars, rowVars)
 		sb := w.schedule(t, "sch-1", "integ1", vars)
 		minted := w.launch(t, sb, securityManifest("write"), "run-1")
@@ -1293,7 +1312,7 @@ func TestSecurityAlerts_ARefusalBeforeThePatchReleasesItsClaim(t *testing.T) {
 	}
 	for _, valkey := range []bool{false, true} {
 		t.Run(fmt.Sprintf("valkey=%v/a refusal takes no cap slot", valkey), func(t *testing.T) {
-			w, tok := world(t, valkey, map[string]string{"max_dismissals": "1"})
+			w, tok := world(t, valkey, map[string]string{securityAlertsMaxDismissalsVar: "1"})
 			_, out, raw := w.dismiss(t, tok, "run-1", item(2, "critical"), item(1, "high"))
 			if len(out.Results) != 2 || out.Results[0].Code != dismissItemCritical || !out.Results[1].Dismissed {
 				t.Fatalf("dismissal = %s, want #2 refused critical and #1 dismissed under a cap of 1", raw)
@@ -1427,16 +1446,32 @@ func TestSecurityAlerts_EveryAnswerIsTyped(t *testing.T) {
 
 // The manifest cannot switch dismissals on or raise their cap: only the
 // schedule row, written by a team admin, does.
+//
+// The names are reserved in EVERY manifest, scope or not: provisioning
+// carries a row's vars across versions, so a default stamped by a version
+// that did not declare the scope yet would switch dismissals on when a later
+// one adds it (Revi's question on 98b3bb62d). A bot's own generic `mode`
+// stays its own.
+//
+// Mutation witnessed: the scope check restored in front of the loop → red on
+// the manifest that declares no scope.
 func TestSecurityAlerts_AManifestNeverDefaultsTheModeToEnforce(t *testing.T) {
-	for _, defaults := range []string{"mode: enforce", "max_dismissals: \"50\""} {
-		src := "name: p\nversion: 0.1.0\nforge:\n  token_scopes:\n    security_alerts: write\ninvocations:\n  - kind: schedule\n    schedule:\n      suggested_cron: \"17 6 * * 1\"\n      default_vars:\n        " + defaults + "\n"
-		if _, err := bundle.DecodeManifest([]byte(src), "test"); err == nil || !strings.Contains(err.Error(), "security_alerts") {
-			t.Fatalf("manifest defaulting %q = %v, want refused", defaults, err)
+	head := func(scope bool) string {
+		h := "name: p\nversion: 0.1.0\n"
+		if scope {
+			h += "forge:\n  token_scopes:\n    security_alerts: write\n"
+		}
+		return h + "invocations:\n  - kind: schedule\n    schedule:\n      suggested_cron: \"17 6 * * 1\"\n      default_vars:\n        "
+	}
+	for _, scope := range []bool{true, false} {
+		for _, defaults := range []string{"security_alerts_mode: enforce", "security_alerts_mode: dry_run", "security_alerts_max_dismissals: \"50\""} {
+			if _, err := bundle.DecodeManifest([]byte(head(scope)+defaults+"\n"), "test"); err == nil || !strings.Contains(err.Error(), "reserved to a team admin") {
+				t.Fatalf("manifest (scope %v) defaulting %q = %v, want refused", scope, defaults, err)
+			}
 		}
 	}
-	ok := "name: p\nversion: 0.1.0\nforge:\n  token_scopes:\n    security_alerts: write\ninvocations:\n  - kind: schedule\n    schedule:\n      suggested_cron: \"17 6 * * 1\"\n      default_vars:\n        mode: dry_run\n"
-	if _, err := bundle.DecodeManifest([]byte(ok), "test"); err != nil {
-		t.Fatalf("manifest defaulting mode: dry_run = %v, want accepted", err)
+	if _, err := bundle.DecodeManifest([]byte(head(true)+"mode: enforce\n"), "test"); err != nil {
+		t.Fatalf("a bot's own generic mode = %v, want accepted (it is not the dismissal authority)", err)
 	}
 }
 

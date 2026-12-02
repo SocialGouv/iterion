@@ -880,7 +880,7 @@ you have accepted their loss.
   bound to the row's `workflow` var
   ([forge-integrations.md](forge-integrations.md)). `security_alerts` mints
   the alert read (and the dismissal at `write`), whose authority is the
-  row's own `mode` var, re-read at each dismissal. A tick that the alert
+  row's own `security_alerts_mode` var, re-read at each dismissal. A tick that the alert
   surface cannot serve (no integration, a connection that cannot mint a
   narrowed token, an installation short of the permissions the row's mode
   needs) is refused before the run starts, typed on `last_error`

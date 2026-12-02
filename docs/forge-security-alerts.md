@@ -38,9 +38,13 @@ and to no pull request. A pull-request, API or board launch never carries
 these capabilities. The operator kill switch `forge_publish_mutations` (set
 to anything but `true`) strips the dismissal and keeps the read.
 
-A manifest cannot switch dismissals on: an invocation `default_vars` setting
-`mode: enforce` or naming `max_dismissals` fails manifest parsing. Those are
-a team admin's, on the schedule row.
+A manifest cannot switch dismissals on: `security_alerts_mode` and
+`security_alerts_max_dismissals` are reserved names, and an invocation
+`default_vars` naming either fails manifest parsing, in ANY manifest,
+whatever scope it declares. Provisioning carries a row's vars across
+versions, so a default stamped by an earlier version would otherwise switch
+dismissals on when a later version adds the scope. A bot's own `mode` var
+(dry_run, enforce) is its own and never the server's authority.
 
 ## Admission: refused before the run starts
 
@@ -112,7 +116,7 @@ The answer carries `alerts` (always present on a success, possibly empty),
 ```
 
 **The authority is the schedule row that launched the run, re-read at every
-call.** Its vars must hold `mode=enforce`. The row must also still be bound
+call.** Its vars must hold `security_alerts_mode=enforce`. The row must also still be bound
 to the grant's integration and bot, and be enabled. Anything else refuses the
 whole request with `security_alerts_not_enforce` (403), before any forge
 call: a row back on `dry_run`, a deleted or disabled row, or a run another
@@ -120,10 +124,10 @@ row launched. A team admin sets the pin with the schedule routes:
 
 ```sh
 iterion remote api PATCH /api/teams/<team-id>/schedules/<schedule-id> \
-  --data '{"vars": {"mode": "enforce", "max_dismissals": "25"}}'
+  --data '{"vars": {"security_alerts_mode": "enforce", "security_alerts_max_dismissals": "25"}}'
 ```
 
-`max_dismissals` caps the dismissals one run's grant may make (default 25).
+`security_alerts_max_dismissals` caps the dismissals one run's grant may make (default 25).
 An invalid value refuses the request (`security_alerts_cap_invalid`).
 
 Once admitted, each item gets its own typed result, in request order. The
@@ -185,7 +189,7 @@ gh api -X PATCH repos/<owner>/<repo>/code-scanning/alerts/<n> -f state=open
 gh api -X PATCH repos/<owner>/<repo>/dependabot/alerts/<n>    -f state=open
 ```
 
-Then set the row back to `mode=dry_run` while the misclassification is
+Then remove the row's `security_alerts_mode` (or set it to anything but `enforce`) while the misclassification is
 looked at. The next run re-reads the alert as open and triages it again.
 
 ## The App permissions

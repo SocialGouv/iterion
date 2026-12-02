@@ -180,7 +180,7 @@ never holds it:
 | `reviewers` | `reviewers` | request reviewers on escalation |
 | `actions` | `dispatch_workflow` | dispatch one workflow of the grant's repository (`POST /api/v1/forge/dispatch-workflow`) |
 | `security_alerts` at `read` | `security_alerts_read` | read the grant repository's code-scanning and Dependabot alerts and its scanning analyses (`POST /api/v1/forge/security-alerts`) |
-| `security_alerts` at `write` | `security_alerts_read` + `security_alerts_dismiss` | also dismiss an alert, under the server's policy and the schedule row's `mode` pin (`POST /api/v1/forge/dismiss-alerts`) |
+| `security_alerts` at `write` | `security_alerts_read` + `security_alerts_dismiss` | also dismiss an alert, under the server's policy and the schedule row's `security_alerts_mode` pin (`POST /api/v1/forge/dismiss-alerts`) |
 
 (`statuses` is what makes a bot a required check; it mints no capability.)
 The four merge-gate and dispatch scopes mint at `write` (or `admin`).
