@@ -19,6 +19,10 @@ vi.mock("@/components/Panels/forms/ComputeForm", () => ({ default: () => null })
 afterEach(cleanup);
 
 function renderTools(names: [string, ...string[]]) {
+  return renderToolsWith(names).store;
+}
+
+function renderToolsWith(names: [string, ...string[]]) {
   const store = createDocumentStore();
   store.getState().setDocument({
     prompts: [],
@@ -35,14 +39,15 @@ function renderTools(names: [string, ...string[]]) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  render(
+  const tree = (nodeId: string) => (
     <QueryClientProvider client={client}>
       <DocumentStoreProvider store={store}>
-        <InspectorNode nodeId={names[0]} />
+        <InspectorNode nodeId={nodeId} />
       </DocumentStoreProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
-  return store;
+  const { rerender } = render(tree(names[0]));
+  return { store, select: (nodeId: string) => rerender(tree(nodeId)) };
 }
 
 function renameTo(name: string) {
@@ -82,6 +87,20 @@ describe("InspectorNode", () => {
     renameTo("linter");
     expect(store.getState().document?.tools.map((t) => t.name)).toEqual(["scanner", "linter"]);
     expect(screen.getByRole("alert").textContent).toContain("already exists");
+  });
+
+  // A refused name keeps the field open; selecting another node must drop
+  // that edit, or fixing the draft there renames the other node.
+  it("drops a refused edit when the selection moves to another node", () => {
+    const { store, select } = renderToolsWith(["scanner", "linter"]);
+    fireEvent.click(screen.getByTitle("Click to rename"));
+    const field = screen.getByRole("textbox", { name: "Rename node" });
+    fireEvent.change(field, { target: { value: "code-review" } });
+    fireEvent.blur(field);
+    select("linter");
+    expect(screen.queryByRole("textbox", { name: "Rename node" })).toBeNull();
+    renameTo("code_review");
+    expect(store.getState().document?.tools.map((t) => t.name)).toEqual(["scanner", "code_review"]);
   });
 
   it("commits a name the syntax reads", () => {

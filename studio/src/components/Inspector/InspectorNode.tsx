@@ -143,7 +143,11 @@ export default function InspectorNode({ nodeId }: { nodeId: string }) {
 
   return (
     <div className="h-full flex flex-col">
+      {/* Keyed by the node: an edit left open on one node (a refused name
+          keeps the field open) is dropped when the selection moves, so it
+          never renames the next node. */}
       <NodeHeader
+        key={nodeId}
         kind={match.kind}
         name={nodeId}
         onRename={handleRename}
