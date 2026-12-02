@@ -323,20 +323,23 @@ var exactHeredoc = regexp.MustCompile(`<<-?\s*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?
 // exactCommands splits shell code into its simple commands: words split on
 // unquoted blanks, commands on unquoted newlines, list operators, pipes and
 // parentheses. A command substitution's commands are commands of the code,
-// and the word around it holds `$()`, so it names no literal path. An array
-// assignment's list and a `[[ ]]` test are words of their command; the test
-// ends at a `]]` word, which a blank, a newline or an operator glued to it
-// (`]];` `]]&&` `]])`) closes. Commands closed by a `)` no `(` opened, with
-// those a `|` joined to them, are a case pattern, no command. open names
-// what the end of the code leaves open — a `[[` no `]]` closes, or a quote
-// nothing closes (this lexer reads no ANSI-C escape, so `$'it\'s'` leaves
-// one open) — whose words swallow every command after it, none read.
+// lexed outside the quote, array list or test the substitution sits in,
+// which resumes after it; the word around it holds `$()`, so it names no
+// literal path. An array assignment's list and a `[[ ]]` test are words of
+// their command; the test ends at a `]]` word, which a blank, a newline or
+// an operator glued to it (`]];` `]]&&` `]])`) closes. Commands closed by a
+// `)` no `(` opened, with those a `|` joined to them, are a case pattern, no
+// command. open names what the end of the code leaves open — a `[[` no `]]`
+// closes, or a quote nothing closes (this lexer reads no ANSI-C escape, so
+// `$'it\'s'` leaves one open) — whose words swallow every command after it,
+// none read.
 func exactCommands(code string) (cmds [][]string, open string) {
 	type frame struct {
-		words []string
-		word  string
-		quote rune
-		close rune
+		words       []string
+		word        string
+		quote       rune
+		array, test bool
+		close       rune
 	}
 	var (
 		pending         [][]string
@@ -401,14 +404,16 @@ func exactCommands(code string) (cmds [][]string, open string) {
 				closer = ')'
 				i++
 			}
-			stack = append(stack, frame{words: words, word: word.String() + "$(", quote: quote, close: closer})
+			stack = append(stack, frame{words: words, word: word.String() + "$(", quote: quote, array: array, test: test, close: closer})
 			words, quote, inWord = nil, 0, false
+			array, test = false, false
 			word.Reset()
 		case len(stack) > 0 && quote == 0 && r == stack[len(stack)-1].close:
 			endCmd(false)
 			f := stack[len(stack)-1]
 			stack = stack[:len(stack)-1]
 			words, quote, inWord = f.words, f.quote, true
+			array, test = f.array, f.test
 			word.Reset()
 			word.WriteString(f.word + ")")
 		case quote == '"':
@@ -1805,6 +1810,10 @@ func TestExactSourceGuardRefusesEachBreach(t *testing.T) {
 		{"workflow running a script this guard cannot read", func(t *testing.T, root string) {
 			writeFiles(t, root, map[string]string{exactWorkflowDir + "/exact-lane.yml": "on: push\njobs:\n  lane:\n    runs-on: ubuntu-latest\n    steps:\n      - run: bash scripts/ci/generated-at-run-time.sh\n"})
 		}, "exact-lane.yml: [unclassified] ships (runs scripts/ci/generated-at-run-time.sh, which this guard cannot read"},
+		{"workflow shipping through a task a substitution in an array calls", func(t *testing.T, root string) {
+			exactEdit(t, root, "Taskfile.yml", "\ntasks:\n", "\ntasks:\n  exact:publish:\n    cmds:\n      - gh release upload \"$GITHUB_REF_NAME\" build/iterion-exact\n")
+			writeFiles(t, root, map[string]string{exactWorkflowDir + "/exact-lane.yml": "on: push\njobs:\n  lane:\n    runs-on: ubuntu-latest\n    steps:\n      - run: ids=( $(task exact:publish) )\n"})
+		}, "exact-lane.yml: [unclassified] ships (calls task exact:publish, which runs gh release upload"},
 		{"release uploading through an action this guard does not know", func(t *testing.T, root string) {
 			exactEdit(t, root, release, "\n  # No `needs:` — chart packaging", "\n      - uses: shogo82148/actions-upload-release-asset@v1\n        with:\n          asset_path: build/iterion-exact\n\n  # No `needs:` — chart packaging")
 		}, "[route] uses shogo82148/actions-upload-release-asset@v1, which is neither a ship action this guard reads nor a known quiet one"},
@@ -1987,6 +1996,16 @@ func TestExactSourceGuardFollowsWhatAStepRuns(t *testing.T) {
 			"executes the code after a `[[` no `]]` closes, which this guard cannot read"},
 		{"code after an ANSI-C quote", map[string]string{".github/scripts/up": upload}, "|\n          echo $'it\\'s'\n          ./.github/scripts/up",
 			"executes the code after a `'` quote nothing closes, which this guard cannot read"},
+		{"task in a substitution in an array", nil, "ids=( $(task exact:publish) )",
+			"calls task exact:publish, which runs gh release upload"},
+		{"script in a backquote substitution in an array", map[string]string{".github/scripts/up": upload}, "ids=( `./.github/scripts/up` )",
+			"runs .github/scripts/up, which runs gh release upload"},
+		{"script after a list operator in a substitution in a test", map[string]string{".github/scripts/up": upload}, "|\n          if [[ -n \"$(cd build && ./.github/scripts/up)\" ]]; then echo y; fi",
+			"runs .github/scripts/up, which runs gh release upload"},
+		{"script after a pipe in a substitution in a test", map[string]string{".github/scripts/up": upload}, "|\n          if [[ -n \"$(cat notes | ./.github/scripts/up)\" ]]; then echo y; fi",
+			"runs .github/scripts/up, which runs gh release upload"},
+		{"test resuming after a substitution", nil, "|\n          if [[ \"$(git describe --tags)\" == \"$GITHUB_REF_NAME\" || \"$X\" == a ]]; then echo ok; fi", ""},
+		{"array resuming after a substitution", nil, "|\n          ( ids=( $(git tag --list) \"$X\" ); echo \"${ids[@]}\" )", ""},
 		{"here-document data", nil, "|\n          cat > notes.md <<'EOF'\n          ./build/uploader build/iterion-exact\n          EOF", ""},
 		{"case pattern", nil, "|\n          case \"$RUNNER_OS\" in\n            linux/amd64|darwin/arm64) echo unix ;;\n          esac", ""},
 	} {
