@@ -275,18 +275,16 @@ func refusingMembers(dir string) ([]string, error) {
 	return m.Refusing, nil
 }
 
-// derivedExact and derivedPrefixSuffix name the files a generator writes
-// from the tree: a conflict on one is resolved by regenerating it, never by
-// picking a side.
-var (
-	derivedExact        = []string{"internal/mdcode/testdata/committed-reading.txt"}
-	derivedPrefixSuffix = [][2]string{{"docs/references/map-", ".md"}}
-)
+// derivedPrefixSuffix names the files a generator writes from the tree: a
+// conflict on one is resolved by regenerating it, never by picking a side.
+// The committed-reading golden is not one: it pins by content, a doc edit
+// leaves it as it is, and only a deliberate re-pin or the release cut
+// rewrites it — a train that regenerated it would re-pin the corpus
+// unattended, which the cut itself refuses. Two re-pins that conflict eject
+// like any other conflict.
+var derivedPrefixSuffix = [][2]string{{"docs/references/map-", ".md"}}
 
 func isDerived(path string) bool {
-	if slices.Contains(derivedExact, path) {
-		return true
-	}
 	for _, ps := range derivedPrefixSuffix {
 		if strings.HasPrefix(path, ps[0]) && strings.HasSuffix(path, ps[1]) && !strings.Contains(path[len(ps[0]):], "/") {
 			return true
@@ -307,12 +305,9 @@ type commandRegen struct {
 	EmptyDir string
 }
 
-// defaultGenerators write every file isDerived accepts. Order matters: the
-// repository maps are tracked .md files the committed-reading golden pins,
-// so the maps are rewritten first and the golden last.
+// defaultGenerators write every file isDerived accepts: the repository maps.
 var defaultGenerators = [][]string{
 	{"go", "run", "-mod=vendor", "./cmd/iterion", "map", "gen"},
-	{"go", "run", "./cmd/corpus-reading", "--write"},
 }
 
 func (r commandRegen) Regenerate(ctx context.Context, dir string) error {

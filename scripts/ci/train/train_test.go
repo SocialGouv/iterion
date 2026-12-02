@@ -59,12 +59,18 @@ func writeFiles(t *testing.T, dir string, files map[string]string) {
 	}
 }
 
-const golden = "internal/mdcode/testdata/committed-reading.txt"
+// derivedMap is the derived file the stand-in generator writes: a repository
+// map, the derived files the train regenerates.
+const derivedMap = "docs/references/map-docs.md"
 
-// goldenRegen stands in for cmd/corpus-reading: one line per tracked .md,
-// its path and the hash of its bytes, sorted — the real golden's shape, and
-// the property that makes two pull requests adding neighbouring pages
-// conflict on adjacent lines.
+// readingGolden is the committed-reading golden: content-pinned, never a
+// derived file the train regenerates.
+const readingGolden = "internal/mdcode/testdata/committed-reading.txt"
+
+// goldenRegen stands in for `iterion map gen`: one line per tracked .md
+// (the map itself aside), its path and the hash of its bytes, sorted — the
+// property that makes two pull requests adding neighbouring pages conflict
+// on adjacent lines of the map.
 type goldenRegen struct {
 	calls int
 }
@@ -77,6 +83,12 @@ func (r *goldenRegen) Regenerate(ctx context.Context, dir string) error {
 	if exists("break-gen.txt") || (exists("gen-a.txt") && exists("gen-b.txt")) {
 		return fmt.Errorf("go run ./cmd/iterion map gen: exit status 1: cmd/iterion: undefined: Foo")
 	}
+	return writePageHashes(ctx, dir, derivedMap)
+}
+
+// writePageHashes writes to out one "path sha256" line per tracked .md other
+// than out itself, sorted.
+func writePageHashes(ctx context.Context, dir, out string) error {
 	files, err := (&gitRunner{}).lines(ctx, dir, "ls-files", "--cached", "--", "*.md")
 	if err != nil {
 		return err
@@ -84,6 +96,9 @@ func (r *goldenRegen) Regenerate(ctx context.Context, dir string) error {
 	sort.Strings(files)
 	var b strings.Builder
 	for _, f := range files {
+		if f == out {
+			continue
+		}
 		c, err := os.ReadFile(filepath.Join(dir, f))
 		if err != nil {
 			if os.IsNotExist(err) {
@@ -93,11 +108,38 @@ func (r *goldenRegen) Regenerate(ctx context.Context, dir string) error {
 		}
 		fmt.Fprintf(&b, "%s %x\n", f, sha256.Sum256(c))
 	}
-	full := filepath.Join(dir, golden)
+	full := filepath.Join(dir, out)
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 		return err
 	}
 	return os.WriteFile(full, []byte(b.String()), 0o644)
+}
+
+// standInGenerators runs, for each command of a generator list, a stand-in
+// of what that command writes — so a test over defaultGenerators itself
+// sees a generator added to it. A command with no stand-in is an error.
+type standInGenerators struct {
+	commands [][]string
+	maps     goldenRegen
+}
+
+func (r *standInGenerators) Regenerate(ctx context.Context, dir string) error {
+	for _, c := range r.commands {
+		switch cmd := strings.Join(c, " "); cmd {
+		case "go run -mod=vendor ./cmd/iterion map gen":
+			if err := r.maps.Regenerate(ctx, dir); err != nil {
+				return err
+			}
+		case "go run ./cmd/corpus-reading --write":
+			// The whole-corpus re-pin: every page's current content.
+			if err := writePageHashes(ctx, dir, readingGolden); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("no stand-in for the generator %q", cmd)
+		}
+	}
+	return nil
 }
 
 // fixture is an origin repository with main and one branch per pull
@@ -131,13 +173,13 @@ func newFixture(t *testing.T, baseFiles map[string]string) *fixture {
 	return f
 }
 
-// pr commits files on a branch off the base, re-pins the golden as a real
+// pr commits files on a branch off the base, regenerates the map as a real
 // pull request does, pushes it and returns the PR.
 func (f *fixture) pr(n int, files map[string]string) PR {
 	return f.prRepin(n, files, true)
 }
 
-// prRepin is pr, optionally WITHOUT re-pinning the golden: a pull request
+// prRepin is pr, optionally WITHOUT regenerating the map: a pull request
 // red on its own CI run.
 func (f *fixture) prRepin(n int, files map[string]string, repin bool) PR {
 	f.t.Helper()
@@ -345,7 +387,7 @@ func TestCheckLot(t *testing.T) {
 
 func TestIsDerived(t *testing.T) {
 	for p, want := range map[string]bool{
-		golden:                            true,
+		readingGolden:                     false,
 		"docs/references/map-packages.md": true,
 		"docs/references/map-docs.md":     true,
 		"docs/references/maps/x.md":       false,
@@ -383,10 +425,10 @@ func TestComposeEjectsARealConflictAndKeepsTheRest(t *testing.T) {
 	}
 }
 
-func TestComposeRegeneratesAGoldenConflictInsteadOfPickingASide(t *testing.T) {
+func TestComposeRegeneratesADerivedMapConflictInsteadOfPickingASide(t *testing.T) {
 	f := newFixture(t, map[string]string{"docs/a.md": "a\n", "docs/z.md": "z\n"})
-	// Neighbouring pages: their golden lines are adjacent, so the squash of
-	// the second conflicts on the golden — and on nothing else.
+	// Neighbouring pages: their map lines are adjacent, so the squash of the
+	// second conflicts on the map — and on nothing else.
 	p1 := f.pr(1, map[string]string{"docs/b.md": "b\n"})
 	p2 := f.pr(2, map[string]string{"docs/c.md": "c\n"})
 	tr := f.train(&markerGate{})
@@ -397,17 +439,17 @@ func TestComposeRegeneratesAGoldenConflictInsteadOfPickingASide(t *testing.T) {
 	if len(ej) != 0 || !slices.Equal(stepNumbers(steps), []int{1, 2}) {
 		t.Fatalf("steps %v ejected %+v, want both squashed", stepNumbers(steps), ej)
 	}
-	if !slices.Contains(steps[1].Regenerated, golden) {
-		t.Fatalf("#2's step regenerated %v, want the golden", steps[1].Regenerated)
+	if !slices.Contains(steps[1].Regenerated, derivedMap) {
+		t.Fatalf("#2's step regenerated %v, want the map", steps[1].Regenerated)
 	}
-	got := mustGit(t, f.dir, "show", steps[1].Commit+":"+golden)
+	got := mustGit(t, f.dir, "show", steps[1].Commit+":"+derivedMap)
 	for _, page := range []string{"docs/a.md", "docs/b.md", "docs/c.md", "docs/z.md"} {
 		if !strings.Contains(got, page+" ") {
-			t.Errorf("the regenerated golden misses %s:\n%s", page, got)
+			t.Errorf("the regenerated map misses %s:\n%s", page, got)
 		}
 	}
 	if strings.Contains(got, "<<<<<<<") {
-		t.Fatalf("conflict markers in the golden:\n%s", got)
+		t.Fatalf("conflict markers in the map:\n%s", got)
 	}
 }
 
@@ -563,10 +605,10 @@ func TestRunStopsOnARefusalWithoutAVerdict(t *testing.T) {
 
 func TestRunRefusesAMainWhoseDerivedFilesAreStale(t *testing.T) {
 	f := newFixture(t, map[string]string{"docs/a.md": "a\n"})
-	// main changes a page without re-pinning the golden.
+	// main changes a page without regenerating the map.
 	mustGit(t, f.seed, "checkout", "--quiet", "main")
 	writeFiles(t, f.seed, map[string]string{"docs/a.md": "changed\n"})
-	mustGit(t, f.seed, "commit", "--quiet", "-am", "stale golden")
+	mustGit(t, f.seed, "commit", "--quiet", "-am", "stale map")
 	mustGit(t, f.seed, "push", "--quiet", "origin", "HEAD:refs/heads/main")
 	stale := mustGit(t, f.seed, "rev-parse", "HEAD")
 	pr := f.pr(1, map[string]string{"b.txt": "b\n"})
@@ -617,13 +659,13 @@ func TestRunForgivenRedIsNotGreenWhenTheGateWasRefusedOrIncomplete(t *testing.T)
 func TestRunEjectsAPullRequestWhoseDerivedFilesAreStaleOnItsOwnHead(t *testing.T) {
 	f := newFixture(t, map[string]string{"docs/a.md": "a\n"})
 	p1 := f.pr(1, map[string]string{"docs/b.md": "b\n"})
-	p2 := f.prRepin(2, map[string]string{"docs/c.md": "c\n"}, false) // forgot to re-pin
+	p2 := f.prRepin(2, map[string]string{"docs/c.md": "c\n"}, false) // forgot to regenerate the map
 	rep, err := f.train(&markerGate{}).Run(context.Background(), f.base, []PR{p1, p2})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(stepNumbers(rep.Steps), []int{1}) || len(rep.Ejected) != 1 || rep.Ejected[0].PR != 2 || !strings.Contains(rep.Ejected[0].Reason, "stale on its own head") {
-		t.Fatalf("steps %v, ejected %+v — want #2 ejected for its own stale golden, not re-pinned by the train", stepNumbers(rep.Steps), rep.Ejected)
+		t.Fatalf("steps %v, ejected %+v — want #2 ejected for its own stale map, not regenerated by the train", stepNumbers(rep.Steps), rep.Ejected)
 	}
 }
 
@@ -744,7 +786,7 @@ func TestRunStopsAboveMaxEject(t *testing.T) {
 }
 
 func TestReportRoundTrips(t *testing.T) {
-	rep := &Report{ID: "t1", Base: "abc", Steps: []Step{{PR: PR{Number: 3, Files: []string{"x"}}, Commit: "c", Tree: "t", Regenerated: []string{golden}}}, Verdict: verdictGreen, Flakes: []string{"race"}}
+	rep := &Report{ID: "t1", Base: "abc", Steps: []Step{{PR: PR{Number: 3, Files: []string{"x"}}, Commit: "c", Tree: "t", Regenerated: []string{derivedMap}}}, Verdict: verdictGreen, Flakes: []string{"race"}}
 	path := filepath.Join(t.TempDir(), "lot.json")
 	if err := writeReport(path, rep); err != nil {
 		t.Fatal(err)
@@ -760,5 +802,42 @@ func TestReportRoundTrips(t *testing.T) {
 	b, _ := os.ReadFile(path)
 	if !bytes.Equal(a, b) {
 		t.Fatalf("the report does not round-trip:\n%s\n---\n%s", a, b)
+	}
+}
+
+// The committed-reading golden pins by content: a doc edit leaves it as it
+// is, on main and in a pull request alike. Neither may read as stale to the
+// train, which runs defaultGenerators themselves here — a whole-corpus
+// re-pin among them would call every main after a doc landing stale and
+// eject every pull request that edits a doc.
+func TestRunTakesADocEditWithoutAReadingRepinAsFresh(t *testing.T) {
+	f := newFixture(t, map[string]string{"docs/a.md": "a\n"})
+	mustGit(t, f.seed, "checkout", "--quiet", "main")
+	if err := writePageHashes(context.Background(), f.seed, readingGolden); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, f.seed, "add", "-A")
+	mustGit(t, f.seed, "commit", "--quiet", "-m", "pin the corpus")
+	// main lands a doc edit: the map follows, the reading golden does not.
+	writeFiles(t, f.seed, map[string]string{"docs/a.md": "a, edited\n"})
+	if err := f.regen.Regenerate(context.Background(), f.seed); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, f.seed, "commit", "--quiet", "-am", "docs: an edit")
+	mustGit(t, f.seed, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+	f.base = mustGit(t, f.seed, "rev-parse", "HEAD")
+	pr := f.pr(1, map[string]string{"docs/a.md": "a, edited again\n"})
+
+	tr := f.train(&markerGate{})
+	tr.Regen = &standInGenerators{commands: defaultGenerators}
+	rep, err := tr.Run(context.Background(), f.base, []PR{pr})
+	if err != nil {
+		t.Fatalf("a main carrying a doc edit without a reading re-pin read as stale: %v", err)
+	}
+	if !slices.Equal(stepNumbers(rep.Steps), []int{1}) || len(rep.Ejected) != 0 {
+		t.Fatalf("steps %v, ejected %+v — want the doc-editing pull request squashed", stepNumbers(rep.Steps), rep.Ejected)
+	}
+	if got := mustGit(t, f.dir, "diff", "--name-only", f.base, rep.Steps[0].Commit); strings.Contains(got, readingGolden) {
+		t.Fatalf("the train re-pinned the reading golden unattended:\n%s", got)
 	}
 }

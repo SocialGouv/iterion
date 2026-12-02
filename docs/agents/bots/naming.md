@@ -114,9 +114,9 @@ command stays as an alias.
 - Update the living text that cites the old name (prompts, skills, README,
   docs). Dated run bilans and ADRs keep the name they were written with.
   The bot's README and bilan headings say `(formerly X)`.
-- Regenerate the catalog (`iterion bots regen-catalog`), the maps
-  (`task map:gen`) and the reading golden
-  (`task corpus:reading -- --write`).
+- Regenerate the catalog (`iterion bots regen-catalog`) and the maps
+  (`task map:gen`). The reading golden needs no re-pin for the edited text:
+  it pins by content.
 
 **Never renamed with the persona:** the slug, a `gate_context` (repositories'
 rulesets require it by name) and skill file names.

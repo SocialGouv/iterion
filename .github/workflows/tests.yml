@@ -35,10 +35,10 @@ name: 🧪 Tests
 # (release-it's bump), CHANGELOG.md (.release-it.mjs `infile`),
 # charts/iterion/Chart.yaml (scripts/sync-chart-version.sh at after:bump) and
 # internal/mdcode/testdata/committed-reading.txt (cmd/corpus-reading --cut at
-# before:git:beforeRelease). Over the last 100 releases: package.json,
-# CHANGELOG.md and the chart 100/100, the reading golden 72/100 — a release
-# that writes only the first three is a SUBSET of this list, so it is skipped
-# too. Exactly two releases ever carried a fifth path, both from
+# before:git:beforeRelease). Over the last 100 releases (counted 2026-12-01):
+# all four 100/100 — the golden pins CHANGELOG.md, and the cut re-pins the
+# whole corpus; a release that writes only some of them is a SUBSET of this
+# list, so it is skipped too. Exactly two releases ever carried a fifth path, both from
 # `cmd/release-floors --apply` realigning syntax-floor pins.
 #
 # A release touching anything outside the list simply creates its own run: the
@@ -52,9 +52,10 @@ name: 🧪 Tests
 # `chore: release` — no ordinary push lost a witness. A path filter reads the
 # WHOLE push diff rather than the tip commit, so a landing train that happens
 # to END on a corpus re-pin still runs. And a bad release cut cannot hide in
-# the gap: internal/mdcode re-derives the reading from the tree and compares it
-# byte for byte, on every pull request branched after the release, not merely
-# on `main`'s next commit.
+# the gap: internal/mdcode re-derives the reading from the tree and compares
+# it with every pin whose content is unchanged, under a coverage floor, on
+# every pull request branched after the release, not merely on `main`'s next
+# commit.
 on:
   push:
     branches: [main]

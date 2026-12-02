@@ -5,7 +5,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/SocialGouv/iterion/internal/corpusreading"
@@ -25,96 +24,77 @@ import (
 // it reads only what the index carries, so a build or a local draft run
 // before the test does not change what the corpus pins.
 //
-// The golden moves deliberately, never on its own: a moved hash means the
-// readers' verdict on a committed file changed, and the review decides
-// whether that is the change's point or its regression. A change that edits a
-// pinned file carries the golden update in its own diff (`task
-// corpus:reading -- --write`, then review the moved lines); the release
-// commit rewrites it itself for the CHANGELOG.md and chart edits it ships. A
-// walk that finds too few files is a green gate over an unread tree — the
-// floor is the walk's own count at the time of writing, well under the
-// tracked total.
+// Each pin is keyed by the hash of the content it was read from. A file whose
+// content still hashes to its pin must read exactly as pinned: a moved
+// reading there is a reader change, never an edit, and the review decides
+// whether that is the change's point (`task corpus:reading -- --write
+// --accept-moved`, then review the moved lines) or its regression. A file edited since the pin, a
+// new file and a departed one are not checked, so a doc edit moves no golden
+// line and needs no re-pin. The release cut re-pins the whole corpus; the
+// floor (corpusreading.MinCheckedPercent of the walk read against an
+// unchanged pin) keeps a long stretch without a re-pin from decaying into a
+// vacuous pass. A walk that finds too few files is a green gate over an
+// unread tree — its floor is the walk's own count at the time of writing,
+// well under the tracked total.
 func TestTheCommittedCorpusKeepsItsReading(t *testing.T) {
-	want := readGolden(t)
-	if len(want) < 800 {
-		t.Fatalf("only %d file(s) in the golden — the walk is not reaching the tree", len(want))
-	}
+	pins := readGolden(t)
 	entries, err := corpusreading.Read(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatalf("read the corpus: %v", err)
 	}
 	var md, yaml int
 	for _, e := range entries {
-		if got := e.Reading(); want[e.Path] != got {
-			t.Errorf("%s reads differently now (mask+code %s, golden %s) — the block phase changed a committed verdict; if that is the change's point, rewrite the golden deliberately: task corpus:reading -- --write", e.Path, got, want[e.Path])
-		}
-		delete(want, e.Path)
 		if path.Ext(e.Path) == ".md" {
 			md++
 		} else {
 			yaml++
 		}
 	}
-	if len(want) > 0 {
-		t.Errorf("%d golden file(s) the walk no longer reaches; first: %s", len(want), keys(want))
-	}
 	if md < 600 || yaml < 100 {
-		t.Errorf("the walk found %d .md and %d .yaml — the corpus is not what the golden was written from", md, yaml)
+		t.Fatalf("the walk found %d .md and %d .yaml — it is not reaching the tree", md, yaml)
+	}
+	tracked, err := corpusreading.Tracked(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatalf("list the index: %v", err)
+	}
+	v := corpusreading.Compare(pins, entries, tracked)
+	t.Log(v.Summary())
+	if err := v.Err(); err != nil {
+		t.Fatal(err)
 	}
 }
 
-// The release cut rewrites the golden over the whole corpus, so the bytes
-// the generator writes for an unchanged corpus must be the committed bytes:
-// otherwise every cut would also reorder or reformat the lines of files it
-// never touched, and the release commit would stop saying which pins it moved.
-func TestTheGoldenIsWhatTheGeneratorWrites(t *testing.T) {
-	committed, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(corpusreading.Golden)))
+// The cut and `--write` rewrite the whole golden, so the committed golden
+// must already be in the generator's form — three hashes and a path per
+// line, each path once, in walk order, newline-terminated — or a re-pin
+// would also move lines no pin changed and its diff would stop saying which
+// pins it moved. It is no longer the generator's output for today's tree:
+// files edited since the last re-pin keep their old pin until the next one.
+func TestTheGoldenIsInTheGeneratorsForm(t *testing.T) {
+	golden := goldenBytes(t)
+	pins, err := corpusreading.Parse(golden)
 	if err != nil {
-		t.Fatalf("read the golden: %v", err)
+		t.Fatalf("parse the golden: %v — re-pin it: task corpus:reading -- --write", err)
 	}
-	entries, err := corpusreading.Read(filepath.Join("..", ".."))
-	if err != nil {
-		t.Fatalf("read the corpus: %v", err)
-	}
-	if written := corpusreading.Format(entries); !bytes.Equal(written, committed) {
-		w, c := strings.Split(string(written), "\n"), strings.Split(string(committed), "\n")
-		i := 0
-		for i < len(w) && i < len(c) && w[i] == c[i] {
-			i++
-		}
-		var wl, cl string
-		if i < len(w) {
-			wl = w[i]
-		}
-		if i < len(c) {
-			cl = c[i]
-		}
-		t.Fatalf("the generator's golden differs from the committed one at line %d:\n  writes: %q\n  golden: %q\nrewrite it with `task corpus:reading -- --write` so a cut's commit moves only the lines of the files it edits", i+1, wl, cl)
+	if written := corpusreading.Format(pins); !bytes.Equal(written, golden) {
+		t.Fatalf("the golden parses but is not the bytes the generator writes for its own pins — re-pin it: task corpus:reading -- --write")
 	}
 }
 
-func readGolden(t *testing.T) map[string]string {
+func goldenBytes(t *testing.T) []byte {
 	t.Helper()
 	golden, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(corpusreading.Golden)))
 	if err != nil {
 		t.Fatalf("read the golden: %v", err)
 	}
-	want, err := corpusreading.Parse(golden)
+	return golden
+}
+
+func readGolden(t *testing.T) []corpusreading.Entry {
+	t.Helper()
+	pins, err := corpusreading.Parse(goldenBytes(t))
 	if err != nil {
 		t.Fatalf("parse the golden: %v", err)
 	}
-	return want
-}
-
-func keys(m map[string]string) string {
-	var b strings.Builder
-	first := true
-	for k := range m {
-		if !first {
-			b.WriteString(", ")
-		}
-		first = false
-		b.WriteString(k)
-	}
-	return b.String()
+	return pins
 }
