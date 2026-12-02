@@ -41,6 +41,12 @@ cp build/linux/iterion.desktop "$APPDIR/usr/share/applications/iterion-desktop.d
 cp build/linux/iterion.desktop "$APPDIR/iterion-desktop.desktop"
 cp build/linux/AppImage/AppRun "$APPDIR/AppRun"
 chmod +x "$APPDIR/AppRun"
+# linuxdeploy's own appimagetool refuses an AppDir whose top directory,
+# AppRun, icon or .desktop file other users cannot read. A restrictive umask
+# (077), or a checkout made under one, leaves them owner-only; a+rX grants
+# read everywhere and execute to directories and executables, and no write.
+# internal/ciguard/desktop_appimage_repack_test.go runs these lines.
+chmod -R a+rX "$APPDIR"
 
 # Bundle WebKit2GTK helper processes (WebKitWebProcess, WebKitNetworkProcess,
 # WebKitGPUProcess + injected-bundle). linuxdeploy-plugin-gtk only copies
