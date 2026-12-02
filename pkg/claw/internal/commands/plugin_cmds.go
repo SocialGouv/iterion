@@ -565,6 +565,11 @@ func parseTwoQuoted(s string) (string, string, error) {
 	return first, second, nil
 }
 
+// userHomeDir resolves the user's home the way the platform names it: HOME
+// on Unix, USERPROFILE on Windows. A variable so tests stand in for a
+// platform other than the one they run on.
+var userHomeDir = os.UserHomeDir
+
 func registerMemoryCommand(r *Registry) {
 	r.Register(Command{
 		Name:            "memory",
@@ -576,7 +581,7 @@ func registerMemoryCommand(r *Registry) {
 			// HOME on Unix, USERPROFILE on Windows. With none resolvable the
 			// command fails: a path built from an empty home names
 			// /.claude/CLAUDE.md, a file at the filesystem root.
-			home, err := os.UserHomeDir()
+			home, err := userHomeDir()
 			if err != nil {
 				return fmt.Errorf("/memory: resolve the user home for its .claude/CLAUDE.md: %w", err)
 			}

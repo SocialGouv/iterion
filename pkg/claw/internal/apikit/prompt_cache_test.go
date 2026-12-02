@@ -420,9 +420,11 @@ func TestBaseCacheRootPrecedence(t *testing.T) {
 		}
 	})
 
-	t.Run("falls back to HOME", func(t *testing.T) {
+	t.Run("falls back to the user home", func(t *testing.T) {
+		// Both spellings: os.UserHomeDir reads USERPROFILE on Windows.
 		t.Setenv("CLAUDE_CONFIG_HOME", "")
 		t.Setenv("HOME", "/home/user")
+		t.Setenv("USERPROFILE", "/home/user")
 		root := baseCacheRoot()
 		expected := filepath.Join("/home/user", ".claude", "cache", "prompt-cache")
 		if root != expected {
