@@ -219,6 +219,17 @@ the GUI switches projects it attaches to or spawns the new project's
 daemon and leaves the previous daemon alive so background runs can
 continue.
 
+A daemon is stopped only on request — the quit dialog, or removing its
+project — and only while its registry entry still names a live daemon
+(pid running, port answering): a dead daemon's entry may hold a pid the
+system has since given to another process. Unix sends `SIGTERM`; Windows
+has none, so the daemon creates the named event
+`Local\iterion-desktop-daemon-stop-<pid>` before it registers, and the GUI
+sets it. Either way the daemon drains its server and clears its entry. On
+Windows a daemon without that event (started by an older Studio) is
+reported, never killed. Spawns of one project are serialized, and a child
+that exits before serving fails the open at once with its log's path.
+
 The in-process `ServerHost` path in `cmd/iterion-desktop/server_host.go`
 is now an escape hatch: set `ITERION_DESKTOP_ATTACH_DAEMON=0` (also
 `false`, `no`, or `off`) to opt out, or rely on it as the fallback when
@@ -277,6 +288,7 @@ flips the right CGO/cross flags).
 | `cmd/iterion-desktop/single_instance.go` + `_unix.go` + `_windows.go` | Single-instance + IPC |
 | `cmd/iterion-desktop/server_host.go` | In-process `cli.RunStudio` fallback when daemon attach is disabled or fails |
 | `cmd/iterion-desktop/daemon_spawn.go` + `daemon_discovery.go` | Per-project studio daemon: spawn (logs to `~/.iterion/daemons/<key>.log`) + registry discovery, so a GUI pane attaches to a running `iterion studio` daemon |
+| `cmd/iterion-desktop/daemon_process_unix.go` + `_windows.go` | Daemon liveness and stop request, per platform: signal 0 and `SIGTERM` on Unix; `OpenProcess` with a zero-timeout wait and the named stop event on Windows |
 | `cmd/iterion-desktop/cloud.go` + `cloud_client.go` + `connections.go` | Multi-connection workspace: cloud-connection bindings + per-account token jar, and per-connection iframe panes served at `/x/<connID>/` |
 | `cmd/iterion-desktop/config.go` | User config (no build tag — testable) |
 | `cmd/iterion-desktop/keychain.go` | go-keyring wrapper (no build tag — testable): nothing stored reads as empty, a failed read as an error |
