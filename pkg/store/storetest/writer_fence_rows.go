@@ -340,7 +340,7 @@ func WriterFenceRows() []WriterFenceRow {
 			return s.ClearWarmHold(ctx, FenceRun, now)
 		}),
 		row("SetWarmHold", func(ctx context.Context, s store.WarmHoldStore) error {
-			_, err := s.SetWarmHold(ctx, FenceRun, store.WarmHold{Since: now, Until: now.Add(time.Hour), NodeID: "node"})
+			_, err := s.SetWarmHold(ctx, FenceRun, store.WarmHold{Since: now.Truncate(time.Millisecond), Until: now.Truncate(time.Millisecond).Add(time.Hour), NodeID: "node"})
 			return err
 		}),
 		row("SetAwaitAnswersWait", func(ctx context.Context, s store.RunStore) error {
