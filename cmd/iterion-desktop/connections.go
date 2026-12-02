@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -329,13 +330,24 @@ func (a *App) CloseConnection(id string) error {
 }
 
 // GetOpenConnections returns the ids of the connections currently open in the
-// workspace, so the shell can restore its panes after a reload.
+// workspace, so the shell can restore its panes after a reload. The order is
+// stable: the current connection first when it is open (the shell activates
+// the first id, so a reload after a switch shows the switched-to pane), then
+// the others by id.
 func (a *App) GetOpenConnections() []string {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	out := make([]string, 0, len(a.conns))
 	for id := range a.conns {
 		out = append(out, id)
+	}
+	slices.Sort(out)
+	if a.config != nil {
+		if cur := a.config.CurrentProject(); cur != nil {
+			if i := slices.Index(out, cur.ID); i > 0 {
+				out = slices.Insert(slices.Delete(out, i, i+1), 0, cur.ID)
+			}
+		}
 	}
 	return out
 }

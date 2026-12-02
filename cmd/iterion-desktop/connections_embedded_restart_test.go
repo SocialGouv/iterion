@@ -122,6 +122,28 @@ func TestRestartEmbeddedServer_AnOpenMidRestartSpawnsNoDaemon(t *testing.T) {
 	}
 }
 
+// The shell activates the first open connection after a reload, so the
+// order is a fact, not map iteration: the current connection first, then the
+// others by id.
+func TestGetOpenConnections_CurrentFirstThenByID(t *testing.T) {
+	cfg := NewConfig()
+	cur := cfg.AddProject(filepath.Join(t.TempDir(), "current"))
+	app := &App{config: cfg}
+	app.mu.Lock()
+	// "!a" and "!b" sort before any hex project id: the current one is
+	// first only because it is current.
+	for _, id := range []string{"!b", cur.ID, "!a"} {
+		app.registerConnLocked(&activeConn{id: id, kind: ProjectKindLocal, serverURL: "http://127.0.0.1:7777/"})
+	}
+	app.mu.Unlock()
+	want := []string{cur.ID, "!a", "!b"}
+	for range 20 {
+		if got := app.GetOpenConnections(); !slices.Equal(got, want) {
+			t.Fatalf("GetOpenConnections() = %v, want %v", got, want)
+		}
+	}
+}
+
 // With daemons on and the embedded server as the startup fallback, a restart
 // onto a project already open on its own daemon leaves that pane on the
 // daemon: its runs keep their pane, and the embedded server does not take
