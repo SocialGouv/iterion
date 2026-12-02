@@ -1847,7 +1847,7 @@ func TestExactSourceGuardRefusesEachBreach(t *testing.T) {
 			exactEdit(t, root, "scripts/desktop/sign-release.sh", `"$OPENSSL" pkeyutl`, `openssl pkeyutl`)
 		}, "scripts/desktop/sign-release.sh: $OPENSSL: [stale] listed in exactOpaqueRuns and no binary workflow reaches it"},
 		{"tag in a task nothing that ships calls", func(t *testing.T, root string) {
-			exactEdit(t, root, "Taskfile.yml", "\ntasks:\n", "\ntasks:\n  test:exact:\n    cmds:\n      - go test -tags iterion_exact ./pkg/store/...\n")
+			exactEdit(t, root, "Taskfile.yml", "\ntasks:\n", "\ntasks:\n  test:exact-fixture-nothing-ships:\n    cmds:\n      - go test -tags iterion_exact ./pkg/store/...\n")
 		}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
