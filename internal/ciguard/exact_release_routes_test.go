@@ -101,11 +101,18 @@ func exactInjectGOFLAGS(t *testing.T, root, rel, kind string) (rule string) {
 // TestExactSourceGuardRefusesEveryRoute proves the source guard against a
 // copy of the tree: the tag injected into each covered file turns it red on
 // that file, and so does each route the literal check alone would miss — a
-// tag list or GOFLAGS read from a variable, a tags build ARG, an unprobed
-// binary, a dropped or narrowed probe step, a drifted probe copy, a new
-// uploading workflow. The tag added where no shipped build reads it (the
-// test workflows, a test task) stays green: the iterion_exact qualification
-// lane lives there.
+// tag list or GOFLAGS read from a variable or computed, a tags build ARG, an
+// unprobed binary (in an instruction or a heredoc, installed, or copied from
+// another image), a dropped, narrowed or swallowed probe step, a drifted
+// probe copy, a Dockerfile named in a form the derivation must parse, a new
+// workflow that ships or builds by any marker, a build-only workflow that
+// gains a way out. The tag added where no shipped build reads it (the test
+// workflows, a test task) stays green: the iterion_exact qualification lane
+// lives there.
+//
+// Mutations seen red, each on its own subtest: every marker, probe-step,
+// Dockerfile, image-derivation and token rule switched off or reverted to
+// its narrower form.
 func TestExactSourceGuardRefusesEveryRoute(t *testing.T) {
 	_, covered := exactSourceCopy(t)
 	for _, rel := range slices.Sorted(maps.Keys(covered)) {
@@ -150,6 +157,40 @@ func TestExactSourceGuardRefusesEveryRoute(t *testing.T) {
 			"      GOOS: linux\n      GOARCH: arm64\n", "      GOOS: linux\n      GOARCH: arm64\n      GOFLAGS: \"{{.EXTRA}}\"\n", "[goflags]"},
 		{"a non-binary upload uploads the binary it builds", ".github/workflows/a11y-advisory.yml",
 			"            /tmp/tmp.*/*.err\n", "            /tmp/tmp.*/*.err\n            iterion\n", "[unclassified]"},
+		{"release.yml swallows a refused probe with || true", ".github/workflows/release.yml",
+			`run: sh scripts/ci/exact-tag-probe.sh "${BIN}"` + "\n", `run: sh scripts/ci/exact-tag-probe.sh "${BIN}" || true` + "\n", "[probe]"},
+		{"desktop-release.yml probes a command substitution", ".github/workflows/desktop-release.yml",
+			`sh scripts/ci/exact-tag-probe.sh "build/bin/${ARTIFACT_NAME}"`, `sh scripts/ci/exact-tag-probe.sh "$(command -v go)"`, "[probe]"},
+		{"release.yml's probe step continues on error", ".github/workflows/release.yml",
+			"      - name: Probe the binary's build tags\n        shell: bash\n", "      - name: Probe the binary's build tags\n        continue-on-error: true\n        shell: bash\n", "[probe]"},
+		{"release.yml's probe step runs under a shell without -e", ".github/workflows/release.yml",
+			"      - name: Probe the binary's build tags\n        shell: bash\n", "      - name: Probe the binary's build tags\n        shell: bash {0}\n", "[probe]"},
+		{"desktop-release.yml's probe step turns errexit off", ".github/workflows/desktop-release.yml",
+			"          set -euo pipefail\n          case \"$GOOS_GOARCH\" in\n            linux/*)\n              sh scripts", "          set +e\n          case \"$GOOS_GOARCH\" in\n            linux/*)\n              sh scripts", "[probe]"},
+		{"release.yml builds a second binary its probe does not name", ".github/workflows/release.yml",
+			`-o "${OUTPUT}" ./cmd/iterion` + "\n", `-o "${OUTPUT}" ./cmd/iterion` + "\n          go build -mod=vendor -trimpath -o \"${OUTPUT}-guest\" ./cmd/iterion-execenv-guest\n", "[probe]"},
+		{"release.yml go installs iterion after the probe", ".github/workflows/release.yml",
+			"      # ─── Supply-chain attestation", "      - name: Rebuild\n        run: GOBIN=$PWD go install ./cmd/iterion\n\n      # ─── Supply-chain attestation", "[probe]"},
+		{"desktop-release.yml drops the two-slice threshold", ".github/workflows/desktop-release.yml",
+			`if [ "${probed:-0}" -lt 2 ]; then`, `if [ "${probed:-0}" -lt 0 ]; then`, "[probe]"},
+		{"the Dockerfile rebuilds the binary in a heredoc after the probe", "Dockerfile",
+			"\nEXACT_TAG_PROBE\n", "\nEXACT_TAG_PROBE\nRUN <<EOF\ngo build -o /out/iterion ./cmd/iterion\nEOF\n", "[probe]"},
+		{"the Dockerfile copies the binary from another image", "Dockerfile",
+			"COPY --from=go-builder /out/iterion /usr/local/bin/iterion", "COPY --from=ghcr.io/someone/iterion:edge /usr/local/bin/iterion /usr/local/bin/iterion", "[image]"},
+		{"the Dockerfile sets GOFLAGS in the legacy ENV form", "Dockerfile",
+			`ENV CGO_ENABLED=0 GOFLAGS="-mod=vendor -trimpath"`, "ENV CGO_ENABLED=0\nENV GOFLAGS -mod=vendor -trimpath -tags=othertag", "[goflags]"},
+		{"runner-image.yml names the iterion image's owner from a variable", ".github/workflows/runner-image.yml",
+			"ITERION_IMAGE=ghcr.io/${{ needs.prep.outputs.owner_lc }}/iterion:edge", "ITERION_IMAGE=ghcr.io/${{ vars.ITERION_OWNER }}/iterion:edge", "[build-arg]"},
+		{"the .deb's CLI task computes GOFLAGS", "Taskfile.yml",
+			"      GOOS: linux\n      GOARCH: arm64\n", "      GOOS: linux\n      GOARCH: arm64\n      GOFLAGS:\n        sh: cat ci/goflags.txt\n", "[goflags]"},
+		{"ci-runner-image.yml builds through a command this guard cannot resolve", ".github/workflows/ci-runner-image.yml",
+			`run: docker build --pull --tag "$CI_RUNNER_IMAGE"`, `run: make image TAG="$CI_RUNNER_IMAGE"`, "[image]"},
+		{"a build-only workflow gains a write token", ".github/workflows/execenv-qualification.yml",
+			"permissions:\n  contents: read\n", "permissions:\n  contents: read\n  id-token: write\n", "[token]"},
+		{"a build-only workflow reads a secret", ".github/workflows/execenv-qualification.yml",
+			"echo '${{ secrets.GITHUB_TOKEN }}'", "echo '${{ secrets.REGISTRY_PAT }}'", "[token]"},
+		{"a build-only workflow uploads", ".github/workflows/execenv-qualification.yml",
+			"      - name: Require native architecture\n", "      - uses: actions/upload-artifact@v7\n        with:\n          path: out\n      - name: Require native architecture\n", "[unclassified]"},
 	}
 	for _, r := range routes {
 		t.Run(r.name, func(t *testing.T) {
@@ -170,6 +211,42 @@ func TestExactSourceGuardRefusesEveryRoute(t *testing.T) {
 		rel := exactWorkflowDir + "/another-image.yml"
 		writeFiles(t, root, map[string]string{rel: "name: img\non: push\njobs:\n  build:\n    uses: ./.github/workflows/_build-image.yml\n    with:\n      image-name: x\n      routing-name: x\n      context: .\n      file: Dockerfile\n      is-pr: false\n"})
 		exactExpectFinding(t, root, rel, "[unclassified]")
+	})
+
+	newWorkflows := []struct{ name, body string }{
+		{"pushes with docker buildx build --push", "      - run: docker buildx build --push -t ghcr.io/socialgouv/iterion:x .\n"},
+		{"pushes with podman", "      - run: podman push ghcr.io/socialgouv/iterion:x\n"},
+		{"uploads a release asset with curl", "      - run: curl --data-binary @iterion \"https://uploads.github.com/repos/o/r/releases/1/assets?name=iterion\"\n"},
+		{"uploads through a differently cased action name", "      - uses: Actions/Upload-Artifact@v7\n        with:\n          path: iterion\n"},
+		{"runs a docker:// action", "      - uses: docker://goreleaser/goreleaser:latest\n"},
+		{"runs a local action", "      - uses: ./.github/actions/ship\n"},
+		{"builds and ships nothing", "      - run: go build -o iterion ./cmd/iterion\n"},
+	}
+	for _, w := range newWorkflows {
+		t.Run("a new workflow that "+w.name+" is unclassified", func(t *testing.T) {
+			root, _ := exactSourceCopy(t)
+			rel := exactWorkflowDir + "/zz-new.yml"
+			writeFiles(t, root, map[string]string{rel: "name: new\non: push\njobs:\n  ship:\n    runs-on: ubuntu-latest\n    steps:\n" + w.body})
+			exactExpectFinding(t, root, rel, "[unclassified]")
+		})
+	}
+	t.Run("a new workflow calling another repository's reusable workflow is unclassified", func(t *testing.T) {
+		root, _ := exactSourceCopy(t)
+		rel := exactWorkflowDir + "/zz-new.yml"
+		writeFiles(t, root, map[string]string{rel: "name: new\non: push\njobs:\n  ship:\n    uses: SocialGouv/workflows/.github/workflows/release-binary.yml@v1\n"})
+		exactExpectFinding(t, root, rel, "[unclassified]")
+	})
+	t.Run("an image workflow builds a tagged Dockerfile through buildx", func(t *testing.T) {
+		root, _ := exactSourceCopy(t)
+		exactEdit(t, root, exactWorkflowDir+"/ci-runner-image.yml", "run: docker build --pull --tag", "run: docker buildx build --load --pull --tag")
+		exactInjectGOFLAGS(t, root, "ci/arc-runner/Dockerfile", "dockerfile")
+		exactExpectFinding(t, root, "ci/arc-runner/Dockerfile", "[goflags]")
+	})
+	t.Run("an image workflow names its Dockerfile with --file=", func(t *testing.T) {
+		root, _ := exactSourceCopy(t)
+		exactEdit(t, root, exactWorkflowDir+"/ci-runner-image.yml", "run: docker build --pull --tag", "run: docker build --file=ci/arc-runner/Dockerfile.exact --pull --tag")
+		writeFiles(t, root, map[string]string{"ci/arc-runner/Dockerfile.exact": "FROM scratch\nENV GOFLAGS=-tags=iterion_exact\n"})
+		exactExpectFinding(t, root, "ci/arc-runner/Dockerfile.exact", "[goflags]")
 	})
 
 	t.Run("the tag where no shipped build reads it stays green", func(t *testing.T) {

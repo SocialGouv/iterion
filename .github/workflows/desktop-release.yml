@@ -215,10 +215,9 @@ jobs:
           ARTIFACT_NAME: ${{ matrix.artifact_name }}
         run: |
           set -euo pipefail
-          probe=scripts/ci/exact-tag-probe.sh
           case "$GOOS_GOARCH" in
             linux/*)
-              sh "$probe" "build/bin/${ARTIFACT_NAME}"
+              sh scripts/ci/exact-tag-probe.sh "build/bin/${ARTIFACT_NAME}"
               ;;
             windows/*)
               mapfile -t exes < <(find cmd/iterion-desktop/build/bin -maxdepth 1 -name '*.exe' ! -name '*-installer.exe')
@@ -226,7 +225,7 @@ jobs:
                 echo "no portable .exe under cmd/iterion-desktop/build/bin to probe" >&2
                 exit 1
               fi
-              sh "$probe" "${exes[@]}"
+              sh scripts/ci/exact-tag-probe.sh "${exes[@]}"
               ;;
             darwin/universal)
               probed="$(grep -c . "${RUNNER_TEMP}/exact-tag-probe-lipo/slices" || true)"
@@ -236,14 +235,22 @@ jobs:
               fi
               thin="$(mktemp -d)"
               bins=(build/bin/*.app/Contents/MacOS/*)
-              if [ ! -f "${bins[0]}" ]; then
-                echo "no binary under build/bin/*.app/Contents/MacOS to probe" >&2
-                exit 1
-              fi
               for bin in "${bins[@]}"; do
-                for arch in $(lipo -archs "$bin"); do
+                if [ ! -f "$bin" ]; then
+                  echo "$bin: not a binary under build/bin/*.app/Contents/MacOS to probe" >&2
+                  exit 1
+                fi
+                # A plain assignment, so a failing lipo fails the step: a
+                # command substitution in a for list does not trip errexit.
+                archs="$(lipo -archs "$bin")"
+                read -r -a arch_list <<< "$archs"
+                if [ "${#arch_list[@]}" -lt 2 ]; then
+                  echo "$bin: lipo -archs lists '${archs}', fewer than the two slices of a universal binary" >&2
+                  exit 1
+                fi
+                for arch in "${arch_list[@]}"; do
                   lipo "$bin" -thin "$arch" -output "$thin/$arch"
-                  sh "$probe" "$thin/$arch"
+                  sh scripts/ci/exact-tag-probe.sh "$thin/$arch"
                 done
               done
               ;;

@@ -43,7 +43,7 @@ func buildExactTarget(t *testing.T, name, goos, goarch string, extraEnv []string
 	cmd.Dir = src
 	cmd.Env = append([]string{
 		"PATH=" + os.Getenv("PATH"),
-		"HOME=" + t.TempDir(),
+		"HOME=" + exactGoHome(t),
 		"GOPATH=" + t.TempDir(),
 		"GOCACHE=" + cache,
 		"GOENV=off",
@@ -67,7 +67,24 @@ func buildExactTarget(t *testing.T, name, goos, goarch string, extraEnv []string
 // command select another toolchain.
 func runExactProbe(t *testing.T, dir string, args ...string) (stdout, stderr string, code int) {
 	t.Helper()
-	return runExactProbeEnv(t, dir, scriptEnv(t), args...)
+	env := scriptEnv(t)
+	for i, kv := range env {
+		if strings.HasPrefix(kv, "HOME=") {
+			env[i] = "HOME=" + exactGoHome(t)
+		}
+	}
+	return runExactProbeEnv(t, dir, env, args...)
+}
+
+// exactGoHome returns a scratch HOME whose Go telemetry mode is off. In its
+// default mode the go command writes telemetry files under HOME; with the
+// mode off it writes none there, so no telemetry write races the test's
+// TempDir cleanup.
+func exactGoHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	writeFiles(t, home, map[string]string{".config/go/telemetry/mode": "off"})
+	return home
 }
 
 func runExactProbeEnv(t *testing.T, dir string, env []string, args ...string) (stdout, stderr string, code int) {
@@ -309,8 +326,9 @@ func TestExactTagProbeRefusesUniversalBinaries(t *testing.T) {
 // `lipo -create` is probed before the real lipo merges them, and a refused
 // slice stops the merge.
 //
-// Mutation seen red: the hook's `exec "$real_lipo" "$@"` moved before the
-// slice probes — the tagged slice was merged.
+// Mutations seen red: the hook's `exec "$real_lipo" "$@"` moved before the
+// slice probes — the tagged slice was merged; the -replace refusal dropped —
+// the real lipo ran the -replace.
 func TestExactTagProbeHooksLipo(t *testing.T) {
 	work := t.TempDir()
 	cleanAMD64 := buildExactTarget(t, "a", "darwin", "amd64", nil)
@@ -384,6 +402,14 @@ func TestExactTagProbeHooksLipo(t *testing.T) {
 	t.Run("a create with no input is refused", func(t *testing.T) {
 		if _, stderr, code := hook("-create", "-output", "app"); code == 0 {
 			t.Fatalf("hook accepted a -create naming no slice\nstderr: %s", stderr)
+		}
+	})
+	t.Run("a lipo -replace is refused", func(t *testing.T) {
+		if _, stderr, code := hook("app-amd64", "-replace", "arm64", "tagged-arm64", "-output", "app2"); code == 0 || !strings.Contains(stderr, "-replace") {
+			t.Fatalf("hook passed a -replace, which adds a slice it never probes (exit %d)\nstderr: %s", code, stderr)
+		}
+		if got := readOrEmpty(lipoLog); got != "" {
+			t.Fatalf("the real lipo ran (%q) on a refused -replace", got)
 		}
 	})
 	t.Run("any other lipo call passes through", func(t *testing.T) {

@@ -1,6 +1,7 @@
 package ciguard
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -11,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -39,10 +41,12 @@ var exactAllowedBuildTags = map[string]bool{"desktop": true, "webkit2_41": true}
 // check; a new ARG reaches an image build only through this list.
 var exactImageBuildArgs = map[string]bool{"VERSION": true, "COMMIT": true, "BASE": true, "ITERION_IMAGE": true}
 
-// The workflows that upload, push or publish anything, each with what this
-// guard holds it to. TestNoReleaseBuildCanBeHandedTheExactTag derives the
-// uploading set from the files and requires it to equal the union of these
-// three maps, so a new uploading workflow is red until it is classified.
+// The workflows that upload, push, publish or build anything, each with what
+// this guard holds it to. TestNoReleaseBuildCanBeHandedTheExactTag derives
+// that set from the files — a ship marker, an opaque step (a docker:// or
+// local action, another repository's reusable workflow) or a build command —
+// and requires it to equal the union of these four maps, so a new workflow
+// that ships or builds is red until it is classified.
 var (
 	// exactBinaryWorkflows build Go binaries and ship them: every build step
 	// is followed by the probe.
@@ -70,6 +74,13 @@ var (
 		"studio-e2e-advisory.yml": "the Playwright report; the binary it builds stays on the runner",
 		"tests.yml":               "test-capability reports",
 	}
+	// exactBuildOnlyWorkflows build binaries or images and ship nothing.
+	// They may carry no ship or opaque marker, must declare their token
+	// permissions with no write grant, and may read no secret but
+	// GITHUB_TOKEN: what they build has no way out of the run.
+	exactBuildOnlyWorkflows = map[string]string{
+		"execenv-qualification.yml": "builds the execenv qualification images and runs them on the runner",
+	}
 )
 
 // exactExtraSources are build sources ADR-181 D1 names that no workflow
@@ -77,23 +88,34 @@ var (
 // after:bump hook (.release-it.mjs) inside version.yml's release cut.
 var exactExtraSources = []string{"scripts/build.sh"}
 
-// Upload and push markers. A step `uses:` one of these actions, or runs one
-// of these commands, ships something out of the run.
+// Upload and push markers. A step `uses:` one of these actions (GitHub
+// resolves the name case-insensitively), or runs one of these commands, ships
+// something out of the run; so does an image build that pushes.
 var (
 	exactShipActions = []string{
 		"actions/upload-artifact@", "actions/upload-pages-artifact@", "actions/deploy-pages@",
 		"softprops/action-gh-release@", "ncipollo/release-action@", "svenstaro/upload-release-action@",
 		"goreleaser/goreleaser-action@", "docker/build-push-action@", "docker/bake-action@",
-		"SocialGouv/buildkit-operator@",
+		"SocialGouv/buildkit-operator@", "redhat-actions/push-to-registry@",
 	}
-	exactShipCommand = regexp.MustCompile(`\b(?:docker\s+(?:image\s+)?push|imagetools\s+create|buildx\s+bake|helm\s+push|gh\s+release\s+(?:create|upload)|oras\s+push|crane\s+(?:push|copy|append)|skopeo\s+copy)\b`)
+	exactShipCommand = regexp.MustCompile(`(?i)\b(?:docker\s+(?:image\s+)?push|(?:podman|buildah)\s+(?:image\s+)?push|imagetools\s+create|buildx\s+bake|helm\s+push|gh\s+release\s+(?:create|upload)|oras\s+push|crane\s+(?:push|copy|append)|skopeo\s+copy|ko\s+(?:build|publish|resolve|apply)|goreleaser|npm\s+publish)\b|uploads\.github\.com|/releases/\S*/assets|--upload-file\b|\bcurl\b.*\s-T\s`)
+	exactBuildPushes = regexp.MustCompile(`--push\b|push=true|type=registry`)
 	// exactUploadOnlyActions are the only markers a non-binary upload may carry.
 	exactUploadOnlyActions = []string{"actions/upload-artifact@", "actions/upload-pages-artifact@", "actions/deploy-pages@"}
 )
 
 var (
-	exactGoCommand    = regexp.MustCompile(`\b(?:go|wails)\s+(?:build|install|run|test|vet|generate|dev)\b`)
-	exactGoBuild      = regexp.MustCompile(`\b(?:go|wails)\s+build\b`)
+	exactGoCommand = regexp.MustCompile(`\b(?:go|wails)\s+(?:build|install|run|test|vet|generate|dev)\b`)
+	exactGoBuild   = regexp.MustCompile(`\b(?:go|wails)\s+build\b`)
+	// exactGoInstall captures go install's targets; an iterion target is a build.
+	exactGoInstall = regexp.MustCompile(`\bgo\s+install\s+(.*)$`)
+	// exactImageBuild is an image build by any of the CLIs a runner carries.
+	exactImageBuild = regexp.MustCompile(`\b(?:docker|podman|buildah)\s+(?:buildx\s+|image\s+)?(?:build|bud)\b`)
+	// exactProbeCall is the one form a probe step runs the probe in: a plain
+	// command whose failure fails the step — no list operator, no pipe, no
+	// command substitution among its arguments (exactProbeStepFindings also
+	// refuses `$(`).
+	exactProbeCall    = regexp.MustCompile(`^\s*sh\s+` + regexp.QuoteMeta(exactProbeScript) + "((?:\\s+[^\\s|;&`]+)+)\\s*$")
 	exactTagsOperand  = regexp.MustCompile(`(?:^|\s)--?tags(?:=|\s+)("[^"]*"|'[^']*'|\S+)`)
 	exactGoflagsValue = regexp.MustCompile(`\bGOFLAGS=("[^"]*"|'[^']*'|\S*)`)
 	exactOutputFlag   = regexp.MustCompile(`(?:^|\s)-o\s+("[^"]*"|'[^']*'|\S+)`)
@@ -103,30 +125,45 @@ var (
 	exactProbeRun     = regexp.MustCompile(`^RUN\s+sh\s+-s\s+--\s+(.+?)\s+<<'` + exactProbeHeredocMarker + `'$`)
 	exactDockerArg    = regexp.MustCompile(`^ARG\s+([A-Za-z_][A-Za-z0-9_]*)(?:=(\S*))?`)
 	exactArgFeedsTags = regexp.MustCompile(`(?i)goflags|tags`)
-	exactDockerBuild  = regexp.MustCompile(`\bdocker\s+build\b`)
-	exactIterionImage = regexp.MustCompile(`^ghcr\.io/\$\{\{[^}]+\}\}/iterion:.+$`)
+	// exactIterionImage is the iterion image an ITERION_IMAGE build-arg may
+	// name: its owner is the lowercased github.repository_owner every image
+	// workflow derives, never a variable this guard cannot read.
+	exactIterionImage  = regexp.MustCompile(`^ghcr\.io/\$\{\{\s*(?:needs\.prep\.outputs\.owner_lc|inputs\.owner_lc)\s*\}\}/iterion:.+$`)
+	exactEnvGoflagsOld = regexp.MustCompile(`^ENV\s+GOFLAGS\s+(.*)$`)
+	exactErrexitOff    = regexp.MustCompile(`\bset\s+(?:\+[A-Za-z]*e|\+o\s+errexit\b)`)
+	exactBareVar       = regexp.MustCompile(`\$([A-Za-z_][A-Za-z0-9_]*)`)
+	exactSecretRef     = regexp.MustCompile(`\bsecrets\b(\.[A-Za-z_][A-Za-z0-9_]*|\[[^\]]*\]|:\s*inherit)?`)
+	exactCopyFrom      = regexp.MustCompile(`--(?:from=|mount=\S*\bfrom=)("[^"]*"|[^\s,]+)`)
+	exactCopyOrRun     = regexp.MustCompile(`(?i)^(?:COPY|RUN)\s`)
+	exactStageAlias    = regexp.MustCompile(`(?i)^FROM\s.*\sAS\s+(\S+)\s*$`)
+	exactGithubEnvSet  = regexp.MustCompile(`^\s*echo\s+"([A-Za-z_][A-Za-z0-9_]*)=([^"]*)"\s*>>\s*"?\$\{?GITHUB_ENV\}?"?\s*$`)
 )
 
 type exactStep struct {
-	Name string         `yaml:"name"`
-	Uses string         `yaml:"uses"`
-	If   string         `yaml:"if"`
-	Run  string         `yaml:"run"`
-	Env  map[string]any `yaml:"env"`
-	With map[string]any `yaml:"with"`
+	Name            string         `yaml:"name"`
+	Uses            string         `yaml:"uses"`
+	If              string         `yaml:"if"`
+	Shell           string         `yaml:"shell"`
+	Run             string         `yaml:"run"`
+	ContinueOnError yaml.Node      `yaml:"continue-on-error"`
+	Env             map[string]any `yaml:"env"`
+	With            map[string]any `yaml:"with"`
 }
 
 type exactJob struct {
-	Uses  string         `yaml:"uses"`
-	If    string         `yaml:"if"`
-	Env   map[string]any `yaml:"env"`
-	With  map[string]any `yaml:"with"`
-	Steps []exactStep    `yaml:"steps"`
+	Uses            string         `yaml:"uses"`
+	If              string         `yaml:"if"`
+	ContinueOnError yaml.Node      `yaml:"continue-on-error"`
+	Permissions     yaml.Node      `yaml:"permissions"`
+	Env             map[string]any `yaml:"env"`
+	With            map[string]any `yaml:"with"`
+	Steps           []exactStep    `yaml:"steps"`
 }
 
 type exactWorkflow struct {
-	Env  map[string]any      `yaml:"env"`
-	Jobs map[string]exactJob `yaml:"jobs"`
+	Permissions yaml.Node           `yaml:"permissions"`
+	Env         map[string]any      `yaml:"env"`
+	Jobs        map[string]exactJob `yaml:"jobs"`
 }
 
 // exactTree is what the guard reads from one repository root.
@@ -271,74 +308,138 @@ func exactEnvFindings(where string, env map[string]any) []string {
 	return findings
 }
 
-// shipMarkers lists what makes a workflow's steps upload, push or publish.
-func (tree exactTree) shipMarkers() map[string][]string {
-	direct := map[string][]string{}
-	calls := map[string][]string{}
-	for name, wf := range tree.workflows {
-		for _, jobName := range slices.Sorted(maps.Keys(wf.Jobs)) {
-			job := wf.Jobs[jobName]
-			if callee, ok := strings.CutPrefix(job.Uses, "./"+exactWorkflowDir+"/"); ok {
-				calls[name] = append(calls[name], callee)
-			}
-			for _, step := range job.Steps {
-				for _, prefix := range exactShipActions {
-					if strings.HasPrefix(step.Uses, prefix) {
-						direct[name] = append(direct[name], "uses "+strings.TrimSuffix(prefix, "@"))
-					}
-				}
-				for _, line := range exactCode(step.Run) {
-					if m := exactShipCommand.FindString(line); m != "" {
-						direct[name] = append(direct[name], "runs "+m)
-					}
-				}
-			}
+// exactIterionInstalls returns the iterion targets a go install line names:
+// a local package or the iterion module. Installing a third-party tool is
+// not a build of anything shipped.
+func exactIterionInstalls(line string) []string {
+	m := exactGoInstall.FindStringSubmatch(line)
+	if m == nil {
+		return nil
+	}
+	var targets []string
+	for _, target := range strings.Fields(m[1]) {
+		target = exactUnquote(target)
+		if target == "." || strings.HasPrefix(target, "./") || strings.HasPrefix(strings.ToLower(target), "github.com/socialgouv/iterion") {
+			targets = append(targets, target)
 		}
 	}
-	markers := map[string][]string{}
-	for name, m := range direct {
-		markers[name] = append(markers[name], m...)
-	}
-	for changed := true; changed; {
-		changed = false
-		for caller, callees := range calls {
-			for _, callee := range callees {
-				marker := "calls " + callee
-				if len(markers[callee]) > 0 && !slices.Contains(markers[caller], marker) {
-					markers[caller] = append(markers[caller], marker)
-					changed = true
-				}
-			}
-		}
-	}
-	return markers
+	return targets
 }
 
-// classificationFindings requires the uploading set derived from the files
-// to equal the classified one, both ways.
-func (tree exactTree) classificationFindings() []string {
+// exactCompiles reports whether a code line compiles a Go binary: a go or
+// wails build, or a go install of an iterion package.
+func exactCompiles(line string) bool {
+	return exactGoBuild.MatchString(line) || len(exactIterionInstalls(line)) > 0
+}
+
+// exactMarkers lists, per workflow, what makes it ship — an upload, push or
+// publish, or an opaque step (a docker:// or local action, another
+// repository's reusable workflow) whose effect this guard cannot read — and
+// what makes it build: a compile or an image build, in its run scripts or in
+// the Taskfile tasks they call. A call to a local reusable workflow carries
+// the callee's markers.
+func (tree exactTree) exactMarkers(t *testing.T) (ships, builds map[string][]string) {
+	t.Helper()
+	ships, builds = map[string][]string{}, map[string][]string{}
+	calls := map[string][]string{}
+	for _, name := range slices.Sorted(maps.Keys(tree.workflows)) {
+		wf := tree.workflows[name]
+		for _, jobName := range slices.Sorted(maps.Keys(wf.Jobs)) {
+			job := wf.Jobs[jobName]
+			if job.Uses != "" {
+				if callee, ok := strings.CutPrefix(job.Uses, "./"+exactWorkflowDir+"/"); ok {
+					calls[name] = append(calls[name], callee)
+				} else {
+					ships[name] = append(ships[name], "calls "+job.Uses+", whose steps this guard cannot read")
+				}
+			}
+			for _, step := range job.Steps {
+				uses := strings.ToLower(step.Uses)
+				for _, prefix := range exactShipActions {
+					if strings.HasPrefix(uses, strings.ToLower(prefix)) {
+						ships[name] = append(ships[name], "uses "+strings.TrimSuffix(prefix, "@"))
+					}
+				}
+				if strings.HasPrefix(uses, "docker://") || strings.HasPrefix(uses, "./") {
+					ships[name] = append(ships[name], "uses "+step.Uses+", whose steps this guard cannot read")
+				}
+				tasks, _ := tree.taskCalls(exactWorkflowDir+"/"+name, step.Run)
+				built := false
+				for _, line := range append(exactCode(step.Run), tree.taskClosureCode(t, tasks)...) {
+					if m := exactShipCommand.FindString(line); m != "" {
+						ships[name] = append(ships[name], "runs "+strings.TrimSpace(m))
+					}
+					if exactImageBuild.MatchString(line) && exactBuildPushes.MatchString(line) {
+						ships[name] = append(ships[name], "runs an image build that pushes")
+					}
+					if !built && (exactCompiles(line) || exactImageBuild.MatchString(line)) {
+						builds[name] = append(builds[name], strings.TrimSpace(line))
+						built = true
+					}
+				}
+			}
+		}
+	}
+	for _, markers := range []map[string][]string{ships, builds} {
+		for changed := true; changed; {
+			changed = false
+			for _, caller := range slices.Sorted(maps.Keys(calls)) {
+				for _, callee := range calls[caller] {
+					marker := "calls " + callee
+					if len(markers[callee]) > 0 && !slices.Contains(markers[caller], marker) {
+						markers[caller] = append(markers[caller], marker)
+						changed = true
+					}
+				}
+			}
+		}
+	}
+	return ships, builds
+}
+
+// classificationFindings requires the set of workflows that ship or build,
+// derived from the files, to equal the classified one, both ways, and holds
+// the non-binary uploads and the build-only workflows to what they claim.
+func (tree exactTree) classificationFindings(t *testing.T) []string {
+	t.Helper()
 	var findings []string
-	markers := tree.shipMarkers()
+	ships, builds := tree.exactMarkers(t)
 	classified := map[string]string{}
-	for _, m := range []map[string]string{exactBinaryWorkflows, exactImageWorkflows, exactNonBinaryUploads} {
+	for _, m := range []map[string]string{exactBinaryWorkflows, exactImageWorkflows, exactNonBinaryUploads, exactBuildOnlyWorkflows} {
 		for k, v := range m {
 			classified[k] = v
 		}
 	}
-	for _, name := range slices.Sorted(maps.Keys(markers)) {
-		if _, ok := classified[name]; !ok {
-			findings = append(findings, fmt.Sprintf("%s/%s: [unclassified] uploads or pushes (%s) and the release guard does not cover it: add it to exactBinaryWorkflows (probe every build), exactImageWorkflows (Dockerfile rules) or exactNonBinaryUploads (with why nothing it ships is a binary)", exactWorkflowDir, name, strings.Join(markers[name], ", ")))
+	derived := slices.Sorted(maps.Keys(ships))
+	derived = append(derived, slices.Collect(maps.Keys(builds))...)
+	slices.Sort(derived)
+	for _, name := range slices.Compact(derived) {
+		if _, ok := classified[name]; ok {
+			continue
 		}
+		var what []string
+		if len(ships[name]) > 0 {
+			what = append(what, "ships ("+strings.Join(ships[name], ", ")+")")
+		}
+		if len(builds[name]) > 0 {
+			what = append(what, fmt.Sprintf("builds (%q)", builds[name][0]))
+		}
+		findings = append(findings, fmt.Sprintf("%s/%s: [unclassified] %s and the release guard does not cover it: add it to exactBinaryWorkflows (probe every build), exactImageWorkflows (Dockerfile rules), exactNonBinaryUploads (with why nothing it ships is a binary) or exactBuildOnlyWorkflows (builds, ships nothing)", exactWorkflowDir, name, strings.Join(what, " and ")))
 	}
 	for _, name := range slices.Sorted(maps.Keys(classified)) {
-		if _, ok := tree.workflows[name]; !ok {
+		_, buildOnly := exactBuildOnlyWorkflows[name]
+		_, present := tree.workflows[name]
+		switch {
+		case !present:
 			findings = append(findings, fmt.Sprintf("%s/%s: [stale] classified by the release guard but absent", exactWorkflowDir, name))
-		} else if len(markers[name]) == 0 {
+		case buildOnly && len(builds[name]) == 0:
+			findings = append(findings, fmt.Sprintf("%s/%s: [stale] classified as build-only but builds nothing", exactWorkflowDir, name))
+		case !buildOnly && len(ships[name]) == 0:
 			findings = append(findings, fmt.Sprintf("%s/%s: [stale] classified by the release guard but uploads and pushes nothing", exactWorkflowDir, name))
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(exactNonBinaryUploads)) {
-		for _, m := range markers[name] {
+		for _, m := range ships[name] {
 			uploadOnly := false
 			for _, prefix := range exactUploadOnlyActions {
 				uploadOnly = uploadOnly || m == "uses "+strings.TrimSuffix(prefix, "@")
@@ -348,6 +449,72 @@ func (tree exactTree) classificationFindings() []string {
 			}
 		}
 		findings = append(findings, tree.uploadedBinaryFindings(name)...)
+		findings = append(findings, tree.tokenFindings(name, false)...)
+	}
+	for _, name := range slices.Sorted(maps.Keys(exactBuildOnlyWorkflows)) {
+		for _, m := range ships[name] {
+			findings = append(findings, fmt.Sprintf("%s/%s: [unclassified] classified as build-only but %s: classify it as a binary, image or non-binary upload workflow", exactWorkflowDir, name, m))
+		}
+		findings = append(findings, tree.tokenFindings(name, true)...)
+	}
+	return findings
+}
+
+// exactTokenWrites lists the write grants of a permissions block.
+func exactTokenWrites(n yaml.Node) []string {
+	var grants []string
+	switch n.Kind {
+	case yaml.ScalarNode:
+		if n.Value != "read-all" {
+			grants = append(grants, n.Value)
+		}
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if n.Content[i+1].Value != "read" && n.Content[i+1].Value != "none" {
+				grants = append(grants, n.Content[i].Value+": "+n.Content[i+1].Value)
+			}
+		}
+	}
+	return grants
+}
+
+// tokenFindings holds what a workflow that ships no binary may write with:
+// its permissions are declared (an undeclared token gets the repository's
+// default, which may grant write); a non-binary upload grants no contents or
+// packages write, nor write-all; a build-only workflow grants no write at all
+// and reads no secret but GITHUB_TOKEN.
+func (tree exactTree) tokenFindings(name string, buildOnly bool) []string {
+	where := exactWorkflowDir + "/" + name
+	wf := tree.workflows[name]
+	var findings []string
+	declared := wf.Permissions.Kind != 0
+	if !declared {
+		declared = len(wf.Jobs) > 0
+		for _, job := range wf.Jobs {
+			declared = declared && job.Permissions.Kind != 0
+		}
+	}
+	if !declared {
+		findings = append(findings, fmt.Sprintf("%s: [token] declares no permissions: its token gets the repository default, which may grant the write it would ship with", where))
+	}
+	grants := exactTokenWrites(wf.Permissions)
+	for _, jobName := range slices.Sorted(maps.Keys(wf.Jobs)) {
+		grants = append(grants, exactTokenWrites(wf.Jobs[jobName].Permissions)...)
+	}
+	for _, g := range grants {
+		scope, _, _ := strings.Cut(g, ":")
+		if buildOnly || scope == "contents" || scope == "packages" || g == "write-all" {
+			findings = append(findings, fmt.Sprintf("%s: [token] grants %q: what it builds could leave the run with that token", where, g))
+		}
+	}
+	if buildOnly {
+		for _, line := range exactCode(tree.texts[name]) {
+			for _, m := range exactSecretRef.FindAllStringSubmatch(line, -1) {
+				if m[1] != ".GITHUB_TOKEN" {
+					findings = append(findings, fmt.Sprintf("%s: [token] reads secrets%s: a credential what it builds could leave the run with", where, m[1]))
+				}
+			}
+		}
 	}
 	return findings
 }
@@ -510,7 +677,7 @@ func (tree exactTree) taskfileFindings(t *testing.T, roots []string) (findings [
 		for _, line := range exactCode(string(text)) {
 			findings = append(findings, exactLineFindings("Taskfile.yml global "+key, line)...)
 			if k, v, ok := strings.Cut(strings.TrimSpace(line), ":"); ok && strings.TrimSpace(k) == "GOFLAGS" {
-				findings = append(findings, exactGoflagsFindings("Taskfile.yml global "+key+" GOFLAGS", exactUnquote(strings.TrimSpace(v)))...)
+				findings = append(findings, exactTaskGoflagsFindings("Taskfile.yml global "+key+" GOFLAGS", v)...)
 			}
 		}
 	}
@@ -525,7 +692,7 @@ func (tree exactTree) taskfileFindings(t *testing.T, roots []string) (findings [
 		for _, line := range exactCode(string(text)) {
 			findings = append(findings, exactLineFindings("Taskfile.yml task "+name, line)...)
 			if k, v, ok := strings.Cut(strings.TrimSpace(line), ":"); ok && strings.TrimSpace(k) == "GOFLAGS" {
-				findings = append(findings, exactGoflagsFindings("Taskfile.yml task "+name+" env GOFLAGS", exactUnquote(strings.TrimSpace(v)))...)
+				findings = append(findings, exactTaskGoflagsFindings("Taskfile.yml task "+name+" env GOFLAGS", v)...)
 			}
 			wails = wails || regexp.MustCompile(`\bwails\s+build\b`).MatchString(line)
 		}
@@ -535,6 +702,18 @@ func (tree exactTree) taskfileFindings(t *testing.T, roots []string) (findings [
 	}
 	slices.Sort(wailsDirs)
 	return findings, slices.Compact(wailsDirs)
+}
+
+// exactTaskGoflagsFindings holds a Taskfile GOFLAGS value, as the text after
+// its key on the marshalled line: empty (a block mapping such as `sh:`
+// follows) or a flow mapping or sequence is computed where this guard cannot
+// read it.
+func exactTaskGoflagsFindings(where, raw string) []string {
+	v := strings.TrimSpace(raw)
+	if v == "" || strings.HasPrefix(v, "{") || strings.HasPrefix(v, "[") {
+		return []string{fmt.Sprintf("%s: [goflags] GOFLAGS is not a literal string (%q): its value is computed where this guard cannot read it", where, v)}
+	}
+	return exactGoflagsFindings(where, exactUnquote(v))
 }
 
 // exactWailsFindings holds a wails.json: wails adds its `build:tags` to the build.
@@ -558,8 +737,9 @@ func exactWailsFindings(t *testing.T, root, rel string) []string {
 }
 
 // binaryWorkflowFindings pins the probe in a binary workflow: the step after
-// every step that compiles a shipped binary runs the probe, under the same
-// condition.
+// every step that runs a go or wails build runs the probe, under the same
+// condition, on every binary the step's own script builds with `go build -o`;
+// no step go installs an iterion package.
 func (tree exactTree) binaryWorkflowFindings(t *testing.T, name string) []string {
 	t.Helper()
 	where := exactWorkflowDir + "/" + name
@@ -567,26 +747,38 @@ func (tree exactTree) binaryWorkflowFindings(t *testing.T, name string) []string
 	var findings []string
 	builds := 0
 	for _, jobName := range slices.Sorted(maps.Keys(wf.Jobs)) {
-		steps := wf.Jobs[jobName].Steps
+		job := wf.Jobs[jobName]
+		steps := job.Steps
 		for i, step := range steps {
 			tasks, _ := tree.taskCalls(where, step.Run)
-			code := append(exactCode(step.Run), tree.taskClosureCode(t, tasks)...)
+			own := exactCode(step.Run)
 			compiles, universal := false, false
-			for _, line := range code {
+			for _, line := range append(slices.Clone(own), tree.taskClosureCode(t, tasks)...) {
 				compiles = compiles || exactGoBuild.MatchString(line)
 				universal = universal || strings.Contains(line, "darwin/universal")
+			}
+			for _, line := range own {
+				for _, target := range exactIterionInstalls(line) {
+					findings = append(findings, fmt.Sprintf("%s job %s: [probe] step %q go installs %s: a shipped binary is built with go build -o and probed, never installed", where, jobName, step.Name, target))
+				}
 			}
 			if !compiles {
 				continue
 			}
 			builds++
-			if i+1 == len(steps) || !exactRunsProbe(steps[i+1]) {
+			var args, probeFindings []string
+			if i+1 < len(steps) {
+				args, probeFindings = exactProbeStepFindings(fmt.Sprintf("%s job %s", where, jobName), job, steps[i+1])
+			}
+			findings = append(findings, probeFindings...)
+			if len(args) == 0 {
 				findings = append(findings, fmt.Sprintf("%s job %s: [probe] step %q builds a shipped binary and the next step does not run %s on it", where, jobName, step.Name, exactProbeScript))
 				continue
 			}
 			if steps[i+1].If != step.If {
 				findings = append(findings, fmt.Sprintf("%s job %s: [probe] step %q runs if %q but its probe %q runs if %q: the binary can ship unprobed", where, jobName, step.Name, step.If, steps[i+1].Name, steps[i+1].If))
 			}
+			findings = append(findings, exactProbedOutputFindings(fmt.Sprintf("%s job %s", where, jobName), step, own, args)...)
 			if universal {
 				findings = append(findings, exactUniversalFindings(fmt.Sprintf("%s job %s", where, jobName), step, steps[i+1])...)
 			}
@@ -598,11 +790,91 @@ func (tree exactTree) binaryWorkflowFindings(t *testing.T, name string) []string
 	return findings
 }
 
+// exactProbeStepFindings returns the arguments a probe step hands the probe,
+// and holds the step to failing on a refused binary: every line that names
+// the probe is a plain `sh scripts/ci/exact-tag-probe.sh BINARY...` call,
+// the step runs under bash or sh (which GitHub runs with -e), turns no
+// errexit off, and neither it nor its job continues on error.
+func exactProbeStepFindings(where string, job exactJob, step exactStep) (args, findings []string) {
+	code := exactCode(step.Run)
+	for _, line := range code {
+		if !strings.Contains(line, exactProbeScript) {
+			continue
+		}
+		m := exactProbeCall.FindStringSubmatch(line)
+		if m == nil || strings.Contains(m[1], "$(") {
+			findings = append(findings, fmt.Sprintf("%s: [probe] step %q names %s outside a plain `sh %s BINARY...` call, whose failure fails the step: %q", where, step.Name, exactProbeScript, exactProbeScript, strings.TrimSpace(line)))
+			continue
+		}
+		args = append(args, strings.Fields(m[1])...)
+	}
+	if len(args) == 0 {
+		return nil, findings
+	}
+	if step.Shell != "bash" && step.Shell != "sh" {
+		findings = append(findings, fmt.Sprintf("%s: [probe] step %q runs under shell %q: only `shell: bash` or `shell: sh`, which GitHub runs with -e, fail the step on a refused binary", where, step.Name, step.Shell))
+	}
+	for _, line := range code {
+		if exactErrexitOff.MatchString(line) {
+			findings = append(findings, fmt.Sprintf("%s: [probe] step %q turns errexit off (%q): a refused binary would not fail the step", where, step.Name, strings.TrimSpace(line)))
+		}
+	}
+	for _, c := range []struct {
+		what string
+		node yaml.Node
+	}{{"step " + strconv.Quote(step.Name), step.ContinueOnError}, {"its job", job.ContinueOnError}} {
+		if c.node.Kind != 0 && (c.node.Kind != yaml.ScalarNode || c.node.Value != "false") {
+			findings = append(findings, fmt.Sprintf("%s: [probe] %s sets continue-on-error %q: a refused binary would not stop the job before it ships", where, c.what, c.node.Value))
+		}
+	}
+	return args, findings
+}
+
+// exactProbedOutputFindings requires the probe's arguments to name every
+// binary the build step's own script writes with `go build -o`, directly or
+// through a variable the step exports to GITHUB_ENV.
+func exactProbedOutputFindings(where string, step exactStep, own, args []string) []string {
+	exported := map[string]string{}
+	var outputs []string
+	for _, line := range own {
+		if exactGoBuild.MatchString(line) {
+			for _, m := range exactOutputFlag.FindAllStringSubmatch(line, -1) {
+				outputs = append(outputs, exactShellVars(exactUnquote(m[1])))
+			}
+		}
+		if m := exactGithubEnvSet.FindStringSubmatch(line); m != nil {
+			exported["${"+m[1]+"}"] = exactShellVars(m[2])
+		}
+	}
+	named := map[string]bool{}
+	for _, a := range args {
+		a = exactShellVars(exactUnquote(a))
+		named[a] = true
+		if v, ok := exported[a]; ok {
+			named[v] = true
+		}
+	}
+	var findings []string
+	for _, out := range outputs {
+		if !named[out] {
+			findings = append(findings, fmt.Sprintf("%s: [probe] step %q builds %s and its probe step does not name it (it probes %v)", where, step.Name, out, args))
+		}
+	}
+	return findings
+}
+
+// exactShellVars writes every $NAME as ${NAME}, so two spellings of one
+// shell variable compare equal.
+func exactShellVars(s string) string {
+	return exactBareVar.ReplaceAllString(s, "$${$1}")
+}
+
 // exactUniversalFindings pins the darwin universal build: wails merges the
 // slices with the lipo on PATH, so the build step puts the probe's
 // --before-lipo hook first on PATH, and the probe step refuses a build where
 // the hook probed fewer than two slices, then probes each slice of the merged
-// binary. `go version -m` alone would read only the first slice.
+// binary, refusing one whose `lipo -archs` fails or lists fewer than two.
+// `go version -m` alone would read only the first slice.
 func exactUniversalFindings(where string, build, probe exactStep) []string {
 	code := strings.Join(exactCode(build.Run), "\n")
 	probeCode := strings.Join(exactCode(probe.Run), "\n")
@@ -612,7 +884,7 @@ func exactUniversalFindings(where string, build, probe exactStep) []string {
 			findings = append(findings, fmt.Sprintf("%s: [probe] step %q builds a darwin universal binary without the lipo hook (%q): its slices are merged unprobed", where, build.Name, want))
 		}
 	}
-	for _, want := range []string{"exact-tag-probe-lipo/slices", "-thin"} {
+	for _, want := range []string{"exact-tag-probe-lipo/slices", `"${probed:-0}" -lt 2 ]`, `archs="$(lipo -archs "$bin")"`, `read -r -a arch_list <<< "$archs"`, `"${#arch_list[@]}" -lt 2 ]`, `for arch in "${arch_list[@]}"; do`, "-thin"} {
 		if !strings.Contains(probeCode, want) {
 			findings = append(findings, fmt.Sprintf("%s: [probe] step %q probes a darwin universal binary without checking each slice (%q)", where, probe.Name, want))
 		}
@@ -620,22 +892,18 @@ func exactUniversalFindings(where string, build, probe exactStep) []string {
 	return findings
 }
 
-func exactRunsProbe(step exactStep) bool {
-	for _, line := range exactCode(step.Run) {
-		if strings.Contains(line, exactProbeScript) {
-			return true
-		}
-	}
-	return false
-}
-
 // imageBuilds lists the Dockerfiles the image workflows build: every
-// _build-image.yml call's `file:`, every `docker build` context. It also
-// holds the build-args each call passes.
+// _build-image.yml call's `file:`, every docker/build-push-action step's
+// `file:` and every docker, podman or buildah build's `-f`/`--file` or
+// context, outside _build-image.yml itself, whose `file:` is its callers'.
+// An image workflow that resolves none, or a build whose Dockerfile it
+// cannot resolve, is a finding. It also holds the build-args each call
+// passes.
 func (tree exactTree) imageBuilds() (dockerfiles []string, findings []string) {
 	for _, name := range slices.Sorted(maps.Keys(exactImageWorkflows)) {
 		where := exactWorkflowDir + "/" + name
 		wf := tree.workflows[name]
+		resolved := 0
 		for _, jobName := range slices.Sorted(maps.Keys(wf.Jobs)) {
 			job := wf.Jobs[jobName]
 			if job.Uses == "./"+exactWorkflowDir+"/_build-image.yml" {
@@ -644,6 +912,7 @@ func (tree exactTree) imageBuilds() (dockerfiles []string, findings []string) {
 					findings = append(findings, fmt.Sprintf("%s job %s: [image] builds Dockerfile %q, which this guard cannot resolve to a file", where, jobName, file))
 				} else {
 					dockerfiles = append(dockerfiles, file)
+					resolved++
 				}
 				args, _ := job.With["build-args"].(string)
 				for _, line := range strings.Split(args, "\n") {
@@ -659,21 +928,41 @@ func (tree exactTree) imageBuilds() (dockerfiles []string, findings []string) {
 					}
 				}
 			}
+			if name == "_build-image.yml" {
+				continue
+			}
 			for _, step := range job.Steps {
+				if strings.HasPrefix(strings.ToLower(step.Uses), "docker/build-push-action@") {
+					context, _ := step.With["context"].(string)
+					file, _ := step.With["file"].(string)
+					if file == "" {
+						file = path.Join(cmp.Or(context, "."), "Dockerfile")
+					}
+					if exactDynamic(file) {
+						findings = append(findings, fmt.Sprintf("%s job %s: [image] step %q builds Dockerfile %q, which this guard cannot resolve to a file", where, jobName, step.Name, file))
+						continue
+					}
+					dockerfiles = append(dockerfiles, file)
+					resolved++
+				}
 				for _, line := range exactCode(step.Run) {
-					loc := exactDockerBuild.FindStringIndex(line)
+					loc := exactImageBuild.FindStringIndex(line)
 					if loc == nil {
 						continue
 					}
 					fields := strings.Fields(line[loc[1]:])
 					file := ""
-					for i := 0; i+1 < len(fields); i++ {
-						if fields[i] == "-f" || fields[i] == "--file" {
+					for i, f := range fields {
+						switch {
+						case (f == "-f" || f == "--file") && i+1 < len(fields):
 							file = exactUnquote(fields[i+1])
+						case strings.HasPrefix(f, "-f=") || strings.HasPrefix(f, "--file="):
+							_, v, _ := strings.Cut(f, "=")
+							file = exactUnquote(v)
 						}
 					}
 					if len(fields) == 0 {
-						findings = append(findings, fmt.Sprintf("%s job %s: [image] `docker build` without a context", where, jobName))
+						findings = append(findings, fmt.Sprintf("%s job %s: [image] an image build without a context: %q", where, jobName, line))
 						continue
 					}
 					context := exactUnquote(fields[len(fields)-1])
@@ -681,12 +970,16 @@ func (tree exactTree) imageBuilds() (dockerfiles []string, findings []string) {
 						file = path.Join(context, "Dockerfile")
 					}
 					if strings.HasPrefix(context, "-") || exactDynamic(file) {
-						findings = append(findings, fmt.Sprintf("%s job %s: [image] `docker build` whose Dockerfile this guard cannot resolve: %q", where, jobName, line))
+						findings = append(findings, fmt.Sprintf("%s job %s: [image] an image build whose Dockerfile this guard cannot resolve: %q", where, jobName, line))
 						continue
 					}
 					dockerfiles = append(dockerfiles, file)
+					resolved++
 				}
 			}
+		}
+		if resolved == 0 && name != "_build-image.yml" {
+			findings = append(findings, fmt.Sprintf("%s: [image] classified as an image workflow and builds no Dockerfile this guard resolves — the build moved where this guard cannot see it", where))
 		}
 	}
 	slices.Sort(dockerfiles)
@@ -746,6 +1039,10 @@ func parseExactDockerfile(text string) []dockerInstruction {
 }
 
 // exactDockerfileFindings holds one Dockerfile an image workflow builds.
+// Every go build, in an instruction or a heredoc body, is probed later in
+// its stage; no iterion package is go installed; every COPY --from or RUN
+// --mount from names a stage of this file, so an image's binary comes from
+// a build this rule reads.
 func exactDockerfileFindings(t *testing.T, root, rel string, probe string) []string {
 	t.Helper()
 	instrs := parseExactDockerfile(string(mustRead(t, filepath.Join(root, rel))))
@@ -756,10 +1053,28 @@ func exactDockerfileFindings(t *testing.T, root, rel string, probe string) []str
 		out          string
 	}
 	var builds []built
+	stages := map[string]bool{}
 	probed := map[int]map[string]int{} // stage → probed path → instruction index
+	compiled := func(where string, i int, d dockerInstruction, line string) {
+		if exactGoBuild.MatchString(line) {
+			outs := exactOutputFlag.FindAllStringSubmatch(line, -1)
+			if len(outs) == 0 {
+				findings = append(findings, fmt.Sprintf("%s: [probe] go build without -o: the probe cannot name what it built", where))
+			}
+			for _, m := range outs {
+				builds = append(builds, built{d.stage, i, exactUnquote(m[1])})
+			}
+		}
+		for _, target := range exactIterionInstalls(line) {
+			findings = append(findings, fmt.Sprintf("%s: [probe] go install %s: an iterion binary is built with go build -o and probed, never installed unprobed", where, target))
+		}
+	}
 	for i, d := range instrs {
 		where := fmt.Sprintf("%s instruction %d", rel, i+1)
 		findings = append(findings, exactLineFindings(where, d.text)...)
+		if m := exactEnvGoflagsOld.FindStringSubmatch(d.text); m != nil {
+			findings = append(findings, exactGoflagsFindings(where, strings.TrimSpace(m[1]))...)
+		}
 		if m := exactDockerArg.FindStringSubmatch(d.text); m != nil {
 			args[m[1]] = m[2]
 			if exactArgFeedsTags.MatchString(m[1]) {
@@ -771,23 +1086,19 @@ func exactDockerfileFindings(t *testing.T, root, rel string, probe string) []str
 				findings = append(findings, fmt.Sprintf("%s: [image] stage FROM ${ITERION_IMAGE} defaults to %q, not the iterion image the probed Dockerfile builds", where, args["ITERION_IMAGE"]))
 			}
 		}
-		if regexp.MustCompile(`\bgo\s+build\b`).MatchString(d.text) {
-			outs := exactOutputFlag.FindAllStringSubmatch(d.text, -1)
-			if len(outs) == 0 {
-				findings = append(findings, fmt.Sprintf("%s: [probe] go build without -o: the probe cannot name what it built", where))
+		for _, m := range exactCopyFrom.FindAllStringSubmatch(d.text, -1) {
+			if !exactCopyOrRun.MatchString(d.text) {
+				break
 			}
-			for _, m := range outs {
-				builds = append(builds, built{d.stage, i, exactUnquote(m[1])})
-			}
-		}
-		if m := regexp.MustCompile(`\bgo\s+install\s+(.*)$`).FindStringSubmatch(d.text); m != nil {
-			for _, target := range strings.Fields(m[1]) {
-				target = exactUnquote(target)
-				if strings.HasPrefix(target, "./") || strings.HasPrefix(strings.ToLower(target), "github.com/socialgouv/iterion") {
-					findings = append(findings, fmt.Sprintf("%s: [probe] go install %s: an iterion binary is built with go build -o and probed, never installed unprobed", where, target))
-				}
+			from := strings.ToLower(exactUnquote(m[1]))
+			if index, err := strconv.Atoi(from); !stages[from] && (err != nil || index < 0 || index >= d.stage) {
+				findings = append(findings, fmt.Sprintf("%s: [image] reads --from=%s, which names no earlier stage of this file: a binary taken from another image is never probed", where, m[1]))
 			}
 		}
+		if m := exactStageAlias.FindStringSubmatch(d.text); m != nil {
+			stages[strings.ToLower(m[1])] = true
+		}
+		compiled(where, i, d, d.text)
 		switch d.heredoc {
 		case "":
 		case exactProbeHeredocMarker:
@@ -807,7 +1118,9 @@ func exactDockerfileFindings(t *testing.T, root, rel string, probe string) []str
 			}
 		default:
 			for j, line := range exactCode(d.body) {
-				findings = append(findings, exactLineFindings(fmt.Sprintf("%s heredoc line %d", where, j+1), line)...)
+				lineWhere := fmt.Sprintf("%s heredoc line %d", where, j+1)
+				findings = append(findings, exactLineFindings(lineWhere, line)...)
+				compiled(lineWhere, i, d, line)
 			}
 		}
 	}
@@ -826,7 +1139,7 @@ func exactSourceFindings(t *testing.T, root string) (findings []string, covered 
 	t.Helper()
 	tree := readExactTree(t, root)
 	covered = map[string]string{}
-	findings = append(findings, tree.classificationFindings()...)
+	findings = append(findings, tree.classificationFindings(t)...)
 
 	var taskRoots []string
 	for _, name := range slices.Sorted(maps.Keys(exactBinaryWorkflows)) {
@@ -883,7 +1196,7 @@ func exactSourceFindings(t *testing.T, root string) (findings []string, covered 
 }
 
 // TestNoReleaseBuildCanBeHandedTheExactTag is the source guard of ADR-181
-// D1 over this tree: every workflow that uploads or pushes is classified,
+// D1 over this tree: every workflow that ships or builds is classified,
 // every shipped build's sources — the workflows, the Dockerfiles they build
 // with their ENV and ARGs, the Taskfile tasks desktop-release calls and the
 // wails.json wails reads, scripts/build.sh — name no iterion_exact tag by any

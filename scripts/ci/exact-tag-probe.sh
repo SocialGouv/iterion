@@ -20,7 +20,8 @@
 # slice before lipo merges them — the --before-lipo form does that. Installed
 # as `lipo` ahead of the real one on PATH, it probes every input of a
 # `lipo -create`, appends their paths to SLICES_FILE, then runs REAL_LIPO with
-# the unchanged arguments; any other lipo invocation passes straight through.
+# the unchanged arguments. It refuses `lipo -replace`, which adds a slice it
+# does not probe; any other lipo invocation passes straight through.
 #
 # Callers: .github/workflows/release.yml, .github/workflows/desktop-release.yml
 # and Dockerfile, which runs a byte-identical copy of this file from a heredoc
@@ -81,7 +82,13 @@ if [ "${1-}" = "--before-lipo" ]; then
 	shift 4
 	create=false
 	for arg in "$@"; do
-		if [ "$arg" = "-create" ]; then create=true; fi
+		case $arg in
+		-create) create=true ;;
+		-replace)
+			echo "exact-tag-probe: lipo -replace adds a slice this hook does not probe, refusing" >&2
+			exit 1
+			;;
+		esac
 	done
 	if [ "$create" = false ]; then
 		exec "$real_lipo" "$@"
