@@ -286,7 +286,9 @@ to the bot's name jumps to it.
 the schedule cron of a scheduled bot, the merge-gate posture of a repository
 enabled for the first time, and the issue labels that start the bots; the
 review shows what will be provisioned (events, commands, who the bot posts
-as, the delivery address, missing secrets) before **Enable**. The drawer's
+as, the delivery address, the forge token each bot reads — the
+connection's, which **Enable** pins) before **Enable**. The bot's other
+secrets are its checklist's step 4. The drawer's
 state is in the URL (`?add=1&repos=…`), so a link reopens it. A repository
 page offers the same flow the other way round: **Add bots** picks several
 bots for that repository.

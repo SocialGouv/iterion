@@ -213,10 +213,11 @@ export interface EnablePreviewModel {
   scopes: Array<{ scope: string; reason: string }>;
   /** Slash-commands the bots add to the webhook. */
   commands: Array<{ command: string; botId: string }>;
-  /** Secret bindings the bots need; `missing` when the team has no secret
-   *  by that name (never flagged when the secret list is unknown). */
-  secrets: Array<{ botId: string; secret: string; missing: boolean }>;
-  hasMissingSecrets: boolean;
+  /** The workflow-secret name each bot reads its forge token under. Enable
+   *  pins the connection's token there (a webhook override, and a bot binding
+   *  unless the connection mints per-repository bots) or refuses the enable: it is never a
+   *  team secret the operator has to provide. */
+  secrets: Array<{ botId: string; secret: string }>;
   /** Who the bots post as; `projectBot` = a per-repository bot iterion mints
    *  at enable, whose `handle` is empty until the first enable. */
   identity: { handle: string; provider: string; baseUrl: string; projectBot: boolean } | null;
@@ -231,12 +232,9 @@ export interface EnablePreviewModel {
 /**
  * Normalize the dry-run response into what the review step renders.
  * Every field degrades gracefully when absent (older servers).
- * `knownSecretNames` null = the secret list couldn't be read — don't
- * flag anything as missing on unknown data.
  */
 export function buildEnablePreviewModel(
   preview: ForgeEnablePreview | null | undefined,
-  knownSecretNames: string[] | null,
 ): EnablePreviewModel | null {
   if (!preview) return null;
   const native = preview.forge_native_events ?? [];
@@ -253,7 +251,6 @@ export function buildEnablePreviewModel(
   const secrets = (preview.secrets ?? []).map((s) => ({
     botId: s.bot_id,
     secret: s.secret,
-    missing: knownSecretNames !== null && !knownSecretNames.includes(s.secret),
   }));
   const identity =
     preview.identity?.handle || preview.identity?.project_bot
@@ -270,7 +267,6 @@ export function buildEnablePreviewModel(
     scopes,
     commands,
     secrets,
-    hasMissingSecrets: secrets.some((s) => s.missing),
     identity,
     hookBaseUrl: preview.hook_base_url ?? null,
     conflicts,

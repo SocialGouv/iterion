@@ -12,7 +12,6 @@ import {
   listForgeConnections,
   listTeamForgeRepos,
 } from "@/api/forgeConnections";
-import { listTeamSecrets } from "@/api/secrets";
 import { Badge, Button, Drawer, InlineBanner } from "@/components/ui";
 import { errorMessage } from "@/lib/errorHints";
 import { isRepoCapable } from "@/lib/triggers";
@@ -85,14 +84,6 @@ export default function AddToRepoDrawer({
     queryFn: () => listForgeConnections(teamID),
     enabled: q.open,
   });
-  // Team secret names for the review's missing-secret flags; an unreadable
-  // list flags nothing (null), it never guesses.
-  const secretsQuery = useQuery({
-    queryKey: ["team-secrets", teamID],
-    queryFn: () => listTeamSecrets(teamID),
-    enabled: q.open,
-  });
-  const secretNames = secretsQuery.data ? secretsQuery.data.map((s) => s.name) : null;
 
   const allBots = useBotsStore((s) => s.bots);
   const fetchBots = useBotsStore((s) => s.fetch);
@@ -176,7 +167,6 @@ export default function AddToRepoDrawer({
     mode === "bot-first" ? `Add ${botLabel} to repositories` : `Add bots to ${repoLabel}`;
   const here = `${location}${search ? `?${search}` : ""}`;
   const connectHref = `/integrations/connect?returnTo=${encodeURIComponent(here)}`;
-  const secretsHref = (botID: string) => `/bots/${encodeURIComponent(botID)}?step=secrets`;
 
   const toggle = (value: string) => {
     const next = selection.includes(value)
@@ -369,12 +359,7 @@ export default function AddToRepoDrawer({
         {step === "review" &&
           !nothingLeft &&
           pendingRepos.map((r) => (
-            <RepoReviewCard
-              key={forgeTeamRepoKey(r)}
-              {...cardProps(r)}
-              secretNames={secretNames}
-              secretsHref={secretsHref}
-            />
+            <RepoReviewCard key={forgeTeamRepoKey(r)} {...cardProps(r)} />
           ))}
 
         {step === "done" && (
