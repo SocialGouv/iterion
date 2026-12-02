@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SocialGouv/iterion/pkg/budgetfloor"
 	"github.com/SocialGouv/iterion/pkg/identity"
 	"github.com/SocialGouv/iterion/pkg/platformcfg"
 	"github.com/SocialGouv/iterion/pkg/schedgate"
@@ -141,7 +140,7 @@ func TestRound2ReplacementCreditsOnlyLiveTenantSlot(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := &Server{cfg: Config{Store: replacementRunStore{fakeActiveStore: fakeActiveStore{active: 1}, run: &store.Run{TenantID: tc.tenant, Status: tc.status}}}}
-			d := s.gateConcurrency(context.Background(), identity.Team{ID: "t1", MaxConcurrentRuns: 1}, budgetfloor.Policy{}, launchSubject{ReplacingRunIDs: []string{"old", "old"}})
+			d := s.gateConcurrency(context.Background(), identity.Team{ID: "t1", MaxConcurrentRuns: 1}, gateFloor{}, launchSubject{ReplacingRunIDs: []string{"old", "old"}})
 			if (d == nil) != tc.allow {
 				t.Fatalf("denial=%+v want allow=%v", d, tc.allow)
 			}

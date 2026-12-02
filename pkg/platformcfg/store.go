@@ -404,22 +404,33 @@ func NewResolverFunc[T any](fetch func(ctx context.Context) (*T, error), warn fu
 // Get returns the family record, nil when none is stored (inherit
 // defaults). Never errors: a store failure serves the last-known value.
 func (r *Resolver[T]) Get(ctx context.Context) *T {
+	v, _ := r.Resolve(ctx)
+	return v
+}
+
+// Resolve is Get, also reporting whether the value served is one the store
+// answered. read is false while no read has succeeded since the resolver was
+// built — its first read failed, or the caller's context ended while that
+// read was in flight — and the nil served then is not "nothing stored" but
+// "nothing known". A caller that admits on that nil is failing open, and
+// says so. A resolver with no store reads nothing and reports read.
+func (r *Resolver[T]) Resolve(ctx context.Context) (v *T, read bool) {
 	if r == nil || r.store == nil {
-		return nil
+		return nil, true
 	}
 	for {
 		r.mu.Lock()
 		if !r.fetchedAt.IsZero() && r.now().Sub(r.fetchedAt) < r.ttl {
-			v := r.cached
+			v, read := r.cached, r.ready
 			r.mu.Unlock()
-			return v
+			return v, read
 		}
 		if r.refreshing {
 			if r.ready {
 				// Serve stale rather than queue behind the refresh.
 				v := r.cached
 				r.mu.Unlock()
-				return v
+				return v, true
 			}
 			// Cold start: no value has ever resolved — wait for the
 			// in-flight first read (it is bounded by fetchTimeout) rather
@@ -430,7 +441,7 @@ func (r *Resolver[T]) Get(ctx context.Context) *T {
 			case <-ch:
 				continue // re-evaluate: the refresh committed (or failed)
 			case <-ctx.Done():
-				return nil
+				return nil, false
 			}
 		}
 		r.refreshing = true
@@ -477,9 +488,9 @@ func (r *Resolver[T]) Get(ctx context.Context) *T {
 			r.fetchedAt = r.now()
 			r.ready = true
 		}
-		v := r.cached
+		v, read := r.cached, r.ready
 		r.mu.Unlock()
-		return v
+		return v, read
 	}
 }
 

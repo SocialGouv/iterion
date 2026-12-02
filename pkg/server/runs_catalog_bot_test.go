@@ -310,7 +310,7 @@ type reconcileRateLimiter struct {
 	refundCalls int
 }
 
-func (r *reconcileRateLimiter) allow(key string, cfg authBucketCfg) (bool, time.Duration) {
+func (r *reconcileRateLimiter) allow(key string, cfg authBucketCfg) (bool, time.Duration, error) {
 	r.allowCalls++
 	return r.authRateLimiter.allow(key, cfg)
 }

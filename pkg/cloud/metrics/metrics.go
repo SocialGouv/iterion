@@ -63,7 +63,25 @@ type Registry struct {
 	AuthLoginsTotal         *prometheus.CounterVec // result (success|invalid|locked|password_change_required|error)
 	AuthPasswordResetsTotal *prometheus.CounterVec // step (requested|confirmed)
 	LaunchDeniedTotal       *prometheus.CounterVec // reason (org_suspended|monthly_run_quota_exceeded|…)
-	RunsOrphanRecovered     prometheus.Counter
+	// LaunchGateFailOpenTotal counts the admission checks a launch passed
+	// because a store or the limiter errored (ADR-175 D5), by arm: one
+	// increment per check skipped, so a launch can count an arm more than
+	// once (the gate, then a webhook target's recheck) and may still be
+	// refused by a later check. Never a deliberate bypass. Flat at 0 is a
+	// gate that made every check it was asked to.
+	LaunchGateFailOpenTotal *prometheus.CounterVec // arm
+	// RateLimitFailOpenTotal counts the limiter tiers that admitted a
+	// request because the backend did not answer, by bucket (the limited
+	// route or surface): a route with an account tier asks twice per
+	// request, both under its bucket.
+	RateLimitFailOpenTotal *prometheus.CounterVec // bucket
+	// RateLimitDeniedTotal counts the requests a rate limiter refused, by
+	// bucket. A refused launch (orglaunch) and a refused webhook delivery
+	// (wh) are also in their own series (LaunchDeniedTotal,
+	// WebhookThrottledTotal); a refused connector ingress (wcip) is only
+	// here.
+	RateLimitDeniedTotal *prometheus.CounterVec // bucket
+	RunsOrphanRecovered  prometheus.Counter
 	// OrphanSweepErrors counts sweep-pass steps that could not do their
 	// job (scan failed, lease state unknown, CAS flip failed), by stage.
 	// Flat at 0 with RunsOrphanRecovered also flat is health; a growing
@@ -269,6 +287,38 @@ var launchDeniedReasons = []string{
 	"maintenance_fence",
 }
 
+// launchGateFailOpenArms are the admission gate's fail-open arms (pkg/server's
+// gateFailOpen* constants, which a server test pins equal): the arm label of
+// LaunchGateFailOpenTotal.
+var launchGateFailOpenArms = []string{
+	"team_read",
+	"org_read",
+	"budget_floor_read",
+	"repo_usage",
+	"active_count",
+	"rate_limiter",
+	"allow_run",
+}
+
+// rateLimitBuckets are the routes and surfaces the server's rate limiter is
+// asked about (the bucket argument of pkg/server's rateLimit and
+// limitRoute calls, which a server test pins equal): the bucket label of
+// RateLimitFailOpenTotal and RateLimitDeniedTotal.
+var rateLimitBuckets = []string{
+	"login",
+	"register",
+	"refresh",
+	"pwproof",
+	"legal",
+	"pushsub",
+	"pushtest",
+	"orglaunch",
+	"wh",
+	"wcip",
+	"csip",
+	"cs",
+}
+
 // The dispositions of one pull-forward probe, each counted at the ONE site
 // that knows it:
 //
@@ -385,6 +435,18 @@ func New() *Registry {
 		Name: "iterion_launch_denied_total",
 		Help: "Run launches denied by the admission gate, by stable reason token.",
 	}, []string{"reason"})
+	r.LaunchGateFailOpenTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "iterion_launch_gate_fail_open_total",
+		Help: "Admission checks a launch passed because a store or the rate limiter errored, by arm (one per check skipped; the launch may still be refused later).",
+	}, []string{"arm"})
+	r.RateLimitFailOpenTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "iterion_ratelimit_fail_open_total",
+		Help: "Rate-limiter tiers that admitted a request because the backend did not answer, by bucket.",
+	}, []string{"bucket"})
+	r.RateLimitDeniedTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "iterion_ratelimit_denied_total",
+		Help: "Requests a rate limiter refused (429), by bucket.",
+	}, []string{"bucket"})
 	r.RunsOrphanRecovered = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "iterion_runs_orphan_recovered_total",
 		Help: "Stranded queued/running runs the sweeper flipped to failed_resumable.",
@@ -471,7 +533,8 @@ func New() *Registry {
 		r.RunnerAdmissionRejected, r.RolloutEpochRegression,
 		r.WebhookDeliveriesTotal, r.WebhookThrottledTotal,
 		r.AuthLoginsTotal, r.AuthPasswordResetsTotal,
-		r.LaunchDeniedTotal, r.RunsOrphanRecovered, r.OrphanSweepErrors, r.DLQDepth, r.DLQDepthByPool,
+		r.LaunchDeniedTotal, r.LaunchGateFailOpenTotal, r.RateLimitFailOpenTotal, r.RateLimitDeniedTotal,
+		r.RunsOrphanRecovered, r.OrphanSweepErrors, r.DLQDepth, r.DLQDepthByPool,
 		r.BotOverrideShadowsNewer, r.BotShadowCheckUnavailable, r.BotOverrideUnorderableVersion,
 		r.GatewayAliveRuns, r.GatewayAliveRunsUnavailable,
 		r.RunsUsageWindowBlocked, r.RunsRetryScheduled,
@@ -492,6 +555,12 @@ func New() *Registry {
 func (r *Registry) createRuleChildren() {
 	for _, reason := range launchDeniedReasons {
 		r.LaunchDeniedTotal.WithLabelValues(reason)
+	}
+	for _, arm := range launchGateFailOpenArms {
+		r.LaunchGateFailOpenTotal.WithLabelValues(arm)
+	}
+	for _, bucket := range rateLimitBuckets {
+		r.RateLimitFailOpenTotal.WithLabelValues(bucket)
 	}
 	for _, provider := range webhookProviders {
 		for _, reason := range []string{WebhookThrottledRateLimited, WebhookThrottledQuotaExceeded, WebhookThrottledBacklogFull} {
