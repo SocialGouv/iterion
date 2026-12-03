@@ -397,6 +397,8 @@ pkg/server/workspace_handoff.go	(*WorkspaceHost).completeHandoff	validatedDestin
 pkg/server/workspace_handoff.go	(*WorkspaceHost).createHandoff	LoadRunCtx	1	P5e: an API or background reader, through (*Service).LoadRunCtx (pkg/runview/service_runs.go)
 pkg/server/workspace_handoff.go	(*WorkspaceHost).validatedDestinationRun	LoadRunCtx	1	P5e: an API or background reader, through (*Service).LoadRunCtx (pkg/runview/service_runs.go)
 pkg/store/attempt.go	(*FilesystemRunStore).LoadAttempt	LoadRun	1	store: a store method's own read below the door, under its caller's context
+pkg/store/birth_policy.go	ResolveBirth	loadBirthParent	1	birth: the parent a child birth inherits from, read under the birth's context (ADR-181 D4), through loadBirthParent (pkg/store/birth_policy.go)
+pkg/store/birth_policy.go	loadBirthParent	LoadRun	1	birth: the parent a child birth inherits from, read under the birth's context (ADR-181 D4)
 pkg/store/capacity_count.go	(*FilesystemRunStore).ListAliveRunsForCapacity	filterRunsSortedChecked	1	P5d: a listing, through (*FilesystemRunStore).filterRunsSortedChecked (pkg/store/store_run.go)
 pkg/store/credslot_fs.go	(*FilesystemRunStore).adoptUnledgeredCredSlotHolders	filterRunsSorted	1	P5d: a listing, through (*FilesystemRunStore).filterRunsSorted (pkg/store/store_run.go)
 pkg/store/credslot_fs.go	(*FilesystemRunStore).evictStaleCredSlotHolders	LoadRun	1	P5e: the credential-slot ledger reads each holder's run to judge it stale
@@ -413,13 +415,13 @@ pkg/store/mongo/irblobs.go	(*Store).GetIRBlob	LoadRun	2	store: a store method's 
 pkg/store/mongo/output_correction_cas.go	(*Store).RecordOutputCorrectionReceipt	mutateOutputCorrection	1	store: a store's own read below the door, through (*Store).mutateOutputCorrection (pkg/store/mongo/output_correction_cas.go)
 pkg/store/mongo/output_correction_cas.go	(*Store).SetRunOutputCorrectionIf	mutateOutputCorrection	1	store: a store's own read below the door, through (*Store).mutateOutputCorrection (pkg/store/mongo/output_correction_cas.go)
 pkg/store/mongo/output_correction_cas.go	(*Store).mutateOutputCorrection	LoadRun	1	store: a store method's own read below the door, under its caller's context
-pkg/store/mongo/run_create.go	(*Store).CreateRunWithValueFormat	LoadRun	1	store: the parent a child birth inherits from, read under the birth's context (ADR-181 D4)
+pkg/store/mongo/run_create.go	(*Store).CreateRunWithValueFormat	ResolveBirth	1	store: the parent a child birth inherits from, read under the birth's context (ADR-181 D4), through ResolveBirth (pkg/store/birth_policy.go)
 pkg/store/mongo/runs.go	(*Store).UpdateRunStatusCoded	LoadRun	1	store: names the refusal of a status write that matched no document
 pkg/store/mongo/runs.go	(*Store).failRunCheckpointed	LoadRun	1	store: names the refusal of a checkpointed failure that matched no document
 pkg/store/mongo/usage_observation_prototype.go	(*Store).ReserveInitialUsageIf	mutateOutputCorrection	1	store: a store's own read below the door, through (*Store).mutateOutputCorrection (pkg/store/mongo/output_correction_cas.go)
 pkg/store/observe_run.go	ObserveRun	LoadRun	1	door: the load under the binding of the header ObserveRun observed
 pkg/store/observe_run.go	unobservedRunRefusal	LoadRun	1	door: the load that answers a failed observation in the classes LoadRun gives it; it serves no reader
-pkg/store/run_create_fs.go	(*FilesystemRunStore).newRunFromSpec	LoadRun	1	store: the parent a child birth inherits from, read under the birth's context (ADR-181 D4)
+pkg/store/run_create_fs.go	(*FilesystemRunStore).newRunFromSpec	ResolveBirth	1	store: the parent a child birth inherits from, read under the birth's context (ADR-181 D4), through ResolveBirth (pkg/store/birth_policy.go)
 pkg/store/run_invocation.go	PrepareRunInvocation	LoadRunWithValueFormat	1	P5e: the existing-run arm of the invocation port reads the run it prepares
 pkg/store/store_artifacts.go	(*FilesystemRunStore).LoadLatestArtifact	LoadRun	1	store: a store method's own read below the door, under its caller's context
 pkg/store/store_run.go	(*FilesystemRunStore).CountAliveRunsWithCredFingerprint	filterRunsSorted	1	P5d: a listing, through (*FilesystemRunStore).filterRunsSorted (pkg/store/store_run.go)

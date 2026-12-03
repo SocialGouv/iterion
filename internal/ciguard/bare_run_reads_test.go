@@ -126,6 +126,10 @@ var bareRunReadTags = map[string]struct {
 			return function != "-" && !strings.Contains(function, ".") && !token.IsExported(function)
 		},
 	},
+	"birth": {
+		meaning: "the parent read of a child birth (ADR-181 D4) in the birth port both stores share, pkg/store/birth_policy.go: ResolveBirth is exported only so the Mongo store can call it",
+		allowed: func(file, _ string) bool { return file == bareRunReadBirthPortFile },
+	},
 	"test": {
 		meaning: "test support compiled into test binaries only: a suite reads back the fixture it wrote",
 		allowed: func(file, _ string) bool {
@@ -148,6 +152,10 @@ var bareRunReadTags = map[string]struct {
 }
 
 const bareRunReadCensusFile = "testdata/bare-run-reads.tsv"
+
+// bareRunReadBirthPortFile is the birth port: the one file the birth tag
+// applies to.
+const bareRunReadBirthPortFile = "pkg/store/birth_policy.go"
 
 // bareRunReadSite is one function's bare reads of one kind.
 type bareRunReadSite struct {
@@ -350,7 +358,7 @@ func parseBareRunReadCensus(p string, raw []byte, isRead func(string) bool) (map
 		tag, reason, ok := strings.Cut(fields[4], ": ")
 		spec, known := bareRunReadTags[tag]
 		if !ok || !known || strings.TrimSpace(reason) == "" {
-			return nil, fmt.Errorf("%s:%d: reason %q does not open with a census tag and a colon (door, store, test, P5c, P5d, P5e)", p, n, fields[4])
+			return nil, fmt.Errorf("%s:%d: reason %q does not open with a census tag and a colon (door, store, birth, test, P5c, P5d, P5e)", p, n, fields[4])
 		}
 		if !spec.allowed(site.file, site.function) {
 			return nil, fmt.Errorf("%s:%d: the %s tag (%s) does not apply to %s %s", p, n, tag, spec.meaning, site.file, site.function)
@@ -910,6 +918,7 @@ func TestBareRunReadCensusRefusesAMisleadingLine(t *testing.T) {
 		"pkg/store/mongo/x.go\t(*Store).GetIRBlob\tLoadRun\t1\tstore: a read\n",
 		"pkg/store/x.go\tnewRunFromSpec\tLoadRun\t1\tstore: a read\n",
 		"pkg/store/value_format.go\tLoadRunWithValueFormat\tLoadRun\t1\tstore: a read\n",
+		"pkg/store/birth_policy.go\tloadBirthParent\tLoadRun\t1\tbirth: a read\n",
 	} {
 		if _, err := parseBareRunReadCensus("census", []byte("# comment\n\n"+line), isRead); err != nil {
 			t.Errorf("a well-formed line is refused: %v", err)
@@ -925,6 +934,7 @@ func TestBareRunReadCensusRefusesAMisleadingLine(t *testing.T) {
 		"store on the other package's type": "pkg/store/mongo/x.go\t(*FilesystemRunStore).f\tLoadRun\t1\tstore: a read\n",
 		"store outside any function":        "pkg/store/x.go\t-\tLoadRun\t1\tstore: a read\n",
 		"test outside test code":            "pkg/runview/x.go\tf\tLoadRun\t1\ttest: a read\n",
+		"birth outside the birth port":      "pkg/store/run_create.go\tResolveBirth\tLoadRun\t1\tbirth: a read\n",
 		"unknown tag":                       "pkg/runview/x.go\tf\tLoadRun\t1\tP9: a read\n",
 		"untagged reason":                   "pkg/runview/x.go\tf\tLoadRun\t1\ta reader\n",
 		"empty reason":                      "pkg/runview/x.go\tf\tLoadRun\t1\tP5e: \n",
