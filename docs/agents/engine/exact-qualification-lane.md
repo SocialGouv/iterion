@@ -122,3 +122,31 @@ Every binary refuses a higher value as "upgrade required".
 Binaries from P15 on are refused by the floor. Older ones lose access with the
 rotated credentials. A rollback target inside the hold is therefore a v8
 digest. The flip records this on `docs/migrations/v8.md`.
+
+## The read door
+
+ADR-181 D8. `store.ObserveRun(ctx, st, id)` (`pkg/store/observe_run.go`) is
+the one entry point for a fresh read of a run: it observes the data header,
+binds it and its format to `ctx`, loads the run under that binding and returns
+both. A successor born under the same ID in between is refused by the store's
+own load (`ErrRunDataIdentityChanged`), and the returned run is compared with
+the observed header again. On protocol 0 it returns what `LoadRun` returns,
+refusals included, except under a `ctx` carrying another run's binding or
+format (refused: start from `WithoutRunDataBinding`) and, on FS, for a run
+whose `.deleted` marker sits beside its record (`ErrRunDeleted`). Protocol 1
+is read only through it (a bare `LoadRun` answers `ErrRunDataBindingRequired`).
+A store that cannot observe a header is refused, never read unbound. On FS the
+observation takes the run's write lock: it leaves a lock file even for an
+absent ID, and waits up to 10 s on a held or unwritable lock whatever `ctx`.
+
+`TestBareRunReadsAreOnTheCensus` (`internal/ciguard`) counts, per function of
+every non-test `.go` file, the bare reads `LoadRun`, `LoadRunForListing`,
+`ListRunWindow` and `store.LoadRunWithValueFormat`, and holds them to
+`internal/ciguard/testdata/bare-run-reads.tsv` both ways. A function that
+hands on the run record it read bare is a relay: a result whose type holds it
+(a pointer, a slice, a struct field), or a callback it passes it to. Each
+reference to a relay counts as a bare read too (an unexported one in its
+package), to a fixed point. A reason
+opens with its tag: `door`, `store`, `test`, or the follow-up that clears the
+line, `P5c` (#3950), `P5d` (#3951) or `P5e` (#3952). A new fresh read goes
+through the door; a migration drops its line.

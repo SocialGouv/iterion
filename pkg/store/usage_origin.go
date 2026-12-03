@@ -166,7 +166,7 @@ func ReadReceiptsForOrigin(ctx context.Context, runs RunStore, origin UsageOrigi
 	if err != nil {
 		return nil, err
 	}
-	r, err := runs.LoadRun(ctx, origin.RunID)
+	_, r, err := ObserveRun(ctx, runs, origin.RunID)
 	if err != nil {
 		return nil, err
 	}

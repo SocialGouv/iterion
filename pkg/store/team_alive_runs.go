@@ -42,10 +42,10 @@ func (s *FilesystemRunStore) ListAliveRunsForTeam(ctx context.Context, teamID st
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		run, err := s.LoadRun(ctx, id)
+		_, run, err := ObserveRun(ctx, s, id)
 		if err != nil {
 			// A concurrent completed deletion is harmless. An existing incomplete or
-			// corrupt directory remains unknown, even when LoadRun says not found.
+			// corrupt directory remains unknown, even when the read says not found.
 			if s.runDeleted(id) {
 				continue
 			}
