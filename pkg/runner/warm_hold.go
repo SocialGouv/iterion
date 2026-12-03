@@ -149,7 +149,7 @@ func (r *Runner) awaitWarm(ctx context.Context, msg *queue.RunMessage, held *run
 	idCtx := store.WithIdentity(context.WithoutCancel(ctx), msg.TenantID, msg.OwnerID)
 	hold := store.WarmHold{
 		Since: since, Until: since.Add(window).Truncate(time.Millisecond), NodeID: held.NodeID(), InteractionID: held.InteractionID(),
-		Pool: msg.RunnerPool, RunnerID: r.cfg.RunnerID,
+		Pool: msg.RunnerPool, RunnerID: r.cfg.RunnerID, PauseSeq: held.PauseSeq(),
 	}
 	// Subscribed before the hold is recorded: once the hold reads live, a
 	// request that finds no subscriber means its runner is gone.

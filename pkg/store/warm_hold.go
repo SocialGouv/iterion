@@ -34,6 +34,12 @@ type WarmHold struct {
 	Pool string `json:"pool,omitempty" bson:"pool,omitempty"`
 	// RunnerID names the runner pod that holds the run, for operators.
 	RunnerID string `json:"runner_id,omitempty" bson:"runner_id,omitempty"`
+	// PauseSeq is the seq of the run_paused event that opened the held
+	// pause. Every claim of that pause emits a run_resumed after it and
+	// every earlier claim one before it: an answer read against this hold
+	// tells the pause it was for from any later one — a review gate waits
+	// again on the same interaction — by the run_resumed events past it.
+	PauseSeq int64 `json:"pause_seq" bson:"pause_seq"`
 }
 
 // ErrWarmHoldInvalid marks a hold that is refused before any write.
@@ -45,6 +51,9 @@ func ValidateWarmHold(h WarmHold) error {
 	switch {
 	case strings.TrimSpace(h.NodeID) == "":
 		return fmt.Errorf("%w: no node", ErrWarmHoldInvalid)
+	case h.PauseSeq <= 0:
+		// A pause's run_paused follows at least its run_started.
+		return fmt.Errorf("%w: pause_seq %d names no run_paused event", ErrWarmHoldInvalid, h.PauseSeq)
 	case h.Since.IsZero() || h.Until.IsZero():
 		return fmt.Errorf("%w: since and until are required", ErrWarmHoldInvalid)
 	case !h.Until.After(h.Since):

@@ -82,12 +82,23 @@ func newWarmPublisherRig(t *testing.T, held bool) *warmPublisherRig {
 	if err := st.UpdateRunStatus(g.ctx, g.runID, store.RunStatusRunning, ""); err != nil {
 		t.Fatal(err)
 	}
+	// A history with an earlier pause, claimed by an earlier answer, before
+	// the pause the hold serves: its run_resumed is no claim of this one.
+	for _, typ := range []store.EventType{store.EventRunStarted, store.EventRunPaused, store.EventRunResumed} {
+		if _, err := st.AppendEvent(g.ctx, g.runID, store.Event{Type: typ, Data: map[string]any{"receipt_id": "earlier-answer"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	paused, err := st.AppendEvent(g.ctx, g.runID, store.Event{Type: store.EventRunPaused, NodeID: "gate"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := st.PauseRun(g.ctx, g.runID, &store.Checkpoint{NodeID: "gate", InteractionID: "i-1"}); err != nil {
 		t.Fatal(err)
 	}
 	if held {
 		now := time.Now().UTC().Truncate(time.Millisecond)
-		if ok, err := st.SetWarmHold(g.ctx, g.runID, store.WarmHold{Since: now, Until: now.Add(15 * time.Minute), NodeID: "gate", InteractionID: "i-1", RunnerID: "runner-a"}); err != nil || !ok {
+		if ok, err := st.SetWarmHold(g.ctx, g.runID, store.WarmHold{Since: now, Until: now.Add(15 * time.Minute), NodeID: "gate", InteractionID: "i-1", RunnerID: "runner-a", PauseSeq: paused.Seq}); err != nil || !ok {
 			t.Fatalf("hold: %v %v", ok, err)
 		}
 	}
@@ -336,7 +347,7 @@ func TestParkWarmHold_deadAndRenewedHolds(t *testing.T) {
 		}
 		if parks == 1 {
 			next := cur.WarmHold.Since.Add(time.Second)
-			if ok, err := g.st.SetWarmHold(g.ctx, g.runID, store.WarmHold{Since: next, Until: next.Add(time.Hour), NodeID: "gate", InteractionID: "i-1"}); err != nil || !ok {
+			if ok, err := g.st.SetWarmHold(g.ctx, g.runID, store.WarmHold{Since: next, Until: next.Add(time.Hour), NodeID: "gate", InteractionID: "i-1", PauseSeq: cur.WarmHold.PauseSeq + 2}); err != nil || !ok {
 				t.Errorf("renew: %v %v", ok, err)
 			}
 		}
@@ -414,28 +425,44 @@ func TestSubmitResume_theColdFallbackResumesOnlyTheJudgedPause(t *testing.T) {
 	})
 }
 
-// failingScanStore fails the nth ScanEvents call.
-type failingScanStore struct {
+// failingRangeStore fails the nth LoadEventsRange call, and counts the
+// whole-log scans the answer path makes.
+type failingRangeStore struct {
 	*store.FilesystemRunStore
 	mu    sync.Mutex
 	calls int
 	failN int
+	scans int
 }
 
-func (s *failingScanStore) ScanEvents(ctx context.Context, runID string, visit func(*store.Event) bool) error {
+func (s *failingRangeStore) LoadEventsRange(ctx context.Context, runID string, from, to int64, limit int) ([]*store.Event, error) {
 	s.mu.Lock()
 	s.calls++
 	n := s.calls
 	s.mu.Unlock()
 	if n == s.failN {
-		return errors.New("store brownout")
+		return nil, errors.New("store brownout")
 	}
+	return s.FilesystemRunStore.LoadEventsRange(ctx, runID, from, to, limit)
+}
+
+func (s *failingRangeStore) ScanEvents(ctx context.Context, runID string, visit func(*store.Event) bool) error {
+	s.mu.Lock()
+	s.scans++
+	s.mu.Unlock()
 	return s.FilesystemRunStore.ScanEvents(ctx, runID, visit)
 }
 
+func (s *failingRangeStore) LoadEvents(ctx context.Context, runID string) ([]*store.Event, error) {
+	s.mu.Lock()
+	s.scans++
+	s.mu.Unlock()
+	return s.FilesystemRunStore.LoadEvents(ctx, runID)
+}
+
 // A review gate waits again on the SAME interaction after a turn: the cold
-// fallback is bound to the pause INSTANCE (the claims seen when the answer
-// was read), so neither this answer's own continuation nor another answer's,
+// fallback is bound to the pause INSTANCE (the run_paused event its hold
+// names), so neither this answer's own continuation nor another answer's,
 // paused again on the same interaction, receives it a second time.
 func TestSubmitResume_aSameInteractionRepauseIsAnotherPause(t *testing.T) {
 	claimAndRepause := func(g *warmPublisherRig, t *testing.T, receipt string) {
@@ -477,23 +504,111 @@ func TestSubmitResume_aSameInteractionRepauseIsAnotherPause(t *testing.T) {
 // cold resume on the hope that nothing happened.
 func TestSubmitResume_anUnreadableReceiptIsAnUnknownOutcome(t *testing.T) {
 	g := newWarmPublisherRig(t, true)
-	fs := &failingScanStore{FilesystemRunStore: g.st, failN: 2}
-	g.p.store = fs
+	g.p.store = &failingRangeStore{FilesystemRunStore: g.st, failN: 1}
 	g.fake.answer = func(queue.WarmCommand) (queue.WarmReply, error) { return queue.WarmReply{}, natsq.ErrWarmTimeout }
 	if err := g.resume(t, runview.ResumeSpec{}); err == nil || len(g.published) != 0 {
 		t.Fatalf("SubmitResume: %v, published %d", err, len(g.published))
 	}
 }
 
-// A cold fallback that cannot count the run's claims refuses: it cannot tell
-// the judged pause from a later one.
-func TestSubmitResume_anUncountableFallbackRefuses(t *testing.T) {
+// A cold fallback that cannot read the claims since the pause refuses: it
+// cannot tell the judged pause from a later one.
+func TestSubmitResume_anUnreadableFallbackRefuses(t *testing.T) {
 	g := newWarmPublisherRig(t, true)
-	g.p.store = &failingScanStore{FilesystemRunStore: g.st, failN: 2}
+	g.p.store = &failingRangeStore{FilesystemRunStore: g.st, failN: 1}
 	g.fake.answer = func(queue.WarmCommand) (queue.WarmReply, error) {
 		return queue.WarmReply{Outcome: queue.WarmRefused, Error: "busy"}, nil
 	}
 	if err := g.resume(t, runview.ResumeSpec{}); err == nil || len(g.published) != 0 {
 		t.Fatalf("SubmitResume: %v, published %d", err, len(g.published))
+	}
+}
+
+// judgedReadHookStore runs hook once, right after the first LoadRun: the
+// document an answer is judged against.
+type judgedReadHookStore struct {
+	*store.FilesystemRunStore
+	mu    sync.Mutex
+	calls int
+	hook  func()
+}
+
+func (s *judgedReadHookStore) LoadRun(ctx context.Context, runID string) (*store.Run, error) {
+	r, err := s.FilesystemRunStore.LoadRun(ctx, runID)
+	s.mu.Lock()
+	s.calls++
+	first := s.calls == 1
+	s.mu.Unlock()
+	if first && s.hook != nil {
+		s.hook()
+	}
+	return r, err
+}
+
+// Another answer's continuation claims the run and the review gate waits
+// again on the SAME interaction right after this answer's document was read:
+// the pause it was judged against is the one its hold names, read in that
+// same document, so whatever the holder replies the answer never reaches the
+// next turn.
+func TestSubmitResume_aClaimRightAfterTheJudgedReadIsSeen(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		reply queue.WarmReply
+		err   error
+	}{
+		{"the holder refuses the stale revision", queue.WarmReply{Outcome: queue.WarmRefused, Error: "revision moved"}, nil},
+		{"no holder", queue.WarmReply{}, natsq.ErrWarmNoHolder},
+		{"a lost reply", queue.WarmReply{}, natsq.ErrWarmTimeout},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g := newWarmPublisherRig(t, true)
+			st := &judgedReadHookStore{FilesystemRunStore: g.st}
+			st.hook = func() {
+				if err := g.st.UpdateRunStatus(g.ctx, g.runID, store.RunStatusRunning, ""); err != nil {
+					t.Error(err)
+				}
+				if _, err := g.st.AppendEvent(g.ctx, g.runID, store.Event{Type: store.EventRunResumed, Data: map[string]any{"in_place": true, "receipt_id": "another-answer"}}); err != nil {
+					t.Error(err)
+				}
+				if _, err := g.st.AppendEvent(g.ctx, g.runID, store.Event{Type: store.EventRunPaused, NodeID: "gate"}); err != nil {
+					t.Error(err)
+				}
+				if err := g.st.PauseRun(g.ctx, g.runID, &store.Checkpoint{NodeID: "gate", InteractionID: "i-1"}); err != nil {
+					t.Error(err)
+				}
+			}
+			g.p.store = st
+			g.fake.answer = func(queue.WarmCommand) (queue.WarmReply, error) { return c.reply, c.err }
+			if err := g.resume(t, runview.ResumeSpec{ReceiptID: "this-answer"}); err == nil || len(g.published) != 0 {
+				t.Fatalf("SubmitResume: %v, published %d — the answer judged on turn N resumed turn N+1", err, len(g.published))
+			}
+		})
+	}
+}
+
+// The answer path reads no run's whole event log: a continuation reads
+// nothing, and a fallback only the events past its pause.
+func TestSubmitResume_theAnswerPathScansNoWholeLog(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		reply queue.WarmReply
+		err   error
+	}{
+		{"continued", queue.WarmReply{Outcome: queue.WarmContinued}, nil},
+		{"a lost reply, then cold", queue.WarmReply{}, natsq.ErrWarmTimeout},
+		{"refused, then cold", queue.WarmReply{Outcome: queue.WarmRefused, Error: "busy"}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g := newWarmPublisherRig(t, true)
+			st := &failingRangeStore{FilesystemRunStore: g.st}
+			g.p.store = st
+			g.fake.answer = func(queue.WarmCommand) (queue.WarmReply, error) { return c.reply, c.err }
+			if err := g.resume(t, runview.ResumeSpec{}); err != nil {
+				t.Fatalf("SubmitResume: %v", err)
+			}
+			if st.scans != 0 {
+				t.Fatalf("%d whole-log read(s) on the answer path", st.scans)
+			}
+		})
 	}
 }

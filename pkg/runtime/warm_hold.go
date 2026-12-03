@@ -35,6 +35,7 @@ type HeldSandbox struct {
 	nodeID        string
 	interactionID string
 	pausedAt      time.Time
+	pauseSeq      int64
 	active        *activeSandbox
 	closers       sandboxClosers
 	// attachmentsAtHold are the run's attachments when its pause was held,
@@ -54,6 +55,11 @@ func (h *HeldSandbox) InteractionID() string { return h.interactionID }
 
 // PausedAt is when the pause was persisted.
 func (h *HeldSandbox) PausedAt() time.Time { return h.pausedAt }
+
+// PauseSeq is the seq of the run_paused event that opened the pause: every
+// claim of this pause emits a run_resumed after it, every earlier claim one
+// before it.
+func (h *HeldSandbox) PauseSeq() int64 { return h.pauseSeq }
 
 // WarmHolder takes the sandbox of a run that paused at a warm-eligible human
 // gate. Returning true takes ownership: the engine tears nothing down, and
@@ -115,6 +121,7 @@ func (e *Engine) TeardownHeldSandbox(ctx context.Context, h *HeldSandbox) {
 type warmPause struct {
 	runID, nodeID, interactionID string
 	at                           time.Time
+	seq                          int64
 }
 
 // warmEligible decides which pauses may stay warm. ADR-183 decides human
@@ -134,12 +141,20 @@ func warmEligible(wf *ir.Workflow, rs *runState, nodeID string, info pauseInfo) 
 }
 
 // notePause records a persisted pause for the next teardown, when the engine
-// has a warm holder and the pause is eligible.
-func (e *Engine) notePause(rs *runState, nodeID, interactionID string, info pauseInfo) {
+// has a warm holder and the pause is eligible. paused is the pause's
+// run_paused event: a pause whose seq the store did not report is parked at
+// once, as an answer could not be bound to it.
+func (e *Engine) notePause(rs *runState, nodeID, interactionID string, info pauseInfo, paused *store.Event) {
 	if e.warmHolder == nil || !warmEligible(e.workflow, rs, nodeID, info) {
 		return
 	}
-	e.warmPause = &warmPause{runID: rs.runID, nodeID: nodeID, interactionID: interactionID, at: time.Now().UTC()}
+	if paused == nil || paused.Seq <= 0 {
+		if e.logger != nil {
+			e.logger.Warn("runtime: run %s: its pause at %q is parked at once — the store reported no seq for its run_paused event", rs.runID, nodeID)
+		}
+		return
+	}
+	e.warmPause = &warmPause{runID: rs.runID, nodeID: nodeID, interactionID: interactionID, at: time.Now().UTC(), seq: paused.Seq}
 }
 
 // offerWarmHold hands a sandbox whose run just paused at a warm-eligible
@@ -151,7 +166,7 @@ func (e *Engine) offerWarmHold(ctx context.Context, runID string, active *active
 		return false
 	}
 	h := &HeldSandbox{
-		runID: runID, nodeID: p.nodeID, interactionID: p.interactionID, pausedAt: p.at,
+		runID: runID, nodeID: p.nodeID, interactionID: p.interactionID, pausedAt: p.at, pauseSeq: p.seq,
 		active: active, closers: c,
 	}
 	if e.store != nil && e.store.Root() == "" {

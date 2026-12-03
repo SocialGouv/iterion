@@ -65,7 +65,7 @@ func (g *evictorRig) hold(runID, pool string, since time.Time) {
 	if err := g.st.PauseRun(ctx, runID, &store.Checkpoint{NodeID: "gate", InteractionID: "i-" + runID}); err != nil {
 		g.t.Fatal(err)
 	}
-	if ok, err := g.st.SetWarmHold(ctx, runID, store.WarmHold{Since: since, Until: since.Add(time.Hour), NodeID: "gate", InteractionID: "i-" + runID, Pool: pool}); err != nil || !ok {
+	if ok, err := g.st.SetWarmHold(ctx, runID, store.WarmHold{Since: since, Until: since.Add(time.Hour), NodeID: "gate", InteractionID: "i-" + runID, Pool: pool, PauseSeq: 3}); err != nil || !ok {
 		g.t.Fatalf("hold %s: %v %v", runID, ok, err)
 	}
 }

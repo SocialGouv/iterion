@@ -32,7 +32,7 @@ func RunWarmHoldConformance(t *testing.T, s store.RunStore) {
 		}
 	}
 	holdAt := func(since time.Time, pool, interaction string) store.WarmHold {
-		return store.WarmHold{Since: since, Until: since.Add(15 * time.Minute), NodeID: "approval", InteractionID: interaction, Pool: pool, RunnerID: "runner-a"}
+		return store.WarmHold{Since: since, Until: since.Add(15 * time.Minute), NodeID: "approval", InteractionID: interaction, Pool: pool, RunnerID: "runner-a", PauseSeq: 7}
 	}
 	load := func(t *testing.T, id string) *store.Run {
 		t.Helper()
@@ -80,14 +80,20 @@ func RunWarmHoldConformance(t *testing.T, s store.RunStore) {
 			t.Fatalf("the hold is not live: %+v", got.WarmHold)
 		}
 		if !got.WarmHold.Since.Equal(h.Since) || !got.WarmHold.Until.Equal(h.Until) || got.WarmHold.NodeID != h.NodeID ||
-			got.WarmHold.InteractionID != h.InteractionID || got.WarmHold.Pool != h.Pool || got.WarmHold.RunnerID != h.RunnerID {
+			got.WarmHold.InteractionID != h.InteractionID || got.WarmHold.Pool != h.Pool || got.WarmHold.RunnerID != h.RunnerID ||
+			got.WarmHold.PauseSeq != h.PauseSeq {
 			t.Fatalf("the hold did not round-trip: wrote %+v, read %+v", h, *got.WarmHold)
 		}
 		if got.WarmHoldLive(h.Until) {
 			t.Fatal("a hold is still live at its until")
 		}
-		if _, err := ws.SetWarmHold(ctx, id, store.WarmHold{Since: now, Until: now, NodeID: "approval"}); !errors.Is(err, store.ErrWarmHoldInvalid) {
+		if _, err := ws.SetWarmHold(ctx, id, store.WarmHold{Since: now, Until: now, NodeID: "approval", PauseSeq: 7}); !errors.Is(err, store.ErrWarmHoldInvalid) {
 			t.Fatalf("an empty window was accepted: %v", err)
+		}
+		nameless := holdAt(now, "", "i-1")
+		nameless.PauseSeq = 0
+		if _, err := ws.SetWarmHold(ctx, id, nameless); !errors.Is(err, store.ErrWarmHoldInvalid) {
+			t.Fatalf("a hold naming no run_paused event was accepted: %v", err)
 		}
 	})
 
@@ -224,7 +230,7 @@ func RunWarmHoldConformance(t *testing.T, s store.RunStore) {
 		}
 		const expired = "warm-list-expired"
 		paused(t, expired, "i-x")
-		if !set(t, expired, store.WarmHold{Since: at.Add(-time.Hour), Until: at.Add(-time.Minute), NodeID: "approval", InteractionID: "i-x"}) {
+		if !set(t, expired, store.WarmHold{Since: at.Add(-time.Hour), Until: at.Add(-time.Minute), NodeID: "approval", InteractionID: "i-x", PauseSeq: 7}) {
 			t.Fatal("hold refused")
 		}
 		const left = "warm-list-left"

@@ -282,6 +282,20 @@ func TestWarmPause_aContinuationThatPausesAgainIsHeldAgain(t *testing.T) {
 	if pods, shutdowns := f.d.counts(); pods != 1 || shutdowns != 0 {
 		t.Fatalf("%d pod(s), %d shutdown(s), want one pod still up", pods, shutdowns)
 	}
+	// Each hold names the run_paused event that opened its pause, and the
+	// claim of the first lies between the two: what binds an answer to the
+	// pause it was read for.
+	pausedEvts := eventsOf(t, f.s, runID, store.EventRunPaused)
+	resumedEvts := eventsOf(t, f.s, runID, store.EventRunResumed)
+	if len(pausedEvts) != 2 || len(resumedEvts) != 1 {
+		t.Fatalf("%d run_paused, %d run_resumed, want 2 and 1", len(pausedEvts), len(resumedEvts))
+	}
+	if first.PauseSeq() != pausedEvts[0].Seq || second.PauseSeq() != pausedEvts[1].Seq {
+		t.Fatalf("held pause seqs %d, %d, want the run_paused seqs %d, %d", first.PauseSeq(), second.PauseSeq(), pausedEvts[0].Seq, pausedEvts[1].Seq)
+	}
+	if c := resumedEvts[0].Seq; c <= first.PauseSeq() || c >= second.PauseSeq() {
+		t.Fatalf("the claim's run_resumed at seq %d is not between the pauses %d and %d", c, first.PauseSeq(), second.PauseSeq())
+	}
 }
 
 // Which pauses may stay warm (ADR-183: human gates): a pause the run itself
@@ -440,5 +454,39 @@ func TestWarmPause_aDeliverableBeforeTheGateKeepsTheContinuationWarm(t *testing.
 	r := mustLoadRun(t, f.s, runID)
 	if err := eng(WithAdoptedSandbox(holder.last(t)), WithInPlaceResume(InPlaceResume{ExpectedCASVersion: r.CASVersion})).Resume(ctx, runID, map[string]any{"ok": true}); err != nil {
 		t.Fatalf("continuation after a deliverable: %v, want it in place", err)
+	}
+}
+
+// seqlessPauseStore reports its run_paused events without a seq.
+type seqlessPauseStore struct{ *store.FilesystemRunStore }
+
+func (s seqlessPauseStore) AppendEvent(ctx context.Context, runID string, evt store.Event) (*store.Event, error) {
+	persisted, err := s.FilesystemRunStore.AppendEvent(ctx, runID, evt)
+	if err == nil && persisted != nil && persisted.Type == store.EventRunPaused {
+		cp := *persisted
+		cp.Seq = 0
+		return &cp, nil
+	}
+	return persisted, err
+}
+
+// A pause whose run_paused seq the store did not report is parked at once:
+// no answer could be bound to it, so it is never held.
+func TestWarmPause_aPauseWithNoReportedSeqParksAtOnce(t *testing.T) {
+	f := newWarmFixture(t)
+	fs, err := store.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.s = seqlessPauseStore{fs}
+	holder := &recordingHolder{take: true}
+	if err := f.engine(scratchWorkflow(), WithWarmHolder(holder)).Run(context.Background(), "run-warm-seqless", nil); !errors.Is(err, ErrRunPaused) {
+		t.Fatalf("Run: want ErrRunPaused, got %v", err)
+	}
+	if len(holder.offers) != 0 {
+		t.Fatalf("a pause with no seq was offered to the holder: %+v", holder.offers[0])
+	}
+	if pods, shutdowns := f.d.counts(); pods != 1 || shutdowns != 1 {
+		t.Fatalf("%d pod(s), %d shutdown(s), want the pause parked", pods, shutdowns)
 	}
 }

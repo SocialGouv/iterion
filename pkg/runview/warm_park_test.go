@@ -32,7 +32,7 @@ func TestRewind_aRunHeldWarmIsParkedFirst(t *testing.T) {
 	hold := func(t *testing.T, st store.RunStore, runID string) time.Time {
 		t.Helper()
 		now := time.Now().UTC().Truncate(time.Millisecond)
-		if ok, err := store.AsWarmHoldStore(st).SetWarmHold(context.Background(), runID, store.WarmHold{Since: now, Until: now.Add(15 * time.Minute), NodeID: "verify", InteractionID: "int-42", RunnerID: "runner-a"}); err != nil || !ok {
+		if ok, err := store.AsWarmHoldStore(st).SetWarmHold(context.Background(), runID, store.WarmHold{Since: now, Until: now.Add(15 * time.Minute), NodeID: "verify", InteractionID: "int-42", RunnerID: "runner-a", PauseSeq: 3}); err != nil || !ok {
 			t.Fatalf("hold: %v %v", ok, err)
 		}
 		return now
@@ -75,7 +75,7 @@ func TestRewind_aRunHeldWarmIsParkedFirst(t *testing.T) {
 				return err
 			}
 			next := since.Add(time.Second)
-			_, err := ws.SetWarmHold(ctx, id, store.WarmHold{Since: next, Until: next.Add(time.Hour), NodeID: "verify", InteractionID: "int-42"})
+			_, err := ws.SetWarmHold(ctx, id, store.WarmHold{Since: next, Until: next.Add(time.Hour), NodeID: "verify", InteractionID: "int-42", PauseSeq: 3})
 			return err
 		}}
 		if _, err := svc.Rewind(context.Background(), RewindSpec{RunID: runID, NodeID: "implement"}); !errors.Is(err, ErrRunHeldWarm) {

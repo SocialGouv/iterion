@@ -1259,8 +1259,11 @@ stamped `unavailable` and parks at once.
 subject, `iterion.warm.<run_id>`; the holder replies once the run is claimed
 and the answers recorded. No holder or a refusal: the server asks the holder to let
 the run go and resumes it cold — the pause the answer was read for, never a
-later one: a run claimed since (a review gate waiting again on the same
-interaction included) refuses the cold resume. A lost reply is attributed by
+later one. The hold names the `run_paused` event that opened its pause
+(`warm_hold.pause_seq`); a `run_resumed` past it is a claim of that pause, so
+a run claimed since (a review gate waiting again on the same interaction
+included) refuses the cold resume. The check reads only the events past the
+pause, never the run's whole log. A lost reply is attributed by
 the answer's receipt, which the continuation stamps on its `run_resumed`:
 found, the run continued; the pause untouched, it resumes cold; anything else
 is reported as an unknown outcome, never resumed a second time. A continuation also re-asserts the delivery's capacity places (keys,

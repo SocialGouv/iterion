@@ -235,6 +235,21 @@ func TestWarmHold_anAnswerInTheWindowContinuesInPlace(t *testing.T) {
 	if !paused.WarmHoldLive(time.Now()) || paused.WarmHold.RunnerID != "runner-a" || paused.WarmHold.NodeID != "gate" {
 		t.Fatalf("hold %+v, want this runner's, live, at gate", paused.WarmHold)
 	}
+	// The hold names the run_paused event that opened its pause: what binds
+	// an answer to it server side.
+	evs, err := g.st.LoadEvents(context.Background(), g.msg.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pauseSeq int64
+	for _, ev := range evs {
+		if ev.Type == store.EventRunPaused {
+			pauseSeq = ev.Seq
+		}
+	}
+	if pauseSeq == 0 || paused.WarmHold.PauseSeq != pauseSeq {
+		t.Fatalf("hold pause_seq %d, want the run_paused seq %d", paused.WarmHold.PauseSeq, pauseSeq)
+	}
 	reply, err := g.answer(paused.CASVersion)
 	if err != nil || reply.Outcome != queue.WarmContinued {
 		t.Fatalf("answer: %+v, %v — want continued", reply, err)

@@ -45,13 +45,14 @@ var (
 )
 
 // warmJudged is the pause instance a warm answer was sent for: its
-// interaction, and how many claims the run had seen (run_resumed events) when
-// it was read. Every claim emits a run_resumed before any further pause, so a
-// count that moved means the run left this instance — even when it waits
-// again on the same interaction, as a review gate's next turn does.
+// interaction, and the seq of the run_paused event that opened it — read
+// from the hold, in the same document the answer was judged against. Every
+// claim of the pause emits a run_resumed after that event, so one past it
+// means the run left this instance — even when it waits again on the same
+// interaction, as a review gate's next turn does.
 type warmJudged struct {
 	interaction string
-	resumed     int
+	pauseSeq    int64
 }
 
 // tryWarmResume answers a run held warm on its holder. handled true ends the
@@ -95,12 +96,7 @@ func (p *Publisher) tryWarmResume(ctx context.Context, spec runview.ResumeSpec) 
 	if p.resumePoolRefusal(ctx, prior) != nil {
 		return false, nil, nil
 	}
-	// The claims the run has seen, read before the answer can cause one.
-	resumed, err := p.resumedCount(ctx, spec.RunID)
-	if err != nil {
-		return false, nil, nil
-	}
-	judgedPause := &warmJudged{interaction: interaction, resumed: resumed}
+	judgedPause := &warmJudged{interaction: interaction, pauseSeq: prior.WarmHold.PauseSeq}
 	// Every warm answer carries a receipt — the surface's, or one minted
 	// here — which the continuation stamps on its run_resumed: what tells
 	// this answer's continuation from any other when its reply is lost.
@@ -123,7 +119,7 @@ func (p *Publisher) tryWarmResume(ctx context.Context, spec runview.ResumeSpec) 
 	// may even have paused again at another gate, which this answer must
 	// never reach.
 	if err != nil && !errors.Is(err, natsq.ErrWarmNoHolder) {
-		applied, aerr := p.warmReceiptApplied(ctx, spec.RunID, receipt)
+		applied, aerr := p.warmReceiptApplied(ctx, spec.RunID, receipt, judgedPause.pauseSeq)
 		if aerr != nil {
 			return true, nil, fmt.Errorf("cloudpublisher: run %s: the answer's outcome is unknown — its warm holder did not reply (%v) and its receipt could not be read (%v); reload the run before answering again", spec.RunID, err, aerr)
 		}
@@ -156,48 +152,54 @@ func (p *Publisher) letWarmGo(ctx context.Context, runID string, identity store.
 	}
 }
 
-// resumedCount counts the run's claims: its run_resumed events.
-func (p *Publisher) resumedCount(ctx context.Context, runID string) (int, error) {
-	n := 0
-	err := p.store.ScanEvents(ctx, runID, func(ev *store.Event) bool {
+// claimsSince reads the run_resumed events past the run_paused event at
+// pauseSeq: the claims of that pause and of any pause after it. A range read
+// from the pause on — not the run's whole log, and nothing an events TTL has
+// reached.
+func (p *Publisher) claimsSince(ctx context.Context, runID string, pauseSeq int64) ([]*store.Event, error) {
+	events, err := p.store.LoadEventsRange(ctx, runID, pauseSeq+1, 0, 0)
+	if err != nil {
+		return nil, err
+	}
+	var claims []*store.Event
+	for _, ev := range events {
 		if ev.Type == store.EventRunResumed {
-			n++
+			claims = append(claims, ev)
 		}
-		return true
-	})
-	return n, err
+	}
+	return claims, nil
 }
 
 // leftJudgedPause says why r is no longer the pause instance j: another
-// status, another interaction, or a claim since j was read. Nil when r still
-// waits on it. A count it cannot read is a refusal, never a guess.
+// status, another interaction, or a claim of it. Nil when r still waits on
+// it. Claims it cannot read are a refusal, never a guess.
 func (p *Publisher) leftJudgedPause(ctx context.Context, r *store.Run, j *warmJudged) error {
 	if r.Status != store.RunStatusPausedWaitingHuman || r.Checkpoint == nil || r.Checkpoint.InteractionID != j.interaction {
 		return fmt.Errorf("the run is %s, no longer paused at the interaction the answer was for", r.Status)
 	}
-	n, err := p.resumedCount(ctx, r.ID)
+	claims, err := p.claimsSince(ctx, r.ID, j.pauseSeq)
 	if err != nil {
-		return fmt.Errorf("its claims could not be counted: %w", err)
+		return fmt.Errorf("its claims since the pause could not be read: %w", err)
 	}
-	if n != j.resumed {
-		return fmt.Errorf("the run was claimed since the answer was read (%d claim(s), %d before)", n, j.resumed)
+	if len(claims) != 0 {
+		return fmt.Errorf("the pause the answer was for was claimed (run_resumed at seq %d), and the run waits again on the same interaction", claims[0].Seq)
 	}
 	return nil
 }
 
-// warmReceiptApplied reports whether a run_resumed of runID carries receipt.
-func (p *Publisher) warmReceiptApplied(ctx context.Context, runID, receipt string) (bool, error) {
-	found := false
-	err := p.store.ScanEvents(ctx, runID, func(ev *store.Event) bool {
-		if ev.Type == store.EventRunResumed {
-			if r, _ := ev.Data["receipt_id"].(string); r == receipt {
-				found = true
-				return false
-			}
+// warmReceiptApplied reports whether a claim of the pause at pauseSeq, or of
+// one after it, carries receipt.
+func (p *Publisher) warmReceiptApplied(ctx context.Context, runID, receipt string, pauseSeq int64) (bool, error) {
+	claims, err := p.claimsSince(ctx, runID, pauseSeq)
+	if err != nil {
+		return false, err
+	}
+	for _, ev := range claims {
+		if r, _ := ev.Data["receipt_id"].(string); r == receipt {
+			return true, nil
 		}
-		return true
-	})
-	return found, err
+	}
+	return false, nil
 }
 
 // warmCarries reports whether a warm continuation honours everything the

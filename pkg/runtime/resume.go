@@ -4279,8 +4279,10 @@ func (e *Engine) doPause(rs *runState, nodeID string, questions map[string]any, 
 		return err
 	}
 
-	// Emit run_paused.
-	if err := e.emit(rs.ctx, rs.runID, store.EventRunPaused, nodeID, nil); err != nil {
+	// Emit run_paused. Its seq opens the pause instance: every claim of it
+	// emits a run_resumed after it, every earlier claim one before it.
+	pausedEvt, err := e.emitPersisted(rs.ctx, rs.runID, store.EventRunPaused, nodeID, nil)
+	if err != nil {
 		return err
 	}
 
@@ -4334,7 +4336,7 @@ func (e *Engine) doPause(rs *runState, nodeID string, questions map[string]any, 
 	}
 	// Persisted: a warm-eligible pause's sandbox is offered to the warm
 	// holder at the teardown that follows (ADR-183).
-	e.notePause(rs, nodeID, interactionID, info)
+	e.notePause(rs, nodeID, interactionID, info, pausedEvt)
 	return nil
 }
 

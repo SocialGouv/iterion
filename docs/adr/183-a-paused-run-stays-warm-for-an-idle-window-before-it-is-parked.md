@@ -127,9 +127,11 @@ How the decision landed, where it had to choose:
 - **A lost wake falls back cold at once**, not at the window's end. The answer
   goes to the run's warm subject (`iterion.warm.<run_id>`). No holder or a
   refusal sends it down the cold path, after the holder is asked to let the
-  run go, bound to the pause INSTANCE the answer was read for: a run claimed
-  since — every claim emits a `run_resumed`, and a review gate waits again on
-  the same interaction — refuses it. A lost reply is attributed by the
+  run go, bound to the pause INSTANCE the answer was read for: the hold names
+  the seq of the `run_paused` event that opened it, every claim of it emits a
+  `run_resumed` past that seq, and a review gate waits again on the same
+  interaction — so a `run_resumed` past it refuses the cold resume. The check
+  is a range read from the pause on, never a scan of the run's log. A lost reply is attributed by the
   answer's receipt on the continuation's `run_resumed`; without it and with
   the pause moved, the outcome is reported unknown, never resumed twice.
 - **The capacity a warm hold gives way to is the runner queue's.** ADR-176's

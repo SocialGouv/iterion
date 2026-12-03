@@ -20,7 +20,7 @@ func TestListWarmHoldsReadsOnlyRunsStillPaused(t *testing.T) {
 	ctx, cancel := context.WithTimeout(retryCtx(), 20*time.Second)
 	defer cancel()
 	now := time.Now().UTC().Truncate(time.Millisecond)
-	hold := store.WarmHold{Since: now, Until: now.Add(15 * time.Minute), NodeID: "approval", InteractionID: "i-1"}
+	hold := store.WarmHold{Since: now, Until: now.Add(15 * time.Minute), NodeID: "approval", InteractionID: "i-1", PauseSeq: 3}
 	for _, id := range []string{"held", "left"} {
 		if _, err := s.CreateRun(ctx, id, "wf", nil); err != nil {
 			t.Fatal(err)
