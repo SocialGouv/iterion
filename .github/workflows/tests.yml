@@ -94,7 +94,10 @@ permissions:
 # event cancels in progress, so a newer commit of a pull request still cancels
 # the older run, and so does a label (#3738): a `labeled` run is a
 # synchronize of the same head, judged on the labels it carries, so the run
-# it replaces loses nothing the new one does not redo.
+# it replaces loses nothing the new one does not redo. The one exception is
+# an unlabelled snapshot created after the labelled run, which cancels it and
+# refuses; pr-ci-heal.yml reruns the labelled run once that refusal completes
+# (#3807).
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
@@ -940,7 +943,7 @@ jobs:
           case "${PR_CI:-}" in
             run) ;;
             refused)
-              echo "::error::pull request CI on demand (#3738, docs/merge-policy.md#pull-request-ci-on-demand): a session's pull request runs no CI unless it asks, and this one carries neither \`ci:run\` nor \`ci:full\` and is neither a bot's nor a fork's. This check is red by POLICY, not by a test: nothing ran. Two ways out: add the \`ci:run\` label (\`ci:full\` for the heavy layer too) — labelling starts a run, while re-running this one does not, it reads the labels of the event that started it — or land it through the train (\`task ci:train\`, scripts/ci/train), which runs the gate locally — except a pull request that touches .github/, scripts/ci/, Taskfile.yml or devbox.*, which the train refuses and only the label serves. If this pull request already carries \`ci:run\` or \`ci:full\`, a run that started from an older snapshot superseded the labelled one: push, or remove and re-add the label."
+              echo "::error::pull request CI on demand (#3738, docs/merge-policy.md#pull-request-ci-on-demand): a session's pull request runs no CI unless it asks, and this one carries neither \`ci:run\` nor \`ci:full\` and is neither a bot's nor a fork's. This check is red by POLICY, not by a test: nothing ran. Two ways out: add the \`ci:run\` label (\`ci:full\` for the heavy layer too) — labelling starts a run, while re-running this one does not, it reads the labels of the event that started it — or land it through the train (\`task ci:train\`, scripts/ci/train), which runs the gate locally — except a pull request that touches .github/, scripts/ci/, Taskfile.yml or devbox.*, which the train refuses and only the label serves. If this pull request already carries \`ci:run\` or \`ci:full\`, this run started from an older snapshot and superseded the labelled one: pr-ci-heal (.github/workflows/pr-ci-heal.yml) reruns that one once this refusal completes; if no rerun starts within minutes, push, or remove and re-add the label."
               exit 1
               ;;
             *)
@@ -1123,7 +1126,7 @@ jobs:
           case "${PR_CI:-}" in
             run) ;;
             refused)
-              echo "::error::pull request CI on demand (#3738, docs/merge-policy.md#pull-request-ci-on-demand): a session's pull request runs no CI unless it asks, and this one carries neither \`ci:run\` nor \`ci:full\` and is neither a bot's nor a fork's. This check is red by POLICY, not by a test: nothing ran. Two ways out: add the \`ci:run\` label (\`ci:full\` for the heavy layer too) — labelling starts a run, while re-running this one does not, it reads the labels of the event that started it — or land it through the train (\`task ci:train\`, scripts/ci/train), which runs the gate locally — except a pull request that touches .github/, scripts/ci/, Taskfile.yml or devbox.*, which the train refuses and only the label serves. If this pull request already carries \`ci:run\` or \`ci:full\`, a run that started from an older snapshot superseded the labelled one: push, or remove and re-add the label."
+              echo "::error::pull request CI on demand (#3738, docs/merge-policy.md#pull-request-ci-on-demand): a session's pull request runs no CI unless it asks, and this one carries neither \`ci:run\` nor \`ci:full\` and is neither a bot's nor a fork's. This check is red by POLICY, not by a test: nothing ran. Two ways out: add the \`ci:run\` label (\`ci:full\` for the heavy layer too) — labelling starts a run, while re-running this one does not, it reads the labels of the event that started it — or land it through the train (\`task ci:train\`, scripts/ci/train), which runs the gate locally — except a pull request that touches .github/, scripts/ci/, Taskfile.yml or devbox.*, which the train refuses and only the label serves. If this pull request already carries \`ci:run\` or \`ci:full\`, this run started from an older snapshot and superseded the labelled one: pr-ci-heal (.github/workflows/pr-ci-heal.yml) reruns that one once this refusal completes; if no rerun starts within minutes, push, or remove and re-add the label."
               exit 1
               ;;
             *)

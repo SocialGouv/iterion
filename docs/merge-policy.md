@@ -370,9 +370,26 @@ one head in no guaranteed order, each judging the labels of its own
 snapshot, and the later one cancels the other: if the unlabelled snapshot
 comes last, a pull request that asked for CI ends refused. So add `ci:run`
 BEFORE pushing, and the synchronize payload already carries it; open a new
-pull request first and label it once its `opened` run exists. The refusal
-says so when the pull request already carries the label: push, or remove
-and re-add it.
+pull request first and label it once its `opened` run exists.
+
+**A stale refusal heals itself** (#3807). When the refusal completes, the
+`pr-ci-heal` workflow (`scripts/ci/prciheal`) reruns the labelled run it
+cancelled. It acts only when all of the following hold:
+
+- the run is a refusal by the policy;
+- the pull request still carries `ci:run` or `ci:full`, on the same head;
+- nothing newer runs on that head;
+- an older first attempt of that head was cancelled after its legs had
+  started.
+
+A rerun replays the labelled event, so it runs the light layer. It never
+reruns a second attempt. Every check run the rerun creates is newer than
+the refusal's, which has completed by then. So the newest check of each
+name, the one GitHub reads, is the rerun's, and the order the refusal
+relies on (below) holds. The refusal says so. If no rerun starts within
+minutes, push, or remove and re-add the label. To judge a run by hand,
+dispatch `pr-ci-heal` with its `run_id`; a dispatch is a dry run unless
+`dry_run` is off.
 
 `vendor-check`, `golangci` and `fmt-check` wait for `brand`. On a refused
 pull request they skip, and a skipped job reports success the moment it is
