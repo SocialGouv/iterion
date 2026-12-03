@@ -999,7 +999,11 @@ Both views share the same JSON shape
 in team creation order: runs the gate charged on the team's subject at
 admission, dollars and tokens the runner charged there, beside the team's
 ceilings as the gate resolves them (`0`: none of its own, the org's limit
-alone). A row whose month could not be read carries `usage_error` and its
+alone). The member route serves the rows of the teams the caller can view:
+an org admin and a super-admin see every team; an org member sees the teams
+they belong to, and a token pinned to one team that team alone — one team's
+spend is not its sibling's to read. A row whose month could not be read, or
+whose visibility could not be checked, carries `usage_error` and its
 counters are unknown, not zero; `teams_error` says the org's teams could
 not be listed, so the team count, the per-team sums and `team_usage` are
 partial. Governance shows each team's use under its monthly ceilings.

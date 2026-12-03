@@ -761,6 +761,124 @@ func TestTeamCaps_AValueWrittenBeforeADefaultIsHeldAtIt(t *testing.T) {
 	}
 }
 
+// Revi on #4090: the org usage route admits any org member and any token
+// pinned to one of the org's teams. A team's month is shown to the org's
+// admins and to whoever can view that team — never to a sibling team's
+// member, nor through a token pinned to another team. Red when the rows are
+// not filtered, or filtered by the org standing alone.
+func TestOrgUsageView_ATeamsMonthIsShownToWhoCanViewTheTeam(t *testing.T) {
+	r := newCeilingRig(t, identity.Org{}, identity.Team{})
+	ctx := context.Background()
+	st := r.s.authStore()
+	if _, err := st.CreateTeam(ctx, identity.Team{ID: "t2", OrgID: "o1", Name: "t2", Slug: "t2", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	for _, om := range []identity.OrgMembership{
+		{UserID: "orgadmin", OrgID: "o1", Role: identity.OrgRoleAdmin},
+		{UserID: "m1", OrgID: "o1", Role: identity.OrgRoleMember},
+		{UserID: "both", OrgID: "o1", Role: identity.OrgRoleMember},
+	} {
+		if err := st.UpsertOrgMembership(ctx, om); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, m := range []identity.Membership{
+		{UserID: "m1", TeamID: "t1", Role: identity.RoleMember},
+		{UserID: "both", TeamID: "t1", Role: identity.RoleMember},
+		{UserID: "both", TeamID: "t2", Role: identity.RoleMember},
+	} {
+		if err := st.UpsertMembership(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := func(id auth.Identity) []string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r.s.handleOrgUsage(w, orgReq(auth.WithIdentity(ctx, id), http.MethodGet, "/api/orgs/o1/usage", "", "o1"))
+		var got struct {
+			TeamUsage []teamUsageView `json:"team_usage"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("%s: code=%d body=%s err=%v", id.UserID, w.Code, w.Body.String(), err)
+		}
+		var ids []string
+		for _, u := range got.TeamUsage {
+			ids = append(ids, u.TeamID)
+		}
+		return ids
+	}
+	for _, tc := range []struct {
+		name string
+		id   auth.Identity
+		want []string
+	}{
+		{"the org admin sees every team", auth.Identity{UserID: "orgadmin"}, []string{"t1", "t2"}},
+		{"a member of t1 sees t1 alone", auth.Identity{UserID: "m1"}, []string{"t1"}},
+		{"a member of both teams sees both", auth.Identity{UserID: "both"}, []string{"t1", "t2"}},
+		{"that member's token pinned to t2 sees t2 alone", auth.Identity{UserID: "both", TeamPin: "t2", OrgPin: "o1"}, []string{"t2"}},
+	} {
+		if got := rows(tc.id); strings.Join(got, ",") != strings.Join(tc.want, ",") {
+			t.Errorf("%s: team_usage rows = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// unreadableMembershipsOf is an identity store that cannot read one user's
+// team memberships.
+type unreadableMembershipsOf struct {
+	identity.Store
+	user string
+}
+
+func (u unreadableMembershipsOf) GetMembership(ctx context.Context, userID, teamID string) (identity.Membership, error) {
+	if userID == u.user {
+		return identity.Membership{}, errGateStoreDown
+	}
+	return u.Store.GetMembership(ctx, userID, teamID)
+}
+
+// A row whose visibility could not be checked keeps its team and says so,
+// its figures withheld: neither shown on a read nobody made, nor dropped as
+// if the team did not exist.
+func TestOrgUsageView_AnUncheckableRowWithholdsItsFigures(t *testing.T) {
+	r := newCeilingRig(t, identity.Org{}, identity.Team{})
+	ctx := context.Background()
+	if err := r.s.authStore().UpsertOrgMembership(ctx, identity.OrgMembership{UserID: "m1", OrgID: "o1", Role: identity.OrgRoleMember}); err != nil {
+		t.Fatal(err)
+	}
+	if _, d := r.s.gateLaunch(r.ctx, launchSubject{}); d != nil {
+		t.Fatalf("launch refused: %+v", d)
+	}
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		t.Fatal(err)
+	}
+	signer, err := auth.NewJWTSigner(base64.RawStdEncoding.EncodeToString(key), 15*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := auth.NewService(auth.Config{Store: unreadableMembershipsOf{Store: r.s.authStore(), user: "m1"},
+		Sessions: auth.NewMemorySessionStore(), Signer: signer, SignupMode: auth.SignupOpen, RefreshTTL: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.s.authSvc = svc
+	w := httptest.NewRecorder()
+	r.s.handleOrgUsage(w, orgReq(auth.WithIdentity(ctx, auth.Identity{UserID: "m1"}), http.MethodGet, "/api/orgs/o1/usage", "", "o1"))
+	var got struct {
+		TeamUsage []teamUsageView `json:"team_usage"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("code=%d body=%s err=%v", w.Code, w.Body.String(), err)
+	}
+	if len(got.TeamUsage) != 1 || got.TeamUsage[0].TeamID != "t1" {
+		t.Fatalf("team_usage = %+v, want t1's row kept", got.TeamUsage)
+	}
+	if row := got.TeamUsage[0]; row.RunsThisMonth != 0 || !strings.Contains(row.UsageError, "could not be checked") {
+		t.Fatalf("t1 = %+v, want its figures withheld and the failed check named", row)
+	}
+}
+
 // The caps route answers the team's ceilings as stored.
 func TestTeamCaps_TheAnswerCarriesTheCeilings(t *testing.T) {
 	r := newCeilingRig(t, identity.Org{}, identity.Team{})

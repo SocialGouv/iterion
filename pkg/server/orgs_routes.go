@@ -1406,7 +1406,30 @@ func (s *Server) handleOrgUsage(w http.ResponseWriter, r *http.Request) {
 		httpError(w, mapAuthErrorStatus(err), "%s", err.Error())
 		return
 	}
-	writeJSON(w, s.buildOrgUsageView(r.Context(), s.authStore(), o))
+	v := s.buildOrgUsageView(r.Context(), s.authStore(), o)
+	v.TeamUsage = s.teamUsageVisibleTo(r.Context(), id, v.TeamUsage)
+	writeJSON(w, v)
+}
+
+// teamUsageVisibleTo keeps the team_usage rows id may read: the teams it
+// can view (canViewTeam). This route admits any org member and any token
+// pinned to one of the org's teams, and one team's spend is not its
+// sibling's to read; an org admin, who sets the ceilings, views every team
+// of the org, and so does a super-admin. A row whose visibility could not
+// be checked keeps its team and says so, its figures withheld.
+func (s *Server) teamUsageVisibleTo(ctx context.Context, id auth.Identity, rows []teamUsageView) []teamUsageView {
+	out := make([]teamUsageView, 0, len(rows))
+	for _, r := range rows {
+		ok, err := s.canViewTeamOrFail(ctx, id, r.TeamID)
+		switch {
+		case err != nil:
+			out = append(out, teamUsageView{TeamID: r.TeamID, Name: r.Name,
+				UsageError: fmt.Sprintf("whether this team's month may be shown could not be checked: %v", err)})
+		case ok:
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 func (s *Server) handleListOrgTeams(w http.ResponseWriter, r *http.Request) {

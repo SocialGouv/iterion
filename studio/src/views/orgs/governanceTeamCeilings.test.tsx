@@ -134,6 +134,20 @@ describe("GovernanceTab per-team monthly ceilings", () => {
     expect(screen.queryByText("used: $0.00")).toBeNull();
   });
 
+  it("shows no use for a team the server shows this caller no row of", async () => {
+    state.teams = [
+      { id: "t1", name: "alpha", slug: "alpha", status: "active", monthly_run_quota: 40 },
+      { id: "t2", name: "beta", slug: "beta", status: "active", monthly_run_quota: 10 },
+    ];
+    state.usage.mockImplementation(async () => ({
+      team_usage: [{ team_id: "t1", name: "alpha", runs_this_month: 7, cost_usd_this_month: 1, monthly_run_quota: 40, monthly_cost_cap_usd: 0 }],
+    }));
+    renderTab(false);
+    expect(await screen.findByText("used: 7")).toBeTruthy();
+    expect(screen.getAllByText(/^used:/)).toHaveLength(2);
+    expect(screen.queryByText("used: unavailable")).toBeNull();
+  });
+
   it("names the platform override of an executor cap", async () => {
     state.teams = [
       { id: "t1", name: "alpha", slug: "alpha", status: "active", max_concurrent_runs: 3, max_concurrent_runs_override: 50, launch_rate_per_min_override: -1 },

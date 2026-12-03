@@ -241,9 +241,10 @@ export default function GovernanceTab({
                 used={
                   usageQuery.isPending
                     ? undefined
-                    : (usageByTeam.get(t.id) ?? {
-                        error: usageErr ?? "no usage row for this team",
-                      })
+                    : (usageByTeam.get(t.id) ??
+                      // No row and nothing failed: the server shows this
+                      // caller only the teams it can view.
+                      (usageErr ? { error: usageErr } : undefined))
                 }
                 canManage={canManage}
                 onSaved={reload}
