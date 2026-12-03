@@ -86,18 +86,24 @@ func TestMigrateEpochCensusReportsThePreflightAndWritesNothing(t *testing.T) {
 }
 
 // The census names the reads that count what its handle does not reach: each
-// command runs as written and asks the server for the listing it names.
+// command runs as written in a shell and asks the server for the listing it
+// names. The DLQ read is paged: its first page from cursor 0, the next one
+// from the cursor the server answered, and a dedicated pool's with the pool
+// in the query.
 func TestMigrateEpochCensusOperatorReadsRunAsWritten(t *testing.T) {
+	nextPage := strings.Replace(preflight.DLQReadCommand, "cursor=0'", "cursor=51'", 1)
+	pool := strings.Replace(preflight.DLQReadCommand, "cursor=0'", "cursor=0"+strings.Replace(preflight.DLQPoolQuery, "<name>", "alpha", 1)+"'", 1)
 	for _, tc := range []struct {
 		line string
 		want poolRequest
 	}{
-		{preflight.DLQReadCommand, poolRequest{"GET", "/api/admin/dlq", "", ""}},
-		{preflight.DLQReadCommand + " --pool alpha", poolRequest{"GET", "/api/admin/dlq", "pool=alpha", ""}},
+		{preflight.DLQReadCommand, poolRequest{"GET", "/api/admin/dlq", "limit=200&cursor=0", ""}},
+		{nextPage, poolRequest{"GET", "/api/admin/dlq", "limit=200&cursor=51", ""}},
+		{pool, poolRequest{"GET", "/api/admin/dlq", "limit=200&cursor=0&pool=alpha", ""}},
 		{preflight.FleetReadCommand, poolRequest{"GET", "/api/admin/fleet", "", ""}},
 	} {
 		t.Run(tc.line, func(t *testing.T) {
-			args := strings.Fields(tc.line)
+			args := shellWords(t, tc.line)
 			if len(args) < 3 || args[0] != "iterion" || args[1] != "remote" {
 				t.Fatalf("%q is not an `iterion remote` command", tc.line)
 			}
@@ -119,6 +125,45 @@ func TestMigrateEpochCensusOperatorReadsRunAsWritten(t *testing.T) {
 			}
 		})
 	}
+}
+
+// shellWords splits a command line as a POSIX shell does for what the
+// operator reads use: words split on blanks, a single-quoted span taken
+// literally. A word a shell would treat otherwise — an unquoted & ; | < >
+// or a double quote — fails the test, as the line would not run as written.
+func shellWords(t *testing.T, line string) []string {
+	t.Helper()
+	var words []string
+	var word strings.Builder
+	inWord, quoted := false, false
+	for _, r := range line {
+		switch {
+		case quoted && r == '\'':
+			quoted = false
+		case quoted:
+			word.WriteRune(r)
+		case r == '\'':
+			quoted, inWord = true, true
+		case r == ' ' || r == '\t':
+			if inWord {
+				words = append(words, word.String())
+				word.Reset()
+				inWord = false
+			}
+		case strings.ContainsRune("&;|<>\"$`\\", r):
+			t.Fatalf("%q: an unquoted %q does not run as written in a shell", line, r)
+		default:
+			word.WriteRune(r)
+			inWord = true
+		}
+	}
+	if quoted {
+		t.Fatalf("%q: an unclosed quote", line)
+	}
+	if inWord {
+		words = append(words, word.String())
+	}
+	return words
 }
 
 // runRemoteAPI runs `iterion remote api` with args against a test server and

@@ -145,9 +145,10 @@ must drain, answer or carry. They read through the steps' read-only `Source`
 and record nothing, the ledger included; an unchanged store gives the same
 report and fingerprint. `--json` carries them under `preflight`, with `refs`
 naming the records to act on. An item with nothing to count on a backend
-reports `applies: false` and why, never 0. A new item implements
-`migrate.CensusItem`, joins `preflight.Items()`, and bumps `Version()` when
-what it counts changes.
+reports `applies: false` and why, never 0; a source that is not a run store
+(a root without `runs/`, a database without `runs`) fails the census. A new
+item implements `migrate.CensusItem`, joins `preflight.Items()`, and bumps
+`Version()` when what it counts changes.
 
 | Item | Counts |
 |---|---|
@@ -155,7 +156,7 @@ what it counts changes.
 | `human-queue` | `paused_waiting_human` + `failed_resumable` (plan A5) |
 | `forge-gated-runs` | runs to drain holding a forge publish grant on a pull request |
 | `dlq-parked-runs` | runs whose failure code is `DLQ_PARKED` |
-| `run-references` | records naming no live run: run-store tables, child runs' `parent_run_id`, the platform's pointers (`collection.field`); FS: run dirs without `run.json`, parent links |
+| `run-references` | records naming no live run: run-store tables, runs' links (`parent_run_id`, `forked_from`, delegation, lineage root), the platform's pointers by `collection.field` (board cards included); FS: run dirs without `run.json`, deleted ones still holding records, the same links, the pointers' local twins, `.run-data-v1` |
 | `untenanted-documents` | run-store documents without `tenant_id` (Mongo) |
 | `pre-lineage-sessions` | refresh sessions without a lineage (Mongo) |
 | `orgs` | teams with no org, or a gone one; orgs by status (Mongo) |
@@ -181,11 +182,13 @@ the R1 restored dump first, since it reads every run-keyed collection.
 4. **Census.** In a pod with the server's environment:
    `iterion migrate epoch --census --json > census-<date>.json`. Compare
    fingerprints across runs: equal means nothing the items read moved.
-5. **What the census does not reach.** The dead-letter streams:
-   `iterion remote admin dlq`, and `--pool <name>` per dedicated pool, to
-   match `dlq-parked-runs` and export; the fleet registry:
-   `iterion remote api GET /api/admin/fleet`, empty during `--apply`; the
-   cloud's scratch banks, from the bucket copy. A test runs each named
+5. **What the census does not reach.** The dead-letter streams, one page
+   per call: `iterion remote api GET '/api/admin/dlq?limit=200&cursor=0'`,
+   again with `cursor=<next_cursor>` until it is 0, `&pool=<name>` per
+   dedicated pool, to match `dlq-parked-runs` and export; the fleet
+   registry: `iterion remote api GET /api/admin/fleet`, empty during
+   `--apply`; from the bucket copy, the scratch banks and the run ids of the
+   per-run key spaces, against the live runs. A test runs each named
    command (`TestMigrateEpochCensusOperatorReadsRunAsWritten`).
 6. **Gate.** `human-queue` at 0, its runs answered, exported or exempted by
    name on the v8 migration page; `forge-gated-runs` at 0; the DLQ exported.

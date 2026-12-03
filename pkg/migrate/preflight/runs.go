@@ -49,10 +49,10 @@ type runRow struct {
 	id          string
 	status      store.RunStatus
 	failureCode store.FailureCode
-	// parentRunID is the run that launched this one, empty on a root run.
-	// Filesystem only: the cloud census groups the runs collection by it
-	// server-side (runReferences).
-	parentRunID string
+	// links holds the run's links to other runs (runLinks), by field, blank
+	// when the run sets none. Filesystem only: the cloud census groups the
+	// runs collection by them server-side (runReferences).
+	links map[string]string
 	// inputsRead is false when the launch inputs are not a plain object —
 	// an exact-format record, whose frame the census does not decode — so
 	// gating says nothing about the run.
@@ -101,16 +101,21 @@ func eachRun(ctx context.Context, src migrate.Source, match bson.D, visit func(r
 type fsRunDir struct {
 	id      string
 	deleted bool
+	// leftover: the directory of a deleted run holds an entry its delete
+	// removes (store.FSRunDeletionKeeps).
+	leftover bool
 	// doc is nil when the directory holds no run document.
 	doc *runRow
 }
 
-// walkFSRuns visits every directory under runs/ in name order. A store
-// with no runs/ has no runs.
+// walkFSRuns visits every directory under runs/ in name order. A root
+// without runs/ is refused: the run store creates it when it opens, so such
+// a root is not a run store — a mistyped --store-dir — and every count read
+// from it would be a zero that says nothing.
 func walkFSRuns(ctx context.Context, fsys fs.FS, visit func(fsRunDir) error) error {
 	entries, err := fs.ReadDir(fsys, store.FSRunsDir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return fmt.Errorf("the store root holds no %s/ directory: it is not a run store (the run store creates it when it opens); check --store-dir", store.FSRunsDir)
 	}
 	if err != nil {
 		return fmt.Errorf("read %s: %w", store.FSRunsDir, err)
@@ -127,6 +132,16 @@ func walkFSRuns(ctx context.Context, fsys fs.FS, visit func(fsRunDir) error) err
 		switch _, err := fs.Stat(fsys, path.Join(base, store.FSRunDeletionMarker)); {
 		case err == nil:
 			dir.deleted = true
+			left, err := fs.ReadDir(fsys, base)
+			if err != nil {
+				return fmt.Errorf("run %s: read its deleted directory: %w", e.Name(), err)
+			}
+			for _, l := range left {
+				if !store.FSRunDeletionKeeps(l.Name()) {
+					dir.leftover = true
+					break
+				}
+			}
 		case !errors.Is(err, fs.ErrNotExist):
 			return fmt.Errorf("run %s: read its tombstone: %w", e.Name(), err)
 		}
@@ -155,7 +170,26 @@ type fsRunDoc struct {
 	Status      store.RunStatus   `json:"status"`
 	FailureCode store.FailureCode `json:"failure_code"`
 	ParentRunID string            `json:"parent_run_id"`
-	Inputs      json.RawMessage   `json:"inputs"`
+	ForkedFrom  string            `json:"forked_from"`
+	Delegation  struct {
+		SourceRunID string `json:"source_run_id"`
+	} `json:"delegation"`
+	ExecutionContext struct {
+		Lineage struct {
+			RootRunID string `json:"root_run_id"`
+		} `json:"lineage"`
+	} `json:"execution_context"`
+	Inputs json.RawMessage `json:"inputs"`
+}
+
+// links returns the document's runLinks, by field.
+func (d fsRunDoc) links() map[string]string {
+	return map[string]string{
+		"parent_run_id":                         d.ParentRunID,
+		"forked_from":                           d.ForkedFrom,
+		"delegation.source_run_id":              d.Delegation.SourceRunID,
+		"execution_context.lineage.root_run_id": d.ExecutionContext.Lineage.RootRunID,
+	}
 }
 
 func decodeFSRun(ctx context.Context, dir string, raw []byte) (runRow, error) {
@@ -170,7 +204,7 @@ func decodeFSRun(ctx context.Context, dir string, raw []byte) (runRow, error) {
 	if doc.ID != dir {
 		return runRow{}, fmt.Errorf("run %s: its run document names run %q", dir, doc.ID)
 	}
-	row := runRow{id: dir, status: doc.Status, failureCode: doc.FailureCode, parentRunID: doc.ParentRunID,
+	row := runRow{id: dir, status: doc.Status, failureCode: doc.FailureCode, links: doc.links(),
 		incarnation: header.Protocol == store.IncarnationRunData}
 	inputs := bytes.TrimSpace(doc.Inputs)
 	switch {
@@ -198,8 +232,12 @@ type mongoRunDoc struct {
 }
 
 func readMongoRuns(ctx context.Context, db *migrate.ReadDB, match bson.D, visit func(runRow) error) error {
+	runs, err := mongoRuns(ctx, db)
+	if err != nil {
+		return err
+	}
 	filter := append(bson.D{{Key: "deleted_at", Value: bson.D{{Key: "$exists", Value: false}}}}, match...)
-	cur, err := db.Collection(colRuns).Aggregate(ctx, mongo.Pipeline{
+	cur, err := runs.Aggregate(ctx, mongo.Pipeline{
 		{{Key: "$match", Value: filter}},
 		{{Key: "$sort", Value: bson.D{{Key: "_id", Value: 1}}}},
 		{{Key: "$project", Value: bson.D{
@@ -383,6 +421,6 @@ func (i dlqParkedRuns) Census(ctx context.Context, src migrate.Source) (migrate.
 		return migrate.ItemCensus{}, err
 	}
 	c := t.census()
-	c.Notes = append(c.Notes, "the dead-letter streams themselves are not read here: list the shared one with `"+DLQReadCommand+"`, and each dedicated pool's with `"+DLQReadCommand+" --pool <name>`")
+	c.Notes = append(c.Notes, "the dead-letter streams themselves are not read here: read the shared one with `"+DLQReadCommand+"`, again with cursor=<next_cursor> until next_cursor is 0 (one page per call), and each dedicated pool's with "+DLQPoolQuery+" in the query")
 	return c, nil
 }

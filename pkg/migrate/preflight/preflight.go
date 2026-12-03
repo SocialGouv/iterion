@@ -8,9 +8,11 @@
 //
 // What the census does not reach is named, never counted as zero: an item
 // with nothing to count on a backend reports that it does not apply and
-// why, naming the read that counts it. The queue's dead-letter streams, the
-// fleet registry and the bucket are read by the operator steps of the
-// runbook (docs/agents/ops/migration-runner.md).
+// why, naming the read that counts it; a source that is not a run store (a
+// root without runs/, a database without a runs collection) fails the
+// census. The queue's dead-letter streams, the fleet registry and the
+// bucket (scratch banks, the per-run key spaces) are read by the operator
+// steps of the runbook (docs/agents/ops/migration-runner.md).
 package preflight
 
 import (
@@ -37,12 +39,18 @@ func Items() []migrate.CensusItem {
 }
 
 // The operator reads the report names for what the census handle does not
-// reach. Each runs as written: cmd/iterion runs them against a test server
-// and checks the route they reach.
+// reach. Each runs as written in a POSIX shell: cmd/iterion runs them
+// against a test server and checks the route they reach.
 const (
-	// DLQReadCommand lists the shared dead-letter stream; with --pool
-	// <name>, a dedicated pool's.
-	DLQReadCommand = "iterion remote admin dlq"
+	// DLQReadCommand reads the first page of the shared dead-letter stream:
+	// 200 messages, the largest page the queue answers (pkg/queue/nats pages
+	// a larger limit by 50). The server answers one page and the cursor of
+	// the next (next_cursor, 0 once the stream is read): the stream is read
+	// by running it again with cursor=<next_cursor> until next_cursor is 0.
+	// DLQPoolQuery appended to the query reads a dedicated pool's stream.
+	DLQReadCommand = "iterion remote api GET '/api/admin/dlq?limit=200&cursor=0'"
+	// DLQPoolQuery names a dedicated pool's stream in the DLQ read's query.
+	DLQPoolQuery = "&pool=<name>"
 	// FleetReadCommand lists the fleet registry.
 	FleetReadCommand = "iterion remote api GET /api/admin/fleet"
 )
