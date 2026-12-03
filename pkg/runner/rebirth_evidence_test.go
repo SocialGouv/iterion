@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	iterlog "github.com/SocialGouv/iterion/pkg/log"
 	"github.com/SocialGouv/iterion/pkg/queue"
 	natsq "github.com/SocialGouv/iterion/pkg/queue/nats"
+	"github.com/SocialGouv/iterion/pkg/runtime"
 	"github.com/SocialGouv/iterion/pkg/store"
 )
 
@@ -280,18 +282,25 @@ func TestAnIdentityRefusalNothingConfirmsIsNeverAcked(t *testing.T) {
 			}
 			nak(t, "notInTransit", out)
 		}},
+		// The guard's transit is not on the run: the last delivery's final
+		// end matches nothing and writes nothing
+		// (TestAnUnconfirmedRefusalAtTheCapacityParkOnTheLastDeliveryIsFinal
+		// drives it on a run holding the transit).
 		"parkLostPlace": {bound: true, run: func(t *testing.T, r *Runner, ctx context.Context, msg *queue.RunMessage, _ preconditionOutcome) {
-			for _, delivered := range []int{1, 3} {
-				g := &capacityGuard{r: r, msg: msg, delivered: delivered, maxDeliver: 3, logger: iterlog.Nop()}
-				until := time.Now().Add(time.Hour)
-				g.own(until, nil)
-				status, reoffer := g.parkLostPlace(ctx, "fp-probe")
-				if !reoffer || status != "capacity_place_lost_identity_unconfirmed" {
-					t.Fatalf("parkLostPlace on delivery %d/3 = (%q, reoffer %v), want capacity_place_lost_identity_unconfirmed re-offered, never a final park", delivered, status, reoffer)
-				}
-				if owned, _, _ := g.ownedTransit(); !owned.Equal(until) {
-					t.Fatalf("delivery %d/3: the guard let go of its transit (%v), want it kept for the redelivery", delivered, owned)
-				}
+			g := &capacityGuard{r: r, msg: msg, delivered: 1, maxDeliver: 3, logger: iterlog.Nop()}
+			until := time.Now().Add(time.Hour)
+			g.own(until, nil)
+			status, reoffer := g.parkLostPlace(ctx, "fp-probe")
+			if !reoffer || status != "capacity_place_lost_identity_unconfirmed" {
+				t.Fatalf("parkLostPlace on delivery 1/3 = (%q, reoffer %v), want capacity_place_lost_identity_unconfirmed re-offered, never a final park", status, reoffer)
+			}
+			if owned, _, _ := g.ownedTransit(); !owned.Equal(until) {
+				t.Fatalf("delivery 1/3: the guard let go of its transit (%v), want it kept for the redelivery", owned)
+			}
+			last := &capacityGuard{r: r, msg: msg, delivered: 3, maxDeliver: 3, logger: iterlog.Nop()}
+			last.own(until, nil)
+			if status, reoffer := last.parkLostPlace(ctx, "fp-probe"); reoffer {
+				t.Fatalf("parkLostPlace on delivery 3/3 = (%q, reoffer %v), want it final: the queue redelivers nothing after it", status, reoffer)
 			}
 		}},
 		"launchOverridesFor": {bound: true, run: func(t *testing.T, r *Runner, ctx context.Context, msg *queue.RunMessage, _ preconditionOutcome) {
@@ -503,6 +512,177 @@ func TestProcessOne_anIdentityFaultWithoutARebirthIsReoffered(t *testing.T) {
 			}
 			if err := again.Ack(); err != nil {
 				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// unboundHeaderFaultStore is a filesystem store whose header observations
+// made with no run data binding — confirmRebirth's evidence read — fail.
+type unboundHeaderFaultStore struct {
+	*store.FilesystemRunStore
+	failing bool
+}
+
+func (s *unboundHeaderFaultStore) ObserveRunDataHeader(ctx context.Context, id string) (store.RunDataHeader, error) {
+	if _, bound := store.RunDataBindingFrom(ctx); !bound && s.failing {
+		return store.RunDataHeader{}, errIdentityWalkFault
+	}
+	return s.FilesystemRunStore.ObserveRunDataHeader(ctx, id)
+}
+
+// TestAnUnconfirmedRefusalAtTheCapacityParkOnTheLastDeliveryIsFinal: the
+// capacity park reads the run under the picked binding and is refused while
+// the run is that very birth (identityFaultStore), its transit on the run. On
+// the last permitted delivery the queue redelivers nothing, so the delivery is
+// acked, the transit it wrote ends as final (resume it by hand), and its
+// credential-pool lease is closed; while the queue redelivers, the delivery
+// is re-offered with the transit and the lease kept.
+func TestAnUnconfirmedRefusalAtTheCapacityParkOnTheLastDeliveryIsFinal(t *testing.T) {
+	t.Parallel()
+	sites := map[string]func(g *capacityGuard, ctx context.Context, d jsDelivery) (status string, nakked, acked bool){
+		// Before its last delivery the ledger's failure is re-offered with
+		// no park and no read of the run.
+		"ledgerUnavailable": func(g *capacityGuard, ctx context.Context, _ jsDelivery) (string, bool, bool) {
+			out := g.ledgerUnavailable(ctx, store.ErrCapacityLedgerUnavailable)
+			return out.finalStatus, isNakAction(out.action), out.action == actionAck
+		},
+		"afterEngine": func(g *capacityGuard, ctx context.Context, d jsDelivery) (string, bool, bool) {
+			fd := d.(*fakeDelivery)
+			rec := &nakRecorder{jsDelivery: fd}
+			status, handled := g.afterEngine(ctx, &capacityPlaceLost{runID: g.msg.RunID, subject: "fp-probe", stage: "claim"}, rec, nil)
+			if !handled {
+				return "unhandled", false, false
+			}
+			return status, rec.nakked, fd.acks == 1
+		},
+	}
+	for name, site := range sites {
+		for _, delivered := range []int{1, 3} {
+			t.Run(fmt.Sprintf("%s/%d-of-3", name, delivered), func(t *testing.T) {
+				t.Parallel()
+				const id = "run-park-last"
+				fs := pickupRun(t, id, store.RunStatusRunning, store.HistoricalRunData)
+				st := &identityFaultStore{FilesystemRunStore: fs}
+				pool := newPoolHarnessForRun(t, credpool.Limits{MaxUSDPerDay: 10, MaxConcurrentRuns: 1}, id)
+				r := &Runner{cfg: Config{Store: st, CredPool: pool.broker, Logger: iterlog.Nop()}, maxDeliverOverride: 3}
+				msg := usageMsg(id)
+				msg.TenantID, msg.OwnerID = "team-1", "u1"
+				msg.PublishedAtRFC = time.Now().UTC().Add(time.Millisecond).Format(time.RFC3339Nano)
+				ctx, _ := pickedUp(t, r, msg)
+				until := store.TransitInstant(time.Now().Add(time.Hour))
+				if changed, err := fs.UpdateRunOutcome(store.WithIdentity(context.Background(), "team-1", "u1"), id, store.RunStatusFailedResumable, "",
+					store.RunOutcomeMeta{Continuation: store.ContinuationRedeliveryPending, ContinuationUntil: until},
+					[]store.RunStatus{store.RunStatusRunning}); err != nil || !changed {
+					t.Fatalf("fixture: put the run in its capacity transit: changed %v, %v", changed, err)
+				}
+				g := &capacityGuard{r: r, msg: msg, delivered: delivered, maxDeliver: 3, logger: iterlog.Nop()}
+				none := store.ContinuationState("")
+				g.own(until, &none)
+				ctx = withCapacityGuard(ctx, g)
+				st.fault(true, false)
+				status, nakked, acked := site(g, ctx, &fakeDelivery{delivered: delivered})
+				if parked := g.lastDelivery() || name == "afterEngine"; parked && st.faulted() == 0 {
+					t.Fatal("fixture: no read of the run faulted")
+				}
+				leases, err := pool.leases.ListByDonor(context.Background(), "donor", 10)
+				if err != nil || len(leases) != 1 {
+					t.Fatalf("leases = %+v, %v, want the delivery's one lease", leases, err)
+				}
+				run, err := fs.LoadRun(store.WithIdentity(context.Background(), "team-1", "u1"), id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				owned, _, _ := g.ownedTransit()
+				if !g.lastDelivery() {
+					if !nakked || acked || leases[0].Closed || !owned.Equal(until) || run.ContinuationState != store.ContinuationRedeliveryPending {
+						t.Fatalf("delivery 1/3 = %q (nakked %v, acked %v), lease closed %v, transit owned %v, run continuation %q — want it re-offered, its lease and transit kept", status, nakked, acked, leases[0].Closed, owned, run.ContinuationState)
+					}
+					return
+				}
+				if nakked || !acked || status != "capacity_place_lost_identity_unconfirmed" {
+					t.Fatalf("delivery 3/3 = %q (nakked %v, acked %v), want capacity_place_lost_identity_unconfirmed acked: the queue redelivers nothing after it", status, nakked, acked)
+				}
+				if !leases[0].Closed {
+					t.Fatalf("delivery 3/3 = %q left its credential-pool lease open: the donor's slot stays held to the lease's TTL", status)
+				}
+				if !owned.IsZero() || run.ContinuationState != store.ContinuationFinal || run.ContinuationUntil != nil {
+					t.Fatalf("delivery 3/3: transit owned %v, run continuation %q until %v — want the transit ended as final", owned, run.ContinuationState, run.ContinuationUntil)
+				}
+			})
+		}
+	}
+}
+
+// TestABankWritesNothingOnARunWhoseRebirthItCannotRuleOut: the run is born
+// again after the pickup, and the header read that would confirm it fails.
+// The refusal is unconfirmed, and no bank site writes on the timeline the ID
+// now holds; the attempt ref and the bank branch, the delivery's own work,
+// are still pushed.
+func TestABankWritesNothingOnARunWhoseRebirthItCannotRuleOut(t *testing.T) {
+	cases := map[string]struct {
+		pushed func(msg *queue.RunMessage, head string) string
+		run    func(r *Runner, ctx context.Context, msg *queue.RunMessage, work, base string)
+	}{
+		"recordBankFailure": {run: func(r *Runner, ctx context.Context, msg *queue.RunMessage, _, _ string) {
+			r.recordBankFailure(ctx, msg, "bank refused: probe")
+		}},
+		"pushBank": {
+			pushed: func(msg *queue.RunMessage, _ string) string { return "iterion/run-" + msg.RunID },
+			run: func(r *Runner, ctx context.Context, msg *queue.RunMessage, work, base string) {
+				r.pushBank(ctx, msg, work, base, "finished")
+			},
+		},
+		"bankAttemptRef": {
+			pushed: func(msg *queue.RunMessage, head string) string {
+				return "iterion/run-" + msg.RunID + "-parked-" + shortSHA(head)
+			},
+			run: func(r *Runner, ctx context.Context, msg *queue.RunMessage, work, base string) {
+				r.bankAttemptRef(ctx, msg, work, base, runtime.WorkspaceIntegrity{}, "interrupted")
+			},
+		},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("ITERION_RUNNER_BANK_RETRY_DELAY", "0")
+			tmp := t.TempDir()
+			origin := filepath.Join(tmp, "origin.git")
+			gitOut(t, tmp, "init", "--bare", origin)
+			work := filepath.Join(tmp, "clone")
+			gitOut(t, tmp, "clone", origin, work)
+			gitOut(t, work, "config", "user.email", "t@test.invalid")
+			gitOut(t, work, "config", "user.name", "t")
+			gitOut(t, work, "commit", "--allow-empty", "-m", "baseline")
+			base := gitOut(t, work, "rev-parse", "HEAD")
+			gitOut(t, work, "commit", "--allow-empty", "-m", "the run's work")
+			head := gitOut(t, work, "rev-parse", "HEAD")
+
+			const id = "run-bank-unconfirmed"
+			fs := pickupRun(t, id, store.RunStatusRunning, store.HistoricalRunData)
+			st := &unboundHeaderFaultStore{FilesystemRunStore: fs}
+			r := &Runner{cfg: Config{Store: st, Logger: iterlog.Nop()}}
+			msg := &queue.RunMessage{RunID: id, TenantID: "team-1", OwnerID: "u1", RepoURL: origin}
+			ctx, _ := pickedUp(t, r, msg)
+			bornAgain(t, fs, id)
+			successor := readRunJSON(t, fs, id)
+			events := successorEvents(t, fs, id)
+			st.failing = true
+			_, read := readRun(ctx, st, id)
+			var unconfirmed *rebirthUnconfirmed
+			if verdict := r.confirmRebirth(ctx, msg, read); !errors.As(verdict, &unconfirmed) || !strings.Contains(unconfirmed.why, "could not be read") {
+				t.Fatalf("fixture: the verdict = %v, want a refusal nothing confirms, its header unread", verdict)
+			}
+			c.run(r, ctx, msg, work, base)
+			if after := readRunJSON(t, fs, id); !bytes.Equal(successor, after) {
+				t.Fatalf("%s wrote on the run the ID now holds:\nbefore %s\nafter  %s", name, successor, after)
+			}
+			if again := successorEvents(t, fs, id); again != events {
+				t.Fatalf("%s appended %d event(s) to the timeline the ID now holds, a birth nothing says is the picked one", name, again-events)
+			}
+			if c.pushed != nil {
+				if got := gitOut(t, origin, "rev-parse", "refs/heads/"+c.pushed(msg, head)); got == "" {
+					t.Fatalf("%s pushed nothing: the delivery's own work is not parked", name)
+				}
 			}
 		})
 	}

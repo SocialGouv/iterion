@@ -369,21 +369,9 @@ func (g *capacityGuard) notInTransit(ctx context.Context) (preconditionOutcome, 
 // on its last delivery — it never resumes unproven.
 func (g *capacityGuard) ledgerUnavailable(ctx context.Context, cause error) preconditionOutcome {
 	if g.lastDelivery() {
-		// The last delivery: parkLostPlace re-offers only a run it cannot
-		// read as the one this delivery picked up (leaveToSuccessorOrReoffer),
-		// never a final write on it.
-		status, reoffer := g.parkLostPlace(ctx, "")
-		if reoffer {
-			return preconditionOutcome{
-				finalStatus: status,
-				op:          "nak-capacity-park-unread",
-				action:      actionNakDelayed,
-				delay:       capacityReassertNakDelay,
-				level:       logError,
-				logFmt:      "runner: run %s: the run-admission ledger could not prove its capacity places on the last permitted delivery (%v), and the park could not read the run (%s) — re-offering in %s, NOT resumed, its capacity transit kept",
-				logArgs:     []any{g.msg.RunID, cause, status, capacityReassertNakDelay},
-			}
-		}
+		// The last delivery: parkLostPlace never re-offers (parkStoreFailed),
+		// so the delivery is final and its pool lease closed.
+		status, _ := g.parkLostPlace(ctx, "")
 		g.closeUnexecutedPoolLease()
 		return preconditionOutcome{
 			finalStatus: status,
@@ -657,8 +645,8 @@ func freeCapacityParkSource(code store.FailureCode) bool {
 // transit as final with the cause said; a run that moved past the transit is
 // left to whoever moved it. The run is read under the binding the delivery's
 // pickup observed: a run born again under its ID since is left to the
-// successor's own delivery, and a refusal nothing confirms is re-offered with
-// the transit kept, on the last delivery too (leaveToSuccessorOrReoffer).
+// successor's own delivery, and a refusal nothing confirms is a store error
+// like any other (leaveToSuccessorOrReoffer).
 func (g *capacityGuard) parkLostPlace(ctx context.Context, lost string) (status string, reoffer bool) {
 	owned, _, _ := g.ownedTransit()
 	if owned.IsZero() {
@@ -683,7 +671,7 @@ func (g *capacityGuard) parkLostPlace(ctx context.Context, lost string) (status 
 	run, err := readRun(lctx, g.r.cfg.Store, g.msg.RunID)
 	lcancel()
 	if identityRefused(err) {
-		return g.leaveToSuccessorOrReoffer(ctx, err)
+		return g.leaveToSuccessorOrReoffer(ctx, owned, what, err)
 	}
 	if err != nil {
 		return g.parkStoreFailed(ctx, owned, "capacity_park_unreadable", fmt.Sprintf("%s, and the run could not be read to park it (%v)", what, err))
@@ -745,7 +733,7 @@ func (g *capacityGuard) parkLostPlace(ctx context.Context, lost string) (status 
 	if charge {
 		after, rerr := readRun(sctx, g.r.cfg.Store, g.msg.RunID)
 		if identityRefused(rerr) {
-			return g.leaveToSuccessorOrReoffer(ctx, rerr)
+			return g.leaveToSuccessorOrReoffer(ctx, owned, what, rerr)
 		}
 		if rerr != nil {
 			return g.parkStoreFailed(ctx, owned, "capacity_park_unreadable", fmt.Sprintf("%s, its charged park was refused, and the run could not be re-read to tell a spent budget from a move (%v)", what, rerr))
@@ -769,14 +757,15 @@ func (g *capacityGuard) parkLostPlace(ctx context.Context, lost string) (status 
 // transit this delivery wrote was on the run it picked up, which no longer
 // exists, so nothing is parked, ended or re-offered, and the delivery is
 // dropped — the successor carries its own delivery. A refusal nothing
-// confirms is transient: nothing is parked or ended, the transit stays this
-// delivery's, and the delivery is re-offered — on its last delivery too,
-// never a final write on a run the park cannot read.
-func (g *capacityGuard) leaveToSuccessorOrReoffer(ctx context.Context, cause error) (string, bool) {
+// confirms is a store error (parkStoreFailed): nothing is parked; while the
+// queue redelivers, the transit stays this delivery's and the delivery is
+// re-offered; on its last delivery, the transit ends as final — a write that
+// matches only a run still holding the transit this delivery wrote
+// (endFinal) — and the caller closes the delivery's pool lease.
+func (g *capacityGuard) leaveToSuccessorOrReoffer(ctx context.Context, owned time.Time, what string, cause error) (string, bool) {
 	cause = g.r.confirmRebirth(ctx, g.msg, cause)
 	if !incarnationChanged(cause) {
-		g.logger.Warn("runner: run %s: %v — NOT parking it, its capacity transit kept, re-offered", g.msg.RunID, cause)
-		return "capacity_place_lost_identity_unconfirmed", true
+		return g.parkStoreFailed(ctx, owned, "capacity_place_lost_identity_unconfirmed", fmt.Sprintf("%s, and the run could not be read to park it (%v)", what, cause))
 	}
 	g.disown()
 	g.logger.Warn("runner: run %s: %v — NOT parking it: a successor carries its own delivery", g.msg.RunID, cause)

@@ -144,12 +144,14 @@ func (e *runBornAgain) Error() string {
 func (e *runBornAgain) Unwrap() error { return e.cause }
 
 // rebirthUnconfirmed is an identity refusal no evidence confirms: the run's
-// header names the birth the delivery picked up, it could not be read, or the
-// delivery holds no birth to compare it with. It is a transient refusal: the
-// delivery is re-offered, never dropped, and nothing is written on the run.
+// header names the birth the delivery picked up (pickedBirth), it could not
+// be read, or the delivery holds no birth to compare it with. It is a
+// transient refusal, a read failure like any other: the delivery is never
+// dropped as incarnation_changed.
 type rebirthUnconfirmed struct {
-	runID, why string
-	cause      error
+	runID, why  string
+	pickedBirth bool
+	cause       error
 }
 
 func (e *rebirthUnconfirmed) Error() string {
@@ -157,6 +159,16 @@ func (e *rebirthUnconfirmed) Error() string {
 }
 
 func (e *rebirthUnconfirmed) Unwrap() error { return e.cause }
+
+// onPickedBirth reports whether err, a confirmRebirth verdict, is an
+// unconfirmed refusal whose header names the birth this delivery picked up:
+// the one verdict after which an unbound write lands on that birth's
+// timeline. A rebirth, a header that could not be read, or no picked birth to
+// compare it with leaves the timeline to whichever birth the ID holds.
+func onPickedBirth(err error) bool {
+	var unconfirmed *rebirthUnconfirmed
+	return errors.As(err, &unconfirmed) && unconfirmed.pickedBirth
+}
 
 // confirmRebirth is the one judge of an identity refusal (identityRefused).
 // It reads the run's data header with no binding and returns err as its
@@ -189,7 +201,7 @@ func (r *Runner) confirmRebirth(ctx context.Context, msg *queue.RunMessage, err 
 	case herr == nil && !picked:
 		return &rebirthUnconfirmed{runID: msg.RunID, why: fmt.Sprintf("its header names birth %q, and this delivery holds no picked birth to compare it with", h.BirthID), cause: err}
 	case herr == nil && h.BirthID == pickedBirth:
-		return &rebirthUnconfirmed{runID: msg.RunID, why: fmt.Sprintf("its header names birth %q, the one this delivery picked up", h.BirthID), cause: err}
+		return &rebirthUnconfirmed{runID: msg.RunID, why: fmt.Sprintf("its header names birth %q, the one this delivery picked up", h.BirthID), pickedBirth: true, cause: err}
 	case herr == nil:
 		return &runBornAgain{runID: msg.RunID, picked: pickedBirth, successor: h.BirthID, cause: err}
 	case errors.Is(herr, store.ErrRunNotFound) || errors.Is(herr, store.ErrRunDeleted):
