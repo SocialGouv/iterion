@@ -254,10 +254,13 @@ func TestAStoppedServiceStartsNoEventsTailer(t *testing.T) {
 }
 
 // A detached producer's alert bail ends with its tailer, final drain
-// included: closing the run's done signals the tailer, and the bail stays
-// held until the tailer's last alert — its run_health append — is written.
-// The test holds run r's write lock, so the append is pending when done
-// closes.
+// included, on an exit that closes the run's done alone (a paused exit,
+// Stop or Drain): closing done signals the tailer, and the bail stays held
+// until the tailer's last alert — its run_health append — is written. A
+// terminal exit calls closeRunAndReleaseAlerts before done closes, and its
+// ReleaseRun closes every bail of the run first, this one included; this
+// test does not cover that order. The test holds run r's write lock, so the
+// append is pending when done closes.
 func TestADetachedProducersAlertBailOutlivesItsTailersFinalDrain(t *testing.T) {
 	svc, native, dir := newLiveEventsService(t, WithAlerts(AlertSettings{StallTimeout: time.Minute}))
 	ctx := t.Context()
