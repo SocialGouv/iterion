@@ -1,6 +1,7 @@
 # ADR-170 — An issue trigger is a re-armable lane: its claims form a sequence, and an event is known by the forge's delivery id
 
 - **Status**: Accepted — the operator decided it on 2026-11-18, after the change that implements it landed (#3373, PR #3389, `e4bdfc52e`).
+- **Amended by**: [ADR-172](172-a-forge-delivery-is-routed-by-the-subscriptions-its-integration-projects.md)
 - **Date**: 2026-11-18
 - **Deciders**: jo (the decision), Claude (the design and the implementation), codex gpt-6-sol (three adversarial review rounds)
 - **Relates to**: [ADR-034](034-webhook-dual-mode-auth-token-header-vs-body-hmac.md) (webhook authentication) · [ADR-138](138-forge-provisioning-immutable-identities.md) (provisioned hook identities) · [ADR-168](168-an-event-source-is-a-connector-package.md) (its dedup identity for connector deliveries is the signed body; this record states the forge-issue counterpart)

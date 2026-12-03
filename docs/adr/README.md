@@ -1,8 +1,9 @@
 # Architecture decision records
 
-The index of the records is generated: every record's number, title, opening
-line and status is a row of [the docs and ADR map](../references/map-docs.md),
-which `task map:gen` writes from each record's header. This page keeps no index:
+The index of the records is generated: every record's number, title, status
+and the first sentence of its opening prose line (up to 140 bytes) is a row of
+[the docs and ADR map](../references/map-docs.md), which `task map:gen` writes
+from each record. This page keeps no index:
 it holds the rules every record follows.
 
 One decision per file, named `NNN-kebab-title.md`, where `NNN` is the next
