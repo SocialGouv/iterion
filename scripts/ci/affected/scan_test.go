@@ -246,6 +246,28 @@ func TestARawOrDotSlashClimbIsARead(t *testing.T) {
 	}
 }
 
+// TestAClimbJoinedOntoAVariableIsNoPackageRead holds the other side of
+// the shapes above: joined onto a non-literal head, a climb leaves that
+// directory, not the package's, in every spelling the scan reads as a climb.
+func TestAClimbJoinedOntoAVariableIsNoPackageRead(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"go.mod":    "module example.com/m\n",
+		"docs/w.md": "w",
+		"pkg/joinvar/d_test.go": "package joinvar\nimport (\"os\"; \"path/filepath\"; \"testing\")\n" +
+			"func TestD(t *testing.T) {\n\tdir := t.TempDir()\n" +
+			"\t_, _ = os.ReadFile(filepath.Join(dir, \"./../../docs/w.md\"))\n" +
+			"\t_, _ = os.ReadFile(filepath.Join(dir, `../../docs/w.md`))\n" +
+			"\t_, _ = os.ReadFile(filepath.Join(dir, \"../../docs/w.md\"))\n}\n",
+	})
+	ev, err := scanTree(root, "example.com/m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ev) != 0 {
+		t.Fatalf("scan = %+v, want no evidence: each climb is relative to dir", ev)
+	}
+}
+
 func TestUndeclaredJudgesFilesDirectoriesAndRoots(t *testing.T) {
 	ev := scanFixture(t)
 	tracked := []string{"bots/one/main.bot", "bots/one/manifest.yaml", "docs/adr/1.md", "docs/x.md", "docs/y.md", "docs/z.md", "examples/a.bot", "examples/sub/b.bot", "go.mod"}
