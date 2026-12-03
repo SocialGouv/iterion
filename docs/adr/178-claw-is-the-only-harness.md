@@ -150,7 +150,7 @@ As of the record's date (main `667daba07`):
 
 | Item | Decided | Executed on main |
 |---|---|---|
-| Doctrine: claw is the only harness | This record. | `AGENTS.md` and `docs/philosophy.md` state it (this change). The other teaching pages (`docs/backends.md`, `backend-selection.md`, the registry page, the architecture pages) still teach claw ↔ claude_code parity: unit L0-03. |
+| Doctrine: claw is the only harness | This record. | In force: `AGENTS.md` and `docs/philosophy.md` state it (this change); every other teaching page says it since unit L0-03 ([#4066](https://github.com/SocialGouv/iterion/pull/4066)), and a docs tripwire refuses the retired doctrine's phrases (see *Guards*). |
 | Freeze of `claude_code` | This record. | In force: guards pin the row's 25 cells (a new one only as `typed-refused`) and the 20-name `ITERION_CLAUDE_CODE_*` family (see *Guards*). |
 | Tier A unregistered, typed refusal everywhere | v8 pruning release, L3-04 ([#3455](https://github.com/SocialGouv/iterion/issues/3455)). | **Not executed.** The five rows are in `registry.json`; `backend: codex` (or `pi`, `kimi`, `grok`, `opencode`) compiles and runs. |
 | Stored records naming Tier A cleaned | v8, L3-03. | Not executed. |
@@ -168,6 +168,10 @@ promise claw parity with a backend that is leaving.
 - `internal/docsguard/claw_only_prose_test.go` — `AGENTS.md` and
   `docs/philosophy.md` no longer call claw and claude_code interchangeable,
   and both still state the decision and link this record.
+- `internal/docsguard/retired_harness_prose_test.go` — a best-effort
+  tripwire: an exact list of the retired doctrine's phrases is refused on
+  every teaching page outside a reasoned allowlist, and the `session: persist`
+  lists of `SKILL.md` and `docs/dsl.md` match the registry both ways.
 - `pkg/backend/backendcaps/claude_code_freeze_test.go` — the 25 cells of the
   `claude_code` row (name, axis, verdict, scoped verdicts, subject) are a
   literal table: any move is an edit of that table, read in review against the
