@@ -1,10 +1,20 @@
 import type { ExecutionState, RunAttempt, RunEvent, RunSummary, WireWorkflow } from "@/api/runs";
 import { buildExecutionsAt } from "./snapshotReducer";
 
+// WHOLE_RUN selects every attempt: one run, one story (ADR-184). It is the
+// run view's default; its workflow is the latest attempt's, and its metrics
+// total the whole run. null selects the latest attempt alone.
+export const WHOLE_RUN = "all";
+
 // A boundary belongs to the attempt it opens. Sequence wins over timestamps,
 // including two resumes inside one millisecond. Legacy streams still have
 // boundaries even though their historical source cannot be reconstructed.
 export function scopeAttempt(events: RunEvent[], attempts: RunAttempt[], selectedID: string | null) {
+  if (selectedID === WHOLE_RUN) {
+    return { attempt: attempts[attempts.length - 1], events, startSeq: undefined as number | undefined,
+      endSeq: undefined as number | undefined, start: undefined as string | undefined, end: undefined as string | undefined,
+      isCurrent: true, whole: true, key: WHOLE_RUN };
+  }
   const attempt = attempts.find((a) => a.id === selectedID) ?? attempts[attempts.length - 1];
   const index = attempt ? attempts.indexOf(attempt) : -1;
   const next = index >= 0 ? attempts[index + 1] : undefined;
@@ -23,7 +33,7 @@ export function scopeAttempt(events: RunEvent[], attempts: RunAttempt[], selecte
     (endSeq !== undefined ? e.seq < endSeq : !end || compareInstants(e.timestamp, end) < 0),
   );
   return { attempt, events: scoped, startSeq, endSeq, start, end,
-    isCurrent: !next, key: attempt?.id ?? `legacy:${startSeq ?? -1}` };
+    isCurrent: !next, whole: false, key: attempt?.id ?? `legacy:${startSeq ?? -1}` };
 }
 
 export function attemptExecutions(scope: ReturnType<typeof scopeAttempt>, live: Map<string, ExecutionState>): Map<string, ExecutionState> {

@@ -26,6 +26,7 @@ it("advances duration from the resume clock before the next snapshot", () => {
     { run_id: "r", seq: 4, type: "run_resumed", timestamp: iso(100000), active_ms: 20000, data: { attempt: b } },
     { run_id: "r", seq: 5, type: "node_started", timestamp: iso(100010), active_ms: 20010, node_id: "work", data: { iteration: 0 } },
   ] as RunEvent[]);
+  runStore.getState().setSelectedAttemptID("b");
   const { result } = renderHook(() => useRunMetrics(Date.parse(iso(105000))));
   expect(result.current.durationMs).toBe(5000);
 });
@@ -59,6 +60,7 @@ it("counts from resume when the stream has no active_ms clock", () => {
     { run_id: "r", seq: 4, type: "run_resumed", timestamp: iso(100000), data: { attempt: b } },
     { run_id: "r", seq: 5, type: "tool_called", timestamp: iso(103000), node_id: "work", data: {} },
   ] as RunEvent[]);
+  runStore.getState().setSelectedAttemptID("b");
   const { result } = renderHook(() => useRunMetrics(Date.parse(iso(105000))));
   expect(result.current.durationMs).toBe(5000);
 });
@@ -84,4 +86,17 @@ it("keeps historical child graphs compact instead of inlining current source", (
   const { result } = renderHook(() => useInlineSubbotData(children, new Map(), true), { wrapper: ({ children }) => createElement(QueryClientProvider, { client }, children) });
   expect(result.current.childWorkflowsByNode.size).toBe(0);
   expect(result.current.childExecutionsByRun.size).toBe(0);
+});
+
+// ADR-184: the run view opens on the whole run — its duration totals every
+// attempt, from the engine's cumulative active clock. Mutation: fall back to
+// the header base alone, and the resumed attempt's progress is lost.
+it("totals the whole run's duration across attempts by default", () => {
+  runStore.getState().applySnapshot(snapshot([a]));
+  runStore.getState().applyEventsBatch([
+    { run_id: "r", seq: 4, type: "run_resumed", timestamp: iso(100000), active_ms: 20000, data: { attempt: b } },
+    { run_id: "r", seq: 5, type: "node_started", timestamp: iso(100010), active_ms: 20010, node_id: "work", data: { iteration: 0 } },
+  ] as RunEvent[]);
+  const { result } = renderHook(() => useRunMetrics(Date.parse(iso(105000))));
+  expect(result.current.durationMs).toBe(25000);
 });

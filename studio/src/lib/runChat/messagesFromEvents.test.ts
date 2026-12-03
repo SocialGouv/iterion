@@ -689,3 +689,38 @@ describe("runChat messagesFromEvents — resume & review gate", () => {
     });
   });
 });
+
+// ADR-184: the timeline draws a pause and a resume where they happened, in
+// the producer's words — a gate's wait, a warm hold, a continuation in place,
+// or a cold resume with the restart it paid.
+describe("run-gap markers", () => {
+  const at = (s: number) => `2026-12-03T18:00:${String(s).padStart(2, "0")}Z`;
+  const ev = (seq: number, type: string, node_id: string, data: Record<string, unknown>, s: number) =>
+    ({ run_id: "r", seq, timestamp: at(s), type, node_id, data }) as unknown as import("@/api/runs").RunEvent;
+  const gaps = (events: import("@/api/runs").RunEvent[]) =>
+    messagesFromEvents({ events, snapshot: null, resolver: irKindResolver(fixtureWorkflow) } as never).filter((m) => m.kind === "run-gap").map((m) => (m as { text: string }).text);
+
+  it("marks a cold resume after an answer with its restart", () => {
+    expect(gaps([
+      ev(1, "run_paused", "approval", {}, 0),
+      ev(2, "run_resumed", "", { cause: { kind: "resumed_after_answer", node_id: "approval" } }, 10),
+      ev(3, "node_started", "publish", { iteration: 0 }, 57),
+    ])).toEqual(["⏸ Waiting for your answer on approval: sandbox saved", "▶ Resumed after your answer: new sandbox (47 s)"]);
+  });
+
+  it("marks a warm hold and a continuation in place", () => {
+    expect(gaps([
+      ev(1, "run_paused", "approval", {}, 0),
+      ev(2, "run_warm_held", "", { node_id: "approval", until: "2026-12-03T18:15:00Z" }, 1),
+      ev(3, "run_resumed", "", { in_place: true, cause: { kind: "resumed_after_answer", node_id: "approval", warm: true } }, 30),
+      ev(4, "node_started", "publish", { iteration: 0 }, 31),
+    ])).toEqual([expect.stringMatching(/^⏸ Waiting for your answer on approval: sandbox kept warm/), "▶ Continued in place"]);
+  });
+
+  it("names an operator's pause and resume", () => {
+    expect(gaps([
+      ev(1, "run_paused", "step2", { reason: "operator" }, 0),
+      ev(2, "run_resumed", "", { cause: { kind: "operator_resume" } }, 5),
+    ])).toEqual(["⏸ Paused by an operator", "▶ Resumed by an operator: new sandbox"]);
+  });
+});

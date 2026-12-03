@@ -339,15 +339,51 @@ export type RunCheckpoint = CheckpointBudget & {
   [key: string]: unknown;
 };
 
+// Why an attempt was opened (ADR-184), written by the producer that opened
+// it. Mirrors store.AttemptCause.
+export type AttemptCauseKind =
+  | "started"
+  | "resumed_after_answer"
+  | "resumed_after_failure"
+  | "operator_resume"
+  | "capacity_retry"
+  | "recovered";
+
+export interface AttemptCause {
+  kind: AttemptCauseKind;
+  // The human gate an answer resumed.
+  node_id?: string;
+  interaction_id?: string;
+  // When the run paused at that gate; the resume's time is started_at.
+  paused_at?: string;
+  // A continuation in the sandbox the pause kept (ADR-183), on run_resumed.
+  warm?: boolean;
+}
+
 export interface RunAttempt {
   id: string;
   started_at: string;
   workflow_hash?: string;
   budget?: RunBudget;
+  cause?: AttemptCause;
+}
+
+// A run's live warm hold (ADR-183): it waits at a human gate with its
+// sandbox kept until `until`. Mirrors store.WarmHold.
+export interface WarmHold {
+  since: string;
+  until: string;
+  node_id: string;
+  interaction_id?: string;
+  pool?: string;
+  runner_id?: string;
+  pause_seq: number;
 }
 
 export interface RunHeader {
   attempts?: RunAttempt[];
+  // Present while the run is held warm at a human gate (ADR-183).
+  warm_hold?: WarmHold;
   subbot_children?: Record<string, string>;
   id: string;
   // The run's birth identity (store-owned; a run deleted and recreated

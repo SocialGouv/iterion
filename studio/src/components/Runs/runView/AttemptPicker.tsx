@@ -1,20 +1,23 @@
 import { Select } from "@/components/ui/Select";
 import { useRunAttempt } from "@/hooks/useRunAttempt";
+import { attemptLabel } from "@/lib/attemptCause";
+import { WHOLE_RUN } from "@/lib/runAttempt";
 import { useRunStore } from "@/store/run";
 
+// The attempt filter (ADR-184): the run view shows the whole run by default —
+// totals over every attempt — and narrows to one attempt, labelled by why it
+// was opened.
 export function AttemptPicker() {
-  const { attempts, attempt, isCurrent } = useRunAttempt();
+  const { attempts, attempt, whole } = useRunAttempt();
   const select = useRunStore((s) => s.setSelectedAttemptID);
-  if (!attempt) return null;
+  if (!attempt || attempts.length < 2) return null;
   return <label className="flex items-center gap-2 px-3 py-1 text-xs text-fg-muted">
-    Attempt
-    <Select fit aria-label="Execution attempt" value={isCurrent ? "current" : attempt.id}
-      onChange={(e) => select(e.target.value === "current" ? null : e.target.value)}>
-      <option value="current">{attempts.length} · Current</option>
-      {attempts.slice(0, -1).map((a, i) => <option key={a.id} value={a.id}>
-        {i + 1} · {new Date(a.started_at).toLocaleString()} · {a.workflow_hash?.slice(0, 8)}
-      </option>)}
+    Attempts
+    <Select fit aria-label="Execution attempt" value={whole ? WHOLE_RUN : attempt.id}
+      onChange={(e) => select(e.target.value)}>
+      <option value={WHOLE_RUN}>All {attempts.length} attempts</option>
+      {attempts.map((a, i) => <option key={a.id} value={a.id}>{attemptLabel(a, i)}</option>)}
     </Select>
-    <span>{isCurrent ? "Metrics for this attempt" : "Historical attempt"}</span>
+    <span>{whole ? "Totals for the whole run" : "Metrics for this attempt"}</span>
   </label>;
 }

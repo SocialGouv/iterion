@@ -187,6 +187,20 @@ export function useRunMetrics(nowMs: number): RunMetrics {
   const base = snapshot?.run.active_duration_ms ?? 0;
 
   const durationMs = useMemo(() => {
+    if (scope.whole) {
+      // The whole run (ADR-184): the engine's active clock is cumulative over
+      // every attempt, so its latest sample is the run's total, extrapolated
+      // while the run is running.
+      let clock: (typeof scope.events)[number] | undefined;
+      for (let i = scope.events.length - 1; i >= 0; i--) {
+        if ((scope.events[i]?.active_ms ?? 0) > 0) { clock = scope.events[i]; break; }
+      }
+      const running = snapshot?.run.status === "running";
+      let total = Math.max(base, clock?.active_ms ?? 0);
+      if (running && clock) total = Math.max(total, (clock.active_ms ?? 0) + Math.max(0, nowMs - Date.parse(clock.timestamp)));
+      if (running && anchorMs !== null) total = Math.max(total, base + Math.max(0, nowMs - anchorMs));
+      return total;
+    }
     if (scope.start) {
       const first = scope.events[0];
       const last = scope.events[scope.events.length - 1];

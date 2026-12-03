@@ -136,6 +136,16 @@ export interface NodeOutputMessage {
   output: Record<string, unknown>;
 }
 
+// A pause or a resume, drawn where it happened (ADR-184): what the run waits
+// for and what kept its sandbox; how it came back — in place, or in a new
+// sandbox after a measured restart.
+export interface RunGapMessage {
+  kind: "run-gap";
+  id: string;
+  phase: "paused" | "resumed";
+  text: string;
+}
+
 export interface SessionClosedMessage {
   kind: "session-closed";
   id: string;
@@ -214,6 +224,7 @@ export type RunChatMessage =
   | HumanQuestionMessage
   | NodeOutputMessage
   | SessionClosedMessage
+  | RunGapMessage
   | ExtensionMessage
   | UserMessage
   | AssistantTextMessage
