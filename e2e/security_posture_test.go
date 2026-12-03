@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -45,7 +46,22 @@ type ypWorld struct {
 	issues     []map[string]any
 	board      []map[string]any
 	boardFail  map[string]bool // alert ids whose board filing fails
-	run        int
+	disabled   map[string]bool // producers answered security_alerts_producer_disabled
+	// dismissHijack closes the connection after the dismiss request is read:
+	// the server got it, the answer is lost.
+	dismissHijack bool
+	issuesFirst   int // issues served on page one (0 = all)
+	run           int
+}
+
+func float64Of(v any) float64 {
+	switch n := v.(type) {
+	case int:
+		return float64(n)
+	case float64:
+		return n
+	}
+	return -1
 }
 
 func newYPWorld(t *testing.T) *ypWorld {
@@ -105,6 +121,10 @@ func (w *ypWorld) serve(rw http.ResponseWriter, r *http.Request) {
 			}
 			reply(200, map[string]any{"analyses": list, "count": len(list)})
 		case "alerts":
+			if w.disabled[src] {
+				reply(422, map[string]any{"code": "security_alerts_producer_disabled", "reason": "code scanning is not set up"})
+				return
+			}
 			if src == w.failSource {
 				reply(502, map[string]any{"error_code": "security_alerts_incomplete_read", "error": "page 3 was not served"})
 				return
@@ -139,16 +159,49 @@ func (w *ypWorld) serve(rw http.ResponseWriter, r *http.Request) {
 			items = append(items, m)
 		}
 		w.dismissed = append(w.dismissed, items)
-		if w.dismissAns != nil {
-			status, ans := w.dismissAns(items)
-			reply(status, ans)
+		if w.dismissHijack {
+			// The request reached the server and the answer is lost.
+			if hj, ok := rw.(http.Hijacker); ok {
+				if conn, _, err := hj.Hijack(); err == nil {
+					_ = conn.Close()
+				}
+			}
 			return
 		}
-		res := make([]map[string]any, 0, len(items))
-		for _, it := range items {
-			res = append(res, map[string]any{"source": it["source"], "number": it["number"], "dismissed": true})
+		status, ans := 200, map[string]any{}
+		if w.dismissAns != nil {
+			status, ans = w.dismissAns(items)
+		} else {
+			res := make([]map[string]any, 0, len(items))
+			for _, it := range items {
+				res = append(res, map[string]any{"source": it["source"], "number": it["number"], "dismissed": true})
+			}
+			ans["results"] = res
 		}
-		reply(200, map[string]any{"results": res})
+		// The forge's own effect: a dismissed alert leaves the open list.
+		if res, ok := ans["results"].([]map[string]any); ok {
+			for _, r := range res {
+				if r["dismissed"] != true {
+					continue
+				}
+				src, _ := r["source"].(string)
+				kept := w.open[src][:0]
+				for _, a := range w.open[src] {
+					if a["number"] == r["number"] || float64Of(a["number"]) == float64Of(r["number"]) {
+						d := map[string]any{}
+						for k, v := range a {
+							d[k] = v
+						}
+						d["state"], d["dismissed_reason"] = "dismissed", "used in tests"
+						w.left[src] = append(w.left[src], d)
+						continue
+					}
+					kept = append(kept, a)
+				}
+				w.open[src] = kept
+			}
+		}
+		reply(status, ans)
 	case strings.HasPrefix(r.URL.Path, "/gh/repos/"+ypRepo+"/issues"):
 		if r.Header.Get("Authorization") != "Bearer ghs_fake" {
 			reply(401, map[string]any{"message": "Bad credentials"})
@@ -160,6 +213,15 @@ func (w *ypWorld) serve(rw http.ResponseWriter, r *http.Request) {
 			if list == nil {
 				list = []map[string]any{}
 			}
+			if w.issuesFirst > 0 && len(list) > w.issuesFirst {
+				if r.URL.Query().Get("page") == "2" {
+					list = list[w.issuesFirst:]
+				} else {
+					next := w.srv.URL + r.URL.Path + "?" + r.URL.RawQuery + "&page=2"
+					rw.Header().Set("Link", "<"+next+">; rel=\"next\"")
+					list = list[:w.issuesFirst]
+				}
+			}
 			reply(200, list)
 		case http.MethodPost:
 			issue := map[string]any{"number": float64(len(w.issues) + 1), "title": body["title"], "body": body["body"],
@@ -167,8 +229,14 @@ func (w *ypWorld) serve(rw http.ResponseWriter, r *http.Request) {
 			w.issues = append(w.issues, issue)
 			reply(201, issue)
 		case http.MethodPatch:
-			w.issues[0]["body"] = body["body"]
-			reply(200, w.issues[0])
+			for _, is := range w.issues {
+				if strings.HasSuffix(r.URL.Path, "/issues/"+strconv.Itoa(int(float64Of(is["number"])))) {
+					is["body"] = body["body"]
+					reply(200, is)
+					return
+				}
+			}
+			reply(404, map[string]any{"message": "no such issue"})
 		}
 	default:
 		reply(404, map[string]any{"message": "not found: " + r.URL.Path})
@@ -620,5 +688,146 @@ func TestSecurityPosture_AFailedFilingLosesNoDismissal(t *testing.T) {
 	w.posture(map[string]any{"security_alerts_mode": "enforce"}, nil)
 	if len(w.board) != 1 {
 		t.Fatalf("board after the next run = %v, want the failed filing filed again", w.board)
+	}
+}
+
+// Codex round 1 on #4054: one witness per finding, each red under the
+// mutation that restores its defect (the commit names them).
+
+// 1 + 3. A lease another live run holds stops this run before any effect;
+// a first run that died after its lease left a readable empty state, and its
+// lease is taken over once it has expired.
+func TestSecurityPosture_TheLeaseIsExclusiveAndExpires(t *testing.T) {
+	w := newYPWorld(t)
+	w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "tests/a.js")}
+	w.run++
+	v := w.vars(nil)
+	for _, id := range []string{"preflight", "load_state", "lease"} { // run 1 dies after its lease
+		if out := w.node(id, v, nil); out["ok"] != true {
+			t.Fatalf("run 1 %s = %v", id, out)
+		}
+	}
+	out := w.posture(nil, classifyAs(nil))
+	if out["load_state"]["ok"] != true || out["lease"]["code"] != "LEASE_LOST" || out["collect"] != nil {
+		t.Fatalf("run 2 while run 1 holds the lease = %v, want the state readable and LEASE_LOST before any effect", out)
+	}
+	seed := t.TempDir()
+	gittest.Run(t, seed, "init", "-q")
+	gittest.Run(t, seed, "fetch", "-q", w.origin, "iterion/state/security-posture")
+	gittest.Run(t, seed, "checkout", "-q", "FETCH_HEAD")
+	gittest.Run(t, seed, "commit", "-q", "--amend", "-m", "Yellow Card: lease run-1 until 2000-01-01T00:00:00Z")
+	gittest.Run(t, seed, "push", "-q", "--force", w.origin, "HEAD:refs/heads/iterion/state/security-posture")
+	if out := w.posture(nil, classifyAs(nil)); out["save_state"]["outcome"] != "done" {
+		t.Fatalf("run 3 after the lease expired = %v, want done", out)
+	}
+}
+
+// 2. A changed alert text is a changed alert: re-triaged before a proposal
+// carries over.
+func TestSecurityPosture_AChangedTextIsTriagedAgain(t *testing.T) {
+	w := newYPWorld(t)
+	w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "tests/a.js")}
+	w.posture(nil, classifyAs(nil))
+	changed := ypAlert("code_scanning", 1, "high", "tests/a.js")
+	changed["summary"] = "confirmed exploitable runtime path in production"
+	w.open["code_scanning"] = []map[string]any{changed}
+	out := w.posture(nil, classifyAs(map[string][2]string{"code_scanning:1": {"real_needs_decision", ""}}))
+	if out["delta"]["batch_size"] != float64(1) {
+		t.Fatalf("a changed summary was not re-triaged: delta = %v", out["delta"])
+	}
+	if props, _ := w.state()["proposals"].(map[string]any); props["code_scanning:1"] != nil {
+		t.Fatalf("the stale proposal survived the re-triage: %v", props)
+	}
+}
+
+// 4. An alert open again after the bot dismissed it was reopened by a
+// person: escalated, never proposed or dismissed again.
+func TestSecurityPosture_AReopenedAlertIsEscalatedNotDismissedAgain(t *testing.T) {
+	w := newYPWorld(t)
+	w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "tests/a.js")}
+	w.posture(map[string]any{"security_alerts_mode": "enforce"}, classifyAs(nil))
+	if len(w.dismissed) != 1 {
+		t.Fatalf("setup: %d dismiss requests, want 1", len(w.dismissed))
+	}
+	w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "tests/a.js")} // a person reopened it
+	out := w.posture(map[string]any{"security_alerts_mode": "enforce"}, classifyAs(nil))
+	if out["delta"]["batch_size"] != float64(1) || len(w.dismissed) != 1 || len(w.board) != 1 {
+		t.Fatalf("reopened alert: delta %v, %d dismiss requests, board %v — want re-triaged, not dismissed again, escalated", out["delta"], len(w.dismissed), w.board)
+	}
+}
+
+// 5. A dismiss answer lost after the request left: every item is
+// unconfirmed and never sent again.
+func TestSecurityPosture_ALostDismissAnswerIsNeverResent(t *testing.T) {
+	w := newYPWorld(t)
+	w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "tests/a.js")}
+	w.posture(nil, classifyAs(nil))
+	w.dismissHijack = true
+	w.posture(map[string]any{"security_alerts_mode": "enforce"}, nil)
+	w.dismissHijack = false
+	w.posture(map[string]any{"security_alerts_mode": "enforce"}, nil)
+	if len(w.dismissed) != 1 {
+		t.Fatalf("%d dismiss requests, want 1: an answer lost after the request left is never resent", len(w.dismissed))
+	}
+	if u, _ := w.state()["unconfirmed"].(map[string]any); u["code_scanning:1"] == nil {
+		t.Fatalf("unconfirmed = %v, want code_scanning:1", u)
+	}
+}
+
+// 6. A producer switched off keeps its last observations, unverified: they
+// neither vanish nor get acted on.
+func TestSecurityPosture_ADisabledProducerKeepsItsObservations(t *testing.T) {
+	w := newYPWorld(t)
+	w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "src/a.js")}
+	w.posture(nil, classifyAs(map[string][2]string{"code_scanning:1": {"real_fixable", ""}}))
+	w.disabled = map[string]bool{"code_scanning": true}
+	w.posture(nil, nil)
+	alerts, _ := w.state()["alerts"].(map[string]any)
+	if a, _ := alerts["code_scanning:1"].(map[string]any); a == nil || a["unverified"] != true {
+		t.Fatalf("alerts after the producer went off = %v, want code_scanning:1 kept, unverified", alerts)
+	}
+}
+
+// 7. A record the later nodes cannot read is a corrupt state, refused
+// before the lease.
+func TestSecurityPosture_ACorruptRecordIsRefusedBeforeTheLease(t *testing.T) {
+	w := newYPWorld(t)
+	seed := t.TempDir()
+	gittest.Run(t, seed, "init", "-q", "-b", "s")
+	st := `{"schema_version":1,"cursor":"","alerts":{},"classifications":{"code_scanning:1":"x"},"proposals":{},"dismissed":{},"unconfirmed":{},"escalated":{},"runs":[]}`
+	if err := os.WriteFile(filepath.Join(seed, "state.json"), []byte(st), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Run(t, seed, "add", "state.json")
+	gittest.Run(t, seed, "commit", "-q", "-m", "Yellow Card: state")
+	gittest.Run(t, seed, "push", "-q", w.origin, "HEAD:refs/heads/iterion/state/security-posture")
+	out := w.posture(nil, nil)
+	if out["load_state"]["code"] != "STATE_CORRUPT" || out["lease"] != nil {
+		t.Fatalf("nested corrupt record = %v, want STATE_CORRUPT before the lease", out["load_state"])
+	}
+}
+
+// 8. The posture issue is found past the first page: rewritten, not
+// duplicated.
+func TestSecurityPosture_ThePostureIssueIsFoundOnAnyPage(t *testing.T) {
+	w := newYPWorld(t)
+	for i := 1; i <= 3; i++ {
+		w.issues = append(w.issues, map[string]any{"number": float64(100 + i), "title": "other", "body": ""})
+	}
+	w.issues = append(w.issues, map[string]any{"number": float64(42), "title": "Security posture (Yellow Card)", "body": "old"})
+	w.issuesFirst = 3
+	w.posture(nil, nil)
+	if len(w.issues) != 4 || w.issues[3]["body"] == "old" {
+		t.Fatalf("issues = %d, posture body %q: want the issue on page two rewritten, none created", len(w.issues), w.issues[3]["body"])
+	}
+}
+
+// 9. Freshness is judged on the whole elapsed time, not truncated days.
+func TestSecurityPosture_AChannelPastItsLimitIsStale(t *testing.T) {
+	w := newYPWorld(t)
+	w.analyses = []map[string]any{{"tool": "Trivy", "category": "fs", "created_at": time.Now().UTC().Add(-14*24*time.Hour - 12*time.Hour).Format(time.RFC3339)}}
+	w.posture(map[string]any{"expected_channels": []any{map[string]any{"tool": "Trivy"}}}, nil)
+	if body, _ := w.issues[0]["body"].(string); !strings.Contains(body, "| Trivy | * | stale (14 d) |") {
+		t.Fatalf("a 14.5-day-old channel at a 14-day limit is not stale:\n%s", body)
 	}
 }

@@ -327,6 +327,17 @@ tool load_state:
         for k, v in empty.items():
             if k not in state or type(state[k]) is not type(v):
                 finish('STATE_CORRUPT', branch + '@' + sha[:12] + ' state.json lacks a valid ' + repr(k))
+        ## Every record's shape, before the lease: a record the later nodes
+        ## cannot read is a corrupt state, never a crash after an effect.
+        shapes = {'alerts': ('source', 'number', 'fingerprint'), 'classifications': ('class', 'fingerprint'),
+                  'proposals': ('source', 'number', 'reason', 'expected_severity'),
+                  'dismissed': (), 'unconfirmed': (), 'escalated': (), 'reopened': ()}
+        for k, keys in shapes.items():
+            for i, rec in (state.get(k) or {}).items():
+                if not isinstance(rec, dict) or any(key not in rec for key in keys):
+                    finish('STATE_CORRUPT', branch + '@' + sha[:12] + ' state.json ' + k + '[' + repr(i) + '] is not a record with ' + ', '.join(keys or ('fields',)))
+        if not all(isinstance(r, dict) for r in state['runs']):
+            finish('STATE_CORRUPT', branch + '@' + sha[:12] + ' state.json runs holds a non-record')
     with open(os.path.join(scratch, 'state.json'), 'w', encoding='utf-8') as f:
         json.dump(state, f)
     finish('', 'first run' if not sha else 'state read at ' + sha[:12])
@@ -338,7 +349,7 @@ tool load_state:
 ## effect, and a second run started meanwhile loses its lease here.
 tool lease:
   script: |
-    import json, os, subprocess
+    import datetime, json, os, re, subprocess
     null = None; true = True; false = False
     scratch = os.path.join({{vars.scratch_dir}}, {{run.id}})
     branch = {{vars.state_branch}}
@@ -373,6 +384,21 @@ tool lease:
         return subprocess.run(['git', '-C', sdir, 'rev-parse', 'HEAD'], capture_output=True, text=True, check=True).stdout.strip()
 
     sha = pre.get('state_sha', '')
+    now = datetime.datetime.now(datetime.timezone.utc)
+    ## A lease is the head commit's subject: 'Yellow Card: lease <run> until
+    ## <time>'. Another run's lease that has not expired holds the branch:
+    ## this run acts on nothing. One past its time (the run died) is taken
+    ## over. A state commit releases it.
+    if sha:
+        subj = subprocess.run(['git', 'log', '-1', '--format=%s', sha], capture_output=True, text=True).stdout.strip()
+        m = re.fullmatch(r'Yellow Card: lease (\S+) until (\S+)', subj)
+        if m and m.group(1) != run_id:
+            try:
+                held = datetime.datetime.fromisoformat(m.group(2).replace('Z', '+00:00')) > now
+            except ValueError:
+                held = True
+            if held:
+                finish('LEASE_LOST', 'run ' + m.group(1) + ' holds the state branch until ' + m.group(2) + ': this run acts on nothing')
     sdir = os.path.join(scratch, 'state-tree')
     w = subprocess.run(['git', 'worktree', 'add', '-q', '--detach', sdir] + ([sha] if sha else []), capture_output=True, text=True, timeout=120)
     if w.returncode != 0:
@@ -385,7 +411,14 @@ tool lease:
             o = subprocess.run(['git', '-C', sdir] + args, capture_output=True, text=True, timeout=120)
             if o.returncode != 0:
                 finish('LEASE_LOST', 'the first state commit could not be prepared (git ' + args[0] + '): ' + o.stderr.strip()[:300])
-    head = commit_state(sdir, 'Yellow Card: run started — ' + run_url)
+        ## The first lease carries an empty state: a run that dies after it
+        ## leaves a branch the next run reads, never a corrupt one.
+        with open(os.path.join(sdir, 'state.json'), 'w', encoding='utf-8') as f:
+            json.dump({'schema_version': 1, 'cursor': '', 'alerts': {}, 'classifications': {}, 'proposals': {},
+                       'dismissed': {}, 'unconfirmed': {}, 'escalated': {}, 'runs': []}, f, indent=1, sort_keys=True)
+            f.write('\n')
+    until = (now + datetime.timedelta(hours=2)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    head = commit_state(sdir, 'Yellow Card: lease ' + run_id + ' until ' + until)
     lease = 'refs/heads/' + branch + ':' + sha
     p = subprocess.run(['git', 'push', '-q', '--force-with-lease=' + lease, 'origin', 'HEAD:refs/heads/' + branch],
                        cwd=sdir, capture_output=True, text=True, timeout=300)
@@ -501,15 +534,20 @@ tool delta:
     def fingerprint(a):
         loc = a.get('location') or {}
         pkg = a.get('package') or {}
-        key = [a.get('rule_id', ''), a.get('security_severity', ''), loc.get('path', ''), loc.get('start_line', 0),
-               pkg.get('ecosystem', ''), pkg.get('name', ''), pkg.get('vulnerable_range', ''), pkg.get('first_patched', '')]
+        ## Everything the triage reads: a changed text, advisory or scope is
+        ## a changed alert, re-triaged before any action carries over.
+        key = [a.get('rule_id', ''), a.get('security_severity', ''), a.get('summary', ''), a.get('rule_description', ''),
+               sorted(a.get('advisory_ids') or []), loc.get('path', ''), loc.get('start_line', 0), loc.get('end_line', 0),
+               pkg.get('ecosystem', ''), pkg.get('name', ''), pkg.get('manifest', ''), pkg.get('scope', ''),
+               pkg.get('vulnerable_range', ''), pkg.get('first_patched', '')]
         return hashlib.sha256(json.dumps(key).encode()).hexdigest()[:16]
 
     current = {ident(a): a for a in col['open']}
     left = {ident(a): a for a in col['left']}
+    disabled = set(col.get('disabled') or [])
     vanished = {}
     for i, prev in state['alerts'].items():
-        if i in current:
+        if i in current or prev.get('source') in disabled:
             continue
         a = left.get(i)
         if a:
@@ -525,10 +563,20 @@ tool delta:
                      'location': a.get('location') or {}, 'package': a.get('package') or {}, 'advisory_ids': a.get('advisory_ids') or [],
                      'created_at': a.get('created_at', ''), 'fingerprint': fingerprint(a),
                      'first_seen': prev.get('first_seen') or col.get('read_at', '')}
+    ## A producer switched off cannot be read: its last observations stay,
+    ## unverified, neither vanished nor triaged nor acted on.
+    for i, prev in state['alerts'].items():
+        if prev.get('source') in disabled and i not in alerts:
+            alerts[i] = dict(prev, unverified=True)
+    ## An alert open again after a dismissal was reopened by a person: it is
+    ## triaged again and escalated, never proposed again.
+    reopened = sorted(i for i in alerts if i in state['dismissed'] and not alerts[i].get('unverified'))
     todo = []
     for i, a in alerts.items():
+        if a.get('unverified'):
+            continue
         c = state['classifications'].get(i)
-        if not c or c.get('fingerprint') != a['fingerprint'] or c.get('classifier_version') != CLASSIFIER:
+        if not c or c.get('fingerprint') != a['fingerprint'] or c.get('classifier_version') != CLASSIFIER or i in reopened:
             todo.append(i)
     todo.sort(key=lambda i: (RANK.get(alerts[i]['severity'], 4), alerts[i]['created_at'], i))
     batch_ids = todo[:max(0, int(cap))]
@@ -540,7 +588,7 @@ tool delta:
                       'package': a['package'], 'advisory_ids': a['advisory_ids'], 'html_url': a['html_url']})
     with open(os.path.join(scratch, 'delta.json'), 'w', encoding='utf-8') as f:
         json.dump({'alerts': alerts, 'vanished': vanished, 'batch_ids': batch_ids, 'pending': todo[len(batch_ids):],
-                   'classifier_version': CLASSIFIER}, f)
+                   'classifier_version': CLASSIFIER, 'reopened': reopened}, f)
     print(json.dumps({'ok': True, 'has_batch': bool(batch), 'batch_size': len(batch),
                       'pending_triage': len(todo) - len(batch_ids), 'batch': batch, 'no_classifications': []}))
   language: py
@@ -601,9 +649,15 @@ tool merge_triage:
                                        'dismiss_reason': str(c.get('dismiss_reason', '')), 'evidence': str(c.get('evidence', ''))[:1200],
                                        'fingerprint': alerts[i]['fingerprint'], 'classifier_version': delta['classifier_version'], 'at': now}
     proposals, escalate = {}, {}
+    state.setdefault('reopened', {})
+    for i in delta.get('reopened') or []:
+        state['reopened'][i] = dict(state['dismissed'].pop(i, {}), reopened_seen=now)
     for i, a in alerts.items():
         c = state['classifications'].get(i)
-        if not c or c.get('fingerprint') != a['fingerprint']:
+        if a.get('unverified') or not c or c.get('fingerprint') != a['fingerprint']:
+            continue
+        if i in state['reopened']:
+            escalate[i] = 'reopened after a dismissal: a person decided against it'
             continue
         if i in state['dismissed'] or i in state['unconfirmed']:
             continue
@@ -685,10 +739,25 @@ tool dismiss:
             if not isinstance(ans, dict):
                 ans = {}
             ans = {'code': ans.get('code') or ans.get('error_code') or 'HTTP_' + str(e.code), 'reason': ans.get('reason') or ans.get('error') or raw[:300]}
+        except urllib.error.URLError as e:
+            ## Refused before it left: nothing reached the server, the
+            ## proposals stay. Any other loss: the outcome is unknown.
+            if isinstance(getattr(e, 'reason', None), ConnectionRefusedError):
+                ans = {'code': 'ENDPOINT_UNREACHABLE', 'reason': str(e)}
+            else:
+                ans = {'code': 'DISMISS_OUTCOME_UNKNOWN', 'reason': str(e)}
         except Exception as e:
-            ans = {'code': 'ENDPOINT_UNREACHABLE', 'reason': str(e)}
+            ans = {'code': 'DISMISS_OUTCOME_UNKNOWN', 'reason': type(e).__name__ + ': ' + str(e)}
         out['sent'] = len(items)
-        if not isinstance(ans.get('results'), list):
+        if ans.get('code') == 'DISMISS_OUTCOME_UNKNOWN' or (ans.get('results') is None and 'code' not in ans):
+            ## The request may have reached the server and its answer was
+            ## lost: each item is unconfirmed, never sent again by the bot.
+            for _, p in props:
+                i = str(p['source']) + ':' + str(p['number'])
+                state['proposals'].pop(i, None)
+                state['unconfirmed'][i] = {'at': now, 'reason': 'the dismiss answer was lost: ' + str(ans.get('reason', '')), 'run': run_id}
+            out['code'], out['reason'] = 'DISMISS_OUTCOME_UNKNOWN', str(ans.get('reason', 'the server answered no results'))
+        elif not isinstance(ans.get('results'), list):
             out['code'], out['reason'] = str(ans.get('code') or 'NOT_DISMISSED'), str(ans.get('reason') or 'the server dismissed nothing')
         else:
             for r in ans['results']:
@@ -836,8 +905,8 @@ tool report:
         elif not seen:
             st = 'never observed'
         else:
-            age = (now - datetime.datetime.fromisoformat(seen.replace('Z', '+00:00'))).days
-            st = 'stale (' + str(age) + ' d)' if age > int(stale_days) else 'fresh'
+            age = now - datetime.datetime.fromisoformat(seen.replace('Z', '+00:00'))
+            st = 'stale (' + str(age.days) + ' d)' if age > datetime.timedelta(days=int(stale_days)) else 'fresh'
         lines.append('| ' + t + ' | ' + (c or '*') + ' | ' + st + ' | ' + (seen or '—') + ' |')
     for src in col.get('disabled', []):
         lines.append('| ' + src + ' | — | disabled | — |')
@@ -894,8 +963,23 @@ tool report:
                                      headers={'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json'})
         with urllib.request.urlopen(req, timeout=120) as r:
             return json.loads(r.read().decode() or 'null')
+    def gh_list(path):
+        ## Every page (the Link header's next, on the API host only): the
+        ## posture issue may sit past the first hundred.
+        items, url = [], api + path
+        for _ in range(20):
+            req = urllib.request.Request(url, headers={'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json'})
+            with urllib.request.urlopen(req, timeout=120) as r:
+                items += json.loads(r.read().decode() or '[]')
+                m = re.search(r'<([^>]+)>;\s*rel="next"', r.headers.get('Link', ''))
+            if not m:
+                return items
+            if not m.group(1).startswith(api + '/'):
+                raise ValueError('the next page is off the API host: ' + m.group(1)[:120])
+            url = m.group(1)
+        raise ValueError('more than 20 pages of yellow-card issues')
     try:
-        found = [i for i in gh('GET', '/repos/' + pre['repo'] + '/issues?state=open&labels=yellow-card&per_page=100') if i.get('title') == title]
+        found = [i for i in gh_list('/repos/' + pre['repo'] + '/issues?state=open&labels=yellow-card&per_page=100') if i.get('title') == title]
         if found:
             issue = gh('PATCH', '/repos/' + pre['repo'] + '/issues/' + str(found[0]['number']), {'body': body})
         else:
