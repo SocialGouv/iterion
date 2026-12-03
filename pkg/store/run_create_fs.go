@@ -16,12 +16,15 @@ import (
 var _ RunValueFormatCreator = (*FilesystemRunStore)(nil)
 
 func (s *FilesystemRunStore) CreateRunWithValueFormat(ctx context.Context, spec RunCreateSpec) (*Run, error) {
+	// The store lock spans the birth policy read (newRunFromSpec) and the
+	// exclusive create. A refusal leaves the store untouched: the run's write
+	// lock file is created after it.
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	r, err := s.newRunFromSpec(ctx, spec)
 	if err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if err = s.writeRunNewContext(ctx, r); err != nil {
 		return nil, err
 	}
@@ -30,7 +33,11 @@ func (s *FilesystemRunStore) CreateRunWithValueFormat(ctx context.Context, spec 
 
 // newRunFromSpec resolves canonical birth metadata against this store's real
 // parent namespace. Staged publication uses it without constructing a second
-// store rooted at its private staging directory.
+// store rooted at its private staging directory. It is the filesystem's
+// creation boundary (ResolveBirth). CreateRunWithValueFormat calls it under
+// the store lock. A staged Publish calls it under its per-ID reservation,
+// before it takes the store lock, so a ledger transition between this read
+// and the publication is not excluded (an open window of the birth policy).
 func (s *FilesystemRunStore) newRunFromSpec(ctx context.Context, spec RunCreateSpec) (*Run, error) {
 	spec, err := spec.Normalize(ctx)
 	if err != nil {
@@ -47,12 +54,9 @@ func (s *FilesystemRunStore) newRunFromSpec(ctx context.Context, spec RunCreateS
 	if spec.Status == "" {
 		spec.Status = RunStatusRunning
 	}
-	var parent *Run
-	if spec.ParentRunID != "" {
-		parent, err = s.LoadRun(ctx, spec.ParentRunID)
-		if err != nil {
-			return nil, fmt.Errorf("%w: child run %s names parent %q: %w", ErrChildParentUnreadable, spec.ID, spec.ParentRunID, err)
-		}
+	spec, parent, err := ResolveBirth(ctx, s, spec)
+	if err != nil {
+		return nil, err
 	}
 	now := time.Now().UTC()
 	r := &Run{ID: spec.ID, WorkflowName: spec.WorkflowName, ParentRunID: spec.ParentRunID, FilePath: spec.FilePath, BotID: spec.BotID, Inputs: spec.Inputs, Status: spec.Status, FormatVersion: int(spec.Format), DataProtocol: spec.DataProtocol, CreatedAt: now, UpdatedAt: now, LaunchEnv: CaptureLaunchEnv(), IterionVersion: appinfo.FullVersion()}

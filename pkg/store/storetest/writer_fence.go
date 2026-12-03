@@ -71,6 +71,7 @@ var WriterFenceMongoGaps = map[string]string{
 // that write a protocol-1 run today are recorded per store beside their
 // runtime twin (fsWriterFenceCrossRunGaps, mongoWriterFenceCrossRunGaps).
 var WriterFenceNotRunScoped = map[string]string{
+	"AtomicExactBirth":      "answers the store's platform capability for an exact birth (BirthPolicyOf); writes nothing",
 	"Capabilities":          "answers the backend's capability set; writes nothing",
 	"Close":                 "mongo.Store closes its client; writes nothing",
 	"ContextIdentity":       "names the store namespace; writes nothing",

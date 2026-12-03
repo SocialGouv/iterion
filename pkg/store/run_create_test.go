@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
 )
 
@@ -74,51 +75,113 @@ func TestRunCreateValidatesBeforeCapability(t *testing.T) {
 	}
 }
 
-// Protocol selection cannot fall through either creator capability or the
-// historical fallback while the backend payload migration is incomplete.
+// The historical fallback births protocol 0 only, in every build: a protocol
+// it cannot store is refused, never born protocol 0 through CreateRun. A
+// creator capability receives protocol 1 where this build admits it, the
+// iterion_exact build, and nowhere else.
 func TestRunCreateDataProtocolAdmissionStaysClosed(t *testing.T) {
 	t.Parallel()
+	admitted := QualifyIncarnation() == nil
 	legacy, capable := &legacyBirthStore{}, &formattedBirthStore{}
-	for _, backend := range []RunStore{legacy, capable} {
-		for _, protocol := range []RunDataProtocol{IncarnationRunData, -1, 2} {
-			want := ErrUnsupportedRunDataProtocol
-			if protocol == IncarnationRunData {
-				want = ErrRunDataCapability
+	for _, protocol := range []RunDataProtocol{IncarnationRunData, -1, 2} {
+		want := ErrUnsupportedRunDataProtocol
+		if protocol == IncarnationRunData {
+			want = ErrRunDataCapability
+		}
+		spec := RunCreateSpec{ID: "r", DataProtocol: protocol}
+		if _, err := CreateRunWithValueFormat(t.Context(), legacy, spec); !errors.Is(err, want) {
+			t.Fatalf("fallback, protocol %d: %v, want %v", protocol, err, want)
+		}
+		_, err := CreateRunWithValueFormat(t.Context(), capable, spec)
+		if protocol == IncarnationRunData && admitted {
+			if err != nil {
+				t.Fatalf("creator, protocol 1 in the iterion_exact build: %v", err)
 			}
-			_, err := CreateRunWithValueFormat(t.Context(), backend, RunCreateSpec{ID: "r", DataProtocol: protocol})
-			if !errors.Is(err, want) {
-				t.Fatalf("protocol %d: %v", protocol, err)
-			}
+		} else if !errors.Is(err, want) {
+			t.Fatalf("creator, protocol %d: %v, want %v", protocol, err, want)
 		}
 	}
-	if legacy.calls != 0 || len(capable.seen) != 0 {
-		t.Fatal("refused protocol reached a creator")
+	if legacy.calls != 0 {
+		t.Fatal("a protocol the fallback cannot store reached CreateRun")
+	}
+	want := 0
+	if admitted {
+		want = 1
+	}
+	if len(capable.seen) != want || want == 1 && capable.seen[0].DataProtocol != IncarnationRunData {
+		t.Fatalf("creator saw %+v, want %d protocol-1 request", capable.seen, want)
 	}
 }
 
+// A protocol-1 filesystem birth is refused before publication where this
+// build refuses protocol 1, and born, direct and reserved, where it admits it
+// (the explicit binding a store that births legacy honours).
 func TestFilesystemDataProtocolBirthRefusesBeforePublication(t *testing.T) {
 	t.Parallel()
+	admitted := QualifyIncarnation() == nil
 	s, err := New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec := RunCreateSpec{ID: "r", DataProtocol: IncarnationRunData}
-	if _, err = s.CreateRunWithValueFormat(t.Context(), spec); !errors.Is(err, ErrRunDataCapability) {
-		t.Fatal(err)
+	for _, id := range []string{"direct", "reserved"} {
+		spec := RunCreateSpec{ID: id, DataProtocol: IncarnationRunData}
+		if id == "direct" {
+			_, err = s.CreateRunWithValueFormat(t.Context(), spec)
+		} else {
+			ctx, e := WithRunValueFormat(t.Context(), RunValueFormat{RunID: spec.ID, Format: LegacyValueFormat})
+			if e != nil {
+				t.Fatal(e)
+			}
+			reservation, e := s.BeginRunBirth(ctx, spec.ID)
+			if e != nil {
+				t.Fatal(e)
+			}
+			_, err = reservation.Publish(ctx, spec)
+			if e = reservation.Unlock(); e != nil {
+				t.Fatal(e)
+			}
+		}
+		if admitted {
+			if err != nil {
+				t.Fatalf("%s protocol-1 birth in the iterion_exact build: %v", id, err)
+			}
+			r, e := s.LoadRun(incarnationBound(t, s, id), id)
+			if e != nil || r.DataProtocol != IncarnationRunData || r.BirthID == "" {
+				t.Fatalf("%s protocol-1 birth reads %+v, %v", id, r, e)
+			}
+			continue
+		}
+		if !errors.Is(err, ErrRunDataCapability) {
+			t.Fatalf("%s: %v, want ErrRunDataCapability", id, err)
+		}
+		if _, err = s.LoadRun(t.Context(), spec.ID); !errors.Is(err, ErrRunNotFound) {
+			t.Fatalf("%s refusal published a shell: %v", id, err)
+		}
 	}
-	ctx, err := WithRunValueFormat(t.Context(), RunValueFormat{RunID: spec.ID, Format: LegacyValueFormat})
+}
+
+// incarnationBound returns a context bound to the header run id carries on
+// disk, read without a binding (RunDataHeaderFromJSON).
+func incarnationBound(t *testing.T, s *FilesystemRunStore, id string) context.Context {
+	t.Helper()
+	raw, err := os.ReadFile(s.runJSONPath(id))
 	if err != nil {
 		t.Fatal(err)
 	}
-	reservation, err := s.BeginRunBirth(ctx, spec.ID)
+	h, err := RunDataHeaderFromJSON(t.Context(), raw)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = reservation.Unlock() }()
-	if _, err = reservation.Publish(ctx, spec); !errors.Is(err, ErrRunDataCapability) {
+	b, err := CaptureRunDataBinding(h)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.LoadRun(t.Context(), spec.ID); !errors.Is(err, ErrRunNotFound) {
-		t.Fatalf("refusal published a shell: %v", err)
+	ctx, err := WithRunValueFormat(t.Context(), RunValueFormat{RunID: id, Format: h.Format})
+	if err != nil {
+		t.Fatal(err)
 	}
+	if ctx, err = WithRunDataBinding(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	return ctx
 }

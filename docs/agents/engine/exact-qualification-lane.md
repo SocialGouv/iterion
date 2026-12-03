@@ -13,9 +13,11 @@ ADR-181 D1 and D9. Protocol 1 is compiled in only under the build tag
 `exact_capability_exact.go`). A build without the tag, which is every release
 build, refuses protocol 1 in `store.RequireRunDataStorage` with
 `ErrRunDataCapability`. The tagged build admits protocol-1 storage, reads and
-writes, so the incarnation suites run. It does not connect births:
-`NewLegacyRunInvocation` and the `SaveRun` create branch still refuse an Exact
-birth.
+writes, so the incarnation suites run. Its births go through the
+[birth policy](#birth-policy): the store mints Exact × Incarnation only in a
+test that holds the grant, on a ledger it sets applied. An explicit binding
+(format 2 × protocol 0 in every build, protocol 1 under the tag) is honoured
+while the store births legacy.
 
 The capability the ledger, the census and the boot floor compare is the
 versioned token `store.ExactBirthsToken` (`exact-births/1`), not the tag.
@@ -99,6 +101,67 @@ never skipped. The lane runs the tests `scripts/ci/test-quarantine.tsv`
 quarantines (the rows naming its packages), which CI's gating legs skip: a red
 on one of them is read against its ticket.
 
+## Birth policy
+
+ADR-181 D2, D4 and D5a (`pkg/store/birth_policy.go`). `store.BirthPolicyOf` is
+token ∧ ledger state ∧ platform capability, read inside each birth's lock or
+transaction, never at `store.New`, `store.Open` or `mongo.New`. Its zero value
+births legacy (format 1 × protocol 0); exact is Exact × Incarnation (format 2 ×
+protocol 1), never format 2 × protocol 0.
+
+| Ledger state | Policy |
+|---|---|
+| absent | legacy (the genesis row is P15a's) |
+| censused, applying, unknown | every birth refused, `ErrBirthRefused` |
+| applied | exact with the token and the platform, refused otherwise |
+
+- **Token**: `exact-births/1` from `store.CapabilityTokens` (no build) or the
+  test grant `storetest.GrantExactBirths(t)`. The grant is tag-only, refused
+  outside a test binary, revoked in `t.Cleanup` and process-wide: a granted
+  test is not parallel.
+- **Ledger state**: no store records the step before P15, so every store reads
+  absent. Under the tag, `storetest.SetExactBirthsLedger(t, s, state)` sets the
+  state of one handle.
+- **Platform**: atomic no-replace publication on FS (Linux, macOS); a blob
+  store with exact-format artifacts on Mongo.
+
+**The creation boundary.** `store.ResolveBirth` is the seam of every spec
+birth: FS `newRunFromSpec`, under the store lock in
+`CreateRunWithValueFormat` and under the per-ID reservation in a reserved
+`Publish`, and Mongo `CreateRunWithValueFormat` inside its transaction, which
+`runBirth.Publish` reuses and which reads the primary. It reads the policy and
+the parent and returns the binding the store mints. A whole-document birth
+(the `SaveRun` create branch, `SaveParkedLaunchRun`) calls
+`store.RequireLegacyBirth`; a stale save of a missing run is a conflict, not a
+birth. `TestEveryBirthPathConsultsThePolicy` parses the module, every build
+tag included, and holds its creation paths to the inventory `birthPaths` both
+ways, each down to a consult. A creation path is a declaration named as one,
+or one that writes a run document through a birth primitive: the FS exclusive
+create, a file write naming `run.json`, a rename or link onto it or onto the
+run directory, an insert or an upsert on the Mongo runs collection. Three
+primitive holders that birth no run are exempt by name. It reads syntax: a
+path held in a variable, an upsert option or insert model built in another
+declaration, and a write through a helper it does not name escape it.
+
+**Open windows.** D2 reads the policy inside the birth's lock or
+transaction. Two births read it outside the lock their write holds: a
+reserved FS `Publish`, before it takes the store lock, and Mongo `saveRun`,
+before its insert-only upsert, in no transaction. The FS store lock is
+in-process. A ledger transition between the read and the write is therefore
+not excluded. Outside a tagged test every store reads the ledger absent
+before P15, so neither window opens; they are P15a's to close, the unit that
+gives the ledger its states.
+
+**Two kinds of birth.** `store.NewRunInvocation` leaves the binding to the
+store. Its caller sets neither format nor protocol; a child's context carries
+its parent's binding, and the child shares the parent's format, protocol and
+observed birth (D4) or is refused. An explicit binding (the legacy creators,
+`NewLegacyRunInvocation`, the value-format suites) is honoured while the store
+births legacy; once it births exact, only Exact × Incarnation is born. The
+`CreateRunWithValueFormat` fallback for a store without
+`RunValueFormatCreator` births protocol 0 only and refuses any other protocol
+with `ErrRunDataCapability`.
+
 ## Compatibility matrix
 
 ADR-181 D10. Each row is a binary. The last column is the boot floor's
@@ -111,7 +174,7 @@ only by the window's rotation of the Mongo and S3 credentials. A cell in
 |---|---|---|---|---|---|---|
 | Pre-7.26 (no data headers) | yes | unfenced: blind to the header, reads the run as legacy and none of its protocol-1 data | unfenced (a named residual) | no | ≤ 1 | none: credential rotation only |
 | v7.26+ default build (every v7 release) | yes | header only; payload refused (`ErrRunDataCapability`) | refused before any durable effect (writer fence) | refused | ≤ 1 | none before P15; *refuses (no token) from P15* |
-| v7 `iterion_exact` (the lane, never released) | yes | yes | yes | refused (births connect in P3) | ≤ 1; *2 on Exact documents from P16* | *refuses (no token) from P15* |
+| v7 `iterion_exact` (the lane, never released) | yes | yes | yes | minted only in a test holding the grant, on an applied ledger; an explicit binding while the store births legacy | ≤ 1; *2 on Exact documents from P16* | *refuses (no token) from P15* |
 | v8 before the flip (the store has no `exact-births` step yet) | yes | yes | yes | *refused (typed), or genesis on an empty store* | *≤ 2* | *passes: nothing applied* |
 | v8 after the flip (`exact-births` applied) | yes; legacy resume and fork refused (typed) | yes | yes | *Exact × Incarnation only* | *≤ 2* | *passes: `exact-births/1` advertised* |
 

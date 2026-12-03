@@ -9,59 +9,83 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/mongo/readpref"
 	"time"
 )
 
-var _ store.RunValueFormatCreator = (*Store)(nil)
+var (
+	_ store.RunValueFormatCreator = (*Store)(nil)
+	_ store.BirthPolicyStore      = (*Store)(nil)
+)
 
+// AtomicExactBirth is Mongo's platform capability (ADR-181 D2): the insert
+// is one transaction, and the blob store keeps exact-format artifacts apart
+// (blob.ValueFormatArtifacts).
+func (s *Store) AtomicExactBirth() bool {
+	_, ok := s.blob.(blob.ValueFormatArtifacts)
+	return ok
+}
+
+// CreateRunWithValueFormat births one run in one transaction. The birth
+// policy and the parent are read inside it (store.ResolveBirth), never when
+// the store was constructed. Identity is minted once, before it: a retried
+// transaction inserts the same birth. The transaction reads the primary
+// whatever the URI prefers: a read inside a transaction under any other
+// preference fails ("read preference in a transaction must be primary").
 func (s *Store) CreateRunWithValueFormat(ctx context.Context, spec store.RunCreateSpec) (*store.Run, error) {
 	spec, err := spec.Normalize(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if spec.Format == store.ExactValueFormat {
-		if _, ok := s.blob.(blob.ValueFormatArtifacts); !ok {
-			return nil, store.ErrValueFormatCapability
-		}
+	if spec.Format == store.ExactValueFormat && !s.AtomicExactBirth() {
+		return nil, store.ErrValueFormatCapability
 	}
 	if spec.Status == "" {
 		spec.Status = store.RunStatusQueued
 	}
-	var parent *store.Run
-	if spec.ParentRunID != "" {
-		parent, err = s.LoadRun(ctx, spec.ParentRunID)
-		if err != nil {
-			return nil, fmt.Errorf("%w: child run %s names parent %q: %w", store.ErrChildParentUnreadable, spec.ID, spec.ParentRunID, err)
-		}
-	}
-	now := time.Now().UTC()
-	r := &store.Run{ID: spec.ID, WorkflowName: spec.WorkflowName, ParentRunID: spec.ParentRunID, FilePath: spec.FilePath, BotID: spec.BotID, Inputs: spec.Inputs, Status: spec.Status, FormatVersion: int(spec.Format), DataProtocol: spec.DataProtocol, CreatedAt: now, UpdatedAt: now, LaunchEnv: store.CaptureLaunchEnv(), IterionVersion: appinfo.FullVersion(), BirthID: store.NewRunBirthID(), ExecutionEpoch: store.NewExecutionEpoch(), CASVersion: 1, SchemaVersion: SchemaVersion}
-	store.ChildTrustFromParent(r, parent)
-	if spec.Status == store.RunStatusQueued {
-		r.QueuedAt = &now
-	}
-	stampTenant(ctx, r)
-	raw, err := store.EncodeValueRecordBSON(ctx, spec.Format, store.ExactRun, r)
-	if err != nil {
-		return nil, err
-	}
-	if err = ctx.Err(); err != nil {
-		return nil, err
-	}
-	var doc bson.M
-	if err = bson.Unmarshal(raw, &doc); err != nil {
-		return nil, err
-	}
-	if err = setInputPRURLProjection(ctx, doc, store.ValueFormat(r.FormatVersion)); err != nil {
-		return nil, fmt.Errorf("store/mongo: project run PR URL: %w", err)
-	}
+	birthID, epoch := store.NewRunBirthID(), store.NewExecutionEpoch()
 	session, err := s.client.StartSession()
 	if err != nil {
 		return nil, err
 	}
 	defer session.EndSession(ctx)
+	var born *store.Run
+	var refused error
 	_, err = session.WithTransaction(ctx, func(sc context.Context) (any, error) {
-		if _, e := s.runs.InsertOne(sc, doc); e != nil {
+		born, refused = nil, nil
+		// spec is the binding this attempt resolves; a retried transaction
+		// resolves the caller's spec again.
+		spec, parent, e := store.ResolveBirth(sc, s, spec)
+		if e != nil {
+			refused = e
+			return nil, e
+		}
+		if spec.Format == store.ExactValueFormat && !s.AtomicExactBirth() {
+			refused = store.ErrValueFormatCapability
+			return nil, refused
+		}
+		now := time.Now().UTC()
+		r := &store.Run{ID: spec.ID, WorkflowName: spec.WorkflowName, ParentRunID: spec.ParentRunID, FilePath: spec.FilePath, BotID: spec.BotID, Inputs: spec.Inputs, Status: spec.Status, FormatVersion: int(spec.Format), DataProtocol: spec.DataProtocol, CreatedAt: now, UpdatedAt: now, LaunchEnv: store.CaptureLaunchEnv(), IterionVersion: appinfo.FullVersion(), BirthID: birthID, ExecutionEpoch: epoch, CASVersion: 1, SchemaVersion: SchemaVersion}
+		store.ChildTrustFromParent(r, parent)
+		if spec.Status == store.RunStatusQueued {
+			r.QueuedAt = &now
+		}
+		stampTenant(sc, r)
+		raw, e := store.EncodeValueRecordBSON(sc, spec.Format, store.ExactRun, r)
+		if e != nil {
+			refused = e
+			return nil, e
+		}
+		var doc bson.M
+		if e = bson.Unmarshal(raw, &doc); e != nil {
+			refused = e
+			return nil, e
+		}
+		if e = setInputPRURLProjection(sc, doc, spec.Format); e != nil {
+			refused = fmt.Errorf("store/mongo: project run PR URL: %w", e)
+			return nil, refused
+		}
+		if _, e = s.runs.InsertOne(sc, doc); e != nil {
 			return nil, e
 		}
 		if spec.Format == store.ExactValueFormat {
@@ -71,19 +95,24 @@ func (s *Store) CreateRunWithValueFormat(ctx context.Context, spec store.RunCrea
 					return nil, e
 				}
 				if n != 0 {
-					return nil, fmt.Errorf("%w: preexisting %s payload", store.ErrInvalidValueFormat, collection.Name())
+					refused = fmt.Errorf("%w: preexisting %s payload", store.ErrInvalidValueFormat, collection.Name())
+					return nil, refused
 				}
 			}
 		}
+		born = r
 		return nil, nil
-	})
+	}, options.Transaction().SetReadPreference(readpref.Primary()))
+	if refused != nil {
+		return nil, refused
+	}
 	if err != nil {
 		if mongo.IsDuplicateKeyError(err) {
-			return nil, fmt.Errorf("store/mongo: run %s already exists", r.ID)
+			return nil, fmt.Errorf("store/mongo: run %s already exists", spec.ID)
 		}
 		return nil, fmt.Errorf("store/mongo: insert run: %w", err)
 	}
-	return r, nil
+	return born, nil
 }
 func (s *Store) loadRunValueRecord(ctx context.Context, id string, opts ...options.Lister[options.FindOneOptions]) (store.Run, error) {
 	return s.loadRunValueRecordFrom(ctx, s.runs, id, opts...)

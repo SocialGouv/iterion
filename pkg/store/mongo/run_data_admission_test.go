@@ -9,9 +9,15 @@ import (
 
 // Deliberately disconnected: refusing an unsupported protocol must precede
 // database, blob, or lease effects, in both public creation entry points.
+// Protocol 1 is unsupported where this build refuses it; the iterion_exact
+// build admits it, and its birth reaches the database.
 func TestDataProtocolAdmissionRefusesBeforeMongoIO(t *testing.T) {
 	t.Parallel()
-	for _, protocol := range []store.RunDataProtocol{store.IncarnationRunData, -1, 2} {
+	protocols := []store.RunDataProtocol{-1, 2}
+	if store.QualifyIncarnation() != nil {
+		protocols = append(protocols, store.IncarnationRunData)
+	}
+	for _, protocol := range protocols {
 		spec := store.RunCreateSpec{ID: "r", DataProtocol: protocol}
 		want := store.ErrUnsupportedRunDataProtocol
 		if protocol == store.IncarnationRunData {
