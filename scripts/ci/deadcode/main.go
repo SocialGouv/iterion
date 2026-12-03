@@ -31,7 +31,8 @@
 // gate could not judge — a usage error, an unreadable or malformed list, or an
 // analyser that failed to load the program. These are the helper's own codes:
 // `go run`, which `task deadcode` uses, prints `exit status 2` and then exits
-// 1 for any failure, so through the task both outcomes exit 1 and the printed
+// 1 for any failure, so `task -x deadcode` exits 1 for both outcomes (plain
+// `task deadcode` exits 201, go-task's code for a failed command) and the printed
 // line tells them apart.
 package main
 
