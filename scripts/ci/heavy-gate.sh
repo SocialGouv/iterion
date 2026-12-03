@@ -24,10 +24,18 @@
 # heavy run lands: a red heavy run never buys a light window.
 #
 # A RERUN keeps the heavy layer: when GITHUB_RUN_ATTEMPT is not 1 the script
-# decides heavy without reading the history. The history lists completed runs
-# only, so it cannot hold the run being rerun: a rerun of a red heavy run would
+# decides heavy without reading the history. A rerun of a red heavy run would
 # otherwise re-decide light behind an older green one, erase its own red, and
 # hand main-watch a green attempt to read as a flake.
+#
+# A rerun never BUYS a light window either (#3797). A green heavy run whose
+# latest attempt is not its first makes the push heavy: a full rerun of an
+# old light push runs heavy and proves that old sha, while the pushes after it
+# were never tested heavy. A flake rerun by main-watch then costs one extra
+# heavy run. And a rerun still in flight inside the window — main-watch
+# rerunning a red nightly, in a group other than the pushes' — makes the push
+# heavy: the history it would otherwise decide behind is the one being
+# re-proven.
 #
 # The decision fails toward MORE testing, never silently toward less: when the
 # run history cannot be read (API error, unreadable JSON) or the window is not
@@ -105,8 +113,8 @@ if [ "${1:-}" = "--judge-run" ]; then
   facts="$(jq -r --arg repo "$GITHUB_REPOSITORY" "${heavy_predicate}"'
     if heavy_candidate($repo) then "candidate \(.conclusion // "none")" else "foreign \(.event) \(.head_repository.full_name)" end' <<<"$run_json" 2>&1)" ||
     unreadable "cannot read ${base} (${facts})"
-  jobs_json="$(gh api "${base}/jobs?per_page=100" 2>&1)" || unreadable "cannot read the jobs of ${base} (${jobs_json})"
-  verdict="$(jq -r "${heavy_predicate}"'shard_verdict("")' <<<"$jobs_json" 2>&1)" ||
+  jobs_json="$(gh api "${base}/jobs?per_page=100" --paginate 2>&1)" || unreadable "cannot read the jobs of ${base} (${jobs_json})"
+  verdict="$(jq -rs "${heavy_predicate}"'{jobs: [.[].jobs[]]} | shard_verdict("")' <<<"$jobs_json" 2>&1)" ||
     unreadable "cannot read the jobs of ${base} (${verdict})"
   read -r kind conclusion rest <<<"$facts"
   if [ "$kind" != candidate ]; then
@@ -153,41 +161,52 @@ now="$(date -u +%s)"
 cutoff="$(date -u -d "@$((now - hours * 3600))" +%Y-%m-%dT%H:%M:%SZ)"
 created_cutoff="$(date -u -d "@$((now - (hours + 2) * 3600))" +%Y-%m-%dT%H:%M:%SZ)"
 
-# The most recent completed runs on main that can witness the heavy layer,
-# NEWEST FIRST by (created_at, id) — sorted here, never trusted from the API's
-# order. The newest one whose heavy legs ran decides: green inside the window
-# keeps this push light; anything else — red, cancelled, timed out, a run
-# that failed elsewhere — makes it heavy, even when an older green run sits
-# inside the window. A run whose shards all skipped (a light push) is passed
-# over.
-if ! runs_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/tests.yml/runs?branch=main&status=completed&per_page=100" 2>&1)"; then
+# The most recent runs on main that can witness the heavy layer, in any
+# status. A rerun in flight among them decides heavy at once. Of the completed
+# ones, NEWEST FIRST by (created_at, id) — sorted here, never trusted from the
+# API's order — the newest one whose heavy legs ran decides: green on its
+# first attempt inside the window keeps this push light; anything else — red,
+# cancelled, timed out, a run that failed elsewhere, a green rerun — makes it
+# heavy, even when an older green run sits inside the window. A run whose
+# shards all skipped (a light push) is passed over.
+if ! runs_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/tests.yml/runs?branch=main&per_page=100" 2>&1)"; then
   echo "::warning::cannot list tests.yml runs on main (${runs_json}) — running the heavy layer rather than skipping it on an unread history."
   decide true "the run history is unreadable"
 fi
 if ! runs="$(jq -r --arg repo "$GITHUB_REPOSITORY" --arg cutoff "$cutoff" --arg created "$created_cutoff" "${heavy_predicate}"'
   [.workflow_runs[]
    | select(heavy_candidate($repo))
-   | select((.created_at // "") >= $created and (.updated_at // "") >= $cutoff)
-   | [.created_at, .id, (.conclusion // "none")]]
-  | sort | reverse | .[] | "\(.[1]) \(.[2])"' <<<"$runs_json" 2>&1)"; then
+   | select((.created_at // "") >= $created and (.updated_at // "") >= $cutoff)] as $runs
+  | ($runs[] | select(.status != "completed" and (.run_attempt // 1) > 1) | "rerun \(.id) \(.run_attempt)"),
+    ($runs | map(select(.status == "completed") | [.created_at, .id, (.conclusion // "none"), (.run_attempt // 1)])
+     | sort | reverse | .[] | "run \(.[1]) \(.[2]) \(.[3])")' <<<"$runs_json" 2>&1)"; then
   echo "::warning::cannot read the tests.yml run list (${runs}) — running the heavy layer rather than skipping it on an unread history."
   decide true "the run history is unreadable"
 fi
 
-while read -r id conclusion; do
-  [ -n "$id" ] || continue
-  if ! jobs_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${id}/jobs?filter=latest&per_page=100" 2>&1)"; then
+while read -r kind id attempt; do
+  if [ "$kind" = rerun ]; then
+    decide true "run ${id} is being rerun (attempt ${attempt}) inside the window: this push runs the heavy layer rather than decide behind a history being re-proven"
+  fi
+done <<<"$runs"
+
+while read -r kind id conclusion attempt; do
+  [ "$kind" = run ] || continue
+  if ! jobs_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${id}/jobs?filter=latest&per_page=100" --paginate 2>&1)"; then
     echo "::warning::cannot list the jobs of run ${id} (${jobs_json}) — running the heavy layer rather than skipping it on an unread history."
     decide true "the run history is unreadable"
   fi
   # verdict: light (every shard skipped, or none), green, stale (green
   # shards that completed before the cutoff) or red.
-  if ! verdict="$(jq -r --arg cutoff "$cutoff" "${heavy_predicate}"'shard_verdict($cutoff)' <<<"$jobs_json" 2>&1)"; then
+  if ! verdict="$(jq -rs --arg cutoff "$cutoff" "${heavy_predicate}"'{jobs: [.[].jobs[]]} | shard_verdict($cutoff)' <<<"$jobs_json" 2>&1)"; then
     echo "::warning::cannot read the jobs of run ${id} (${verdict}) — running the heavy layer rather than skipping it on an unread history."
     decide true "the run history is unreadable"
   fi
   [ "$verdict" != light ] || continue
   if green_heavy "$conclusion" "$verdict"; then
+    if [ "$attempt" != 1 ]; then
+      decide true "run ${id} is green on attempt ${attempt}: a rerun can make a push heavy, never light — it proves an old sha, and the pushes after it were never tested heavy"
+    fi
     decide false "run ${id} is a green heavy run within the last ${hours} h (since ${cutoff}); this push stays light"
   fi
   decide true "run ${id}, the newest heavy run, is not green (shards ${verdict}, concluded ${conclusion}); this push runs the heavy layer until a green heavy run lands"
