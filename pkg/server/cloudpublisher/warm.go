@@ -154,7 +154,7 @@ func (p *Publisher) letWarmGo(ctx context.Context, runID string, identity store.
 
 // claimsSince reads the run_resumed events past the run_paused event at
 // pauseSeq: the claims of that pause and of any pause after it. A range read
-// from the pause on — not the run's whole log, and nothing an events TTL has
+// from the pause on — an index range on Mongo, and nothing an events TTL has
 // reached.
 func (p *Publisher) claimsSince(ctx context.Context, runID string, pauseSeq int64) ([]*store.Event, error) {
 	events, err := p.store.LoadEventsRange(ctx, runID, pauseSeq+1, 0, 0)

@@ -586,9 +586,10 @@ func TestSubmitResume_aClaimRightAfterTheJudgedReadIsSeen(t *testing.T) {
 	}
 }
 
-// The answer path reads no run's whole event log: a continuation reads
-// nothing, and a fallback only the events past its pause.
-func TestSubmitResume_theAnswerPathScansNoWholeLog(t *testing.T) {
+// The answer path never asks the store for a run's whole event log: a
+// continuation reads no events, and a fallback asks only for the range past
+// its pause (which the Mongo store serves from its index).
+func TestSubmitResume_theAnswerPathAsksForNoWholeLog(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		reply queue.WarmReply

@@ -131,7 +131,7 @@ How the decision landed, where it had to choose:
   the seq of the `run_paused` event that opened it, every claim of it emits a
   `run_resumed` past that seq, and a review gate waits again on the same
   interaction — so a `run_resumed` past it refuses the cold resume. The check
-  is a range read from the pause on, never a scan of the run's log. A lost reply is attributed by the
+  is a range read from the pause on (an index range on Mongo). A lost reply is attributed by the
   answer's receipt on the continuation's `run_resumed`; without it and with
   the pause moved, the outcome is reported unknown, never resumed twice.
 - **The capacity a warm hold gives way to is the runner queue's.** ADR-176's

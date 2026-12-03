@@ -1262,8 +1262,10 @@ the run go and resumes it cold — the pause the answer was read for, never a
 later one. The hold names the `run_paused` event that opened its pause
 (`warm_hold.pause_seq`); a `run_resumed` past it is a claim of that pause, so
 a run claimed since (a review gate waiting again on the same interaction
-included) refuses the cold resume. The check reads only the events past the
-pause, never the run's whole log. A lost reply is attributed by
+included) refuses the cold resume. The check asks the store for the events
+past the pause only — an index range on Mongo; the filesystem store, which
+serves single-process installs, still parses its event file to find them. A
+lost reply is attributed by
 the answer's receipt, which the continuation stamps on its `run_resumed`:
 found, the run continued; the pause untouched, it resumes cold; anything else
 is reported as an unknown outcome, never resumed a second time. A continuation also re-asserts the delivery's capacity places (keys,
