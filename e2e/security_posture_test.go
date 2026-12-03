@@ -261,7 +261,7 @@ func (w *ypWorld) vars(over map[string]any) map[string]any {
 	v := map[string]any{
 		"repo": ypRepo, "state_branch": "iterion/state/security-posture", "max_triage_per_run": 40,
 		"expected_channels": []any{}, "stale_after_days": 14, "report_issue_title": "Security posture (Yellow Card)",
-		"board_label": "source:security-posture", "security_alerts_mode": "dry_run", "experimental_enforce": true,
+		"board_label": "source:security-posture", "security_alerts_mode": "dry_run",
 		"forge_publish_token": "", "forge_security_alerts_url": w.srv.URL + "/alerts",
 		"forge_dismiss_alerts_url": w.srv.URL + "/dismiss", "scratch_dir": w.scratch,
 		"github_api_url": w.srv.URL + "/gh",
@@ -339,7 +339,11 @@ func (w *ypWorld) posture(over map[string]any, classify func(batch []any) []any)
 	if !truthy(step("merge_triage", map[string]any{"classifications": classifications})["ok"]) {
 		return out
 	}
-	step("dismiss", nil)
+	if truthy(step("dismiss", nil)["lease_lost"]) {
+		step("report", map[string]any{"board": []any{}})
+		step("save_state", nil)
+		return out
+	}
 	diff := step("escalate_diff", map[string]any{"board": w.board})
 	if truthy(diff["has_missing"]) {
 		missing, _ := diff["missing"].([]any)
@@ -357,6 +361,92 @@ func (w *ypWorld) posture(over map[string]any, classify func(batch []any) []any)
 }
 
 func truthy(v any) bool { b, _ := v.(bool); return b }
+
+// commitOnDefault commits path on the origin's default branch, as a person
+// would; the run's checkout (ws) follows only when pull is set.
+func (w *ypWorld) commitOnDefault(path, content string, pull bool) {
+	w.t.Helper()
+	seed := w.t.TempDir()
+	gittest.Run(w.t, seed, "clone", "-q", w.origin, "c")
+	c := filepath.Join(seed, "c")
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(c, path)), 0o700); err != nil {
+		w.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(c, path), []byte(content), 0o600); err != nil {
+		w.t.Fatal(err)
+	}
+	gittest.Run(w.t, c, "add", path)
+	gittest.Run(w.t, c, "commit", "-q", "-m", "change "+path)
+	gittest.Run(w.t, c, "push", "-q", "origin", "HEAD:main")
+	if pull {
+		gittest.Run(w.t, w.ws, "pull", "-q", "origin", "main")
+	}
+}
+
+// editLease rewrites a run's lease.json in its scratch, as time or a crash
+// would leave it.
+func (w *ypWorld) editLease(runID string, edit func(map[string]any)) {
+	w.t.Helper()
+	path := filepath.Join(w.scratch, runID, "lease.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	lease := map[string]any{}
+	if err := json.Unmarshal(raw, &lease); err != nil {
+		w.t.Fatal(err)
+	}
+	edit(lease)
+	if raw, err = json.Marshal(lease); err != nil {
+		w.t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// expireHead rewrites the state branch's head as a lease that ran out: the
+// run that holds it is gone.
+func (w *ypWorld) expireHead() {
+	w.t.Helper()
+	seed := w.t.TempDir()
+	gittest.Run(w.t, seed, "init", "-q")
+	gittest.Run(w.t, seed, "fetch", "-q", w.origin, "iterion/state/security-posture")
+	gittest.Run(w.t, seed, "checkout", "-q", "FETCH_HEAD")
+	gittest.Run(w.t, seed, "commit", "-q", "--amend", "-m", "Yellow Card: lease gone until 2000-01-01T00:00:00Z")
+	gittest.Run(w.t, seed, "push", "-q", "--force", w.origin, "HEAD:refs/heads/iterion/state/security-posture")
+}
+
+// upTo runs one run's nodes in order up to merge_triage (classify stands
+// for the triage), and returns the run's id and vars.
+func (w *ypWorld) upTo(over map[string]any, classify func([]any) []any) (string, map[string]any) {
+	w.t.Helper()
+	w.run++
+	v := w.vars(over)
+	for _, id := range []string{"preflight", "load_state", "lease", "collect"} {
+		if out := w.node(id, v, nil); id != "collect" && out["ok"] != true {
+			w.t.Fatalf("run %d %s = %v", w.run, id, out)
+		}
+	}
+	d := w.node("delta", v, nil)
+	classifications := []any{}
+	if truthy(d["has_batch"]) {
+		batch, _ := d["batch"].([]any)
+		classifications = classify(batch)
+	}
+	if out := w.node("merge_triage", v, map[string]any{"classifications": classifications}); out["ok"] != true {
+		w.t.Fatalf("run %d merge_triage = %v", w.run, out)
+	}
+	return "run-" + string(rune('0'+w.run)), v
+}
+
+// finish runs the rest of a run after dismiss: the board, the report, the save.
+func (w *ypWorld) finish(v map[string]any) map[string]any {
+	w.t.Helper()
+	w.node("escalate_diff", v, map[string]any{"board": w.board})
+	w.node("report", v, map[string]any{"board": w.board})
+	return w.node("save_state", v, nil)
+}
 
 // state reads state.json from the origin's state branch.
 func (w *ypWorld) state() map[string]any {
@@ -383,8 +473,14 @@ func ypAlert(source string, n int, severity, path string) map[string]any {
 }
 
 // classifyAs answers every batch alert with the class (and the reason) the
-// map gives for its id, fixture_or_false_positive / used in tests otherwise.
+// map gives for its id, fixture_or_false_positive / used in tests otherwise,
+// citing README.md (a file the repository holds).
 func classifyAs(m map[string][2]string) func([]any) []any {
+	return citing(m, "README.md")
+}
+
+// citing is classifyAs with the cited files given.
+func citing(m map[string][2]string, files ...string) func([]any) []any {
 	return func(batch []any) []any {
 		out := []any{}
 		for _, b := range batch {
@@ -397,7 +493,11 @@ func classifyAs(m map[string][2]string) func([]any) []any {
 			if c[0] != "fixture_or_false_positive" {
 				reason = ""
 			}
-			out = append(out, map[string]any{"id": id, "class": c[0], "reason": "because", "dismiss_reason": reason, "evidence": "read " + id})
+			cited := make([]any, 0, len(files))
+			for _, f := range files {
+				cited = append(cited, f)
+			}
+			out = append(out, map[string]any{"id": id, "class": c[0], "reason": "because", "dismiss_reason": reason, "evidence": "read " + id, "evidence_files": cited})
 		}
 		return out
 	}
@@ -601,6 +701,8 @@ func TestSecurityPosture_TheGraphRoutesAsTheRunAssumes(t *testing.T) {
 		{"delta", "triage", "has_batch", false},
 		{"delta", "merge_triage", "has_batch", true},
 		{"merge_triage", "triage_mismatch", "ok", true},
+		{"dismiss", "report", "lease_lost", false},
+		{"dismiss", "escalate_list", "lease_lost", true},
 		{"report", "save_state", "", false},
 		{"escalate_create", "escalate_verify", "", false},
 		{"escalate_verify", "report", "", false},
@@ -885,8 +987,8 @@ func TestSecurityPosture_TheLeaseFencesEveryEffect(t *testing.T) {
 	gittest.Run(t, seed, "checkout", "-q", "FETCH_HEAD")
 	gittest.Run(t, seed, "commit", "-q", "--allow-empty", "-m", "moved")
 	gittest.Run(t, seed, "push", "-q", "--force", w.origin, "HEAD:refs/heads/iterion/state/security-posture")
-	if out := w.node("dismiss", v, nil); out["code"] != "LEASE_LOST" || len(w.dismissed) != 0 {
-		t.Fatalf("dismiss after the branch moved = %v, %d request(s): want LEASE_LOST and nothing sent", out, len(w.dismissed))
+	if out := w.node("dismiss", v, nil); out["code"] != "LEASE_LOST" || out["lease_lost"] != true || len(w.dismissed) != 0 {
+		t.Fatalf("dismiss after the branch moved = %v, %d request(s): want LEASE_LOST, no board work, and nothing sent", out, len(w.dismissed))
 	}
 }
 
@@ -1023,22 +1125,6 @@ func TestSecurityPosture_ASecondWorkerOverwritesNothing(t *testing.T) {
 	}
 }
 
-// Closing (operator, 2026-12-03): 0.1.0 serves dry_run only.
-
-// An enforce row without the experimental escape hatch sends nothing and
-// says so in the posture issue.
-func TestSecurityPosture_EnforceIsNotServedByThisVersion(t *testing.T) {
-	w := newYPWorld(t)
-	w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "tests/a.js")}
-	w.posture(map[string]any{"security_alerts_mode": "enforce", "experimental_enforce": false}, classifyAs(nil))
-	if len(w.dismissed) != 0 {
-		t.Fatalf("an enforce row sent %d dismiss request(s) without experimental_enforce", len(w.dismissed))
-	}
-	if body, _ := w.issues[0]["body"].(string); !strings.Contains(body, "enforce is not served by security-posture 0.1.0") {
-		t.Fatalf("the posture issue does not say enforce is not served:\n%s", body)
-	}
-}
-
 // A saved alert whose severity is not a string is corrupt, before the lease;
 // a producer switched off while the other is degraded leaves its kept
 // observations unverified.
@@ -1066,5 +1152,337 @@ func TestSecurityPosture_TheLastShapesHold(t *testing.T) {
 	alerts, _ := d.state()["alerts"].(map[string]any)
 	if a, _ := alerts["code_scanning:1"].(map[string]any); a == nil || a["unverified"] != true {
 		t.Fatalf("a disabled producer's alert on a degraded run = %v, want kept and unverified", alerts)
+	}
+}
+
+// Enforce hardening (security-posture 0.2.0): the defects the last
+// cross-family round and Revi left on the enforce path, one witness each.
+
+// A dismiss the engine runs again after an attempt that died once its
+// request left (its scratch still proposes the item) sends nothing twice:
+// the branch records the item in flight, and the item stays unconfirmed.
+//
+// Mutation witnessed: the reconciliation with the branch skipped → red
+// (the item sent again).
+func TestSecurityPosture_AResumedDismissSendsNothingTwice(t *testing.T) {
+	w := newYPWorld(t)
+	w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "tests/a.js")}
+	w.posture(nil, classifyAs(nil))
+	runID, v := w.upTo(map[string]any{"security_alerts_mode": "enforce"}, nil)
+	scratchState := filepath.Join(w.scratch, runID, "state.json")
+	before, err := os.ReadFile(scratchState)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.dismissHijack = true
+	w.node("dismiss", v, nil) // the request reached the server; the attempt dies before it records the answer
+	w.dismissHijack = false
+	if err := os.WriteFile(scratchState, before, 0o600); err != nil { // what the dead attempt leaves in scratch
+		t.Fatal(err)
+	}
+	out := w.node("dismiss", v, nil) // the engine runs the node again
+	if len(w.dismissed) != 1 || out["sent"] != float64(0) {
+		t.Fatalf("the resumed dismiss = %v after %d request(s): want nothing sent again", out, len(w.dismissed))
+	}
+	if save := w.finish(v); save["outcome"] != "done" {
+		t.Fatalf("the resumed run's save = %v", save)
+	}
+	st := w.state()
+	if u, _ := st["unconfirmed"].(map[string]any); u["code_scanning:1"] == nil {
+		t.Fatalf("unconfirmed = %v, want code_scanning:1 kept for a person", u)
+	}
+	if p, _ := st["proposals"].(map[string]any); p["code_scanning:1"] != nil {
+		t.Fatalf("proposals = %v, want code_scanning:1 never proposed again", p)
+	}
+}
+
+// A repeat answer means the server already holds a claim of this run for the
+// item, which may have reached the forge: unconfirmed, never sent again.
+//
+// Mutation witnessed: repeat put back into the proposals → red.
+func TestSecurityPosture_ARepeatAnswerStaysUnconfirmed(t *testing.T) {
+	w := newYPWorld(t)
+	w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "tests/a.js")}
+	w.posture(nil, classifyAs(nil))
+	w.dismissAns = func([]map[string]any) (int, map[string]any) {
+		return 200, map[string]any{"results": []map[string]any{{"source": "code_scanning", "number": 1, "dismissed": false, "code": "security_alerts_repeat"}}}
+	}
+	w.posture(map[string]any{"security_alerts_mode": "enforce"}, nil)
+	w.dismissAns = nil
+	w.posture(map[string]any{"security_alerts_mode": "enforce"}, nil)
+	if len(w.dismissed) != 1 {
+		t.Fatalf("%d dismiss requests, want 1: a repeat is an outcome the bot cannot know, never resent", len(w.dismissed))
+	}
+	if u, _ := w.state()["unconfirmed"].(map[string]any); u["code_scanning:1"] == nil {
+		t.Fatalf("unconfirmed = %v, want code_scanning:1", u)
+	}
+}
+
+// A proposal rests on the files its triage cited, read again before the
+// dismissal: a cited file changed on the default branch sends the alert back
+// to triage, never to a dismissal.
+//
+// Mutation witnessed: the cited files' comparison skipped → red (dismissed).
+func TestSecurityPosture_AChangedCitedFileIsTriagedAgainNeverDismissed(t *testing.T) {
+	w := newYPWorld(t)
+	w.commitOnDefault("tests/a.js", "// a fixture, never shipped\n", true)
+	w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "tests/a.js")}
+	w.posture(nil, citing(nil, "tests/a.js"))
+	c, _ := w.state()["classifications"].(map[string]any)["code_scanning:1"].(map[string]any)
+	if files, _ := c["evidence_files"].(map[string]any); len(files) != 1 || files["tests/a.js"] == "" {
+		t.Fatalf("classification = %v, want the cited file recorded with its blob", c)
+	}
+	w.commitOnDefault("tests/a.js", "export const shipped = true\n", false) // the file now ships
+	w.posture(map[string]any{"security_alerts_mode": "enforce"}, nil)
+	if len(w.dismissed) != 0 {
+		t.Fatalf("an alert whose cited file changed was dismissed: %v", w.dismissed)
+	}
+	st := w.state()
+	if cl, _ := st["classifications"].(map[string]any); cl["code_scanning:1"] != nil {
+		t.Fatalf("classifications = %v, want code_scanning:1 removed (triaged again)", cl)
+	}
+	if body, _ := w.issues[0]["body"].(string); !strings.Contains(body, "Sent back to triage") {
+		t.Fatalf("the posture issue does not say the alert went back to triage:\n%s", body)
+	}
+	gittest.Run(t, w.ws, "pull", "-q", "origin", "main") // the next run clones the default branch as it is
+	if out := w.posture(nil, citing(map[string][2]string{"code_scanning:1": {"real_fixable", ""}}, "tests/a.js")); out["delta"]["batch_size"] != float64(1) {
+		t.Fatalf("the next run's delta = %v, want code_scanning:1 triaged again", out["delta"])
+	}
+}
+
+// The triage names its files: a fixture citing none, or one the default
+// branch does not hold, is escalated rather than proposed; a malformed list
+// is a triage that does not answer its schema.
+//
+// Mutations witnessed: the no-file escalation removed → red (proposed); the
+// evidence_files check removed → red (merged).
+func TestSecurityPosture_ADismissalRestsOnCitedFiles(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		files []string
+	}{{"none cited", nil}, {"a file the branch does not hold", []string{"tests/gone.js"}}} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newYPWorld(t)
+			w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "tests/a.js")}
+			w.posture(nil, citing(nil, tc.files...))
+			if p, _ := w.state()["proposals"].(map[string]any); len(p) != 0 || len(w.board) != 1 {
+				t.Fatalf("proposals %v, board %v: want no proposal and one escalation", p, w.board)
+			}
+		})
+	}
+	t.Run("malformed", func(t *testing.T) {
+		w := newYPWorld(t)
+		w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "tests/a.js")}
+		out := w.posture(nil, func(batch []any) []any {
+			c := classifyAs(nil)(batch)
+			c[0].(map[string]any)["evidence_files"] = "README.md"
+			return c
+		})
+		if out["merge_triage"]["code"] != "TRIAGE_MISMATCH" {
+			t.Fatalf("merge_triage = %v, want TRIAGE_MISMATCH on evidence_files that is not a list", out["merge_triage"])
+		}
+	})
+}
+
+// Every push of dismiss renews the lease: once it has pushed, the branch
+// carries an expiry two hours ahead, so a run that takes over expired
+// leases cannot take it while the request is out — even when the lease this
+// worker recorded had run out.
+//
+// Mutation witnessed: the renewal keeping the recorded expiry → red (taken over).
+func TestSecurityPosture_ADismissRenewsItsLeaseBeforeItSends(t *testing.T) {
+	w := newYPWorld(t)
+	w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "tests/a.js")}
+	w.posture(nil, classifyAs(nil))
+	runID, v := w.upTo(map[string]any{"security_alerts_mode": "enforce"}, nil)
+	w.editLease(runID, func(l map[string]any) { l["until"] = "2000-01-01T00:00:00Z" })
+	if out := w.node("dismiss", v, nil); out["dismissed"] != float64(1) {
+		t.Fatalf("dismiss = %v, want the proposal dismissed", out)
+	}
+	for _, subj := range strings.Split(strings.TrimSpace(gittest.Run(t, w.origin, "log", "-2", "--format=%s", "iterion/state/security-posture")), "\n") {
+		_, until, _ := strings.Cut(subj, " until ")
+		at, err := time.Parse(time.RFC3339, until)
+		if err != nil || time.Until(at) < 90*time.Minute {
+			t.Fatalf("pushed lease %q: want an expiry renewed two hours ahead", subj)
+		}
+	}
+	w.run++ // another run, its own scratch
+	o := w.vars(nil)
+	w.node("preflight", o, nil)
+	w.node("load_state", o, nil)
+	if out := w.node("lease", o, nil); out["code"] != "LEASE_LOST" {
+		t.Fatalf("another run's lease after the renewal = %v, want LEASE_LOST", out)
+	}
+}
+
+// A worker whose lease ends too soon writes no posture issue: past the
+// expiry another run may take the branch over between the check and the write.
+//
+// Mutation witnessed: the margin check removed → red (the issue written).
+func TestSecurityPosture_AWorkerAtTheEndOfItsLeaseWritesNoIssue(t *testing.T) {
+	w := newYPWorld(t)
+	runID, v := w.upTo(nil, nil)
+	w.node("dismiss", v, nil)
+	w.editLease(runID, func(l map[string]any) { l["until"] = time.Now().UTC().Add(5 * time.Minute).Format(time.RFC3339) })
+	w.node("escalate_diff", v, map[string]any{"board": w.board})
+	if out := w.node("report", v, map[string]any{"board": w.board}); out["code"] != "LEASE_LOST" || len(w.issues) != 0 {
+		t.Fatalf("report five minutes before the lease ends = %v, %d issue(s): want LEASE_LOST and nothing written", out, len(w.issues))
+	}
+}
+
+// The worker marker is taken over only from a worker proven gone: a
+// preflight that died before it finished (its process no longer lives), or a
+// worker whose lease ran out. A live one keeps it.
+//
+// Mutations witnessed: a gone worker never recognized → red (the dead
+// preflight blocks the run); the liveness check removed → red (a live
+// preflight's marker taken).
+func TestSecurityPosture_AWorkerProvenGoneIsTakenOver(t *testing.T) {
+	w := newYPWorld(t)
+	w.run++
+	v := w.vars(nil)
+	dir := filepath.Join(w.scratch, "run-1")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	host, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dead := exec.Command("true")
+	if err := dead.Run(); err != nil {
+		t.Fatal(err)
+	}
+	marker := func(pid int, done bool) {
+		raw, _ := json.Marshal(map[string]any{"nonce": "0123456789ab", "pid": pid, "host": host, "done": done})
+		if err := os.WriteFile(filepath.Join(dir, "worker"), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	marker(os.Getpid(), false) // a preflight still running
+	if out := w.node("preflight", v, nil); out["code"] != "WORKER_DUPLICATE" {
+		t.Fatalf("preflight beside a live one = %v, want WORKER_DUPLICATE", out)
+	}
+	marker(dead.Process.Pid, false) // a preflight that died before it finished
+	if out := w.node("preflight", v, nil); out["ok"] != true {
+		t.Fatalf("preflight after one that died = %v, want the marker taken over", out)
+	}
+	for _, id := range []string{"load_state", "lease"} {
+		if out := w.node(id, v, nil); out["ok"] != true {
+			t.Fatalf("%s = %v", id, out)
+		}
+	}
+	if out := w.node("preflight", v, nil); out["code"] != "WORKER_DUPLICATE" { // its lease is live
+		t.Fatalf("preflight beside a leased worker = %v, want WORKER_DUPLICATE", out)
+	}
+	w.editLease("run-1", func(l map[string]any) { l["until"] = "2000-01-01T00:00:00Z" }) // the leased worker is gone
+	w.expireHead()
+	for _, id := range []string{"preflight", "load_state", "lease"} {
+		if out := w.node(id, v, nil); out["ok"] != true {
+			t.Fatalf("%s after the leased worker ran out = %v, want the run taken over", id, out)
+		}
+	}
+}
+
+// lease and save_state run again after an attempt whose push landed: the
+// push is recognized as this worker's, never a lost lease or a lost save.
+//
+// Mutations witnessed: the lease's own-push recognition removed → red; the
+// save's → red.
+func TestSecurityPosture_ANodeRunAgainAfterItsPushKeepsIt(t *testing.T) {
+	w := newYPWorld(t)
+	w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "tests/a.js")}
+	w.run++
+	v := w.vars(nil)
+	w.node("preflight", v, nil)
+	w.node("load_state", v, nil)
+	w.node("lease", v, nil)
+	if err := os.Remove(filepath.Join(w.scratch, "run-1", "lease.json")); err != nil { // died after the push, before the record
+		t.Fatal(err)
+	}
+	if out := w.node("lease", v, nil); out["ok"] != true {
+		t.Fatalf("lease run again after its push landed = %v, want it kept", out)
+	}
+	w.node("collect", v, nil)
+	d := w.node("delta", v, nil)
+	batch, _ := d["batch"].([]any)
+	w.node("merge_triage", v, map[string]any{"classifications": classifyAs(nil)(batch)})
+	w.node("dismiss", v, nil)
+	if out := w.finish(v); out["outcome"] != "done" {
+		t.Fatalf("save = %v", out)
+	}
+	if out := w.node("save_state", v, nil); out["outcome"] != "done" { // run again after its push landed
+		t.Fatalf("save_state run again = %v, want done", out)
+	}
+}
+
+// The run's decisions reach the branch before any board work: a board read
+// that fails ends the run, and the next run reads every classification back
+// (no LLM call).
+//
+// Mutation witnessed: dismiss's final push removed → red (triaged again).
+func TestSecurityPosture_AFailedBoardReadLosesNoClassification(t *testing.T) {
+	w := newYPWorld(t)
+	w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "tests/a.js"), ypAlert("code_scanning", 2, "medium", "src/b.js")}
+	_, v := w.upTo(nil, classifyAs(map[string][2]string{"code_scanning:2": {"real_needs_decision", ""}}))
+	w.node("dismiss", v, nil) // then escalate_list fails: the run ends here
+	w.expireHead()
+	if out := w.posture(nil, nil); out["delta"]["has_batch"] != false || out["save_state"]["outcome"] != "done" {
+		t.Fatalf("the next run = %v, want no triage and done", out)
+	}
+	if p, _ := w.state()["proposals"].(map[string]any); p["code_scanning:1"] == nil || len(w.board) != 1 {
+		t.Fatalf("proposals %v, board %v: want the proposal and the escalation of the dead run's triage", p, w.board)
+	}
+}
+
+// An unconfirmed dismissal is settled by what the forge reports: an alert
+// that left as dismissed is recorded dismissed, one that left fixed leaves
+// the list; one still open stays for a person.
+//
+// Mutation witnessed: the reconciliation removed → red (both stay unconfirmed).
+func TestSecurityPosture_AnUnconfirmedDismissalIsSettledByTheForge(t *testing.T) {
+	w := newYPWorld(t)
+	w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "tests/a.js"), ypAlert("code_scanning", 5, "low", "tests/b.js"), ypAlert("code_scanning", 7, "low", "tests/c.js")}
+	w.posture(nil, classifyAs(nil))
+	w.dismissHijack = true
+	w.posture(map[string]any{"security_alerts_mode": "enforce"}, nil)
+	w.dismissHijack = false
+	gone := ypAlert("code_scanning", 1, "high", "tests/a.js")
+	gone["state"], gone["dismissed_reason"] = "dismissed", "used in tests" // the lost dismissal took
+	fixed := ypAlert("code_scanning", 5, "low", "tests/b.js")
+	fixed["state"] = "fixed"
+	w.left["code_scanning"] = []map[string]any{gone, fixed}
+	w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 7, "low", "tests/c.js")}
+	w.posture(map[string]any{"security_alerts_mode": "enforce"}, nil)
+	st := w.state()
+	u, _ := st["unconfirmed"].(map[string]any)
+	d, _ := st["dismissed"].(map[string]any)
+	if len(u) != 1 || u["code_scanning:7"] == nil || d["code_scanning:1"] == nil || d["code_scanning:5"] != nil {
+		t.Fatalf("unconfirmed %v, dismissed %v: want cs:1 dismissed, cs:5 gone, cs:7 still unconfirmed", u, d)
+	}
+	if len(w.dismissed) != 1 {
+		t.Fatalf("%d dismiss requests, want 1", len(w.dismissed))
+	}
+}
+
+// A dismiss run again after an attempt whose push landed but was never
+// recorded keeps the lease: the pending commit is its own.
+//
+// Mutation witnessed: the pending commit not recognized → red (LEASE_LOST).
+func TestSecurityPosture_ADismissRunAgainAfterItsPushKeepsTheLease(t *testing.T) {
+	w := newYPWorld(t)
+	w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "tests/a.js")}
+	runID, v := w.upTo(nil, classifyAs(nil))
+	w.node("dismiss", v, nil)
+	parent := strings.TrimSpace(gittest.Run(t, w.origin, "rev-parse", "iterion/state/security-posture~1"))
+	w.editLease(runID, func(l map[string]any) { // the push landed, its record did not
+		l["pending"] = map[string]any{"sha": l["lease_sha"], "until": l["until"]}
+		l["lease_sha"] = parent
+	})
+	if out := w.node("dismiss", v, nil); out["code"] != "" {
+		t.Fatalf("dismiss run again after its push landed = %v, want the lease kept", out)
+	}
+	if save := w.finish(v); save["outcome"] != "done" {
+		t.Fatalf("save = %v", save)
 	}
 }

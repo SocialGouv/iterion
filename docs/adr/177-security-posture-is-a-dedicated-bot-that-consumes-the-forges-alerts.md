@@ -1,6 +1,6 @@
 # ADR-177 — Security posture is a dedicated bot that consumes the forge's alerts; Vetty keeps the per-PR lane
 
-- **Status**: Accepted — the operator chose the direction on 2026-11-26 and accepted the record on 2026-12-01, settling its first version: remediation pull requests from day one. Its server surface shipped in v7.46.0 and v7.47.0, and the bot's posture half in `security-posture` 0.1.0; remediation pull requests follow ([#3770](https://github.com/SocialGouv/iterion/issues/3770), see As built).
+- **Status**: Accepted — the operator chose the direction on 2026-11-26 and accepted the record on 2026-12-01, settling its first version: remediation pull requests from day one. Its server surface shipped in v7.46.0 and v7.47.0, and the bot's posture half in `security-posture` 0.1.0 (enforce served from 0.2.0); remediation pull requests follow ([#3770](https://github.com/SocialGouv/iterion/issues/3770), see As built).
 - **Date**: 2026-11-26
 - **Deciders**: jo (the decision), Claude (the measurements and the study)
 - **Relates to**: [ADR-124](124-gating-bot-merge-gestures.md) (gating bots and their merge gestures) · [ADR-169](169-a-run-reads-no-environment-and-the-catalogue-names-roles-not-vendors.md) (routing is a database override, never an environment variable)
@@ -132,6 +132,15 @@ The build kept the decision and changed some of its letter. The plan's adversari
 - **Schedule only in the first version.** The persona answers to no command yet.
 - **Two steps for the bot:**
   - `security-posture` 0.1.0 is the posture half: triage, dismissals, escalations, the posture
-    issue and the leased state branch;
+    issue and the leased state branch. It served `dry_run` only, because the cross-family review
+    found its last defects on the enforce path;
+  - 0.2.0 serves `enforce`;
   - the remediation pull requests come next (#3998).
+- **A dismissal re-checks its evidence when it is made** (the operator's choice, 2026-12-03). A
+  commit can turn a file the triage read as a test fixture into shipped code without changing
+  the alert. The triage names the files its class rests on; the bot records their blobs and
+  reads them again on the default branch just before a dismissal. A changed one sends the alert
+  back to triage. The alternative put the default branch's revision into a classification's
+  validity, which would re-triage every alert on every commit. The choice covers the cited
+  files only, and says so in [security-bots.md](../security-bots.md#yellow-card--the-repositorys-security-posture).
 
