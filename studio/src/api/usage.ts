@@ -51,6 +51,9 @@ export interface OrgUsage {
   // partial.
   team_usage?: TeamUsage[];
   teams_error?: string;
+  // read_errors names every other read that failed (members, the org's
+  // month, webhook calls, a team's count): the field it feeds is partial.
+  read_errors?: string[];
 }
 
 // TeamUsage mirrors pkg/server.teamUsageView: what the gate charged on the

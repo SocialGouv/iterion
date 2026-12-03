@@ -21,6 +21,7 @@ import (
 	"github.com/SocialGouv/iterion/pkg/budgetfloor"
 	"github.com/SocialGouv/iterion/pkg/identity"
 	"github.com/SocialGouv/iterion/pkg/orgusage"
+	"github.com/SocialGouv/iterion/pkg/secrets"
 	"github.com/SocialGouv/iterion/pkg/store"
 	"github.com/SocialGouv/iterion/pkg/webhooks"
 )
@@ -876,6 +877,57 @@ func TestOrgUsageView_AnUncheckableRowWithholdsItsFigures(t *testing.T) {
 	}
 	if row := got.TeamUsage[0]; row.RunsThisMonth != 0 || !strings.Contains(row.UsageError, "could not be checked") {
 		t.Fatalf("t1 = %+v, want its figures withheld and the failed check named", row)
+	}
+}
+
+// unlistableKeysOf is an api-key store that cannot list one team's keys.
+type unlistableKeysOf struct {
+	secrets.ApiKeyStore
+	team string
+}
+
+func (u unlistableKeysOf) ListByTeam(ctx context.Context, teamID, userID string) ([]secrets.ApiKey, error) {
+	if teamID == u.team {
+		return nil, errGateStoreDown
+	}
+	return u.ApiKeyStore.ListByTeam(ctx, teamID, userID)
+}
+
+// unlistableMembers is an identity store that cannot list an org's members.
+type unlistableMembers struct{ identity.Store }
+
+func (unlistableMembers) ListOrgMembershipsByOrg(context.Context, string) ([]identity.OrgMembership, error) {
+	return nil, errGateStoreDown
+}
+
+// Every read the usage view makes that fails is named in read_errors —
+// the org's members, its month, a team's count — and a read that answers
+// still feeds its field: a partial view never reads as a complete one at
+// zero. Red when a failure is swallowed back into a zero.
+func TestOrgUsageView_EveryFailedReadIsNamed(t *testing.T) {
+	r := newCeilingRig(t, identity.Org{}, identity.Team{})
+	r.s.orgUsage = &failingUsageOn{MemoryCounter: r.counter, subject: orgusage.OrgSubject("o1")}
+	r.s.apiKeys = unlistableKeysOf{ApiKeyStore: secrets.NewMemoryApiKeyStore(), team: "t1"}
+	o, err := r.s.authStore().GetOrg(context.Background(), "o1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := r.s.buildOrgUsageView(context.Background(), unlistableMembers{r.s.authStore()}, o)
+	want := []string{
+		"the org's members could not be listed",
+		"the org's month could not be read",
+		"team t1: api keys could not be read",
+	}
+	if len(v.ReadErrors) != len(want) {
+		t.Fatalf("read_errors = %q, want %d entries naming %q", v.ReadErrors, len(want), want)
+	}
+	for i, w := range want {
+		if !strings.HasPrefix(v.ReadErrors[i], w) {
+			t.Errorf("read_errors[%d] = %q, want it to start with %q", i, v.ReadErrors[i], w)
+		}
+	}
+	if len(v.TeamUsage) != 1 || v.TeamUsage[0].UsageError != "" {
+		t.Errorf("t1's own month answered and must carry no error: %+v", v.TeamUsage)
 	}
 }
 

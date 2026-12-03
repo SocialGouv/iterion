@@ -171,6 +171,11 @@ type orgUsageView struct {
 	// TeamsError says the org's teams could not be listed: Teams, the
 	// per-team sums and TeamUsage are then incomplete, not empty.
 	TeamsError string `json:"teams_error,omitempty"`
+	// ReadErrors names every other read that failed — the org's members,
+	// its month, its webhook calls, a team's count — in a stable order (the
+	// org's first, then each team's in TeamUsage order): the field it
+	// feeds is then partial, not zero.
+	ReadErrors []string `json:"read_errors,omitempty"`
 }
 
 // teamUsageView is one team's month as the gate charges it on the team's
@@ -561,11 +566,13 @@ type tenantMemoryUsageReader interface {
 // buildOrgUsageView assembles the usage snapshot for one org. The
 // monthly run/cost counters are ORG-keyed (the single source of truth);
 // the resource counts are summed across every team in the org. Each
-// sub-read is best-effort: a missing store or transient error leaves
-// its field at zero rather than failing the whole view.
+// sub-read is best-effort and never fails the whole view: a store not
+// wired leaves its field at zero, and a read that fails is named in
+// ReadErrors (TeamsError, a team's UsageError), so a partial view never
+// reads as a complete one.
 func (s *Server) buildOrgUsageView(ctx context.Context, st identity.Store, o identity.Org) orgUsageView {
 	teams, teamsErr := st.ListTeamsByOrg(ctx, o.ID)
-	orgMembers, _ := st.ListOrgMembershipsByOrg(ctx, o.ID)
+	orgMembers, membersErr := st.ListOrgMembershipsByOrg(ctx, o.ID)
 	v := orgUsageView{
 		Org:                       toOrgView(o),
 		Members:                   len(orgMembers),
@@ -577,11 +584,16 @@ func (s *Server) buildOrgUsageView(ctx context.Context, st identity.Store, o ide
 	if teamsErr != nil {
 		v.TeamsError = fmt.Sprintf("the org's teams could not be listed: %v", teamsErr)
 	}
+	if membersErr != nil {
+		v.ReadErrors = append(v.ReadErrors, fmt.Sprintf("the org's members could not be listed: %v", membersErr))
+	}
 	now := time.Now().UTC()
 
 	// Org-keyed monthly counters: one read, keyed by org.ID.
 	if s.orgUsage != nil {
-		if u, err := s.orgUsage.Usage(ctx, orgusage.OrgSubject(o.ID), now); err == nil {
+		if u, err := s.orgUsage.Usage(ctx, orgusage.OrgSubject(o.ID), now); err != nil {
+			v.ReadErrors = append(v.ReadErrors, fmt.Sprintf("the org's month could not be read: %v", err))
+		} else {
 			v.RunsThisMonth = u.Runs
 			v.CostUSDThisMonth = u.CostUSD
 			v.InputTokens = u.InputTokens
@@ -590,7 +602,9 @@ func (s *Server) buildOrgUsageView(ctx context.Context, st identity.Store, o ide
 		}
 	}
 	if s.webhookCounter != nil {
-		if n, err := s.webhookCounter.OrgCount(ctx, o.ID, now); err == nil {
+		if n, err := s.webhookCounter.OrgCount(ctx, o.ID, now); err != nil {
+			v.ReadErrors = append(v.ReadErrors, fmt.Sprintf("the org's webhook calls could not be read: %v", err))
+		} else {
 			v.WebhookCallsThisMonth = n
 		}
 	}
@@ -602,6 +616,7 @@ func (s *Server) buildOrgUsageView(ctx context.Context, st identity.Store, o ide
 	type teamCounts struct {
 		active, apiKeys, genericSecrets, botBindings, webhooks int
 		memoryUsed                                             int64
+		errs                                                   []string
 	}
 	counts := make([]teamCounts, len(teams))
 	v.TeamUsage = make([]teamUsageView, len(teams))
@@ -612,34 +627,50 @@ func (s *Server) buildOrgUsageView(ctx context.Context, st identity.Store, o ide
 		tctx := store.WithIdentity(ctx, t.ID, id.UserID)
 		g.Go(func() error {
 			v.TeamUsage[i] = s.teamUsage(ctx, o, t, now)
+			c := &counts[i]
+			failed := func(what string, err error) {
+				c.errs = append(c.errs, fmt.Sprintf("team %s: %s could not be read: %v", t.ID, what, err))
+			}
 			if counter, ok := s.cfg.Store.(activeRunCounter); ok {
-				if n, err := counter.CountActiveRunsByTenant(tctx, t.ID); err == nil {
-					counts[i].active = n
+				if n, err := counter.CountActiveRunsByTenant(tctx, t.ID); err != nil {
+					failed("active runs", err)
+				} else {
+					c.active = n
 				}
 			}
 			if reader, ok := s.memoryStore().(tenantMemoryUsageReader); ok {
-				if n, err := reader.TenantUsedBytes(tctx, t.ID); err == nil {
-					counts[i].memoryUsed = n
+				if n, err := reader.TenantUsedBytes(tctx, t.ID); err != nil {
+					failed("memory used", err)
+				} else {
+					c.memoryUsed = n
 				}
 			}
 			if s.apiKeys != nil {
-				if keys, err := s.apiKeys.ListByTeam(tctx, t.ID, ""); err == nil {
-					counts[i].apiKeys = len(keys)
+				if keys, err := s.apiKeys.ListByTeam(tctx, t.ID, ""); err != nil {
+					failed("api keys", err)
+				} else {
+					c.apiKeys = len(keys)
 				}
 			}
 			if s.genericSecrets != nil {
-				if secs, err := s.genericSecrets.ListByTeam(tctx, t.ID, ""); err == nil {
-					counts[i].genericSecrets = len(secs)
+				if secs, err := s.genericSecrets.ListByTeam(tctx, t.ID, ""); err != nil {
+					failed("secrets", err)
+				} else {
+					c.genericSecrets = len(secs)
 				}
 			}
 			if s.botBindings != nil {
-				if bs, err := s.botBindings.ListByTenant(tctx, t.ID); err == nil {
-					counts[i].botBindings = len(bs)
+				if bs, err := s.botBindings.ListByTenant(tctx, t.ID); err != nil {
+					failed("bot bindings", err)
+				} else {
+					c.botBindings = len(bs)
 				}
 			}
 			if s.webhookConfigs != nil {
-				if whs, err := s.webhookConfigs.ListByTenant(tctx, t.ID); err == nil {
-					counts[i].webhooks = len(whs)
+				if whs, err := s.webhookConfigs.ListByTenant(tctx, t.ID); err != nil {
+					failed("webhooks", err)
+				} else {
+					c.webhooks = len(whs)
 				}
 			}
 			return nil
@@ -653,6 +684,7 @@ func (s *Server) buildOrgUsageView(ctx context.Context, st identity.Store, o ide
 		v.BotBindingCount += c.botBindings
 		v.WebhookCount += c.webhooks
 		v.MemoryUsedBytes += c.memoryUsed
+		v.ReadErrors = append(v.ReadErrors, c.errs...)
 	}
 	return v
 }
