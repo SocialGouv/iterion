@@ -179,9 +179,9 @@ from a plausible one (#1417). The cells:
   this backend with a warning: the run goes through, degraded (e.g. a
   sync `interaction:` whose pause can never fire), and the author sees
   it before launch.
-- **unwired (gap)** — no code path **and** no diagnostic guards it: the
-  parity rule above ("wired — or typed-refused — for the other") is not
-  yet honoured. Each one is a gap a session can pick up.
+- **unwired (gap)** — no code path **and** no diagnostic guards it. On
+  `claw` it is a gap to close; on the frozen bridge or a deprecated backend
+  it stays unwired, and a node that needs it moves to `claw`.
 - **unwired (no image)** — a variant of the gap above: the code path is
   there, but no image iterion publishes ships the CLI, so the capability
   cannot be reached from a sandboxed run at all. The gap is the image's
@@ -512,8 +512,9 @@ The citations, per cell that is not self-evident from the table:
   `interaction: async` (`ask_user_async`) is refused outright for
   codex/kimi/grok/opencode (C267).
 
-The open parity gaps, in one list: codex/kimi/grok/opencode MCP
-servers; kimi/grok session resume/fork (silent, unguarded); opencode's
+The unwired cells, in one list — on the bridges they stay unwired until
+the backend retires, and a node that needs one moves to `claw`:
+codex/kimi/grok/opencode MCP servers; kimi/grok session resume/fork (silent, unguarded); opencode's
 `session: persist` (no packer for its SQLite session store); pi's print-mode
 runtime refusals without diagnostic codes; and every `unknown` cell,
 which is one live e2e away from proven.
@@ -1626,7 +1627,7 @@ its `backend:` or `provider:`. A node whose backend resolves to claw (named,
 or picked by auto-detection) and that carries no vendor `provider:` hint
 runs the gateway on claw. Any other — pinned to a CLI backend by its own
 `backend:` or the workflow's `default_backend:`, or carrying a vendor hint —
-is refused the gateway model (the parity rule above) and walks to its own
+is refused the gateway model (the doctrine above) and walks to its own
 fallbacks: the gateway never serves it. A cell pinning `backend: claw` as
 well moves a node whose only obstacle is its CLI backend, and claw keeps
 only the tools the node declares. A node with both a CLI backend and a
@@ -3093,7 +3094,7 @@ stay out of a child's set — no grandchildren, and no server reached on the
 model's word. An embedding that wires no runner still earns the typed
 refusal `backend "claw" cannot serve the agent tool (subagents)`, naming
 this backend's native `Agent` tool (legacy name `Task`) as the way out;
-that is the typed-refused half of the parity rule, and no compile-time
+that is a typed refusal, as the doctrine asks, and no compile-time
 diagnostic predicts it, since the compiler cannot know which host will
 build the registry.
 
@@ -3210,7 +3211,7 @@ Other backends ignore `full_access` (they do not impose the codex sandbox).
 > **Outer-sandbox limitation:** the pinned Codex Agent SDK cannot yet route its
 > subprocess through Iterion's Docker/Kubernetes command builder. Iterion fails
 > such a node explicitly instead of silently launching the CLI on the host. Set
-> `sandbox: none` to rely on Codex's own sandbox, or use `claude_code`/`claw`
+> `sandbox: none` to rely on Codex's own sandbox, or route the node to `claw`
 > when the outer container boundary is required.
 
 #### Image inputs (`images:`)
@@ -4141,9 +4142,13 @@ workflow review:
   default_backend: "claw"          # every node without its own backend: uses it
   reviewer -> done
 
+prompt review_prompt:
+  Review the working tree and list what would break.
+
 agent reviewer:
   # inherits backend: claw
   model: "anthropic/claude-sonnet-4-6"
+  user: review_prompt
   tools: [read_file, glob, grep]
 ```
 

@@ -147,5 +147,6 @@ describe("dslOptions backend labels", () => {
   it("help text names claw the only harness and no longer promises claw for an unset backend", () => {
     expect(BACKEND_HELP).toContain("claw is the only harness");
     expect(BACKEND_HELP).not.toContain("claw if not set");
+    expect(BACKEND_HELP).toContain("the workflow default, then ITERION_DEFAULT_BACKEND, then credential detection");
   });
 });

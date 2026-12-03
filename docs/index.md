@@ -76,6 +76,9 @@ fixing until a judge approves — declarative, versioned, re-runnable:
 ```iter
 dsl: 2
 
+vars:
+  request: string
+
 schema verdict:
   approved: bool
   notes: string
@@ -83,26 +86,39 @@ schema verdict:
 prompt plan_system:
   Turn the request into a concrete plan: files, steps, constraints.
 
+prompt plan_user:
+  {{vars.request}}
+
 prompt implement_system:
   Implement the plan, then run the tests.
+
+prompt implement_user:
+  {{outputs.plan.text}}
 
 prompt review_system:
   Approve only if the change is complete and the tests pass.
 
+prompt review_user:
+  Request: {{vars.request}}
+  Plan: {{outputs.plan.text}}
+
 agent plan:
   model: "anthropic/claude-sonnet-4-6"
   system: plan_system
+  user: plan_user
 
 agent implement:
   backend: "claw"
   model: "anthropic/claude-sonnet-4-6"
   system: implement_system
+  user: implement_user
   tools: [read_file, file_edit, write_file, bash, glob, grep]
 
 judge review:
   model: "anthropic/claude-sonnet-4-6"
   output: verdict
   system: review_system
+  user: review_user
 
 workflow ship_it:
   entry: plan

@@ -1,6 +1,7 @@
 package docsguard
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -11,6 +12,10 @@ import (
 	"testing"
 
 	"github.com/SocialGouv/iterion/pkg/backend/backendcaps"
+	"github.com/SocialGouv/iterion/pkg/dsl/ast"
+	"github.com/SocialGouv/iterion/pkg/dsl/docfences"
+	"github.com/SocialGouv/iterion/pkg/dsl/parser"
+	"github.com/SocialGouv/iterion/pkg/dsl/types"
 )
 
 // ADR-178 makes claw the only harness: claude_code is a frozen bridge until
@@ -28,9 +33,12 @@ import (
 // rest. What the guard does decide: none of these phrases comes back
 // unnoticed, and no allowlist entry outlives the phrase it excused.
 //
-// A page is read with markdown emphasis and code spans dropped (`*`, `` ` ``),
-// blockquote markers stripped, its whitespace collapsed and its case folded,
-// so a phrase wrapped over two lines or set in bold is still the phrase.
+// A page is read with markdown emphasis and code spans dropped (`*`, `__`,
+// `` ` ``), a link read as its text, blockquote markers stripped, a word
+// hyphenated across a line break joined, the hyphen variants (U+2010, U+2011)
+// read as `-`, every arrow spelling (⇄, ⟷, <->, <=>, &harr;) read as a
+// tight `↔`, its whitespace collapsed and its case folded: a phrase wrapped
+// over two lines, set in bold or linked is still the phrase.
 
 // retiredHarnessPhrases are the phrases, in their normalized form, and what
 // each taught.
@@ -38,8 +46,11 @@ var retiredHarnessPhrases = []struct{ phrase, taught string }{
 	{"feature-paritary", "claw and claude_code as feature-paritary peers"},
 	{"interchangeable on the same node", "claw and claude_code as interchangeable on one node"},
 	{"parity doctrine", "the claw ↔ claude_code parity doctrine by its name"},
-	{"claw ↔ claude_code", "claw and claude_code as a pair of peers"},
-	{"claude_code ↔ claw", "claw and claude_code as a pair of peers"},
+	{"claw↔claude_code", "claw and claude_code as a pair of peers"},
+	{"claude_code↔claw", "claw and claude_code as a pair of peers"},
+	{"parity rule", "the claw ↔ claude_code parity rule as a rule still in force"},
+	{"open parity gaps", "the unwired cells of the bridges as gaps to wire"},
+	{"claude_code | recommended", "a CLI delegate as the recommended backend"},
 	{"in-process twin", "claw as the twin of a CLI delegate"},
 	{"default implementation harness", "claude_code as the default harness"},
 	{"recommended cli", "a CLI delegate as the recommended backend"},
@@ -61,16 +72,30 @@ var retiredHarnessAllowlist = map[string]string{
 // tree, the agent instruction files, the DSL skill and the repo skills.
 var retiredHarnessRoots = []string{"docs", "skills", "README.md", "AGENTS.md", "CLAUDE.md", "SKILL.md"}
 
-var retiredHarnessEmphasis = strings.NewReplacer("`", "", "*", "")
+var (
+	retiredHarnessEmphasis = strings.NewReplacer("`", "", "*", "", "__", "",
+		"\u2010", "-", "\u2011", "-",
+		"⇄", "↔", "⟷", "↔", "<->", "↔", "<=>", "↔", "&harr;", "↔")
+	retiredHarnessLink      = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
+	retiredHarnessArrow     = regexp.MustCompile(`\s*↔\s*`)
+	retiredHarnessWordBreak = regexp.MustCompile(`[\pL\pN]-$`)
+)
 
 // retiredHarnessNormalize folds a page into the form the phrases are written
 // in.
 func retiredHarnessNormalize(md string) string {
-	lines := strings.Split(strings.ReplaceAll(md, "\r\n", "\n"), "\n")
-	for i, line := range lines {
-		lines[i] = strings.TrimLeft(strings.TrimSpace(line), "> ")
+	var b strings.Builder
+	prevBroken := false
+	for _, line := range strings.Split(strings.ReplaceAll(md, "\r\n", "\n"), "\n") {
+		line = retiredHarnessEmphasis.Replace(strings.TrimLeft(strings.TrimSpace(line), "> "))
+		if !prevBroken {
+			b.WriteByte(' ')
+		}
+		b.WriteString(line)
+		prevBroken = retiredHarnessWordBreak.MatchString(line)
 	}
-	text := retiredHarnessEmphasis.Replace(strings.Join(lines, " "))
+	text := retiredHarnessLink.ReplaceAllString(b.String(), "$1")
+	text = retiredHarnessArrow.ReplaceAllString(text, "↔")
 	return strings.ToLower(strings.Join(strings.Fields(text), " "))
 }
 
@@ -145,8 +170,30 @@ func TestNoTeachingPageTeachesTheRetiredHarnessDoctrine(t *testing.T) {
 	if got := retiredHarnessHits(old); !slices.Equal(got, []string{"feature-paritary", "interchangeable on the same node", "in-process twin"}) {
 		t.Fatalf("the matcher reads %q in the parity sentence it exists to refuse — every page below is unchecked", got)
 	}
-	if got := retiredHarnessHits("> it does not extend the claw ↔ claude_code parity\n> doctrine to the five"); !slices.Equal(got, []string{"parity doctrine", "claw ↔ claude_code"}) {
+	if got := retiredHarnessHits("> it does not extend the claw ↔ claude_code parity\n> doctrine to the five"); !slices.Equal(got, []string{"parity doctrine", "claw↔claude_code"}) {
 		t.Fatalf("a phrase wrapped across blockquote lines is not read whole: %q", got)
+	}
+	for _, spelling := range []string{
+		"the roadmap with claude_code⇄claw parity",
+		"still state claw↔claude_code parity.",
+		"claw <-> claude_code are peers",
+		"claw <=> claude_code are peers",
+		"claw &harr; claude_code are peers",
+		"claw ⟷ claude_code are peers",
+		"__claw__ ↔ __claude_code__ are peers",
+		"[claw](backends.md) ↔ [claude_code](backends.md) are peers",
+		"they are feature-\nparitary",
+		"they are feature\u2011paritary",
+		"| `claude_code` | recommended | Runs the `claude` CLI as a subprocess with full tool access |",
+		"the parity rule above (\"wired — or typed-refused — for the other\") is not\nyet honoured",
+		"The open parity gaps, in one list:",
+	} {
+		if got := retiredHarnessHits(spelling); len(got) == 0 {
+			t.Fatalf("the matcher reads nothing in %q, a spelling of a retired phrase", spelling)
+		}
+	}
+	if got := retiredHarnessHits("a well-\n- formed list item and a claw\n- claude_code pair"); len(got) != 0 {
+		t.Fatalf("a list item after a hyphenated line reads as a retired phrase: %q", got)
 	}
 	if got := retiredHarnessHits("`claw` is the only harness; `claude_code` is a frozen bridge."); len(got) != 0 {
 		t.Fatalf("the doctrine ADR-178 states reads as the retired one: %q", got)
@@ -185,29 +232,30 @@ func TestNoTeachingPageTeachesTheRetiredHarnessDoctrine(t *testing.T) {
 // retiredHarnessBackendName is a backend name as the pages quote it.
 var retiredHarnessBackendName = regexp.MustCompile("`([a-z_]+)`")
 
-// retiredHarnessBackendList reads the backtick-quoted names of the line of
-// src that holds marker, after the marker and up to the end of that sentence.
+// retiredHarnessBackendList reads the backtick-quoted names src lists after
+// marker, up to the end of that sentence — across line breaks, so a list
+// wrapped over two lines is read whole. A marker src holds twice is refused:
+// which of the two lists is the page's answer is not the guard's to guess.
 func retiredHarnessBackendList(t *testing.T, page, src, marker string) map[string]bool {
 	t.Helper()
-	for _, line := range strings.Split(src, "\n") {
-		_, after, ok := strings.Cut(line, marker)
-		if !ok {
-			continue
-		}
-		if end := strings.IndexAny(after, ".)"); end >= 0 {
-			after = after[:end]
-		}
-		names := map[string]bool{}
-		for _, m := range retiredHarnessBackendName.FindAllStringSubmatch(after, -1) {
-			names[m[1]] = true
-		}
-		if len(names) == 0 {
-			t.Fatalf("%s: %q lists no backend", page, marker)
-		}
-		return names
+	switch n := strings.Count(src, marker); {
+	case n == 0:
+		t.Fatalf("%s no longer says %q — the list of backends that serve `session: persist` moved; move the guard with it", page, marker)
+	case n > 1:
+		t.Fatalf("%s says %q %d times — keep one list of the backends that serve `session: persist`", page, marker, n)
 	}
-	t.Fatalf("%s no longer says %q — the list of backends that serve `session: persist` moved; move the guard with it", page, marker)
-	return nil
+	_, after, _ := strings.Cut(src, marker)
+	if end := strings.IndexAny(after, ".)"); end >= 0 {
+		after = after[:end]
+	}
+	names := map[string]bool{}
+	for _, m := range retiredHarnessBackendName.FindAllStringSubmatch(after, -1) {
+		names[m[1]] = true
+	}
+	if len(names) == 0 {
+		t.Fatalf("%s: %q lists no backend", page, marker)
+	}
+	return names
 }
 
 // TestThePersistBackendListsMatchTheRegistry holds the two pages that teach
@@ -235,5 +283,117 @@ func TestThePersistBackendListsMatchTheRegistry(t *testing.T) {
 				t.Errorf("%s: names %q for session: persist, which the registry does not serve (%s)", page.path, name, backendcaps.Verdict(name, backendcaps.SessionPersist))
 			}
 		}
+	}
+}
+
+// retiredHarnessContinuity are the session modes that read the upstream
+// node's `_session_id`: they continue a conversation across nodes.
+var retiredHarnessContinuity = map[ast.SessionMode]bool{
+	types.SessionInherit:            true,
+	types.SessionInheritIfAvailable: true,
+	types.SessionFork:               true,
+}
+
+// retiredHarnessFenceBackend is the backend a node of a fence runs on: its
+// own, else its workflow's default_backend, read by the default of a
+// `${VAR:-x}` form. Empty is credential detection, which the fence does not
+// decide.
+func retiredHarnessFenceBackend(own string, file *ast.File) string {
+	b := own
+	if b == "" {
+		for _, w := range file.Workflows {
+			if w.DefaultBackend != "" {
+				b = w.DefaultBackend
+			}
+		}
+	}
+	if inner, ok := strings.CutPrefix(b, "${"); ok {
+		if _, def, ok := strings.Cut(strings.TrimSuffix(inner, "}"), ":-"); ok {
+			b = def
+		}
+	}
+	return b
+}
+
+// retiredHarnessContinuityRefusals returns, for each agent and judge of a
+// fence that continues a session on a backend the registry does not serve
+// `_session_id` resume on, a line naming the node, and how many nodes the
+// fence pins to a backend.
+func retiredHarnessContinuityRefusals(file *ast.File) (refusals []string, pinned int) {
+	var decls []struct {
+		name string
+		llm  ast.LLMDecl
+	}
+	for _, a := range file.Agents {
+		decls = append(decls, struct {
+			name string
+			llm  ast.LLMDecl
+		}{a.Name, a.LLMDecl})
+	}
+	for _, j := range file.Judges {
+		decls = append(decls, struct {
+			name string
+			llm  ast.LLMDecl
+		}{j.Name, j.LLMDecl})
+	}
+	for _, d := range decls {
+		backend := retiredHarnessFenceBackend(d.llm.Backend, file)
+		if backend == "" {
+			continue
+		}
+		pinned++
+		if retiredHarnessContinuity[d.llm.Session] && !backendcaps.Offers(backend, backendcaps.SessionIDResume) {
+			refusals = append(refusals, fmt.Sprintf("node %q has session: %s on %q, which the registry does not serve _session_id resume on (%s)", d.name, d.llm.Session, backend, backendcaps.Verdict(backend, backendcaps.SessionIDResume)))
+		}
+	}
+	return refusals, pinned
+}
+
+// TestNoDocFenceContinuesASessionTheBackendDoesNotServe holds the `iter`
+// fences of the teaching pages to the registry: a node that inherits or forks
+// the upstream session on a backend that never hands a `_session_id` on (claw
+// keeps a conversation only under `session: persist`) runs a fresh session,
+// and a page that shows it teaches a pattern that does not do what it says.
+// Standalone fences and `fragment` fences are read; anti-examples and wrapped
+// fragments are not programs to copy.
+func TestNoDocFenceContinuesASessionTheBackendDoesNotServe(t *testing.T) {
+	if backendcaps.Offers("claw", backendcaps.SessionIDResume) {
+		t.Fatalf("the registry now serves _session_id resume on claw — this guard's premise is gone; drop it, and the note of docs/references/patterns.md §9 with it")
+	}
+	fork := "dsl: 2\n\nagent worker:\n  backend: \"claw\"\n  model: \"openai/gpt-5.4-mini\"\n\nagent reader:\n  backend: \"claw\"\n  model: \"openai/gpt-5.4-mini\"\n  session: fork\n"
+	pr, err := parser.Parse("self-check.bot", fork)
+	if err != nil {
+		t.Fatalf("the self-check source does not parse: %v", err)
+	}
+	if got, _ := retiredHarnessContinuityRefusals(pr.File); len(got) != 1 {
+		t.Fatalf("a claw node with session: fork reads as %q — every fence below is unchecked", got)
+	}
+
+	root := filepath.Join("..", "..")
+	fences, pinned := 0, 0
+	for _, page := range retiredHarnessPages(t) {
+		found, err := docfences.Extract(filepath.Join(root, filepath.FromSlash(page)), "iter")
+		if err != nil {
+			t.Fatalf("%s: %v", page, err)
+		}
+		for _, f := range found {
+			if f.Info != "" && f.Info != "fragment" {
+				continue
+			}
+			pr, err := parser.Parse(page, f.Body)
+			if err != nil {
+				t.Errorf("%s:%d: the fence cannot be read: %v", page, f.Line, err)
+				continue
+			}
+			fences++
+			refusals, n := retiredHarnessContinuityRefusals(pr.File)
+			pinned += n
+			for _, r := range refusals {
+				t.Errorf("%s:%d: %s — that node runs a fresh session; show the pattern on a backend that serves it, or hand the reader what it needs through the upstream output", page, f.Line, r)
+			}
+		}
+	}
+	if fences < 100 || pinned < 20 {
+		t.Fatalf("read %d fence(s) and %d node(s) pinned to a backend, want at least 100 and 20: the reading stopped finding the fences it guards", fences, pinned)
 	}
 }

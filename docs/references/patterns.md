@@ -420,12 +420,18 @@ workflow ci_fix:
 
 Fork a session to let multiple readonly agents extract information without consuming the parent session.
 
+This pattern runs on the `claude_code` bridge, frozen until v9
+([ADR-178](../adr/178-claw-is-the-only-harness.md)): cross-node
+`session: fork` is a claw gap. A claw node returns no `_session_id` (only
+`session: persist` keeps a claw conversation), so a forked claw node runs a
+fresh session and logs that it did. On claw, hand the readers what they need
+through the worker's output instead.
+
 ```iter
 dsl: 2
 
 agent worker:
-  backend: "claw"
-  model: "anthropic/claude-sonnet-4-6"
+  backend: "claude_code"
   session: fresh
   tools: [read_file, file_edit, write_file, bash]
 
@@ -433,15 +439,13 @@ router extract_router:
   mode: fan_out_all
 
 agent summarizer:
-  backend: "claw"
-  model: "anthropic/claude-sonnet-4-6"
+  backend: "claude_code"
   session: fork
   readonly: true
   tools: [read_file, glob, grep]
 
 agent commit_namer:
-  backend: "claw"
-  model: "anthropic/claude-sonnet-4-6"
+  backend: "claude_code"
   session: fork
   readonly: true
   tools: [read_file, bash]

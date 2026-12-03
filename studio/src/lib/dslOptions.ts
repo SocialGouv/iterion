@@ -63,7 +63,7 @@ export const BACKEND_OPTIONS: SelectOption[] = [
 ];
 
 export const BACKEND_HELP =
-  "Execution backend. claw is the only harness: it runs in-process, and its tools list is its whole tool surface. Empty depends on the host: the workflow default, then credential detection, which still prefers claude_code where Claude Code OAuth is present — set claw to choose the harness. claude_code is a frozen bridge until v9: it keeps serving the Claude subscription and gains nothing new. pi, kimi, grok, codex and opencode are deprecated and retire in v8 with a typed refusal; until then they run their own tool set, and opencode cannot enforce the permission gate at all, so a gated node routed to it is refused at compile time.";
+  "Execution backend. claw is the only harness: it runs in-process, and its tools list is its whole tool surface. Empty depends on the host: the workflow default, then ITERION_DEFAULT_BACKEND, then credential detection, which still prefers claude_code where Claude Code OAuth is present — set claw to choose the harness. claude_code is a frozen bridge until v9: it keeps serving the Claude subscription and gains nothing new. pi, kimi, grok, codex and opencode are deprecated and retire in v8 with a typed refusal; until then they run their own tool set, and opencode cannot enforce the permission gate at all, so a gated node routed to it is refused at compile time.";
 
 // "No await" is the ABSENT property, not a value — the registry enum knows
 // only wait_all and best_effort, so the forms pass allowEmpty for the

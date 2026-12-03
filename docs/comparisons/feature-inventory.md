@@ -97,7 +97,7 @@ These categories help you assess fit. Their presence in Iterion does not establi
 
 | ID | Feature | Status | Usage and scope |
 |---|---|:---:|---|
-| <a id="b01"></a>B01 | **One harness, with legacy CLI bridges** | 🟡 | `claw` is the only harness; `claude_code` is a frozen subscription bridge until v9, and `pi`, `codex`, `kimi`, `grok` and `opencode` are deprecated and retire in v8. Each runs until its retirement ships, with different capabilities and support levels. [claw-only] [backends] [delegation] |
+| <a id="b01"></a>B01 | **One harness, with legacy CLI bridges** | 🟡 | `claw` is the only harness; `claude_code` is a frozen subscription bridge until v9, and `pi`, `codex`, `kimi`, `grok` and `opencode` are deprecated and retire in v8. Each runs until its retirement ships, with different capabilities and support levels. [claw-only] |
 | <a id="b02"></a>B02 | **Model and backend selection per node** | ✅ | Mix executors in one workflow, select the model independently of the backend and apply launch overrides. [backends] |
 | <a id="b03"></a>B03 | **Provider or credential fallback** | 🟡 | Configurable fallback chains when the initial access is unsuitable; changes should remain observable. [backends] |
 | <a id="b04"></a>B04 | **Cross-backend fallback and skip routes** | 🟡 | Declare a fallback executor or a workflow-defined `skip` route; prerequisites are validated. Codex is excluded from the first cross-backend fallback version. [backends] |

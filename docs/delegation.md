@@ -60,4 +60,4 @@ agent implementer:
 ```
 
 Leaving `backend:` out instead opts into automatic credential detection, which
-may select either `claude_code` or `claw` under today's default preference.
+may select the `claude_code` bridge over `claw` where its OAuth is present.
