@@ -27,3 +27,5 @@ github.com/SocialGouv/iterion/pkg/runview	TestSubbotLeaseRefreshesDuringPreparat
 github.com/SocialGouv/iterion/pkg/claw/hooks	TestRunPreToolUseCancelPropagatesToShellHook	#3902
 github.com/SocialGouv/iterion/pkg/runtime	TestARaiseIsDrainedWhenAnUndecidedEndMeetsTheBudgetDeadline	#3903
 github.com/SocialGouv/iterion/pkg/dispatcher	TestShutdown_DrainIsBoundedByOneCardsBudgets	#3907
+github.com/SocialGouv/iterion/pkg/backend/model	TestVerifiedToolNodeStopsOnAnAmbiguousPostcondition	#4061
+github.com/SocialGouv/iterion/scripts/ci/train	TestLandDisarmsAutoMergeOnTheLot	#4062
