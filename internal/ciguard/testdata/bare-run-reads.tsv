@@ -394,7 +394,7 @@ pkg/store/storetest/conformance.go	testOutputCorrectionStore	LoadRun	2	test: tes
 pkg/store/storetest/conformance.go	testOutputsSurviveTerminal	LoadRun	1	test: test support; a suite reads back the fixture it wrote
 pkg/store/storetest/conformance.go	testParallelCheckpointRoundTrip	LoadRun	1	test: test support; a suite reads back the fixture it wrote
 pkg/store/storetest/conformance.go	testParentedRunCreator	LoadRun	1	test: test support; a suite reads back the fixture it wrote
-pkg/store/storetest/conformance.go	testPausePointerLifecycle	LoadRun	6	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/conformance.go	testPausePointerLifecycle	LoadRun	7	test: test support; a suite reads back the fixture it wrote
 pkg/store/storetest/conformance.go	testQueuedAttemptCAS	LoadRun	3	test: test support; a suite reads back the fixture it wrote
 pkg/store/storetest/conformance.go	testQueuedAttemptClaim	LoadRun	1	test: test support; a suite reads back the fixture it wrote
 pkg/store/storetest/conformance.go	testQueuedAttemptClaim	loadRunOrFatal	2	test: test support; it reads the run through loadRunOrFatal (pkg/store/storetest/conformance.go)
