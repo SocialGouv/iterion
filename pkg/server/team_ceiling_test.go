@@ -609,6 +609,118 @@ func TestOrgUsageView_ShowsTheResolvedLimits(t *testing.T) {
 	}
 }
 
+// failingUsageOn is a MemoryCounter whose Usage errors on one subject.
+type failingUsageOn struct {
+	*orgusage.MemoryCounter
+	subject orgusage.Subject
+}
+
+func (c *failingUsageOn) Usage(ctx context.Context, s orgusage.Subject, when time.Time) (orgusage.MonthlyUsage, error) {
+	if s == c.subject {
+		return orgusage.MonthlyUsage{}, errGateStoreDown
+	}
+	return c.MemoryCounter.Usage(ctx, s, when)
+}
+
+// orgUsageTeams launches twice in team t1 and once in a second team t2 of
+// org o1 through the gate, charges $3.25 on t1's subject as the runner
+// does, and answers the team_usage rows the org usage route serves an org
+// admin. The two teams carry distinct numbers, so a month read on the
+// wrong subject — the org's, the other team's — shows.
+func orgUsageTeams(t *testing.T, r *ceilingRig) []map[string]any {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := r.s.authStore().CreateTeam(ctx, identity.Team{ID: "t2", OrgID: "o1", Name: "t2", Slug: "t2", CreatedAt: time.Now()}); err != nil {
+		t.Fatalf("seed t2: %v", err)
+	}
+	if err := r.s.authStore().UpsertOrgMembership(ctx, identity.OrgMembership{UserID: "orgadmin", OrgID: "o1", Role: identity.OrgRoleAdmin}); err != nil {
+		t.Fatal(err)
+	}
+	t2 := auth.WithIdentity(ctx, auth.Identity{UserID: "u2", TeamID: "t2", OrgID: "o1", Role: identity.RoleMember})
+	for _, lctx := range []context.Context{r.ctx, r.ctx, t2} {
+		if _, d := r.s.gateLaunch(lctx, launchSubject{}); d != nil {
+			t.Fatalf("launch refused: %+v", d)
+		}
+	}
+	r.spend(t, r.team, 3.25)
+	w := httptest.NewRecorder()
+	r.s.handleOrgUsage(w, orgReq(orgAdminCtx(), http.MethodGet, "/api/orgs/o1/usage", "", "o1"))
+	var got struct {
+		Runs      float64          `json:"runs_this_month"`
+		TeamUsage []map[string]any `json:"team_usage"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("code=%d body=%s err=%v", w.Code, w.Body.String(), err)
+	}
+	if got.Runs != 3 {
+		t.Fatalf("org runs_this_month = %v, want 3 (both teams' launches)", got.Runs)
+	}
+	if len(got.TeamUsage) != 2 || got.TeamUsage[0]["team_id"] != "t1" || got.TeamUsage[1]["team_id"] != "t2" {
+		t.Fatalf("team_usage = %v, want the rows of t1 then t2", got.TeamUsage)
+	}
+	return got.TeamUsage
+}
+
+// #4022: the org usage view shows each team's month — runs charged at
+// admission, dollars charged by the runner — on the subject the gate
+// meters, beside the team's own ceilings as the gate resolves them. Red
+// when a row reads the org's month or another team's, or drops a ceiling.
+func TestOrgUsageView_EachTeamsMonthBesideItsCeilings(t *testing.T) {
+	r := newCeilingRig(t, identity.Org{MonthlyRunQuota: 100}, identity.Team{MonthlyRunQuota: 40, MonthlyCostCapUSD: 12.5})
+	rows := orgUsageTeams(t, r)
+	want := []map[string]any{
+		{"runs_this_month": float64(2), "cost_usd_this_month": 3.25, "monthly_run_quota": float64(40), "monthly_cost_cap_usd": 12.5},
+		{"runs_this_month": float64(1), "cost_usd_this_month": float64(0), "monthly_run_quota": float64(0), "monthly_cost_cap_usd": float64(0)},
+	}
+	for i, w := range want {
+		for k, v := range w {
+			if rows[i][k] != v {
+				t.Errorf("%s %s = %v, want %v", rows[i]["team_id"], k, rows[i][k], v)
+			}
+		}
+		if e, ok := rows[i]["usage_error"]; ok {
+			t.Errorf("%s usage_error = %v on a healthy read", rows[i]["team_id"], e)
+		}
+	}
+}
+
+// A team whose month cannot be read says so on its row, and the other
+// teams' rows still answer: an unreadable month is unknown, never a zero
+// an admin would set a ceiling against.
+func TestOrgUsageView_AnUnreadableTeamMonthIsReportedNotZero(t *testing.T) {
+	r := newCeilingRig(t, identity.Org{}, identity.Team{})
+	t2Subject, _ := orgusage.TeamSubject("o1", "t2")
+	r.s.orgUsage = &failingUsageOn{MemoryCounter: r.counter, subject: t2Subject}
+	rows := orgUsageTeams(t, r)
+	if rows[0]["runs_this_month"] != float64(2) || rows[0]["usage_error"] != nil {
+		t.Errorf("t1 = %v, want its 2 runs and no error: one team's failed read must not blank the others", rows[0])
+	}
+	if e, _ := rows[1]["usage_error"].(string); !strings.Contains(e, "could not be read") {
+		t.Errorf("t2 usage_error = %q, want the failed read named", e)
+	}
+}
+
+// unlistableTeams is an identity store that cannot list an org's teams.
+type unlistableTeams struct{ identity.Store }
+
+func (unlistableTeams) ListTeamsByOrg(context.Context, string) ([]identity.Team, error) {
+	return nil, errGateStoreDown
+}
+
+// An org whose teams cannot be listed says so: its team count, per-team
+// sums and team rows are then partial, not an org with no team.
+func TestOrgUsageView_AnUnlistableTeamSetIsReported(t *testing.T) {
+	r := newCeilingRig(t, identity.Org{}, identity.Team{})
+	o, err := r.s.authStore().GetOrg(context.Background(), "o1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := r.s.buildOrgUsageView(context.Background(), unlistableTeams{r.s.authStore()}, o)
+	if !strings.Contains(v.TeamsError, "could not be listed") {
+		t.Fatalf("TeamsError = %q, want the failed listing named", v.TeamsError)
+	}
+}
+
 // The caps route answers the team's ceilings as stored.
 func TestTeamCaps_TheAnswerCarriesTheCeilings(t *testing.T) {
 	r := newCeilingRig(t, identity.Org{}, identity.Team{})

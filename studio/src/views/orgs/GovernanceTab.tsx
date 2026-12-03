@@ -25,6 +25,7 @@ import {
   updateOrgSettings,
   updateOrgTeamCaps,
 } from "@/api/orgGovernance";
+import { type TeamUsage, fmtUSD, getOrgUsage } from "@/api/usage";
 import RoutingPolicySection from "./RoutingPolicySection";
 
 // GovernanceTab groups the org-admin-run controls: the ex-ante
@@ -55,10 +56,22 @@ export default function GovernanceTab({
     queryKey: ["org-team-summaries", orgID],
     queryFn: () => listOrgTeamSummaries(orgID),
   });
+  // Each team's month beside its ceilings. Its failure blanks no cap: each
+  // row says its consumption is unavailable, and why.
+  const usageQuery = useQuery({
+    queryKey: ["org-usage", orgID],
+    queryFn: () => getOrgUsage(orgID),
+  });
 
   const settings = settingsQuery.data ?? null;
   const approvals = approvalsQuery.data ?? [];
   const teams = teamsQuery.data ?? [];
+  const usageErr = usageQuery.error
+    ? errorMessage(usageQuery.error)
+    : (usageQuery.data?.teams_error ?? null);
+  const usageByTeam = new Map(
+    (usageQuery.data?.team_usage ?? []).map((u) => [u.team_id, u]),
+  );
   // A failed fetch must never render as an empty-but-healthy tab ("None."
   // over a queue that exists) — mutation errors win the shared banner,
   // else whichever query failed.
@@ -71,6 +84,7 @@ export default function GovernanceTab({
     void queryClient.invalidateQueries({ queryKey: ["org-settings", orgID] });
     void queryClient.invalidateQueries({ queryKey: ["org-provision-approvals", orgID] });
     void queryClient.invalidateQueries({ queryKey: ["org-team-summaries", orgID] });
+    void queryClient.invalidateQueries({ queryKey: ["org-usage", orgID] });
   };
 
   const toggleApprovalFlag = async (next: boolean) => {
@@ -205,8 +219,9 @@ export default function GovernanceTab({
           Limits enforced at launch, per team. For the executor caps, 0
           inherits the platform default. The monthly ceilings cap this team's
           share of the org's month, under the org's own budget (0 or -1: no
-          ceiling of its own); the org-wide monthly budget lives under Plan +
-          quotas and is managed by platform admins.
+          ceiling of its own), and each shows what the team has used this
+          month; the org-wide monthly budget lives under Plan + quotas and is
+          managed by platform admins.
         </p>
         <Table caption="Per-team usage caps">
           <THead>
@@ -223,6 +238,13 @@ export default function GovernanceTab({
                 key={t.id}
                 orgID={orgID}
                 team={t}
+                used={
+                  usageQuery.isPending
+                    ? undefined
+                    : (usageByTeam.get(t.id) ?? {
+                        error: usageErr ?? "no usage row for this team",
+                      })
+                }
                 canManage={canManage}
                 onSaved={reload}
                 onError={setErr}
@@ -392,12 +414,16 @@ function routingSummary(a: ProvisionApproval): string {
 function TeamCapsRow({
   orgID,
   team,
+  used,
   canManage,
   onSaved,
   onError,
 }: {
   orgID: string;
   team: OrgTeamSummary;
+  // used: the team's month, an error saying why it is unknown, or
+  // undefined while it loads.
+  used: TeamUsage | { error: string } | undefined;
   canManage: boolean;
   onSaved: () => void;
   onError: (m: string) => void;
@@ -503,6 +529,7 @@ function TeamCapsRow({
         ) : (
           ceilingLabel(team.monthly_run_quota)
         )}
+        <UsedLine used={used} pick={(u) => String(u.runs_this_month)} />
       </Td>
       <Td>
         {canManage ? (
@@ -519,6 +546,7 @@ function TeamCapsRow({
         ) : (
           ceilingLabel(team.monthly_cost_cap_usd)
         )}
+        <UsedLine used={used} pick={(u) => fmtUSD(u.cost_usd_this_month)} />
       </Td>
       {canManage && (
         <Td align="right">
@@ -529,6 +557,29 @@ function TeamCapsRow({
       )}
     </Tr>
   );
+}
+
+// UsedLine is what a team has used of one monthly ceiling: the value,
+// "unavailable" (with the reason on hover) when its month is unknown —
+// never a zero an admin would set a ceiling against — or nothing while it
+// loads.
+function UsedLine({
+  used,
+  pick,
+}: {
+  used: TeamUsage | { error: string } | undefined;
+  pick: (u: TeamUsage) => string;
+}) {
+  if (used === undefined) return null;
+  const err = "error" in used ? used.error : used.usage_error;
+  if (err || "error" in used) {
+    return (
+      <div className="text-xs text-fg-muted mt-1" title={err}>
+        used: unavailable
+      </div>
+    );
+  }
+  return <div className="text-xs text-fg-muted mt-1">used: {pick(used)}</div>;
 }
 
 // capLabel reads an executor cap in the resolver's convention (ADR-175 D0):

@@ -975,9 +975,24 @@ Both views share the same JSON shape
   "api_key_count":                3,
   "generic_secret_count":         2,
   "bot_binding_count":            4,
-  "webhook_count":                3
+  "webhook_count":                3,
+  "team_usage": [
+    { "team_id": "…", "name": "platform", "runs_this_month": 210,
+      "cost_usd_this_month": 11.4, "input_tokens_this_month": 2504112,
+      "output_tokens_this_month": 560871, "aggregate_tokens_this_month": 0,
+      "monthly_run_quota": 400, "monthly_cost_cap_usd": 25.0 }
+  ]
 }
 ```
+
+`team_usage` is each team's month against its own ceilings (ADR-175 D2),
+in team creation order: runs the gate charged on the team's subject at
+admission, dollars and tokens the runner charged there, beside the team's
+ceilings as the gate resolves them (`0`: none of its own, the org's limit
+alone). A row whose month could not be read carries `usage_error` and its
+counters are unknown, not zero; `teams_error` says the org's teams could
+not be listed, so the team count, the per-team sums and `team_usage` are
+partial. Governance shows each team's use under its monthly ceilings.
 
 Two routes serve it:
 

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -156,6 +157,34 @@ type orgUsageView struct {
 	GenericSecretCount    int   `json:"generic_secret_count"`
 	BotBindingCount       int   `json:"bot_binding_count"`
 	WebhookCount          int   `json:"webhook_count"`
+
+	// TeamUsage is each team's month against its own ceilings (ADR-175
+	// D2), in the order the store lists the org's teams (by creation).
+	TeamUsage []teamUsageView `json:"team_usage"`
+	// TeamsError says the org's teams could not be listed: Teams, the
+	// per-team sums and TeamUsage are then incomplete, not empty.
+	TeamsError string `json:"teams_error,omitempty"`
+}
+
+// teamUsageView is one team's month as the gate charges it on the team's
+// subject — runs at admission, dollars and tokens by the runner — beside
+// the ceilings the gate enforces on it. Without it an org admin sets a
+// team's ceiling blind.
+type teamUsageView struct {
+	TeamID           string  `json:"team_id"`
+	Name             string  `json:"name"`
+	RunsThisMonth    int     `json:"runs_this_month"`
+	CostUSDThisMonth float64 `json:"cost_usd_this_month"`
+	InputTokens      int64   `json:"input_tokens_this_month"`
+	OutputTokens     int64   `json:"output_tokens_this_month"`
+	AggregateTokens  int64   `json:"aggregate_tokens_this_month"`
+	// MonthlyRunQuota and MonthlyCostCapUSD are the team's own ceilings as
+	// the gate resolves them; 0 is none of its own, the org's limit alone.
+	MonthlyRunQuota   int     `json:"monthly_run_quota"`
+	MonthlyCostCapUSD float64 `json:"monthly_cost_cap_usd"`
+	// UsageError says the team's month could not be read: the counters
+	// above are then unknown, not zero.
+	UsageError string `json:"usage_error,omitempty"`
 }
 
 type createOrgReq struct {
@@ -528,7 +557,7 @@ type tenantMemoryUsageReader interface {
 // sub-read is best-effort: a missing store or transient error leaves
 // its field at zero rather than failing the whole view.
 func (s *Server) buildOrgUsageView(ctx context.Context, st identity.Store, o identity.Org) orgUsageView {
-	teams, _ := st.ListTeamsByOrg(ctx, o.ID)
+	teams, teamsErr := st.ListTeamsByOrg(ctx, o.ID)
 	orgMembers, _ := st.ListOrgMembershipsByOrg(ctx, o.ID)
 	v := orgUsageView{
 		Org:                       toOrgView(o),
@@ -537,6 +566,9 @@ func (s *Server) buildOrgUsageView(ctx context.Context, st identity.Store, o ide
 		EffectiveMemoryQuotaBytes: effectiveOrgMemoryQuota(o),
 		MonthlyRunQuota:           s.resolveLimit(limitOrgMonthlyRuns, o, identity.Team{}).runs(),
 		MonthlyCostCapUSD:         s.resolveLimit(limitOrgMonthlyCostUSD, o, identity.Team{}).usd(),
+	}
+	if teamsErr != nil {
+		v.TeamsError = fmt.Sprintf("the org's teams could not be listed: %v", teamsErr)
 	}
 	now := time.Now().UTC()
 
@@ -565,12 +597,14 @@ func (s *Server) buildOrgUsageView(ctx context.Context, st identity.Store, o ide
 		memoryUsed                                             int64
 	}
 	counts := make([]teamCounts, len(teams))
+	v.TeamUsage = make([]teamUsageView, len(teams))
 	g, _ := errgroup.WithContext(ctx)
 	for i := range teams {
 		i := i
 		t := teams[i]
 		tctx := store.WithIdentity(ctx, t.ID, id.UserID)
 		g.Go(func() error {
+			v.TeamUsage[i] = s.teamUsage(ctx, o, t, now)
 			if counter, ok := s.cfg.Store.(activeRunCounter); ok {
 				if n, err := counter.CountActiveRunsByTenant(tctx, t.ID); err == nil {
 					counts[i].active = n
@@ -614,4 +648,31 @@ func (s *Server) buildOrgUsageView(ctx context.Context, st identity.Store, o ide
 		v.MemoryUsedBytes += c.memoryUsed
 	}
 	return v
+}
+
+// teamUsage reads team t's month on the subject the gate charges
+// (orgusage.TeamSubject) and resolves its ceilings as the gate does. A
+// failed read is reported on the row, never served as a zero month.
+func (s *Server) teamUsage(ctx context.Context, o identity.Org, t identity.Team, now time.Time) teamUsageView {
+	tu := teamUsageView{
+		TeamID:            t.ID,
+		Name:              t.Name,
+		MonthlyRunQuota:   s.resolveLimit(limitTeamMonthlyRuns, o, t).runs(),
+		MonthlyCostCapUSD: s.resolveLimit(limitTeamMonthlyCostUSD, o, t).usd(),
+	}
+	subject, ok := orgusage.TeamSubject(t.OrgID, t.ID)
+	if !ok || s.orgUsage == nil {
+		return tu
+	}
+	u, err := s.orgUsage.Usage(ctx, subject, now)
+	if err != nil {
+		tu.UsageError = fmt.Sprintf("the team's month could not be read: %v", err)
+		return tu
+	}
+	tu.RunsThisMonth = u.Runs
+	tu.CostUSDThisMonth = u.CostUSD
+	tu.InputTokens = u.InputTokens
+	tu.OutputTokens = u.OutputTokens
+	tu.AggregateTokens = u.AggregateTokens
+	return tu
 }
