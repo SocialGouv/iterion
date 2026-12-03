@@ -327,8 +327,16 @@ tool preflight:
             return False
         try:
             lease = json.load(open(os.path.join(scratch, 'lease.json'), encoding='utf-8'))
-            return lease['ident'] == run_id + '.' + str(m.get('nonce')) and datetime.datetime.fromisoformat(lease['until'].replace('Z', '+00:00')) <= now
+            if lease['ident'] == run_id + '.' + str(m.get('nonce')):
+                return datetime.datetime.fromisoformat(lease['until'].replace('Z', '+00:00')) <= now
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass
+        ## A finished preflight with no lease of its own: its worker reaches the
+        ## lease within minutes (every git call of load_state and lease is
+        ## bounded), so one that has not in 30 minutes is gone.
+        try:
+            return datetime.datetime.fromisoformat(m['at'].replace('Z', '+00:00')) <= now - datetime.timedelta(minutes=30)
+        except (KeyError, ValueError, TypeError, AttributeError):
             return False
 
     prev = None
@@ -345,7 +353,7 @@ tool preflight:
         write_marker(me)
     with open(os.path.join(scratch, 'preflight.json'), 'w', encoding='utf-8') as f:
         json.dump(out | {'ok': True}, f)
-    me['done'] = True
+    me['done'], me['at'] = True, now.strftime('%Y-%m-%dT%H:%M:%SZ')
     write_marker(me)
     finish('', 'ready' + (' (taken over from a worker that is gone)' if prev is not None else ''))
   language: py
@@ -411,7 +419,7 @@ tool load_state:
                         finish('STATE_CORRUPT', branch + '@' + sha[:12] + ' state.json ' + k + '[' + repr(i) + '].' + key + ' is not a ' + typ.__name__ + ' the bot reads')
         for i, rec in state['classifications'].items():
             ev = rec.get('evidence_files', {})
-            if not isinstance(ev, dict) or not all(isinstance(p, str) and isinstance(h, str) for p, h in ev.items()):
+            if not isinstance(ev, dict) or not all(isinstance(p, str) and isinstance(h, str) and p and not any(ord(ch) < 32 or ord(ch) == 127 for ch in p) for p, h in ev.items()):
                 finish('STATE_CORRUPT', branch + '@' + sha[:12] + ' state.json classifications[' + repr(i) + '].evidence_files is not a map of path to blob')
         if not all(isinstance(r, dict) for r in state['runs']):
             finish('STATE_CORRUPT', branch + '@' + sha[:12] + ' state.json runs holds a non-record')
@@ -752,18 +760,25 @@ tool merge_triage:
             finish('TRIAGE_MISMATCH', 'alert ' + c['id'] + ' has the unknown class ' + repr(c.get('class')))
         files = c.get('evidence_files')
         if not isinstance(files, list) or len(files) > 20 or not all(
-                isinstance(p, str) and p and not p.startswith('/') and '\\' not in p and '\n' not in p and len(p) <= 400
-                and '..' not in p.split('/') for p in files):
+                isinstance(p, str) and p and not p.startswith('/') and '\\' not in p and len(p) <= 400
+                and not any(ord(ch) < 32 or ord(ch) == 127 for ch in p) and '..' not in p.split('/') for p in files):
             finish('TRIAGE_MISMATCH', 'alert ' + c['id'] + ' evidence_files is not a list of at most 20 repository paths: ' + repr(files)[:200])
         got[c['id']] = c
     if set(got) != want:
         finish('TRIAGE_MISMATCH', 'the classifications do not match the batch: missing ' + repr(sorted(want - set(got))) + ', extra ' + repr(sorted(set(got) - want)))
 
     def blob(path):
-        ## The file as the triage read it: the checkout's commit, which is the
-        ## default branch this run cloned. '' for a path it does not hold.
-        r = subprocess.run(['git', 'rev-parse', '--verify', '-q', 'HEAD:' + path], capture_output=True, text=True, timeout=60)
-        return r.stdout.strip() if r.returncode == 0 else ''
+        ## The file as the triage read it: a regular file of the checkout's
+        ## commit (the default branch this run cloned), by its blob. '' for a
+        ## path that is not one: absent, a directory, a submodule, or a symlink,
+        ## whose blob is the target's name and not what was read through it.
+        r = subprocess.run(['git', '--literal-pathspecs', 'ls-tree', '-z', '--full-tree', 'HEAD', '--', path], capture_output=True, text=True, timeout=60)
+        for rec in (r.stdout.split('\0') if r.returncode == 0 else []):
+            meta, _, name = rec.partition('\t')
+            f = meta.split()
+            if name == path and len(f) == 3 and f[0] in ('100644', '100755') and f[1] == 'blob':
+                return f[2]
+        return ''
 
     alerts = delta['alerts']
     for i, c in got.items():
@@ -859,7 +874,7 @@ tool merge_triage:
 ## decisions before any board work.
 tool dismiss:
   script: |
-    import datetime, json, os, subprocess, urllib.error, urllib.request
+    import datetime, json, os, re, subprocess, urllib.error, urllib.request
     null = None; true = True; false = False
     scratch = os.path.join({{vars.scratch_dir}}, {{run.id}})
     url = {{vars.forge_dismiss_alerts_url}}
@@ -956,16 +971,32 @@ tool dismiss:
         ## used is not.
         if not state['proposals']:
             return ''
-        f = subprocess.run(['git', 'fetch', '-q', 'origin', 'refs/heads/' + pre['default_branch']], capture_output=True, text=True, timeout=300)
+        ## The default branch as the forge names it now, not as preflight read
+        ## it: a repository that switched its default branch meanwhile is
+        ## checked on the new one.
+        d = subprocess.run(['git', 'ls-remote', '--symref', 'origin', 'HEAD'], capture_output=True, text=True, timeout=120)
+        m = re.search(r'^ref: refs/heads/(\S+)\s+HEAD', d.stdout, re.M) if d.returncode == 0 else None
+        if not m:
+            return 'the default branch could not be named to check the cited files: ' + (d.stderr.strip()[:300] or 'no symbolic HEAD')
+        f = subprocess.run(['git', 'fetch', '-q', 'origin', 'refs/heads/' + m.group(1)], capture_output=True, text=True, timeout=300)
         tip = subprocess.run(['git', 'rev-parse', '--verify', '-q', 'FETCH_HEAD^{commit}'], capture_output=True, text=True).stdout.strip() if f.returncode == 0 else ''
         if not tip:
             return 'the default branch could not be read to check the cited files: ' + f.stderr.strip()[:300]
+
+        def entry(path):
+            ## The same rule as merge_triage's record: a regular file's blob.
+            r = subprocess.run(['git', '--literal-pathspecs', 'ls-tree', '-z', '--full-tree', tip, '--', path], capture_output=True, text=True, timeout=60)
+            for rec in (r.stdout.split('\0') if r.returncode == 0 else []):
+                meta, _, name = rec.partition('\t')
+                e = meta.split()
+                if name == path and len(e) == 3 and e[0] in ('100644', '100755') and e[1] == 'blob':
+                    return e[2]
+            return ''
         for i in sorted(state['proposals']):
             files = (state['classifications'].get(i) or {}).get('evidence_files') or {}
             changed = []
             for p, h in sorted(files.items()):
-                r = subprocess.run(['git', 'rev-parse', '--verify', '-q', tip + ':' + p], capture_output=True, text=True, timeout=60)
-                if (r.stdout.strip() if r.returncode == 0 else '') != h or not h:
+                if not h or entry(p) != h:
                     changed.append(p)
             if changed or not files:
                 state['proposals'].pop(i)
@@ -976,6 +1007,17 @@ tool dismiss:
     if not holds_lease():
         out['code'], out['reason'] = 'LEASE_LOST', 'the state branch moved since this worker leased it: nothing is decided or sent'
     else:
+        ## Every push here carries what this run saw, its alerts and its cursor,
+        ## as save_state records them: a run that dies after one leaves a state
+        ## the next run settles from (an unconfirmed alert that left is read
+        ## back in its terminal state).
+        delta = json.load(open(os.path.join(scratch, 'delta.json'), encoding='utf-8'))
+        col = json.load(open(os.path.join(scratch, 'collected.json'), encoding='utf-8'))
+        state['alerts'] = delta['alerts']
+        for i in delta['vanished']:
+            state['proposals'].pop(i, None)
+        if col.get('read_at'):
+            state['cursor'] = col['read_at']
         err = reconcile() or recheck_evidence()
         props = sorted(state['proposals'].items(), key=lambda kv: kv[0])[:25]
         if err:

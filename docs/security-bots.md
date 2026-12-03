@@ -266,8 +266,9 @@ no alert credential; the server mints one per call, narrowed to the repository.
   - **never for a critical or unrated alert**, a rule both the bot and the server hold;
   - **only while the triage's evidence holds:** the triage names the files its class rests on
     (`evidence_files`), the bot records their blobs, and reads them again on the default branch
-    just before a dismissal. A cited file that changed or vanished sends the alert back to
-    triage. Only the cited files are covered: a change elsewhere that alters how they are used
+    (as the forge names it at that moment) just before a dismissal. A cited file that changed or
+    vanished sends the alert back to triage. Only a regular file counts: a symlink, a directory
+    or a submodule cited as evidence leaves the alert to a person. Only the cited files are covered: a change elsewhere that alters how they are used
     (a new import of a fixture from shipped code, a package newly required) is not seen until the
     alert itself changes or a person reopens it;
   - an item sent is written ahead as in flight on the state branch, so neither a later run nor a

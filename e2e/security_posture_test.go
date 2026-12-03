@@ -1486,3 +1486,164 @@ func TestSecurityPosture_ADismissRunAgainAfterItsPushKeepsTheLease(t *testing.T)
 		t.Fatalf("save = %v", save)
 	}
 }
+
+// Bounded round (codex) on the enforce hardening.
+
+// 1. A cited path that is not a regular file of the default branch (a
+// symlink, whose blob is its target's NAME) is no evidence: escalated, never
+// proposed; and a cited file that becomes a symlink goes back to triage.
+//
+// Mutations witnessed: merge_triage taking any tree entry as evidence → red;
+// dismiss taking any tree entry → red.
+func TestSecurityPosture_ASymlinkIsNoEvidence(t *testing.T) {
+	w := newYPWorld(t)
+	w.commitOnDefault("tests/real.js", "// a fixture\n", true)
+	seed := t.TempDir()
+	gittest.Run(t, seed, "clone", "-q", w.origin, "c")
+	c := filepath.Join(seed, "c")
+	if err := os.Symlink("real.js", filepath.Join(c, "tests", "link.js")); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Run(t, c, "add", "tests/link.js")
+	gittest.Run(t, c, "commit", "-q", "-m", "link")
+	gittest.Run(t, c, "push", "-q", "origin", "HEAD:main")
+	gittest.Run(t, w.ws, "pull", "-q", "origin", "main")
+	w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "tests/link.js")}
+	w.posture(nil, citing(nil, "tests/link.js"))
+	if p, _ := w.state()["proposals"].(map[string]any); len(p) != 0 || len(w.board) != 1 {
+		t.Fatalf("a cited symlink: proposals %v, board %v — want escalated, never proposed", p, w.board)
+	}
+
+	// A cited regular file replaced by a symlink of the SAME blob (its text was
+	// the target's name): the dismissal check refuses it all the same.
+	d := newYPWorld(t)
+	d.commitOnDefault("tests/real.js", "// a fixture\n", false)
+	d.commitOnDefault("tests/twin.js", "real.js", true)
+	d.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "tests/twin.js")}
+	d.posture(nil, citing(nil, "tests/twin.js"))
+	seed = t.TempDir()
+	gittest.Run(t, seed, "clone", "-q", d.origin, "c")
+	c = filepath.Join(seed, "c")
+	if err := os.Remove(filepath.Join(c, "tests", "twin.js")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("real.js", filepath.Join(c, "tests", "twin.js")); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Run(t, c, "add", "tests/twin.js")
+	gittest.Run(t, c, "commit", "-q", "-m", "twin is a link now")
+	gittest.Run(t, c, "push", "-q", "origin", "HEAD:main")
+	d.posture(map[string]any{"security_alerts_mode": "enforce"}, nil)
+	if len(d.dismissed) != 0 {
+		t.Fatalf("a cited file that became a symlink of the same blob was dismissed: %v", d.dismissed)
+	}
+}
+
+// 2. The cited files are read on the default branch as it is when the
+// dismissal is decided, even when the repository switched its default branch
+// since the run began.
+//
+// Mutation witnessed: the branch preflight read used instead → red.
+func TestSecurityPosture_AnEvidenceCheckReadsTheCurrentDefaultBranch(t *testing.T) {
+	w := newYPWorld(t)
+	w.commitOnDefault("tests/a.js", "// a fixture\n", true)
+	w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "tests/a.js")}
+	w.posture(nil, citing(nil, "tests/a.js"))
+	_, v := w.upTo(map[string]any{"security_alerts_mode": "enforce"}, nil) // preflight read main
+	seed := t.TempDir()
+	gittest.Run(t, seed, "clone", "-q", w.origin, "c")
+	c := filepath.Join(seed, "c")
+	if err := os.WriteFile(filepath.Join(c, "tests", "a.js"), []byte("export const shipped = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Run(t, c, "commit", "-q", "-am", "ship it")
+	gittest.Run(t, c, "push", "-q", "origin", "HEAD:refs/heads/next")
+	gittest.Run(t, w.origin, "symbolic-ref", "HEAD", "refs/heads/next") // the default branch is next now
+	if out := w.node("dismiss", v, nil); out["sent"] != float64(0) || len(w.dismissed) != 0 {
+		t.Fatalf("dismiss after the default branch switched to one where the cited file changed = %v, %d request(s): want nothing sent", out, len(w.dismissed))
+	}
+}
+
+// 3. The state a run pushes before the board work carries the alerts it saw
+// and its cursor: a run that dies after an unconfirmed dismissal leaves a
+// state the next run settles from.
+//
+// Mutation witnessed: the checkpoint without the snapshot → red.
+func TestSecurityPosture_ACheckpointCarriesWhatTheRunSaw(t *testing.T) {
+	w := newYPWorld(t)
+	w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "tests/a.js")}
+	_, v := w.upTo(map[string]any{"security_alerts_mode": "enforce"}, classifyAs(nil)) // a first run
+	w.dismissHijack = true
+	w.node("dismiss", v, nil) // the answer is lost, and the run dies before save_state
+	w.dismissHijack = false
+	w.expireHead()
+	gone := ypAlert("code_scanning", 1, "high", "tests/a.js")
+	gone["state"], gone["dismissed_reason"] = "dismissed", "used in tests" // the dismissal took
+	w.open["code_scanning"] = nil
+	w.left["code_scanning"] = []map[string]any{gone}
+	w.posture(map[string]any{"security_alerts_mode": "enforce"}, nil)
+	st := w.state()
+	if u, _ := st["unconfirmed"].(map[string]any); len(u) != 0 {
+		t.Fatalf("unconfirmed = %v after the forge reported the alert dismissed: the dead run's checkpoint lost what it saw", u)
+	}
+}
+
+// 4. A finished preflight whose worker died before its lease holds the
+// marker for a bounded time only, then the run is taken over; a fresh one
+// keeps it.
+//
+// Mutation witnessed: a finished preflight's marker never expiring → red.
+func TestSecurityPosture_AWorkerDeadBeforeItsLeaseIsTakenOver(t *testing.T) {
+	w := newYPWorld(t)
+	w.run++
+	v := w.vars(nil)
+	if out := w.node("preflight", v, nil); out["ok"] != true {
+		t.Fatalf("preflight = %v", out)
+	}
+	if out := w.node("preflight", v, nil); out["code"] != "WORKER_DUPLICATE" { // the first may still be on its way to the lease
+		t.Fatalf("a second preflight right after the first = %v, want WORKER_DUPLICATE", out)
+	}
+	path := filepath.Join(w.scratch, "run-1", "worker")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := map[string]any{}
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	m["at"] = time.Now().UTC().Add(-31 * time.Minute).Format(time.RFC3339) // it never reached its lease
+	raw, _ = json.Marshal(m)
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out := w.node("preflight", v, nil); out["ok"] != true {
+		t.Fatalf("preflight after a worker that never leased in 31 minutes = %v, want it taken over", out)
+	}
+}
+
+// 5. A cited path the shell or git cannot carry (a NUL, a control
+// character) is a triage that does not answer its schema, never a crash
+// after the lease; a saved one is a corrupt state.
+//
+// Mutation witnessed: control characters accepted → red.
+func TestSecurityPosture_AnUnusablePathIsRefusedNotACrash(t *testing.T) {
+	w := newYPWorld(t)
+	w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "tests/a.js")}
+	out := w.posture(nil, citing(nil, "README.md\x00extra"))
+	if out["merge_triage"]["code"] != "TRIAGE_MISMATCH" {
+		t.Fatalf("merge_triage on a NUL path = %v, want TRIAGE_MISMATCH", out["merge_triage"])
+	}
+	seed := t.TempDir()
+	gittest.Run(t, seed, "init", "-q", "-b", "s")
+	st := `{"schema_version":1,"cursor":"","alerts":{},"classifications":{"code_scanning:1":{"class":"unknown","fingerprint":"x","reason":"","evidence":"","evidence_files":{"a\u0001b":"x"}}},"proposals":{},"dismissed":{},"unconfirmed":{},"escalated":{},"runs":[]}`
+	if err := os.WriteFile(filepath.Join(seed, "state.json"), []byte(st), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Run(t, seed, "add", "state.json")
+	gittest.Run(t, seed, "commit", "-q", "-m", "Yellow Card: state")
+	gittest.Run(t, seed, "push", "-q", "--force", w.origin, "HEAD:refs/heads/iterion/state/security-posture")
+	if out := w.posture(nil, classifyAs(nil)); out["load_state"]["code"] != "STATE_CORRUPT" {
+		t.Fatalf("a saved control character in a cited path = %v, want STATE_CORRUPT before the lease", out["load_state"])
+	}
+}
