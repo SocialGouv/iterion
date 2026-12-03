@@ -387,9 +387,13 @@ ci:affected` (#3739) selects the tests a diff can reach, but as an
 **advisory local tool**, not a gate: it picks which tests a session runs
 first, before the full gate (`task check`). Its static scan cannot see every
 way a test finds the repository root, so a selection is no proof that the
-tests it leaves out are unaffected, and CI does not use it. Wiring it into
-CI needs a dynamic read audit first — every test binary traced against the
-declarations ([#3739](https://github.com/SocialGouv/iterion/issues/3739)).
+tests it leaves out are unaffected, and CI does not use it. One blind spot
+is kept on purpose ([#3891](https://github.com/SocialGouv/iterion/issues/3891)):
+a read whose path is a lone `../` outside a `filepath.Join`, such as
+`os.ReadDir("../")` or `"../" + name`, is unseen. Counting those literals
+failed the scan's guard on pull requests that read nothing there. Wiring it
+into CI needs a dynamic read audit first — every test binary traced against
+the declarations ([#3739](https://github.com/SocialGouv/iterion/issues/3739)).
 
 **Before pushing**, a session runs `task check` (the
 [review-and-merge](agents/workflow/review-and-merge.md) discipline), adds

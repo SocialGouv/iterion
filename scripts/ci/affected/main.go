@@ -8,7 +8,12 @@
 // not proof that the tests it leaves out are unaffected. CI does not use it:
 // a pull request's run is the whole light layer, the nightly everything.
 // Wiring it into CI needs a dynamic read audit first — every test binary
-// traced against inputs.yaml — see #3739.
+// traced against inputs.yaml — see #3739. One blind spot is kept on purpose
+// (#3891, accepted by the operator): a read whose path is a lone climb
+// outside a Join — `os.ReadDir("../")`, `"../" + name` — is unseen. Counting
+// those literals failed the guard on pull requests that read nothing there;
+// relativeReads says why, TestALoneClimbHidesAReadBuiltOnItWithoutAJoin pins
+// it.
 //
 //	affected                                  # origin/main...HEAD
 //	affected -base origin/main -head HEAD     # the same, explicit
