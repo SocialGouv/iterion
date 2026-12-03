@@ -342,13 +342,14 @@ func (s *Server) finishedForksByIssue(ctx context.Context, rs store.RunStore) ma
 	// Projected: this index is memoized for a TTL, so without it the text of
 	// every finished fork's unit stays reachable long after the request that
 	// built it — retention a listing does not even have. Its consumers read
-	// ID / WorkDir / CreatedAt. Each run is read through the read door
-	// (store.ObserveRun), so a protocol-1 fork is indexed like any other.
+	// ID / WorkDir / CreatedAt. Each run is read as a listed record
+	// (store.ObserveListedRun), so a protocol-1 fork is indexed like any other.
 	for _, id := range ids {
-		_, r, err := store.ObserveRun(ctx, rs, id, store.ListingProjection())
-		if err != nil || r == nil {
+		listed, err := store.ObserveListedRun(ctx, rs, id, store.ListingProjection())
+		if err != nil {
 			continue
 		}
+		r := listed.Run
 		if r.ForkedFrom == "" || r.Source == nil || r.Source.IssueID == "" {
 			continue
 		}

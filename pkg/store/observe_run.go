@@ -13,16 +13,34 @@ type ObserveRunOption func(*observeRunLoad)
 // observeRunLoad is what the options of one ObserveRun call select.
 type observeRunLoad struct {
 	listing bool
+	// listedRecord observes the header through the store's listing
+	// observation (runListingHeaderObserver) where it has one: set by
+	// ObserveListedRun only.
+	listedRecord bool
 }
 
 // ListingProjection makes ObserveRun load the run's listing projection
 // (RunListingStore.LoadRunForListing): the record without its recorded
 // workflow source, SourceOmitted set. A store that cannot project is read
 // whole, as every listing reads it. A listing reads each record it lists
-// through this option or through a window that observes its records
+// through ObserveListedRun, with this option where it reads no recorded
+// source, or through a window that observes its records
 // (RunWindowObservingStore), never through a bare LoadRunForListing.
 func ListingProjection() ObserveRunOption {
 	return func(l *observeRunLoad) { l.listing = true }
+}
+
+// listedRecordObservation is the option ObserveListedRun reads through.
+func listedRecordObservation() ObserveRunOption {
+	return func(l *observeRunLoad) { l.listedRecord = true }
+}
+
+// runListingHeaderObserver is the header observation a store makes for a
+// listing's read of one record (ObserveListedRun), where it differs from
+// ObserveRunDataHeader: on the filesystem store, without the run's write
+// lock (FilesystemRunStore.observeRunListingHeader).
+type runListingHeaderObserver interface {
+	observeRunListingHeader(ctx context.Context, id string) (RunDataHeader, error)
 }
 
 // ObserveRun is the one door for a fresh read of a run (ADR-181 D8). It
@@ -39,7 +57,10 @@ func ListingProjection() ObserveRunOption {
 //     back either.
 //
 // The load is LoadRun, or the listing projection under ListingProjection:
-// the same binding, the same comparison.
+// the same binding, the same comparison. A listing reads each record through
+// ObserveListedRun, which calls this door from a context without the
+// caller's binding and observes the header through the store's listing
+// observation where it has one (runListingHeaderObserver).
 //
 // The returned context carries the binding and the format: the reader's
 // delayed operations on this run (events, logs, artifacts, a save) are made
@@ -88,7 +109,19 @@ func ObserveRun(ctx context.Context, s RunStore, id string, opts ...ObserveRunOp
 			load = lister.LoadRunForListing
 		}
 	}
-	header, err := ObserveRunDataHeader(ctx, s, id)
+	observe := func() (RunDataHeader, error) { return ObserveRunDataHeader(ctx, s, id) }
+	if selected.listedRecord {
+		if lister := capability[runListingHeaderObserver](s); lister != nil {
+			observe = func() (RunDataHeader, error) {
+				h, err := lister.observeRunListingHeader(ctx, id)
+				if err != nil {
+					return RunDataHeader{}, err
+				}
+				return ValidateRunDataObservation(ctx, id, h)
+			}
+		}
+	}
+	header, err := observe()
 	if err != nil {
 		return nil, nil, unobservedRunRefusal(ctx, s, id, err)
 	}

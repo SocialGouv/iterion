@@ -3,6 +3,7 @@ package runops
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -163,5 +164,47 @@ func TestRunGetAndList_aLongErrorKeepsItsRemedy(t *testing.T) {
 		if !strings.HasSuffix(shown, "…"+remedy) || len(shown) >= len(run.Error) {
 			t.Fatalf("%s shows the run's error unbounded or without its remedy: ...%q", tc.tool, shown[max(0, len(shown)-200):])
 		}
+	}
+}
+
+// TestRunsListFromInsideARunListsEveryRun is the in-run runs_list tool: the
+// engine executes a run under its invocation context, which carries the
+// run's format intent, and the run's own tools are called under it. The
+// listing reads every run of the store, never only the caller.
+func TestRunsListFromInsideARunListsEveryRun(t *testing.T) {
+	ctx := context.Background()
+	rs, err := store.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"run-self", "run-other-1", "run-other-2"} {
+		if _, err := rs.CreateRun(ctx, id, "wf", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inv, err := store.PrepareRunInvocation(ctx, rs, store.ExistingRunInvocation{ID: "run-self"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := Call(inv.Context, rs, NewCapabilities(CapRunsRead), "runs_list", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Runs []struct {
+			ID string `json:"id"`
+		} `json:"runs"`
+		Total int `json:"total"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]string, 0, len(got.Runs))
+	for _, r := range got.Runs {
+		ids = append(ids, r.ID)
+	}
+	slices.Sort(ids)
+	if want := []string{"run-other-1", "run-other-2", "run-self"}; got.Total != 3 || !slices.Equal(ids, want) {
+		t.Fatalf("runs_list from inside run-self = %v (total %d), want %v", ids, got.Total, want)
 	}
 }

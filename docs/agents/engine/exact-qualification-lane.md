@@ -141,10 +141,10 @@ A store that cannot observe a header is refused, never read unbound. On FS the
 observation takes the run's write lock: it leaves a lock file even for an
 absent ID, and waits up to 10 s on a held or unwritable lock whatever `ctx`.
 
-**Listings (P5d).** A listing reads each record under its own observation: id
-by id with `store.ListingProjection()`, or a Mongo window
-(`store.RunWindowObservingStore`) whose `ListedRun`s carry their binding
-(`Bind`). A protocol-1 run is listed, never skipped.
+**Listings (P5d).** Each record is read under its own observation, without
+the caller's binding: id by id through `store.ObserveListedRun` (FS: no write
+lock), or a Mongo window (`store.RunWindowObservingStore`) whose `ListedRun`s
+carry it (`Bind`). Protocol 1 is listed, never skipped.
 
 `TestBareRunReadsAreOnTheCensus` (`internal/ciguard`) counts, per function of
 every non-test `.go` file, the bare reads `LoadRun`, `LoadRunForListing`,

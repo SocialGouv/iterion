@@ -162,11 +162,15 @@ func (s *Store) readRunWindow(ctx context.Context, filter bson.M, opts *options.
 // bound, then decodeRunValueRecord decodes the same document under that
 // binding and listingRecord applies LoadRun's deleted and schema-version
 // refusals. Both read the bytes the cursor returned, so the header and the
-// data are one incarnation's. A document whose header does not parse is
-// refused as that decode refuses it, unbound: ErrRunMetadataUndecodable.
+// data are one incarnation's, and both run under the context the seam hands
+// them, without the binding ctx carries. A document whose header does not
+// parse is refused as that decode refuses it, unbound:
+// ErrRunMetadataUndecodable.
 func observeWindowRecord(ctx context.Context, id string, raw bson.Raw, decodeLegacy func(any) error) (store.ListedRun, error) {
 	return store.ObserveListedRecord(ctx, id,
-		func() (store.RunDataHeader, error) { return store.RunDataHeaderFromBSON(ctx, raw) },
+		func(fresh context.Context) (store.RunDataHeader, error) {
+			return store.RunDataHeaderFromBSON(fresh, raw)
+		},
 		func(bound context.Context) (*store.Run, error) {
 			r, err := decodeRunValueRecord(bound, id, raw, decodeLegacy)
 			if err != nil {
