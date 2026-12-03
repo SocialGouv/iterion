@@ -49,18 +49,20 @@ func bornAgain(t *testing.T, s *FilesystemRunStore, id string) string {
 	return r.BirthID
 }
 
-// loadRecord is what one LoadRun call received and what the store answered.
+// loadRecord is what one LoadRun or LoadRunForListing call received and
+// what the store answered; listing tells the two apart.
 type loadRecord struct {
 	binding RunDataBinding
 	bound   bool
+	listing bool
 	run     *Run
 	err     error
 }
 
 // interleavedStore is a filesystem store that runs afterObserve after a
-// header observation, before the next load, and records every load. With
-// dropBinding its LoadRun reads without the caller's binding: the store
-// whose load cannot be trusted to compare it.
+// header observation, before the next load, and records every load, whole
+// or projected. With dropBinding its loads read without the caller's
+// binding: the store whose load cannot be trusted to compare it.
 type interleavedStore struct {
 	*FilesystemRunStore
 	afterObserve func()
@@ -83,6 +85,16 @@ func (s *interleavedStore) LoadRun(ctx context.Context, id string) (*Run, error)
 	}
 	r, err := s.FilesystemRunStore.LoadRun(ctx, id)
 	s.loads = append(s.loads, loadRecord{binding: b, bound: bound, run: r, err: err})
+	return r, err
+}
+
+func (s *interleavedStore) LoadRunForListing(ctx context.Context, id string) (*Run, error) {
+	b, bound := RunDataBindingFrom(ctx)
+	if s.dropBinding {
+		ctx = WithoutRunDataBinding(ctx)
+	}
+	r, err := s.FilesystemRunStore.LoadRunForListing(ctx, id)
+	s.loads = append(s.loads, loadRecord{binding: b, bound: bound, listing: true, run: r, err: err})
 	return r, err
 }
 

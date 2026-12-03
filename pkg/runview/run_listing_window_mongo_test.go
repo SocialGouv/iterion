@@ -23,14 +23,20 @@ const listingFutureSchemaID = "r13"
 
 // scanOnlyStore hides the Mongo store's indexed window, so a Service over it
 // takes the id-by-id scan — today's path, on the very same documents. It keeps
-// the projected per-id load, which that path uses.
+// the header observation and the projected per-id load, which that path reads
+// through (store.ObserveRun with store.ListingProjection).
 type scanOnlyStore struct {
 	store.RunStore
 	listing store.RunListingStore
+	headers store.RunDataHeaderStore
 }
 
 func (s scanOnlyStore) LoadRunForListing(ctx context.Context, id string) (*store.Run, error) {
 	return s.listing.LoadRunForListing(ctx, id)
+}
+
+func (s scanOnlyStore) ObserveRunDataHeader(ctx context.Context, id string) (store.RunDataHeader, error) {
+	return s.headers.ObserveRunDataHeader(ctx, id)
 }
 
 // TestRunListingWindowNativeMongo is the Mongo row of the listing
@@ -56,11 +62,11 @@ func TestRunListingWindowNativeMongo(t *testing.T) {
 	})
 	seedListingMongo(t, ctx, s)
 
-	scan, err := NewService(t.TempDir(), WithStore(scanOnlyStore{RunStore: s, listing: s}), WithLogger(iterlog.Nop()))
+	scan, err := NewService(t.TempDir(), WithStore(scanOnlyStore{RunStore: s, listing: s, headers: s}), WithLogger(iterlog.Nop()))
 	if err != nil {
 		t.Fatalf("NewService(scan): %v", err)
 	}
-	if store.AsRunWindowListingStore(scan.store) != nil {
+	if store.AsRunWindowObservingStore(scan.store) != nil {
 		t.Fatal("the scan service still sees the window — the comparison would compare the window with itself")
 	}
 	window, err := NewService(t.TempDir(), WithStore(s), WithLogger(iterlog.Nop()))
@@ -84,19 +90,19 @@ func TestRunListingWindowNativeMongo(t *testing.T) {
 		{2, []string{"r12", "r09"}, []string{listingFutureSchemaID, listingCorruptID}},
 		{1, []string{"r12"}, []string{listingFutureSchemaID}},
 	} {
-		runs, skipped, err := s.ListRunWindow(blind, store.RunWindow{Limit: tc.limit})
+		listed, skipped, err := s.ObserveRunWindow(blind, store.RunWindow{Limit: tc.limit})
 		if err != nil {
-			t.Fatalf("ListRunWindow(limit %d): %v", tc.limit, err)
+			t.Fatalf("ObserveRunWindow(limit %d): %v", tc.limit, err)
 		}
 		var skippedIDs []string
 		for _, sk := range skipped {
 			skippedIDs = append(skippedIDs, sk.ID)
 			if sk.Err == nil {
-				t.Errorf("ListRunWindow(limit %d): skipped %s carries no error", tc.limit, sk.ID)
+				t.Errorf("ObserveRunWindow(limit %d): skipped %s carries no error", tc.limit, sk.ID)
 			}
 		}
-		if !slices.Equal(runIDs(runs), tc.wantIDs) || !slices.Equal(skippedIDs, tc.wantSkipped) {
-			t.Errorf("ListRunWindow(limit %d) = %v skipped %v, want %v skipped %v", tc.limit, runIDs(runs), skippedIDs, tc.wantIDs, tc.wantSkipped)
+		if !slices.Equal(listedIDs(listed), tc.wantIDs) || !slices.Equal(skippedIDs, tc.wantSkipped) {
+			t.Errorf("ObserveRunWindow(limit %d) = %v skipped %v, want %v skipped %v", tc.limit, listedIDs(listed), skippedIDs, tc.wantIDs, tc.wantSkipped)
 		}
 	}
 }

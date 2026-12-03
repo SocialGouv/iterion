@@ -70,7 +70,7 @@ func profiledDocsExamined(t *testing.T, s *Store, clearPlanCache bool, fn func()
 	return out[0].Docs
 }
 
-// TestListRunWindow_ExecutionReadsThePageNotTheCollection reproduces, at the
+// TestObserveRunWindow_ExecutionReadsThePageNotTheCollection reproduces, at the
 // counts that make the planner choose, the two shapes where a newest-first
 // window chose created_id_desc and walked the whole collection for an answer
 // of a few hundred rows (#3822 review): a team whose runs are dense among the
@@ -79,7 +79,7 @@ func profiledDocsExamined(t *testing.T, s *Store, clearPlanCache bool, fn func()
 // limit above it. Planner choice follows counts, not document size, so the
 // runs are small. Each read is bounded by what it answers, measured on the
 // executed reads (profiler), not on one explain.
-func TestListRunWindow_ExecutionReadsThePageNotTheCollection(t *testing.T) {
+func TestObserveRunWindow_ExecutionReadsThePageNotTheCollection(t *testing.T) {
 	s := watchersTestStore(t)
 	ctx := context.Background()
 	blind := store.TeamBlind(ctx)
@@ -165,9 +165,9 @@ func TestListRunWindow_ExecutionReadsThePageNotTheCollection(t *testing.T) {
 		docsExamined := executedDocsExamined(t, s, func() {
 			var skipped []store.SkippedRun
 			var err error
-			got, skipped, err = s.ListRunWindow(tc.ctx, tc.w)
+			got, skipped, err = runWindowRecords(tc.ctx, s, tc.w)
 			if err != nil {
-				t.Fatalf("%s: ListRunWindow: %v", tc.name, err)
+				t.Fatalf("%s: ObserveRunWindow: %v", tc.name, err)
 			}
 			if len(skipped) != 0 {
 				t.Fatalf("%s: %d fixture runs did not decode (first: %v) — the bound would measure the refill, not the plan", tc.name, len(skipped), skipped[0].Err)
@@ -183,7 +183,7 @@ func TestListRunWindow_ExecutionReadsThePageNotTheCollection(t *testing.T) {
 	}
 }
 
-// TestListRunWindow_FilteredWindowsReadTheirMatchesColdAndWarm measures the
+// TestObserveRunWindow_FilteredWindowsReadTheirMatchesColdAndWarm measures the
 // team windows that filter on status or workflow (#3831) over thirty thousand
 // runs: one team holding half of them, mid-sized and small teams, a team
 // dense among the newest, and runs with no tenant. Each read is bounded by
@@ -201,7 +201,7 @@ func TestListRunWindow_ExecutionReadsThePageNotTheCollection(t *testing.T) {
 // windows whichever call left the cache, and these windows send their limit
 // in one Find: only the windows no index serves in the listing order read in
 // batches (batchedWindow).
-func TestListRunWindow_FilteredWindowsReadTheirMatchesColdAndWarm(t *testing.T) {
+func TestObserveRunWindow_FilteredWindowsReadTheirMatchesColdAndWarm(t *testing.T) {
 	s := watchersTestStore(t)
 	ctx := context.Background()
 	blind := store.TeamBlind(ctx)
@@ -270,9 +270,9 @@ func TestListRunWindow_FilteredWindowsReadTheirMatchesColdAndWarm(t *testing.T) 
 	}
 	list := func(name string, wd window) []*store.Run {
 		t.Helper()
-		got, skipped, err := s.ListRunWindow(wd.ctx, wd.w)
+		got, skipped, err := runWindowRecords(wd.ctx, s, wd.w)
 		if err != nil {
-			t.Fatalf("%s: ListRunWindow: %v", name, err)
+			t.Fatalf("%s: ObserveRunWindow: %v", name, err)
 		}
 		if len(skipped) != 0 {
 			t.Fatalf("%s: %d fixture runs did not decode (first: %v)", name, len(skipped), skipped[0].Err)
@@ -328,7 +328,7 @@ func TestListRunWindow_FilteredWindowsReadTheirMatchesColdAndWarm(t *testing.T) 
 	}
 }
 
-// TestListRunWindow_CrossTenantStatusWindowReadsInBatches measures the
+// TestObserveRunWindow_CrossTenantStatusWindowReadsInBatches measures the
 // admin's status window, which no index serves in the listing order across
 // tenants: an incident leaves 150 failures among the newest 300 runs of
 // twenty thousand, and failures are rare (one in two hundred) before it.
@@ -337,7 +337,7 @@ func TestListRunWindow_FilteredWindowsReadTheirMatchesColdAndWarm(t *testing.T) 
 // collection for the scattered rest, where status_created holds them in a
 // few hundred keys. Read in batches of runWindowBatch, each Find stops at
 // its own limit. Measured cold, then warm on the plan the cold read left.
-func TestListRunWindow_CrossTenantStatusWindowReadsInBatches(t *testing.T) {
+func TestObserveRunWindow_CrossTenantStatusWindowReadsInBatches(t *testing.T) {
 	s := watchersTestStore(t)
 	ctx := context.Background()
 	blind := store.TeamBlind(ctx)
@@ -383,8 +383,8 @@ func TestListRunWindow_CrossTenantStatusWindowReadsInBatches(t *testing.T) {
 			var got []*store.Run
 			read := func() {
 				var err error
-				if got, _, err = s.ListRunWindow(blind, w); err != nil {
-					t.Fatalf("limit %d: ListRunWindow: %v", limit, err)
+				if got, _, err = runWindowRecords(blind, s, w); err != nil {
+					t.Fatalf("limit %d: ObserveRunWindow: %v", limit, err)
 				}
 			}
 			var docsExamined int64

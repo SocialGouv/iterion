@@ -1503,6 +1503,13 @@ func (s *FilesystemRunStore) filterRunsSorted(ctx context.Context, pred func(*Ru
 	return s.filterRunsSortedChecked(ctx, pred, false)
 }
 
+// filterRunsSortedChecked is filterRunsSorted, strict or not. Each run is
+// read through the door (ObserveRun, ADR-181 D8): its header is observed and
+// bound before its record is loaded, so a protocol-1 run is read and judged
+// like any other, and a run born again under its ID between the two reads is
+// refused, never judged on the successor's record. A run the scan cannot read
+// is skipped with a warning, or, strict, fails the scan unless it is absent
+// or deleted.
 func (s *FilesystemRunStore) filterRunsSortedChecked(ctx context.Context, pred func(*Run) bool, strict bool) ([]string, error) {
 	if ctx == nil {
 		return nil, ErrInvalidValueFormat
@@ -1532,11 +1539,11 @@ func (s *FilesystemRunStore) filterRunsSortedChecked(ctx context.Context, pred f
 	for _, id := range ids {
 		// A scan is the local index, so it is the one place a cancelled
 		// caller (a sweep drained at shutdown, a project switch) must be
-		// heard: LoadRun itself ignores ctx.
+		// heard: the load itself ignores ctx.
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		r, err := s.LoadRun(ctx, id)
+		_, r, err := ObserveRun(ctx, s, id)
 		if err != nil {
 			if strict && !errors.Is(err, ErrRunNotFound) && !errors.Is(err, ErrRunDeleted) && !os.IsNotExist(err) {
 				return nil, err
@@ -1560,7 +1567,7 @@ func (s *FilesystemRunStore) filterRunsSortedChecked(ctx context.Context, pred f
 	for _, m := range matches {
 		out = append(out, m.id)
 	}
-	// LoadRun ignores ctx; cancellation during the final real read (or an
+	// The load ignores ctx; cancellation during the final real read (or an
 	// empty scan) must not turn into a successful strict result.
 	if strict {
 		if err := ctx.Err(); err != nil {

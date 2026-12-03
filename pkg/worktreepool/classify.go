@@ -1077,7 +1077,7 @@ func loadRunStatuses(storeDir string, runIDs []string) map[string]store.RunStatu
 	}
 	ctx := context.Background()
 	for _, id := range runIDs {
-		r, err := s.LoadRun(ctx, id)
+		_, r, err := store.ObserveRun(ctx, s, id)
 		if err != nil {
 			// A deliberate deletion leaves a tombstone rather than a
 			// run.json. Both absences mean no run owns this worktree. Reading

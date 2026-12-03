@@ -45,6 +45,17 @@ func (c *countingRunStore) LoadRun(ctx context.Context, id string) (*store.Run, 
 	return c.RunStore.LoadRun(ctx, id)
 }
 
+// ObserveRunDataHeader makes the counting store a RunDataHeaderStore, so a
+// read through the door (store.ObserveRun) observes the header it binds;
+// the loads it then makes are the counting store's own.
+func (c *countingRunStore) ObserveRunDataHeader(ctx context.Context, id string) (store.RunDataHeader, error) {
+	headers := store.AsRunDataHeaderStore(c.RunStore)
+	if headers == nil {
+		return store.RunDataHeader{}, store.ErrRunDataCapability
+	}
+	return headers.ObserveRunDataHeader(ctx, id)
+}
+
 // LoadRunForListing makes the counting store a RunListingStore, so a path
 // that asks for the projection is seen asking for it.
 func (c *countingRunStore) LoadRunForListing(ctx context.Context, id string) (*store.Run, error) {
