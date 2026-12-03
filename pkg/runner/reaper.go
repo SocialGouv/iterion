@@ -58,11 +58,10 @@ type runLeaseChecker interface {
 	IsRunLocked(ctx context.Context, runID string) (bool, error)
 }
 
-// runLoader is the slice of store.RunStore the reap predicate's
-// store-status backstop needs. Abstracted for the same reason.
-type runLoader interface {
-	LoadRun(ctx context.Context, runID string) (*store.Run, error)
-}
+// runReader is the run read the reap predicate's store-status backstop
+// makes. Abstracted for the same reason; the runner reads through
+// store.ObserveRun (readRun).
+type runReader func(ctx context.Context, runID string) (*store.Run, error)
 
 // runSandboxReaper reaps orphaned k8s sandbox resources at boot and on
 // a ticker for as long as the runner loop lives. No-op when the runner
@@ -129,7 +128,9 @@ func (r *Runner) reapOrphanSandboxResources(ctx context.Context) {
 // k8s reap. Delegates to the pure sandboxResourceReapable so the
 // liveness/backstop logic is unit testable without a Runner.
 func (r *Runner) sandboxResourceReapable(ctx context.Context, runID string) bool {
-	return sandboxResourceReapable(ctx, r.cfg.NATS, r.cfg.Store, runID)
+	return sandboxResourceReapable(ctx, r.cfg.NATS, func(ctx context.Context, id string) (*store.Run, error) {
+		return readRun(ctx, r.cfg.Store, id)
+	}, runID)
 }
 
 // sandboxResourceReapable reports whether a managed sandbox resource
@@ -162,7 +163,7 @@ func (r *Runner) sandboxResourceReapable(ctx context.Context, runID string) bool
 //     store blip. Only a provable absence — store.RunAbsent: never
 //     existed, or deleted and tombstoned — is absence; every other error
 //     fails safe like the lease check does).
-func sandboxResourceReapable(ctx context.Context, leases runLeaseChecker, loader runLoader, runID string) bool {
+func sandboxResourceReapable(ctx context.Context, leases runLeaseChecker, read runReader, runID string) bool {
 	if runID == "" {
 		return true // managed resource with no run owner → orphan
 	}
@@ -173,7 +174,7 @@ func sandboxResourceReapable(ctx context.Context, leases runLeaseChecker, loader
 	if locked {
 		return false // lease held → a runner owns it → in flight, keep it
 	}
-	run, err := loader.LoadRun(ctx, runID)
+	run, err := read(ctx, runID)
 	if err != nil {
 		if store.RunAbsent(err) {
 			return true // no lease + provably gone from store (never existed, or deleted and tombstoned) → orphan, reap

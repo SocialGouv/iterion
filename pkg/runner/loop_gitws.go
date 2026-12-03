@@ -137,7 +137,7 @@ func (r *Runner) reExecutionReason(ctx context.Context, msg *queue.RunMessage) s
 	if msg.Resume != nil {
 		return "resume"
 	}
-	run, err := r.cfg.Store.LoadRun(ctx, msg.RunID)
+	run, err := readRun(ctx, r.cfg.Store, msg.RunID)
 	if err != nil {
 		// Say so rather than let "could not tell" read as "first attempt":
 		// silence here is the exact failure this marker exists to end.
@@ -375,7 +375,11 @@ func (r *Runner) prepareRepoWorkspace(ctx context.Context, wf *ir.Workflow, msg 
 	// nodes must find it in the tree, not only in the checkpoint's outputs.
 	baseline := ""
 	if reason != "" {
-		baseline = r.restoreBankedChain(ctx, msg, dir, tok, gitEnv)
+		restored, err := r.restoreBankedChain(ctx, msg, dir, tok, gitEnv)
+		if err != nil {
+			return "", "", err
+		}
+		baseline = restored
 	}
 	// Cloud sandboxes have no ~/.gitconfig (the host bind-mount is dropped on
 	// kubernetes and the runner pod has none of its own), so seed an
@@ -873,14 +877,14 @@ func writeGitCredentials(path, repoURL, token string) error {
 func (r *Runner) bankRepoWorkspace(ctx context.Context, msg *queue.RunMessage, workDir, base string, integ runtime.WorkspaceIntegrity, finalStatus string) {
 	head, refusal := r.resolveBankHead(ctx, msg.RunID, workDir, base, integ)
 	if refusal != "" {
-		r.recordBankFailure(msg, refusal)
+		r.recordBankFailure(ctx, msg, refusal)
 		return
 	}
 	if head == "" {
 		return
 	}
 	if refusal := r.pushLFSObjects(ctx, msg, workDir, head); refusal != "" {
-		r.recordBankFailure(msg, refusal)
+		r.recordBankFailure(ctx, msg, refusal)
 		return
 	}
 	r.pushBank(ctx, msg, workDir, head, finalStatus)
@@ -1058,9 +1062,12 @@ func (r *Runner) resolveBankHead(ctx context.Context, runID, workDir, base strin
 // existing ANCESTOR is fast-forwarded (contained in the new chain —
 // nothing lost), and a divergent squatter — a 12-hex prefix collision —
 // is refused by git and reported, never overwritten.
-func (r *Runner) bankAttemptRef(msg *queue.RunMessage, workDir, base string, integ runtime.WorkspaceIntegrity, cause string) {
+func (r *Runner) bankAttemptRef(parent context.Context, msg *queue.RunMessage, workDir, base string, integ runtime.WorkspaceIntegrity, cause string) {
 	ctx, cancel := attemptBankContext()
 	defer cancel()
+	// The park's own deadline, and the binding the delivery's pickup
+	// observed: the doc re-read below reads the run this delivery picked up.
+	ctx = carryPickedRun(ctx, parent)
 	head, refusal := r.resolveBankHead(ctx, msg.RunID, workDir, base, integ)
 	if refusal != "" {
 		r.cfg.Logger.Error("runner: run %s: attempt ref not parked (%s): %s", msg.RunID, cause, refusal)
@@ -1095,8 +1102,15 @@ func (r *Runner) bankAttemptRef(msg *queue.RunMessage, workDir, base string, int
 	// this rode the doc pair's bound). Past it, the documented
 	// preservation-wins residue applies.
 	rctx, rcancel := context.WithTimeout(ctx, parkDocReadTimeout)
-	run, lerr := r.cfg.Store.LoadRun(store.WithIdentity(rctx, msg.TenantID, msg.OwnerID), msg.RunID)
+	run, lerr := readRun(store.WithIdentity(rctx, msg.TenantID, msg.OwnerID), r.cfg.Store, msg.RunID)
 	rcancel()
+	if incarnationChanged(lerr) {
+		// The run this delivery picked up was deleted and born again under
+		// its ID: its work parks nowhere, and nothing lands on the
+		// successor's timeline.
+		r.cfg.Logger.Warn("runner: run %s: NOT parking (%s) — the run was born again under its ID since this delivery picked it up: %v", msg.RunID, cause, lerr)
+		return
+	}
 	if lerr == nil && run != nil && run.Status == store.RunStatusCancelled {
 		r.cfg.Logger.Warn("runner: run %s: NOT parking (%s) — the run doc reads cancelled; the operator refused the work.", msg.RunID, cause)
 		r.recordBankAttempt(msg, map[string]any{"cause": cause, "head": head,
@@ -1159,8 +1173,8 @@ const parkDocReadTimeout = 10 * time.Second
 // starves the save, and a save that dies after the push loses the
 // merge truth the pair exists to record (proven: 28s load, 3s save
 // that would have fit its own bound, branch orphaned on the forge).
-func bankStoreCtx(msg *queue.RunMessage) (context.Context, context.CancelFunc) {
-	wctx, cancel := context.WithTimeout(context.Background(), bankDocOpTimeout)
+func bankStoreCtx(ctx context.Context, msg *queue.RunMessage) (context.Context, context.CancelFunc) {
+	wctx, cancel := context.WithTimeout(carryPickedRun(context.Background(), ctx), bankDocOpTimeout)
 	return store.WithIdentity(wctx, msg.TenantID, msg.OwnerID), cancel
 }
 
@@ -1221,9 +1235,13 @@ func (r *Runner) pushBank(ctx context.Context, msg *queue.RunMessage, workDir, h
 	// this point that leaves the pushed branch unrecorded goes on the
 	// timeline: the doc is what `runs merge` trusts, and a branch the
 	// doc does not name is invisible everywhere but the pod log.
-	lctx, lcancel := bankStoreCtx(msg)
-	run, lerr := r.cfg.Store.LoadRun(lctx, msg.RunID)
+	lctx, lcancel := bankStoreCtx(ctx, msg)
+	run, lerr := readRun(lctx, r.cfg.Store, msg.RunID)
 	lcancel()
+	if incarnationChanged(lerr) {
+		r.cfg.Logger.Error("runner: run %s: bank: branch %s pushed, NOT recorded — the run was born again under its ID since this delivery picked it up: %v", msg.RunID, branch, lerr)
+		return
+	}
 	if lerr != nil || run == nil {
 		r.cfg.Logger.Error("runner: run %s: bank: load run to record branch: %v", msg.RunID, lerr)
 		data := bankExitData(branch, head, "doc_load_failed", pushErr)
@@ -1278,7 +1296,7 @@ func (r *Runner) pushBank(ctx context.Context, msg *queue.RunMessage, workDir, h
 		run.FinalBranchError = ""
 		r.cfg.Logger.Info("runner: run %s banked: %s @ %.12s", msg.RunID, branch, head)
 	}
-	sctx, scancel := bankStoreCtx(msg)
+	sctx, scancel := bankStoreCtx(ctx, msg)
 	defer scancel()
 	saveErr := r.cfg.Store.SaveRun(sctx, run)
 	if saveErr != nil {
@@ -1522,11 +1540,15 @@ func (r *Runner) recordBankRefused(msg *queue.RunMessage, data map[string]any) {
 // forge-backed, mergeable pair the earlier attempt left, and make this
 // function's own "FinalBranch stays empty" false. The refusal is still
 // recorded, on the timeline, exactly like a refused chain comparison.
-func (r *Runner) recordBankFailure(msg *queue.RunMessage, cause string) {
+func (r *Runner) recordBankFailure(ctx context.Context, msg *queue.RunMessage, cause string) {
 	r.cfg.Logger.Error("runner: run %s: %s", msg.RunID, cause)
-	lctx, lcancel := bankStoreCtx(msg)
-	run, lerr := r.cfg.Store.LoadRun(lctx, msg.RunID)
+	lctx, lcancel := bankStoreCtx(ctx, msg)
+	run, lerr := readRun(lctx, r.cfg.Store, msg.RunID)
 	lcancel()
+	if incarnationChanged(lerr) {
+		r.cfg.Logger.Error("runner: run %s: bank refusal NOT recorded — the run was born again under its ID since this delivery picked it up: %v", msg.RunID, lerr)
+		return
+	}
 	if lerr != nil || run == nil {
 		// The refusal is often the ONLY information the run leaves (an
 		// export mismatch has no branch) — a dead doc read must not
@@ -1550,7 +1572,7 @@ func (r *Runner) recordBankFailure(msg *queue.RunMessage, cause string) {
 		return
 	}
 	run.FinalBranchError = cause
-	sctx, scancel := bankStoreCtx(msg)
+	sctx, scancel := bankStoreCtx(ctx, msg)
 	defer scancel()
 	saveErr := r.cfg.Store.SaveRun(sctx, run)
 	if saveErr != nil {

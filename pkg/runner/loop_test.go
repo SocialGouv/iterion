@@ -740,7 +740,7 @@ func TestResolveDeliveryPreconditions(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			msg := &queue.RunMessage{RunID: c.runID, TenantID: "team-1", Resume: c.resume}
-			out := r.resolveDeliveryPreconditions(msg)
+			out := r.resolveDeliveryPreconditions(context.Background(), msg)
 			if out.proceed != c.wantProceed {
 				t.Fatalf("proceed = %v, want %v (outcome %+v)", out.proceed, c.wantProceed, out)
 			}
@@ -818,7 +818,7 @@ func TestResolveDeliveryPreconditions_StaleLaunchOnRequeuedRun(t *testing.T) {
 			TenantID:       "team-1",
 			PublishedAtRFC: launchedAt.Format(time.RFC3339Nano),
 		}
-		out := r.resolveDeliveryPreconditions(msg)
+		out := r.resolveDeliveryPreconditions(context.Background(), msg)
 		if out.proceed && msg.Resume == nil {
 			t.Fatal("a launch message published before the current attempt proceeded as a LAUNCH — Engine.Run restarts it from the entry node with the checkpoint on the doc ignored")
 		}
@@ -838,7 +838,7 @@ func TestResolveDeliveryPreconditions_StaleLaunchOnRequeuedRun(t *testing.T) {
 			Resume:         &queue.ResumeSpec{},
 			PublishedAtRFC: requeued.QueuedAt.Add(time.Millisecond).Format(time.RFC3339Nano),
 		}
-		out := r.resolveDeliveryPreconditions(msg)
+		out := r.resolveDeliveryPreconditions(context.Background(), msg)
 		if !out.proceed {
 			t.Fatalf("the resume publication of the CURRENT attempt was refused: %+v", out)
 		}
@@ -854,7 +854,7 @@ func TestResolveDeliveryPreconditions_StaleLaunchOnRequeuedRun(t *testing.T) {
 	// than restarting.
 	t.Run("undatable launch honours the checkpoint", func(t *testing.T) {
 		msg := &queue.RunMessage{RunID: runID, TenantID: "team-1"}
-		out := r.resolveDeliveryPreconditions(msg)
+		out := r.resolveDeliveryPreconditions(context.Background(), msg)
 		if !out.proceed {
 			t.Fatalf("an undatable delivery on a resumable queued doc was dropped: %+v", out)
 		}
@@ -875,7 +875,7 @@ func TestResolveDeliveryPreconditions_StaleLaunchOnRequeuedRun(t *testing.T) {
 			TenantID:       "team-1",
 			PublishedAtRFC: time.Now().UTC().Add(time.Second).Format(time.RFC3339Nano),
 		}
-		out := r.resolveDeliveryPreconditions(msg)
+		out := r.resolveDeliveryPreconditions(context.Background(), msg)
 		if !out.proceed {
 			t.Fatalf("a first launch was refused: %+v", out)
 		}
@@ -1464,7 +1464,7 @@ func TestResolveDeliveryPreconditions_RunningIsNotWrittenBeforeTheLock(t *testin
 	}
 	r := &Runner{cfg: Config{Store: st, Logger: iterlog.Nop()}, lockLivenessOverride: true}
 	msg := &queue.RunMessage{RunID: "run-running-prelock", TenantID: "team-1", OwnerID: "u1"}
-	out := r.resolveDeliveryPreconditions(msg)
+	out := r.resolveDeliveryPreconditions(context.Background(), msg)
 	if !out.proceed {
 		t.Fatalf("a running doc must proceed to the lock, got %+v", out)
 	}
@@ -1589,7 +1589,7 @@ func TestAdoptRunningUnderLock_YoungDocIsReofferedAfterTheFloor(t *testing.T) {
 	}
 	d := &fakeDelivery{delivered: 2}
 
-	out := r.adoptRunningUnderLock(msg, doc, d, doc.UpdatedAt.Add(time.Minute))
+	out := r.adoptRunningUnderLock(context.Background(), msg, doc, d, doc.UpdatedAt.Add(time.Minute))
 
 	if out.proceed {
 		t.Fatalf("a doc written 1m ago was adopted (%+v) — inside the %s floor a lapsed pod may still be unwinding", out, runningAdoptionFloor)
@@ -1639,7 +1639,7 @@ func TestAdoptRunningUnderLock_YoungDocOnLastDeliveryTermsAndNamesTheSweeper(t *
 	msg := &queue.RunMessage{RunID: id, TenantID: "team-1", OwnerID: "u1"}
 	d := &fakeDelivery{delivered: 8}
 
-	out := r.adoptRunningUnderLock(msg, doc, d, doc.UpdatedAt.Add(time.Minute))
+	out := r.adoptRunningUnderLock(context.Background(), msg, doc, d, doc.UpdatedAt.Add(time.Minute))
 
 	if out.proceed {
 		t.Fatalf("a young doc was adopted on the last delivery (%+v) — the floor still applies", out)
@@ -1682,7 +1682,7 @@ func TestAdoptRunningUnderLock_OldDocIsAdoptedAsRedeliveryPending(t *testing.T) 
 	msg := &queue.RunMessage{RunID: id, TenantID: "team-1", OwnerID: "u1"}
 	d := &fakeDelivery{delivered: 2}
 
-	out := r.adoptRunningUnderLock(msg, doc, d, doc.UpdatedAt.Add(10*time.Minute))
+	out := r.adoptRunningUnderLock(context.Background(), msg, doc, d, doc.UpdatedAt.Add(10*time.Minute))
 
 	if !out.proceed {
 		t.Fatalf("an orphan older than the floor was not adopted: %+v", out)
@@ -1717,7 +1717,7 @@ func TestAdoptRunningUnderLock_NoLeaseAuthorityLeavesTheDocAlone(t *testing.T) {
 	r := &Runner{cfg: Config{Store: st, Logger: iterlog.Nop()}}
 	msg := &queue.RunMessage{RunID: id, TenantID: "team-1", OwnerID: "u1"}
 
-	out := r.adoptRunningUnderLock(msg, doc, &fakeDelivery{}, doc.UpdatedAt.Add(time.Hour))
+	out := r.adoptRunningUnderLock(context.Background(), msg, doc, &fakeDelivery{}, doc.UpdatedAt.Add(time.Hour))
 
 	if !out.proceed || msg.Resume != nil {
 		t.Fatalf("no-authority path must proceed unchanged, got %+v (resume=%v)", out, msg.Resume != nil)
@@ -1747,7 +1747,7 @@ func TestAdoptRunningUnderLock_PeerMovedTheDocTakesItsDisposition(t *testing.T) 
 
 	// The stale copy reads young: judged on it, the delivery would be
 	// deferred for the floor's remainder while the doc is resumable NOW.
-	out := r.adoptRunningUnderLock(msg, stale, &fakeDelivery{}, stale.UpdatedAt.Add(time.Minute))
+	out := r.adoptRunningUnderLock(context.Background(), msg, stale, &fakeDelivery{}, stale.UpdatedAt.Add(time.Minute))
 
 	if !out.proceed || msg.Resume == nil {
 		t.Fatalf("a peer-moved failed_resumable must convert to a resume now, got %+v (resume=%v)", out, msg.Resume != nil)
@@ -1794,7 +1794,7 @@ func TestResolveDeliveryPreconditions_PRClosedIsReadFromTheTypedEndReason(t *tes
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			msg := &queue.RunMessage{RunID: c.runID, TenantID: "team-1", Resume: &queue.ResumeSpec{}}
-			out := r.resolveDeliveryPreconditions(msg)
+			out := r.resolveDeliveryPreconditions(context.Background(), msg)
 			if out.proceed {
 				t.Fatalf("a cancelled run must never proceed (outcome %+v)", out)
 			}

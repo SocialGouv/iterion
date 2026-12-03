@@ -27,6 +27,12 @@ type answeringStore struct {
 	answers []string
 }
 
+// ObserveRunDataHeader serves the read door (store.ObserveRun) from the
+// backing store, and no other of its capabilities.
+func (s *answeringStore) ObserveRunDataHeader(ctx context.Context, id string) (store.RunDataHeader, error) {
+	return store.ObserveRunDataHeader(ctx, s.RunStore, id)
+}
+
 func (s *answeringStore) AnswerRunProbe(_ context.Context, runID string, _ time.Time) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

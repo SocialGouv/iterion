@@ -111,7 +111,7 @@ func TestDLQPark_aParkedRunIsResumedNotReplayed(t *testing.T) {
 	if !ok {
 		t.Fatal("decode the resume")
 	}
-	if out := r.resolveDeliveryPreconditions(msg3); !out.proceed {
+	if out := r.resolveDeliveryPreconditions(context.Background(), msg3); !out.proceed {
 		t.Fatalf("the operator's resume of a parked run is dropped on admission (%s)", out.op)
 	}
 	_ = d3.Ack()

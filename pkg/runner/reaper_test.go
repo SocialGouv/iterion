@@ -25,7 +25,7 @@ func (f fakeLeaseChecker) IsRunLocked(_ context.Context, runID string) (bool, er
 	return f.locked[runID], nil
 }
 
-// fakeRunLoader is an in-memory runLoader. When loadErr is set it is
+// fakeRunLoader is an in-memory runReader (its LoadRun method). When loadErr is set it is
 // returned for every lookup (used to exercise the transient-error path);
 // otherwise a missing run yields the store.ErrRunNotFound sentinel so the
 // reap predicate can distinguish genuine absence from a store blip.
@@ -136,7 +136,7 @@ func TestSandboxResourceReapable(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := sandboxResourceReapable(ctx, tt.leases, tt.loader, tt.runID)
+			got := sandboxResourceReapable(ctx, tt.leases, tt.loader.LoadRun, tt.runID)
 			if got != tt.want {
 				t.Fatalf("sandboxResourceReapable(%q) = %v, want %v", tt.runID, got, tt.want)
 			}

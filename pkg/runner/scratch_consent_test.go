@@ -360,7 +360,7 @@ func TestPublishedCodemodeQuotaResumeFencesLeaseAndReceipt(t *testing.T) {
 				t.Fatal(err)
 			}
 			r := &Runner{cfg: Config{Store: st, WorkDir: t.TempDir(), HeartbeatInterval: time.Minute, Logger: iterlog.Nop()}}
-			pre := r.resolveDeliveryPreconditions(&delivery)
+			pre := r.resolveDeliveryPreconditions(context.Background(), &delivery)
 			if !pre.proceed {
 				t.Fatalf("publisher's exact delivery not admitted: %+v", pre)
 			}
@@ -378,7 +378,7 @@ func TestPublishedCodemodeQuotaResumeFencesLeaseAndReceipt(t *testing.T) {
 				if err != nil || published.Before(newer.At) {
 					t.Fatalf("fixture's older publication must be >= newer marker: published=%s marker=%s err=%v", published, newer.At, err)
 				}
-				if now := r.resolveDeliveryPreconditions(&delivery); now.proceed || now.op != "nak-stale-attempt-unclaimed" {
+				if now := r.resolveDeliveryPreconditions(context.Background(), &delivery); now.proceed || now.op != "nak-stale-attempt-unclaimed" {
 					t.Errorf("admission after the flip = %+v, want superseded", now)
 				}
 			}
@@ -455,4 +455,9 @@ type quotaAttemptReadErrorStore struct {
 
 func (s quotaAttemptReadErrorStore) LoadRun(context.Context, string) (*store.Run, error) {
 	return nil, s.err
+}
+
+// ObserveRunDataHeader is a read too: answered with the same error.
+func (s quotaAttemptReadErrorStore) ObserveRunDataHeader(context.Context, string) (store.RunDataHeader, error) {
+	return store.RunDataHeader{}, s.err
 }

@@ -334,7 +334,7 @@ func TestCapacityPickup_OrphanAdoptionWritesTheTransit(t *testing.T) {
 	}
 	pre := f.load(t)
 	f.r.lockLivenessOverride = true
-	out := f.r.adoptRunningUnderLock(f.msg, pre, &fakeDelivery{delivered: 2}, time.Now().Add(runningAdoptionFloor+time.Minute))
+	out := f.r.adoptRunningUnderLock(context.Background(), f.msg, pre, &fakeDelivery{delivered: 2}, time.Now().Add(runningAdoptionFloor+time.Minute))
 	if !out.proceed {
 		t.Fatalf("adoption: %+v, want proceed", out)
 	}

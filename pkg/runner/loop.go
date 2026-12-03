@@ -150,13 +150,22 @@ const (
 )
 
 // preconditionOutcome describes the result of the pre-execution
-// gauntlet (decode + pre-lock LoadRun + tenant validation). When
+// gauntlet (decode + pre-lock observation + tenant validation). When
 // proceed is true the caller continues to lock + execute with the
 // loaded preRun; otherwise action + finalStatus + op tell the caller
 // which terminal transition to perform on the delivery.
 type preconditionOutcome struct {
 	proceed bool
 	preRun  *store.Run
+	// picked is the run data binding the pickup observed (store.ObserveRun):
+	// the delivery's later reads of its run are made under it (readRun).
+	// Set by resolveDeliveryPreconditions whenever the observation read the
+	// run.
+	picked store.RunDataBinding
+	// archive, when set, parks the delivery on the DLQ with the run left
+	// unchanged instead of taking action (dispatchPickup): the cause is a
+	// run this runner cannot serve, on the delivery's last permitted attempt.
+	archive error
 	// skippedRetry, when set, is the failure code that made this delivery
 	// a deliberate DROP rather than a resume. The caller records it on the
 	// run's timeline: without it a failed_resumable row whose redelivery
@@ -225,18 +234,31 @@ const sandboxCapacityNakDelay = 3 * time.Minute
 // setup-timeout spacing is the same kind of wait.
 const attachmentsFetchNakDelay = 2 * time.Minute
 
-// resolveDeliveryPreconditions runs the pre-lock store gauntlet:
-// LoadRun (with its own short detached timeout context so a runner
-// shutdown can't terminate a live delivery) and the status switch
-// (which may mutate msg.Resume to convert a redelivered launch into
-// a resume). It performs no Ack/Nak/Term and installs no defer — the
-// caller acts on the returned outcome.
+// resolveDeliveryPreconditions runs the pre-lock store gauntlet: the
+// run's observation through store.ObserveRun (with its own short detached
+// timeout context so a runner shutdown can't terminate a live delivery),
+// which binds before its first load, and the status switch (which may
+// mutate msg.Resume to convert a redelivered launch into a resume). It
+// performs no Ack/Nak/Term and installs no defer — the caller acts on the
+// returned outcome.
+//
+// ctx gives the observation the picked-run binding it carries (what a
+// message carrying its run's header binds), never its cancellation: the
+// binding is compared with the observation, so a successor born under the
+// same ID is dropped (incarnationChangedOutcome). Without one, a successor
+// born between the observation's header and its load is re-offered: the
+// redelivery observes the run afresh.
+//
+// A run whose data this runner cannot serve (unservedRunData: a protocol-1
+// run on a build without iterion_exact) is left to a runner that can
+// (unservedRunDataOutcome): re-offered, archived on the last permitted
+// delivery, never terminated nor written.
 //
 // When outcome.proceed is true the caller continues with outcome.preRun
-// (the loaded run document, guaranteed non-nil). Otherwise the caller
-// logs outcome.{level,logFmt,logArgs} and invokes the corresponding
-// {ack,nak,term}Terminal with outcome.{op, finalStatus} on the
-// delivery before returning.
+// (the loaded run document, guaranteed non-nil) and outcome.picked (the
+// binding its later reads are made under). Otherwise the caller logs
+// outcome.{level,logFmt,logArgs} and dispatches the outcome on the
+// delivery (dispatchPickup) before returning.
 //
 // It never WRITES the run: this runs before the per-run lock, and the
 // lock is the only liveness authority. A `running` doc proceeds as-is;
@@ -247,16 +269,36 @@ const attachmentsFetchNakDelay = 2 * time.Minute
 // Term log message for a tenant mismatch is a security-shaped alarm
 // (different message + ERROR level) that processOne raises inline so
 // the helper stays focused on the routine status machinery.
-func (r *Runner) resolveDeliveryPreconditions(msg *queue.RunMessage) preconditionOutcome {
+func (r *Runner) resolveDeliveryPreconditions(ctx context.Context, msg *queue.RunMessage) preconditionOutcome {
 	// Detach from runCtx: it descends from r.cancel(), so a Shutdown
-	// firing between SubscribeCancel and this LoadRun would yield
+	// firing between SubscribeCancel and this observation would yield
 	// context.Canceled and Term a live delivery. The detached ctx
-	// still carries tenant identity for the store filter.
+	// still carries tenant identity for the store filter, and the
+	// picked-run binding ctx carries, if any.
 	loadCtx, loadCancel := context.WithTimeout(
-		store.WithIdentity(context.Background(), msg.TenantID, msg.OwnerID),
+		store.WithIdentity(carryPickedRun(context.Background(), ctx), msg.TenantID, msg.OwnerID),
 		5*time.Second)
-	preRun, preErr := r.cfg.Store.LoadRun(loadCtx, msg.RunID)
+	carriedBinding, carried := pickedRunFrom(ctx)
+	carried = carried && carriedBinding.Header().RunID == msg.RunID
+	observed, preRun, preErr := r.observePickup(loadCtx, msg.RunID)
 	loadCancel()
+
+	if incarnationChanged(preErr) {
+		if carried {
+			return incarnationChangedOutcome(msg, preErr)
+		}
+		return preconditionOutcome{
+			finalStatus: "incarnation_changed_during_observation",
+			op:          "nak-incarnation-changed-during-observation",
+			action:      actionNak,
+			level:       logWarn,
+			logFmt:      "runner: run %s was born again under its ID while this delivery observed it (%v) — naking, the redelivery observes it afresh",
+			logArgs:     []any{msg.RunID, preErr},
+		}
+	}
+	if unservedRunData(preErr) {
+		return unservedRunDataOutcome(msg, preErr)
+	}
 
 	// Transient store errors (timeout) get Nak'd so the message
 	// redelivers to a healthier runner; only persistent NotFound /
@@ -287,7 +329,28 @@ func (r *Runner) resolveDeliveryPreconditions(msg *queue.RunMessage) preconditio
 			logArgs:     []any{msg.RunID, preErr},
 		}
 	}
-	return dispositionForStatus(msg, preRun)
+	out := dispositionForStatus(msg, preRun)
+	out.picked = observed
+	return out
+}
+
+// observePickup observes run id through store.ObserveRun under the binding
+// ctx's delivery carries, if any (runReadContext), and returns the binding
+// the observation bound.
+func (r *Runner) observePickup(ctx context.Context, id string) (store.RunDataBinding, *store.Run, error) {
+	rctx, err := runReadContext(ctx, id)
+	if err != nil {
+		return store.RunDataBinding{}, nil, err
+	}
+	bound, run, err := store.ObserveRun(rctx, r.cfg.Store, id)
+	if err != nil {
+		return store.RunDataBinding{}, nil, err
+	}
+	observed, ok := store.RunDataBindingFrom(bound)
+	if !ok {
+		return store.RunDataBinding{}, nil, fmt.Errorf("%w: runner: the observation of run %s returned no binding", store.ErrRunDataBindingRequired, id)
+	}
+	return observed, run, nil
 }
 
 // dispositionForStatus is the status switch of the admission gauntlet,
@@ -549,11 +612,17 @@ func (r *Runner) lastDeliveryDisposition(out preconditionOutcome, delivered int)
 // still queued past it, re-offered as supersededOutcome says; no longer
 // superseded — that newer flip was reverted — re-offered too, to run as the
 // current attempt; claimed or settled past it, dropped. A run that cannot be
-// read is re-offered: the next attempt reads it again.
-func (r *Runner) supersededAfterEngine(msg *queue.RunMessage, engineErr error) preconditionOutcome {
-	loadCtx, cancel := context.WithTimeout(store.WithIdentity(context.Background(), msg.TenantID, msg.OwnerID), 5*time.Second)
+// read is re-offered: the next attempt reads it again. The read is made under
+// the binding the delivery's pickup observed (ctx's values, never its
+// cancellation): a run born again under its ID since is dropped
+// (incarnationChangedOutcome).
+func (r *Runner) supersededAfterEngine(ctx context.Context, msg *queue.RunMessage, engineErr error) preconditionOutcome {
+	loadCtx, cancel := context.WithTimeout(store.WithIdentity(carryPickedRun(context.Background(), ctx), msg.TenantID, msg.OwnerID), 5*time.Second)
 	defer cancel()
-	run, err := r.cfg.Store.LoadRun(loadCtx, msg.RunID)
+	run, err := readRun(loadCtx, r.cfg.Store, msg.RunID)
+	if incarnationChanged(err) {
+		return incarnationChangedOutcome(msg, err)
+	}
 	drop := preconditionOutcome{
 		finalStatus: "superseded",
 		op:          "ack-superseded",
@@ -590,12 +659,18 @@ func (r *Runner) supersededAfterEngine(msg *queue.RunMessage, engineErr error) p
 // supersededUnderLock re-reads the run once its lock is held and applies
 // the identity rule (supersededAttempt) to what the doc says now: a newer
 // attempt queued between the admission read and the lock is its own
-// delivery's. A doc it cannot read is left to the steps that follow, which
-// read it again and fail by name.
-func (r *Runner) supersededUnderLock(msg *queue.RunMessage, logger *iterlog.Logger) (preconditionOutcome, bool) {
-	loadCtx, cancel := context.WithTimeout(store.WithIdentity(context.Background(), msg.TenantID, msg.OwnerID), 5*time.Second)
+// delivery's. The read is made under the binding the delivery's pickup
+// observed (ctx's values, never its cancellation): a run born again under
+// its ID since is dropped (incarnationChangedOutcome). Any other doc it
+// cannot read is left to the steps that follow, which read it again and
+// fail by name.
+func (r *Runner) supersededUnderLock(ctx context.Context, msg *queue.RunMessage, logger *iterlog.Logger) (preconditionOutcome, bool) {
+	loadCtx, cancel := context.WithTimeout(store.WithIdentity(carryPickedRun(context.Background(), ctx), msg.TenantID, msg.OwnerID), 5*time.Second)
 	defer cancel()
-	run, err := r.cfg.Store.LoadRun(loadCtx, msg.RunID)
+	run, err := readRun(loadCtx, r.cfg.Store, msg.RunID)
+	if incarnationChanged(err) {
+		return incarnationChangedOutcome(msg, err), true
+	}
 	if err != nil || run == nil {
 		logger.Warn("runner: run %s: re-reading the run under its lock to tell a newer attempt failed (%v) — the steps that follow read it again", msg.RunID, err)
 		return preconditionOutcome{}, false
@@ -613,7 +688,10 @@ func (r *Runner) spendResumeIntent(ctx context.Context, msg *queue.RunMessage, l
 	}
 	loadCtx, cancel := context.WithTimeout(store.WithIdentity(context.WithoutCancel(ctx), msg.TenantID, msg.OwnerID), 5*time.Second)
 	defer cancel()
-	run, err := r.cfg.Store.LoadRun(loadCtx, msg.RunID)
+	run, err := readRun(loadCtx, r.cfg.Store, msg.RunID)
+	if incarnationChanged(err) {
+		return fmt.Errorf("runner: run %s: read the resume attempt: %w", msg.RunID, err)
+	}
 	queued := false
 	if patch := msg.Resume.CodemodeQuota; patch != nil {
 		if err != nil || run == nil {
@@ -719,7 +797,12 @@ func (r *Runner) maxDeliver() int {
 // watchdog re-park it into a duplicate run and the outcome router route
 // it, all inside the seconds before the resume claims it. The delivery
 // is converted into a resume so the checkpoint is honoured.
-func (r *Runner) adoptRunningUnderLock(msg *queue.RunMessage, preRun *store.Run, delivery jsDelivery, now time.Time) preconditionOutcome {
+//
+// Its reads and its promote are made under the binding the delivery's
+// pickup observed (ctx's values, never its cancellation): a run born again
+// under its ID since is dropped (incarnationChangedOutcome), and the promote
+// never lands on it.
+func (r *Runner) adoptRunningUnderLock(ctx context.Context, msg *queue.RunMessage, preRun *store.Run, delivery jsDelivery, now time.Time) preconditionOutcome {
 	if !r.lockProvesLiveness() {
 		return preconditionOutcome{
 			proceed: true,
@@ -729,15 +812,24 @@ func (r *Runner) adoptRunningUnderLock(msg *queue.RunMessage, preRun *store.Run,
 			logArgs: []any{msg.RunID},
 		}
 	}
-	originalCtx, formatErr := store.BindRunValueFormat(store.WithIdentity(context.Background(), msg.TenantID, msg.OwnerID), preRun)
+	originalCtx, formatErr := store.BindRunValueFormat(store.WithIdentity(carryPickedRun(context.Background(), ctx), msg.TenantID, msg.OwnerID), preRun)
 	if formatErr != nil {
 		return preconditionOutcome{finalStatus: "value_format_refused", op: "term-value-format", action: actionTerm, level: logWarn, logFmt: "runner: run %s original format refused: %v", logArgs: []any{msg.RunID, formatErr}}
+	}
+	// The promote below is a write on the run this delivery picked up: made
+	// under its binding too, so a successor's doc is never promoted.
+	originalCtx, bindErr := runReadContext(originalCtx, msg.RunID)
+	if bindErr != nil {
+		return preconditionOutcome{finalStatus: "value_format_refused", op: "term-value-format", action: actionTerm, level: logWarn, logFmt: "runner: run %s: the binding its pickup observed is refused: %v", logArgs: []any{msg.RunID, bindErr}}
 	}
 	loadCtx, loadCancel := context.WithTimeout(
 		originalCtx,
 		5*time.Second)
-	_, run, err := store.LoadRunWithValueFormat(loadCtx, r.cfg.Store, msg.RunID)
+	run, err := readRun(loadCtx, r.cfg.Store, msg.RunID)
 	loadCancel()
+	if incarnationChanged(err) {
+		return incarnationChangedOutcome(msg, err)
+	}
 	if err != nil || run == nil {
 		// The lock is released on the way out; a redelivery re-reads.
 		return preconditionOutcome{
@@ -823,8 +915,11 @@ func (r *Runner) adoptRunningUnderLock(msg *queue.RunMessage, preRun *store.Run,
 		reCtx, reCancel := context.WithTimeout(
 			originalCtx,
 			5*time.Second)
-		_, moved, merr := store.LoadRunWithValueFormat(reCtx, r.cfg.Store, msg.RunID)
+		moved, merr := readRun(reCtx, r.cfg.Store, msg.RunID)
 		reCancel()
+		if incarnationChanged(merr) {
+			return incarnationChangedOutcome(msg, merr)
+		}
 		if merr != nil || moved == nil {
 			return preconditionOutcome{
 				finalStatus: "store_load_transient",
@@ -1187,7 +1282,7 @@ func (r *Runner) bankIfBankable(ctx context.Context, msg *queue.RunMessage, work
 		// own head cannot contest anything, so the work parks there
 		// instead of stranding in the snapshot.
 		r.cfg.Logger.Warn("runner: run %s: NOT banking the storage branch — the run ctx was cancelled (%v), not merely deadlined: this pod's lease may already have moved. Parking this attempt's work on its own ref instead.", msg.RunID, context.Cause(ctx))
-		r.bankAttemptRef(msg, workDir, base, integ, "lease-loss death ("+finalStatus+")")
+		r.bankAttemptRef(ctx, msg, workDir, base, integ, "lease-loss death ("+finalStatus+")")
 		return
 	}
 	if operatorRefused {
@@ -1202,7 +1297,7 @@ func (r *Runner) bankIfBankable(ctx context.Context, msg *queue.RunMessage, work
 		// work itself is as stranded as a death's (the successor
 		// re-clones at base), so it parks on a uniquely-named ref, run
 		// doc untouched.
-		r.bankAttemptRef(msg, workDir, base, integ, finalStatus)
+		r.bankAttemptRef(ctx, msg, workDir, base, integ, finalStatus)
 	}
 	// cancelled stays unbanked entirely: the operator refused the work.
 }
@@ -1693,9 +1788,10 @@ type Runner struct {
 	// maxDeliverOverride pins the redelivery budget in unit tests without
 	// a queue. 0 in production; the runner reads r.cfg.NATS then.
 	maxDeliverOverride int
-	// Test seam for the final delivery archive; production uses NATS.PublishDLQ.
-	lockFailureDLQ func(context.Context, jsDelivery, string) error
-	// publishTimeout bounds ONLY the DLQ publish in archiveLockFailure, so a
+	// Test seam for the final delivery archives (publishDeliveryArchive);
+	// production uses NATS.PublishDLQ.
+	dlqArchive func(context.Context, jsDelivery, string) error
+	// publishTimeout bounds ONLY the DLQ publish of publishDeliveryArchive, so a
 	// test can exhaust a publish deadline in microseconds instead of waiting
 	// out a broker outage. 0 in production (archiveWriteTimeout). It must
 	// never reach the audit context: shortening both would expire the audit
@@ -2129,7 +2225,7 @@ func (r *Runner) processOne(parent context.Context, delivery *natsq.Delivery) {
 	// Cooperative cancel check: if the server flipped the run to
 	// cancelled before we picked it up (T-32 cancel-queued path),
 	// ack the JetStream delivery without doing any work.
-	pre := r.lastDeliveryDisposition(r.resolveDeliveryPreconditions(msg), delivery.NumDelivered())
+	pre := r.lastDeliveryDisposition(r.resolveDeliveryPreconditions(runCtx, msg), delivery.NumDelivered())
 	preFmt, preArgs := withDeliveryAttempt(pre.logFmt, pre.logArgs, delivery.NumDelivered(), delivery.StreamSeq())
 	logAt(logger, pre.level, preFmt, preArgs...)
 	if !pre.proceed {
@@ -2137,7 +2233,7 @@ func (r *Runner) processOne(parent context.Context, delivery *natsq.Delivery) {
 		if pre.skippedRetry != "" {
 			r.recordRetrySkipped(msg, pre.skippedRetry, pre.skippedCause, nil, "")
 		}
-		dispatchPrecondition(logger, delivery, pre, msg.RunID)
+		r.dispatchPickup(msg, delivery, pre, logger)
 		return
 	}
 
@@ -2156,6 +2252,9 @@ func (r *Runner) processOne(parent context.Context, delivery *natsq.Delivery) {
 		return
 	}
 
+	// The binding the pickup observed rides the delivery: every later read
+	// of the run is made under it (readRun).
+	runCtx = withPickedRun(runCtx, pre.picked)
 	boundCtx, formatErr := store.BindRunValueFormat(runCtx, pre.preRun)
 	if formatErr != nil {
 		finalStatus = "value_format_refused"
@@ -2186,7 +2285,7 @@ func (r *Runner) processOne(parent context.Context, delivery *natsq.Delivery) {
 		}
 	}()
 
-	if stale, ok := r.supersededUnderLock(msg, logger); ok {
+	if stale, ok := r.supersededUnderLock(runCtx, msg, logger); ok {
 		stale = r.lastDeliveryDisposition(stale, delivery.NumDelivered())
 		logAt(logger, stale.level, stale.logFmt, stale.logArgs...)
 		finalStatus = stale.finalStatus
@@ -2199,7 +2298,7 @@ func (r *Runner) processOne(parent context.Context, delivery *natsq.Delivery) {
 	// unwinding — decided under the lock, never before it. A deferred
 	// answer releases the lock on the way out.
 	if pre.preRun.Status == store.RunStatusRunning {
-		adopt := r.lastDeliveryDisposition(r.adoptRunningUnderLock(msg, pre.preRun, delivery, time.Now().UTC()), delivery.NumDelivered())
+		adopt := r.lastDeliveryDisposition(r.adoptRunningUnderLock(runCtx, msg, pre.preRun, delivery, time.Now().UTC()), delivery.NumDelivered())
 		logAt(logger, adopt.level, adopt.logFmt, adopt.logArgs...)
 		if !adopt.proceed {
 			finalStatus = adopt.finalStatus
@@ -2235,6 +2334,27 @@ func (r *Runner) processOne(parent context.Context, delivery *natsq.Delivery) {
 	// landing after the Ack/Nak would log a spurious already-acked error.
 	var usage *metricsEmitter
 	err := r.executeHoldingLease(runCtx, runCancel, msg, pre.preRun, lock, delivery, &usage)
+	// The engine has returned: a run born again under its ID since the pickup
+	// is the successor's, and nothing below — a park, a release, the
+	// continuation promote, an announced outcome, a re-offer — acts on it.
+	// The delivery's own pool lease is reported final and its capacity
+	// transit forgotten, as the capacity park leaves a successor
+	// (leaveToSuccessor).
+	if !stoppedAttempt(err) {
+		if born := r.bornAgainAfterEngine(runCtx, msg, logger); born != nil {
+			if capacity != nil {
+				capacity.disown()
+				capacity.reportPoolSpend(usage, err, false)
+			} else {
+				r.recordPoolSpend(msg, usage, err, false)
+			}
+			out := incarnationChangedOutcome(msg, born)
+			logAt(logger, out.level, out.logFmt, out.logArgs...)
+			finalStatus = out.finalStatus
+			dispatchPrecondition(logger, rec, out, msg.RunID)
+			return
+		}
+	}
 	if capacity != nil {
 		if status, handled := capacity.afterEngine(runCtx, err, rec, usage); handled {
 			finalStatus = status
@@ -2246,7 +2366,7 @@ func (r *Runner) processOne(parent context.Context, delivery *natsq.Delivery) {
 		// A newer flip can land during pre-engine work. Even a preflight
 		// failure must then follow the superseded path rather than publish
 		// an outcome, release the pause, or park the newer attempt.
-		if _, stale := r.supersededUnderLock(msg, logger); stale {
+		if _, stale := r.supersededUnderLock(runCtx, msg, logger); stale {
 			err = fmt.Errorf("%w: run %s: codemode quota queue marker changed during preflight", runtime.ErrResumeSuperseded, msg.RunID)
 		}
 	}
@@ -2255,8 +2375,11 @@ func (r *Runner) processOne(parent context.Context, delivery *natsq.Delivery) {
 	// existing rollback/reoffer window; a status-only stop acknowledges.
 	if stoppedAttempt(err) {
 		out := preconditionOutcome{finalStatus: "admission_stopped", op: "ack-admission-stopped", action: actionAck, level: logWarn, logFmt: "runner: run %s admission stopped (%v)", logArgs: []any{msg.RunID, err}}
-		if errors.Is(err, runtime.ErrResumeSuperseded) {
-			out = r.lastDeliveryDisposition(r.supersededAfterEngine(msg, err), delivery.NumDelivered())
+		switch {
+		case incarnationChanged(err):
+			out = incarnationChangedOutcome(msg, err)
+		case errors.Is(err, runtime.ErrResumeSuperseded):
+			out = r.lastDeliveryDisposition(r.supersededAfterEngine(runCtx, msg, err), delivery.NumDelivered())
 		}
 		logAt(logger, out.level, out.logFmt, out.logArgs...)
 		finalStatus = out.finalStatus
@@ -2312,7 +2435,15 @@ func (r *Runner) processOne(parent context.Context, delivery *natsq.Delivery) {
 	// committed allowance until the 12h lease TTL.
 	if handled, retryStatus := r.parkUsageLimitRetry(runCtx, err, rec, msg, usage, logger); handled {
 		r.recordPoolSpend(msg, usage, err, false)
-		fireOutcome()
+		if retryStatus == incarnationChangedStatus {
+			// The run is the successor's: nothing of this delivery is
+			// announced, and its transit is forgotten (leaveToSuccessor).
+			if capacity != nil {
+				capacity.disown()
+			}
+		} else {
+			fireOutcome()
+		}
 		finalStatus = retryStatus
 		return
 	}
@@ -3016,25 +3147,10 @@ func (r *Runner) executeRun(ctx context.Context, msg *queue.RunMessage, usageOut
 	// fingerprints the delegate actually spent tokens on.
 	defer func() { r.recordOrgSpend(ctx, msg, usage) }()
 
-	// Read the run's persisted launch-time worktree-finalization
-	// decisions (Run.Name / MergeInto / BranchName / MergeStrategy /
-	// AutoMerge) so a cloud resume finalises with the same branch name
-	// and merge target the CLI/studio launch chose (#1366, PR #1490
-	// gate finding on the ticket gap). Best-effort: a load error just
-	// leaves the engine defaults, matching the pre-fix behaviour rather
-	// than failing the pickup. Sandbox override is intentionally NOT
-	// replayed here — the runner pod IS the isolation boundary, per
-	// docs/sandbox.md.
-	var finalizationRun *store.Run
-	finalCtx, finalCancel := context.WithTimeout(
-		store.WithIdentity(context.Background(), msg.TenantID, msg.OwnerID),
-		5*time.Second)
-	if fr, ferr := r.cfg.Store.LoadRun(finalCtx, msg.RunID); ferr == nil {
-		finalizationRun = fr
-	} else {
-		r.cfg.Logger.Warn("runner: load run for finalization replay %s: %v — falling back to engine defaults", msg.RunID, ferr)
+	finalizationRun, ferr := r.readFinalizationRun(ctx, msg)
+	if ferr != nil {
+		return r.refuseBeforeEngine(ctx, msg, "finalization", ferr)
 	}
-	finalCancel()
 	// The attempt that follows a pull answers its credential window's probe
 	// (probe_answer.go), from the record read before the engine runs.
 	r.armProbeAnswer(msg, usage, finalizationRun, runLogger)
@@ -3336,7 +3452,7 @@ func (r *Runner) executeRun(ctx context.Context, msg *queue.RunMessage, usageOut
 		// the nodes it watches.
 		spawnVars := msg.Vars
 		if msg.Resume != nil {
-			if run, err := r.cfg.Store.LoadRun(ctx, msg.RunID); err == nil && run.Inputs != nil {
+			if run, err := readRun(ctx, r.cfg.Store, msg.RunID); err == nil && run.Inputs != nil {
 				spawnVars = run.Inputs
 			}
 		}
@@ -3483,6 +3599,58 @@ func (r *Runner) executeRun(ctx context.Context, msg *queue.RunMessage, usageOut
 	return runErr
 }
 
+// readFinalizationRun reads the run's persisted launch-time
+// worktree-finalization decisions (Run.Name / MergeInto / BranchName /
+// MergeStrategy / AutoMerge) so a cloud resume finalises with the same branch
+// name and merge target the CLI/studio launch chose (#1366). Best-effort: a
+// read failure returns no run and leaves the engine defaults, rather than
+// failing the pickup. Sandbox override is intentionally NOT replayed — the
+// runner pod IS the isolation boundary, per docs/sandbox.md.
+//
+// The read is made under the binding the delivery's pickup observed: a run
+// born again under its ID by then is an error (incarnationChanged), which
+// stops the attempt before its engine starts. It is the last pre-engine read
+// that stops one: a supervisor spawn on a resume reads the run's inputs after
+// it and falls back to the message's own.
+func (r *Runner) readFinalizationRun(ctx context.Context, msg *queue.RunMessage) (*store.Run, error) {
+	finalCtx, finalCancel := context.WithTimeout(
+		store.WithIdentity(carryPickedRun(context.Background(), ctx), msg.TenantID, msg.OwnerID),
+		5*time.Second)
+	defer finalCancel()
+	run, err := readRun(finalCtx, r.cfg.Store, msg.RunID)
+	switch {
+	case err == nil:
+		return run, nil
+	case incarnationChanged(err):
+		return nil, fmt.Errorf("runner: run %s: read the finalization decisions: %w", msg.RunID, err)
+	}
+	r.cfg.Logger.Warn("runner: load run for finalization replay %s: %v — falling back to engine defaults", msg.RunID, err)
+	return nil, nil
+}
+
+// bornAgainAfterEngine reads the delivery's run once its engine has returned,
+// under the binding the pickup observed, and returns the refusal when the run
+// was born again under its ID since: every post-engine step of processOne
+// acts on msg.RunID, and from then on that ID names the successor. Any other
+// read failure is logged and nil: the post-engine steps read what they need
+// and answer their own failures.
+func (r *Runner) bornAgainAfterEngine(ctx context.Context, msg *queue.RunMessage, logger *iterlog.Logger) error {
+	if r.cfg.Store == nil {
+		return nil
+	}
+	rctx, cancel := context.WithTimeout(store.WithIdentity(context.WithoutCancel(ctx), msg.TenantID, msg.OwnerID), parkStoreOpTimeout)
+	defer cancel()
+	_, err := readRun(rctx, r.cfg.Store, msg.RunID)
+	switch {
+	case err == nil:
+		return nil
+	case incarnationChanged(err):
+		return fmt.Errorf("runner: run %s: read after its engine returned: %w", msg.RunID, err)
+	}
+	logger.Warn("runner: run %s: read after its engine returned: %v — the post-engine steps go on", msg.RunID, err)
+	return nil
+}
+
 // awaitedAfterEngine reports whether a resume can wait on a run its engine
 // just returned, from what the store reads, whatever the engine returned: a
 // park, an interruption, a death, a review dialogue re-paused for its next
@@ -3493,7 +3661,7 @@ func (r *Runner) executeRun(ctx context.Context, msg *queue.RunMessage, usageOut
 func (r *Runner) awaitedAfterEngine(ctx context.Context, runID string) bool {
 	loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	run, err := r.cfg.Store.LoadRun(loadCtx, runID)
+	run, err := readRun(loadCtx, r.cfg.Store, runID)
 	if err != nil || run == nil {
 		return true
 	}
@@ -3511,7 +3679,7 @@ const retryCircuitResetTimeout = 5 * time.Second
 func (r *Runner) resetRetryCircuitAfterSuccessfulExecution(ctx context.Context, runID string) {
 	resetCtx, resetCancel := context.WithTimeout(context.WithoutCancel(ctx), retryCircuitResetTimeout)
 	defer resetCancel()
-	runMeta, loadErr := r.cfg.Store.LoadRun(resetCtx, runID)
+	runMeta, loadErr := readRun(resetCtx, r.cfg.Store, runID)
 	if loadErr != nil {
 		if r.cfg.Logger != nil {
 			r.cfg.Logger.Warn("runner: run %s: retry circuit reset skipped, cannot read run metadata: %v", runID, loadErr)
@@ -3708,7 +3876,7 @@ func (r *Runner) buildExecutor(ctx context.Context, msg *queue.RunMessage, wf *i
 	if err := store.RequireRunValueFormat(ctx, msg.RunID); err != nil {
 		return nil, nil, err
 	}
-	if _, _, err := store.LoadRunWithValueFormat(ctx, r.cfg.Store, msg.RunID); err != nil {
+	if _, err := readRun(ctx, r.cfg.Store, msg.RunID); err != nil {
 		return nil, nil, err
 	}
 	// runview.BuildExecutor stats this directory to root Claw's file tools,
@@ -3738,9 +3906,9 @@ func (r *Runner) buildExecutor(ctx context.Context, msg *queue.RunMessage, wf *i
 // fold read. nil when neither document answers — the executor then names the
 // folded overrides as the source of an effort they set.
 func (r *Runner) launchOverridesFor(ctx context.Context, msg *queue.RunMessage, logger *iterlog.Logger) *model.ModelOverrides {
-	run, err := r.cfg.Store.LoadRun(ctx, msg.RunID)
-	if err != nil && msg.ParentRunID != "" {
-		run, err = r.cfg.Store.LoadRun(ctx, msg.ParentRunID)
+	run, err := readRun(ctx, r.cfg.Store, msg.RunID)
+	if err != nil && !incarnationChanged(err) && msg.ParentRunID != "" {
+		run, err = readRun(ctx, r.cfg.Store, msg.ParentRunID)
 	}
 	if err != nil {
 		logger.Warn("runner: run %s: its document does not say which override rows the launch carried (%v) — a node effort they set is reported as the run's overrides", msg.RunID, err)
@@ -3799,7 +3967,7 @@ func (r *Runner) executorSpec(ctx context.Context, msg *queue.RunMessage, wf *ir
 	// process: the guard serves the bearer from the executor's vars. Replayed
 	// from the run's own record, under whatever the message itself carries.
 	if msg.Resume != nil {
-		run, rerr := r.cfg.Store.LoadRun(ctx, msg.RunID)
+		run, rerr := readRun(ctx, r.cfg.Store, msg.RunID)
 		switch {
 		case rerr == nil:
 			vars = store.ReplayMintedLaunchVars(vars, run)
@@ -4186,7 +4354,9 @@ func (r *Runner) recordTrustRefusal(ctx context.Context, msg *queue.RunMessage, 
 }
 
 // stoppedAttempt is the common no-outcome class. Queue disposition still
-// distinguishes supersession from a status-only admission stop.
+// distinguishes supersession from a status-only admission stop. A run born
+// again under its ID since the pickup (incarnationChanged) is one: its
+// outcome is nobody's on the successor.
 func stoppedAttempt(err error) bool {
-	return store.IsValueFormatRefusal(err) || errors.Is(err, runtime.ErrResumeSuperseded) || errors.Is(err, runtime.ErrAdmissionStopped)
+	return store.IsValueFormatRefusal(err) || incarnationChanged(err) || errors.Is(err, runtime.ErrResumeSuperseded) || errors.Is(err, runtime.ErrAdmissionStopped)
 }

@@ -1116,6 +1116,12 @@ type parkIOProbeStore struct {
 	saveErr     error         // injected SaveRun failure
 }
 
+// ObserveRunDataHeader serves the read door (store.ObserveRun) from the
+// backing store, and no other of its capabilities.
+func (s *parkIOProbeStore) ObserveRunDataHeader(ctx context.Context, id string) (store.RunDataHeader, error) {
+	return store.ObserveRunDataHeader(ctx, s.RunStore, id)
+}
+
 func window(ctx context.Context) time.Duration {
 	d, ok := ctx.Deadline()
 	if !ok {
@@ -1240,7 +1246,7 @@ func TestBankFailureRecordingIsBounded(t *testing.T) {
 		loadWindow: make(chan time.Duration, 1), saveWindow: make(chan time.Duration, 1)}
 	r.cfg.Store = probe
 
-	r.recordBankFailure(msg, "bank refused: probe")
+	r.recordBankFailure(context.Background(), msg, "bank refused: probe")
 
 	select {
 	case w := <-probe.loadWindow:
@@ -1410,7 +1416,7 @@ func TestStorageBankDocIOFailuresAreLoud(t *testing.T) {
 		probe := &parkIOProbeStore{RunStore: r.cfg.Store, loadErr: errors.New("store down")}
 		r.cfg.Store = probe
 
-		r.recordBankFailure(msg, "bank refused: the exported workspace lost the run's final tree")
+		r.recordBankFailure(context.Background(), msg, "bank refused: the exported workspace lost the run's final tree")
 
 		ev := findEvent(t, r, msg.RunID, store.EventRunBankRefused)
 		if ev == nil {
@@ -1425,7 +1431,7 @@ func TestStorageBankDocIOFailuresAreLoud(t *testing.T) {
 		probe := &parkIOProbeStore{RunStore: r.cfg.Store, saveErr: errors.New("store down")}
 		r.cfg.Store = probe
 
-		r.recordBankFailure(msg, "bank refused: probe cause")
+		r.recordBankFailure(context.Background(), msg, "bank refused: probe cause")
 
 		ev := findEvent(t, r, msg.RunID, store.EventRunBankRefused)
 		if ev == nil {

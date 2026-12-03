@@ -19,7 +19,6 @@
 #          method of the store type, an unexported helper of pkg/store or
 #          pkg/store/mongo, or store.LoadRunWithValueFormat's body
 #   test   test support compiled into test binaries only
-#   P5c    queue pickup, migrated by Exact P5c (#3950)
 #   P5d    a listing, migrated by Exact P5d (#3951)
 #   P5e    an API or background reader, migrated by Exact P5e (#3952), or kept
 #          with a reason naming the binding it carries
@@ -75,41 +74,8 @@ pkg/operatormcp/tools_local.go	handleLocalResume	LoadRun	1	P5e: an API or backgr
 pkg/operatormcp/tools_local.go	handleLocalRunCancel	LoadRun	1	P5e: an API or background reader
 pkg/operatormcp/tools_local.go	handleLocalRunGet	LoadRun	1	P5e: an API or background reader
 pkg/operatormcp/tools_local.go	handleLocalRunsList	LoadRun	1	P5d: a listing reads each record it lists
-pkg/runner/loop.go	(*Runner).adoptRunningUnderLock	LoadRunWithValueFormat	2	P5c: the runner reads a run it picked up from the queue
-pkg/runner/loop.go	(*Runner).awaitedAfterEngine	LoadRun	1	P5c: the runner reads a run it picked up from the queue
-pkg/runner/loop.go	(*Runner).buildExecutor	LoadRunWithValueFormat	1	P5c: the runner reads a run it picked up from the queue
-pkg/runner/loop.go	(*Runner).executeRun	LoadRun	2	P5c: the runner reads a run it picked up from the queue
 pkg/runner/loop.go	(*Runner).executeRun	PrepareRunInvocation	1	P5e: an API or background reader, through PrepareRunInvocation (pkg/store/run_invocation.go)
-pkg/runner/loop.go	(*Runner).executorSpec	LoadRun	1	P5c: the runner reads a run it picked up from the queue
-pkg/runner/loop.go	(*Runner).launchOverridesFor	LoadRun	2	P5c: the runner reads a run it picked up from the queue
-pkg/runner/loop.go	(*Runner).processOne	adoptRunningUnderLock	1	P5c: queue pickup, through (*Runner).adoptRunningUnderLock (pkg/runner/loop.go)
-pkg/runner/loop.go	(*Runner).processOne	capacityAtPickup	1	P5c: queue pickup, through (*Runner).capacityAtPickup (pkg/runner/loop_capacity.go)
-pkg/runner/loop.go	(*Runner).processOne	resolveDeliveryPreconditions	1	P5c: queue pickup, through (*Runner).resolveDeliveryPreconditions (pkg/runner/loop.go)
-pkg/runner/loop.go	(*Runner).processOne	supersededAfterEngine	1	P5c: queue pickup, through (*Runner).supersededAfterEngine (pkg/runner/loop.go)
-pkg/runner/loop.go	(*Runner).processOne	supersededUnderLock	2	P5c: queue pickup, through (*Runner).supersededUnderLock (pkg/runner/loop.go)
-pkg/runner/loop.go	(*Runner).resetRetryCircuitAfterSuccessfulExecution	LoadRun	1	P5c: the runner reads a run it picked up from the queue
-pkg/runner/loop.go	(*Runner).resolveDeliveryPreconditions	LoadRun	1	P5c: the runner reads a run it picked up from the queue
-pkg/runner/loop.go	(*Runner).spendResumeIntent	LoadRun	1	P5c: the runner reads a run it picked up from the queue
-pkg/runner/loop.go	(*Runner).supersededAfterEngine	LoadRun	1	P5c: the runner reads a run it picked up from the queue
-pkg/runner/loop.go	(*Runner).supersededUnderLock	LoadRun	1	P5c: the runner reads a run it picked up from the queue
-pkg/runner/loop_capacity.go	(*Runner).capacityAtPickup	deliveryStage	1	P5c: queue pickup, through (*capacityGuard).deliveryStage (pkg/runner/loop_capacity.go)
-pkg/runner/loop_capacity.go	(*capacityGuard).deliveryStage	notInTransit	1	P5c: queue pickup, through (*capacityGuard).notInTransit (pkg/runner/loop_capacity.go)
-pkg/runner/loop_capacity.go	(*capacityGuard).notInTransit	LoadRun	1	P5c: the runner reads a run it picked up from the queue
-pkg/runner/loop_capacity.go	(*capacityGuard).parkLostPlace	LoadRun	2	P5c: the runner reads a run it picked up from the queue
-pkg/runner/loop_cred_spend.go	(*Runner).repoForSpend	LoadRun	1	P5c: the runner reads a run it picked up from the queue
-pkg/runner/loop_gitws.go	(*Runner).bankAttemptRef	LoadRun	1	P5c: the runner reads a run it picked up from the queue
-pkg/runner/loop_gitws.go	(*Runner).pushBank	LoadRun	1	P5c: the runner reads a run it picked up from the queue
-pkg/runner/loop_gitws.go	(*Runner).reExecutionReason	LoadRun	1	P5c: the runner reads a run it picked up from the queue
-pkg/runner/loop_gitws.go	(*Runner).recordBankFailure	LoadRun	1	P5c: the runner reads a run it picked up from the queue
-pkg/runner/loop_gitws_restore.go	(*Runner).findBankedChain	LoadRun	1	P5c: the runner reads a run it picked up from the queue
-pkg/runner/loop_lock.go	(*Runner).executeHoldingLease	LoadRunWithValueFormat	1	P5c: the runner reads a run it picked up from the queue
-pkg/runner/reaper.go	sandboxResourceReapable	LoadRun	1	P5c: the runner reads a run it picked up from the queue
-pkg/runner/subbot.go	(*Runner).subbotRunnerUnder	LoadRun	1	P5c: the runner reads a run it picked up from the queue
-pkg/runner/subbot.go	(*Runner).subbotRunnerUnder	LoadRunWithValueFormat	1	P5c: the runner reads a run it picked up from the queue
 pkg/runner/subbot.go	(*Runner).subbotRunnerUnder	PrepareInvocation	1	P5e: an API or background reader, through (*SubbotLease).PrepareInvocation (pkg/runview/subbot_invocation.go)
-pkg/runner/usage_cap.go	(*Runner).storedLaunchVars	LoadRun	1	P5c: the runner reads a run it picked up from the queue
-pkg/runner/usage_retry.go	(*Runner).armUsageWindowRetry	LoadRun	1	P5c: the runner reads a run it picked up from the queue
-pkg/runner/usage_retry.go	(*Runner).finishUnappliedQuotaUsageRefusal	supersededAfterEngine	1	P5c: queue pickup, through (*Runner).supersededAfterEngine (pkg/runner/loop.go)
 pkg/runops/runops.go	callRunGet	LoadRun	1	P5e: an API or background reader
 pkg/runops/runops.go	callRunsList	LoadRun	1	P5d: a listing reads each record it lists
 pkg/runops/runops.go	resolveLineage	LoadRun	1	P5e: an API or background reader

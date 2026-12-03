@@ -165,6 +165,12 @@ func (s *unreadableRunStore) LoadRun(context.Context, string) (*store.Run, error
 	return nil, errors.New("store: unavailable")
 }
 
+// ObserveRunDataHeader is a read too: the store that cannot serve answers it
+// with the same error.
+func (s *unreadableRunStore) ObserveRunDataHeader(context.Context, string) (store.RunDataHeader, error) {
+	return store.RunDataHeader{}, errors.New("store: unavailable")
+}
+
 // A resume whose record cannot be read is refused: to run on would be a run
 // that publishes no gate status and says nothing about it. A record that does
 // not exist yet is the other case — a sub-bot child's executor is built before

@@ -95,6 +95,12 @@ type storeWithoutRunLogs struct {
 	store.RunStore
 }
 
+// ObserveRunDataHeader serves the read door (store.ObserveRun) from the
+// backing store, and no other of its capabilities.
+func (s storeWithoutRunLogs) ObserveRunDataHeader(ctx context.Context, id string) (store.RunDataHeader, error) {
+	return store.ObserveRunDataHeader(ctx, s.RunStore, id)
+}
+
 func (storeWithoutRunLogs) AppendRunLog() {}
 
 // Even with no RunLogStore to tee into, the pod's per-run logger is a

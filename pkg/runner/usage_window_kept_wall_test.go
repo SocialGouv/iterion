@@ -73,7 +73,7 @@ func TestUsageWindow_AWallKeptFromAnotherCredentialDoesNotHoldTheRun(t *testing.
 	run := keptWallRun("run-forfait")
 	run.SkippedCredReopensAt = &teamKey
 	st := retryprobetest.New(run)
-	r := &Runner{cfg: Config{Store: st}}
+	r := &Runner{cfg: Config{Store: probeDocStore{st}}}
 	quiet := iterlog.New(iterlog.LevelError, io.Discard)
 
 	if got := r.armUsageWindowRetry(context.Background(), weeklyWallAt(weekly), usageMsg(run.ID), spentNothing, quiet); got != usageRetryArmed {
@@ -112,7 +112,7 @@ func TestUsageWindow_AWallTheRunGotPastDoesNotHoldItsNextPark(t *testing.T) {
 		Reason: store.RetryReasonUsageWindow, Code: string(runtime.ErrCodeUsageLimitBlocked),
 	}
 	st := retryprobetest.New(run)
-	r := &Runner{cfg: Config{Store: st}}
+	r := &Runner{cfg: Config{Store: probeDocStore{st}}}
 
 	if got := r.armUsageWindowRetry(context.Background(), blindUsageWindowErr(), usageMsg(run.ID), spentTokens, iterlog.New(iterlog.LevelError, io.Discard)); got != usageRetryArmed {
 		t.Fatalf("outcome = %v, want armed", got)

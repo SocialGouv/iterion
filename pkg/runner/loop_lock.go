@@ -98,7 +98,7 @@ func (r *Runner) executeHoldingLease(runCtx context.Context, runCancel context.C
 	if bindErr != nil {
 		return bindErr
 	}
-	if _, _, err := store.LoadRunWithValueFormat(runCtx, r.cfg.Store, msg.RunID); err != nil {
+	if _, err := readRun(runCtx, r.cfg.Store, msg.RunID); err != nil {
 		return err
 	}
 	runCtx = store.WithLeaseIdentity(runCtx, msg.TenantID, msg.RunnerPool)
@@ -305,20 +305,7 @@ func (r *Runner) archiveLockFailure(msg *queue.RunMessage, delivery jsDelivery, 
 	if held {
 		reason = fmt.Sprintf("run lock held by another runner after %d deliveries: %v; run state unchanged — inspect the owner before replaying this delivery", delivery.NumDelivered(), lockErr)
 	}
-	publishTimeout := archiveWriteTimeout
-	if r.publishTimeout > 0 {
-		publishTimeout = r.publishTimeout
-	}
-	publishCtx, publishCancel := context.WithTimeout(context.Background(), publishTimeout)
-	var err error
-	if r.lockFailureDLQ != nil {
-		err = r.lockFailureDLQ(publishCtx, delivery, reason)
-	} else if d, ok := delivery.(*natsq.Delivery); ok && r.cfg.NATS != nil {
-		err = r.cfg.NATS.PublishDLQ(publishCtx, d, reason)
-	} else {
-		err = errors.New("DLQ publisher unavailable")
-	}
-	publishCancel()
+	err := r.publishDeliveryArchive(delivery, reason)
 	data := map[string]any{"reason": reason, "delivered": delivery.NumDelivered(), "parked": err == nil}
 	if err != nil {
 		data["error"] = err.Error()
@@ -358,6 +345,26 @@ func (r *Runner) archiveLockFailure(msg *queue.RunMessage, delivery jsDelivery, 
 		logger.Error("runner: record exhausted lock delivery for %s: %v", msg.RunID, auditErr)
 	}
 	termTerminal(logger, delivery, "term-lock-exhausted", msg.RunID)
+}
+
+// publishDeliveryArchive copies delivery onto the DLQ with reason, on its
+// own deadline (archiveWriteTimeout, or the test's publishTimeout). The DLQ
+// publish waits for the JetStream PubAck: an error leaves the copy
+// unconfirmed, not proven absent.
+func (r *Runner) publishDeliveryArchive(delivery jsDelivery, reason string) error {
+	publishTimeout := archiveWriteTimeout
+	if r.publishTimeout > 0 {
+		publishTimeout = r.publishTimeout
+	}
+	publishCtx, publishCancel := context.WithTimeout(context.Background(), publishTimeout)
+	defer publishCancel()
+	if r.dlqArchive != nil {
+		return r.dlqArchive(publishCtx, delivery, reason)
+	}
+	if d, ok := delivery.(*natsq.Delivery); ok && r.cfg.NATS != nil {
+		return r.cfg.NATS.PublishDLQ(publishCtx, d, reason)
+	}
+	return errors.New("DLQ publisher unavailable")
 }
 
 // archiveWriteTimeout bounds each of the two INDEPENDENT writes the

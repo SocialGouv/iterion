@@ -587,7 +587,7 @@ func (r *Runner) finishUnappliedQuotaUsageRefusal(ctx context.Context, msg *queu
 	// reading the meter. This delivery must never release or park that run.
 	if err == nil {
 		superseded := fmt.Errorf("%w: run %s: usage refusal lost the exact quota attempt", runtime.ErrResumeSuperseded, msg.RunID)
-		out := r.lastDeliveryDisposition(r.supersededAfterEngine(msg, superseded), delivery.NumDelivered())
+		out := r.lastDeliveryDisposition(r.supersededAfterEngine(ctx, msg, superseded), delivery.NumDelivered())
 		logAt(logger, out.level, out.logFmt, out.logArgs...)
 		dispatchPrecondition(logger, delivery, out, msg.RunID)
 		return out.finalStatus, isNakAction(out.action)
@@ -603,6 +603,10 @@ func (r *Runner) finishUnappliedQuotaUsageRefusal(ctx context.Context, msg *queu
 // today's nak/DLQ behaviour. That fall-through is the important half: acking
 // without a durable intent would drop the run silently, which is strictly
 // worse than the wasted redeliveries this whole change exists to avoid.
+//
+// A run born again under its ID since the delivery's pickup is handled too:
+// the delivery is acked as incarnation_changed, nothing armed and nothing
+// re-offered — a redelivery would observe the successor afresh.
 func (r *Runner) parkUsageLimitRetry(
 	ctx context.Context,
 	execErr error,
@@ -615,6 +619,9 @@ func (r *Runner) parkUsageLimitRetry(
 	switch outcome {
 	case usageRetryNotApplicable:
 		return false, ""
+	case usageRetryIncarnationChanged:
+		ackTerminal(logger, delivery, "ack-incarnation-changed", msg.RunID)
+		return true, incarnationChangedStatus
 	case usageRetryExhausted:
 		ackTerminal(logger, delivery, "ack-usage-limit-exhausted", msg.RunID)
 		return true, "usage_limit_exhausted"
@@ -638,6 +645,10 @@ const (
 	// usageRetryExhausted: the attempt budget is spent (or the run is no
 	// longer resumable) — ack, but nothing will come back on its own.
 	usageRetryExhausted
+	// usageRetryIncarnationChanged: the run was born again under its ID
+	// since the delivery's pickup — nothing armed, and the caller acks
+	// rather than re-offer the delivery onto the successor.
+	usageRetryIncarnationChanged
 )
 
 // armUsageWindowRetry is the decide-and-persist half: everything except
@@ -678,7 +689,11 @@ func (r *Runner) armUsageWindowRetry(
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), usageRetryStoreTimeout)
 	defer cancel()
 
-	runMeta, err := r.cfg.Store.LoadRun(ctx, runID)
+	runMeta, err := readRun(ctx, r.cfg.Store, runID)
+	if incarnationChanged(err) {
+		logger.Warn("runner: run %s was deleted and born again under its ID since this delivery picked it up (%v) — NOT arming a retry: the successor carries its own delivery", runID, err)
+		return usageRetryIncarnationChanged
+	}
 	if err != nil {
 		// Without the run doc we cannot read the policy; treating that as
 		// "no retry" is the honest degradation.

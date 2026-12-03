@@ -104,7 +104,7 @@ func TestPreEngineRefusalKeepsAnsweredResumeOnRedelivery(t *testing.T) {
 	if !ok {
 		t.Fatal("decode second")
 	}
-	if pre := r.resolveDeliveryPreconditions(second); !pre.proceed {
+	if pre := r.resolveDeliveryPreconditions(context.Background(), second); !pre.proceed {
 		t.Fatalf("redelivery dropped: %s", pre.op)
 	}
 	cause = r.executeRun(ctx, second, nil, nil)

@@ -101,6 +101,16 @@ func TestEveryPreEngineReturnHasARecorder(t *testing.T) {
 		}
 		delete(phases, phase)
 	}
+	// finalization refuses only a run born again under its ID since the
+	// delivery's pickup, a cause refuseBeforeEngine never records on the run:
+	// its coverage is TestTheDeliveryRefusesARunBornAgainAfterItsPickup, not
+	// the recorded-verdict pipeline.
+	for _, phase := range []string{"finalization"} {
+		if phases[phase] != 1 {
+			t.Errorf("phase %s has %d recorder calls", phase, phases[phase])
+		}
+		delete(phases, phase)
+	}
 	if len(phases) != 0 {
 		t.Errorf("new pre-engine phases require pipeline coverage: %v", phases)
 	}
@@ -168,8 +178,8 @@ func TestEveryPreEngineReturnHasARecorder(t *testing.T) {
 	for pos := range unvisited {
 		t.Errorf("new control flow before engine needs recorder inventory: %s", fs.Position(pos))
 	}
-	if direct != 8 {
-		t.Errorf("direct refusal exits=%d want8", direct)
+	if direct != 9 {
+		t.Errorf("direct refusal exits=%d want9", direct)
 	}
 	for _, name := range []string{"r.failUnloadableIR", "r.admitAttempt", "r.guardEngineRequirement", "r.capacityBeforeEngine"} {
 		if specialized[name] != 1 {
