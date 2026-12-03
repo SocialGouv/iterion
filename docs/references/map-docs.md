@@ -191,7 +191,7 @@ One row per page under `docs/`, ADRs included. An ADR's **status** is the column
 | [`docs/adr/README.md`](../adr/README.md) | Architecture decision records | One decision per file, named `NNN-kebab-title.md`, where `NNN` is the next | — |
 | [`docs/agents/README.md`](../agents/README.md) | Agent instructions — the tree | Doctrine specific to this repository: what to know before touching iterion, | — |
 | [`docs/agents/backends/README.md`](../agents/backends/README.md) | Backends and execution — the domain | Who runs the prompt, with which tools, and what the node keeps of its | — |
-| [`docs/agents/backends/backend-selection.md`](../agents/backends/backend-selection.md) | Backend selection — the seven wired backends | Read it when a node runs on the wrong backend or you wire a new one. | — |
+| [`docs/agents/backends/backend-selection.md`](../agents/backends/backend-selection.md) | Backend selection — claw, and the legacy CLI bridges | Read it when a node runs on the wrong backend or moves off a CLI bridge. | — |
 | [`docs/agents/backends/clawfold.md`](../agents/backends/clawfold.md) | clawfold — folding claw-code-go into `pkg/claw`, with a proof per file | A move of ~140 k lines reviewed through one hash per file instead of trusted. | — |
 | [`docs/agents/backends/codemode-concurrency.md`](../agents/backends/codemode-concurrency.md) | Codemode concurrency | `call(name, input)` still runs one tool and throws on ordinary tool failure. | — |
 | [`docs/agents/backends/codemode-confinement.md`](../agents/backends/codemode-confinement.md) | Codemode confinement — the bounds, and what each one is proven by | The script host runs model-authored JavaScript in a child process that holds no | — |
@@ -290,7 +290,7 @@ One row per page under `docs/`, ADRs included. An ADR's **status** is the column
 | [`docs/authoring-lock.md`](../authoring-lock.md) | The authoring lock — one lock for every writer of a stored bot file | A stored bot file has several writers — the studio, the assistant, the unit | — |
 | [`docs/auto-maintenance.md`](../auto-maintenance.md) | Auto-maintenance — wiring a repository so its dependencies update themselves | The goal: a repository receives its dependency updates, aligns its own code | — |
 | [`docs/backend-capability-registry.md`](../backend-capability-registry.md) | Backend capability registry — seed and review contract | `pkg/backend/backendcaps` is the declarative leaf shared by compiler and runtime. | — |
-| [`docs/backends.md`](../backends.md) | 🤝 Backends and credential auto-detection | A backend is the executor iterion routes a node to — either the in-process | — |
+| [`docs/backends.md`](../backends.md) | 🤝 Backends and credential auto-detection | A backend is the executor iterion routes a node to. | — |
 | [`docs/board-epics.md`](../board-epics.md) | 🗂️ Runbook — the GitHub board's epics | anchor, and a leading emoji slugs differently on GitHub than in VitePress. | — |
 | [`docs/bot-bundle-snapshots.md`](../bot-bundle-snapshots.md) | Cloud bot bundle snapshots | A cloud launch resolved through the server's bot authority freezes one bundle | — |
 | [`docs/bot-invocations.md`](../bot-invocations.md) | Bot invocations — how a bot is triggered on a repo | A bot's `manifest.yaml` declares a typed **`invocations:`** block: *how* the bot | — |
@@ -375,7 +375,7 @@ One row per page under `docs/`, ADRs included. An ADR's **status** is the column
 | [`docs/current-bot-models.md`](../current-bot-models.md) | Catalog model defaults and deployment | As of September 2026, catalog Anthropic routes default to `claude-opus-5-5`. | — |
 | [`docs/current-state.md`](../current-state.md) | Current state of Iterion | _A living, as-built snapshot maintained against `main` — the page footer shows | — |
 | [`docs/cursors.md`](../cursors.md) | Prompt-engineering cursors | Cursors are **framing dials, not gates.** They adjust the tone and | — |
-| [`docs/delegation.md`](../delegation.md) | Delegation | Iterion can mix lightweight in-process calls and full coding-agent CLIs in one | — |
+| [`docs/delegation.md`](../delegation.md) | Delegation | `claw` is the only harness iterion builds on | — |
 | [`docs/desktop-architecture.md`](../desktop-architecture.md) | Iterion Desktop — Architecture | The desktop build is a thin native shell wrapped around the existing | — |
 | [`docs/desktop-build.md`](../desktop-build.md) | Building the Iterion Desktop app | Iterion ships an optional desktop wrapper built with [Wails v2](https://wails.io/). | — |
 | [`docs/desktop-distribution.md`](../desktop-distribution.md) | Iterion Desktop — Distribution | Pushing a `v*` tag triggers two GitHub Actions workflows in parallel: | — |

@@ -21,7 +21,7 @@ linked references.
 | Workflow language | `.bot` sources and deterministic `.botz` bundles compile through an indentation-sensitive parser, AST, IR compiler, and static validator. |
 | Orchestration | Agent, judge, router, human, tool, compute, emit, wait, await_answers, sub-bot, done, and fail behavior; structured I/O; explicit loops; downstream convergence; reusable groups and iteration. |
 | Local operation | CLI, browser studio, Wails desktop app, file-backed run store, native kanban, run console, live operator messages/overrides, and a local post-mortem shell for preserved worktrees. |
-| Execution | In-process multi-provider `claw`, plus supported Claude Code, Codex, `pi`, Kimi Code, and Grok Build CLI backends. |
+| Execution | In-process multi-provider `claw`, the only harness; Claude Code (a frozen bridge until v9), Codex, `pi`, Kimi Code, Grok Build and OpenCode (deprecated, retiring in v8) run as legacy CLI bridges until each retirement ships. |
 | Isolation and policy | Git worktrees, default-on Docker/Podman/Kubernetes sandboxes, opt-in network policies, tool permissions, sealed secrets, budget enforcement, and resumable checkpoints. |
 | Reuse and extension | Bundles, recipes/presets, project/global skills, plugins, MCP servers, marketplace entries, command-output rewriters, and bot/repository `devbox.json` toolchains. |
 | Automation | Host schedules, tracker dispatcher, native-board events, run-completion chains, forge/generic webhooks, and the event-driven trigger spine. |
@@ -106,16 +106,18 @@ diagnostic ranges are under [references/](references/dsl-grammar.md).
 
 | Backend | Status | Main use and boundary |
 |---|---|---|
-| `claw` | Recommended, in process | Direct provider calls and native Iterion tools. Anthropic and OpenAI are the validated first-class lanes; other providers have documented support tiers. |
-| `claude_code` | Recommended CLI agent | Tool-using implementation work and Claude subscription/OAuth use. Iterion appends to, rather than replaces, Claude Code's native operating prompt. |
-| `pi` | Explicit opt-in | Multi-provider pi coding agent. RPC mode provides tool events, steering, provider-computed cost, the shared permission gate, async questions, and Iterion MCP tools through the embedded extension; print mode is the reduced fallback. |
-| `kimi` | Explicit opt-in | Moonshot Kimi Code CLI through the generic CLI-agent protocol. Sessions are observable but resume/fork is not wired. |
-| `grok` | Explicit opt-in | xAI Grok Build CLI through the same seam. This is distinct from `claw` calling the xAI HTTP API. Sessions are observable but resume/fork is not wired. |
-| `opencode` | Explicit opt-in | opencode agent CLI through the same seam, multi-provider with a provider-computed cost. It cannot enforce the permission gate in any mode (C176 refuses a gated node), async is refused (C267), resume/fork is wired but `session: persist` is not, and the target repo's `.opencode/` plugins are refused unless `ITERION_OPENCODE_TRUST_PROJECT=1`. |
-| `codex` | Supported, explicit opt-in | Codex CLI through the pinned Agent SDK, with native tools, sandbox, ChatGPT OAuth, images, sessions and structured output. |
+| `claw` | The only harness, in process ([ADR-178](adr/178-claw-is-the-only-harness.md)) | Direct provider calls and native Iterion tools; every new capability lands here. Anthropic and OpenAI are the validated first-class lanes; other providers have documented support tiers. |
+| `claude_code` | Frozen bridge until v9 | Claude subscription/OAuth use; gains no capability and no knob, and a capability it lacks is refused with a typed diagnostic. Iterion appends to, rather than replaces, Claude Code's native operating prompt. |
+| `pi` | Deprecated, retires in v8; explicit opt-in | Multi-provider pi coding agent. RPC mode provides tool events, steering, provider-computed cost, the shared permission gate, async questions, and Iterion MCP tools through the embedded extension; print mode is the reduced fallback. |
+| `kimi` | Deprecated, retires in v8; explicit opt-in | Moonshot Kimi Code CLI through the generic CLI-agent protocol. Sessions are observable but resume/fork is not wired. |
+| `grok` | Deprecated, retires in v8; explicit opt-in | xAI Grok Build CLI through the same seam. This is distinct from `claw` calling the xAI HTTP API. Sessions are observable but resume/fork is not wired. |
+| `opencode` | Deprecated, retires in v8; explicit opt-in | opencode agent CLI through the same seam, multi-provider with a provider-computed cost. It cannot enforce the permission gate in any mode (C176 refuses a gated node), async is refused (C267), resume/fork is wired but `session: persist` is not, and the target repo's `.opencode/` plugins are refused unless `ITERION_OPENCODE_TRUST_PROJECT=1`. |
+| `codex` | Deprecated, retires in v8; explicit opt-in | Codex CLI through the pinned Agent SDK, with native tools, sandbox, ChatGPT OAuth, images, sessions and structured output. |
 
 Automatic selection considers `claude_code` and `claw` in that order when the
-workflow, node, launch override, and environment do not choose a backend. Pi,
+workflow, node, launch override, and environment do not choose a backend —
+today's resolution, kept until an unset backend resolves to claw in the v9
+train (#3461); `backend: claw` chooses the harness now. Pi,
 Kimi, Grok, opencode, and Codex require explicit selection. OpenAI calls through `claw`
 can use an API key or, when configured, the OAuth token from a Codex CLI ChatGPT login;
 that credential reuse does not make the Codex delegate the execution

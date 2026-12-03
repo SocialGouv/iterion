@@ -125,7 +125,9 @@ export default function FallbacksFields({ value, onChange }: Props) {
                 label="Backend"
                 value={fb.backend ?? ""}
                 onChange={(v) => patch(i, { backend: v || undefined })}
-                options={BACKEND_OPTIONS}
+                options={BACKEND_OPTIONS.map((o) =>
+                  o.value === "" ? { value: "", label: "(inherits the node's backend)" } : o,
+                )}
                 help="Empty inherits this node's backend."
               />
               <TextField

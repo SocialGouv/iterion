@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { FallbackDecl } from "@/api/types";
+import { BACKEND_UNSET_LABEL } from "@/lib/dslOptions";
 import FallbacksFields from "./FallbacksFields";
 
 afterEach(cleanup);
@@ -28,6 +29,18 @@ describe("FallbacksFields", () => {
     expect(
       (screen.getByDisplayValue("openai-codex/gpt-5.6-terra") as HTMLInputElement).value,
     ).toBe("openai-codex/gpt-5.6-terra");
+  });
+
+  it("labels a route's empty backend as inheriting the node's, not as the host's call", () => {
+    wrap(
+      <FallbacksFields
+        value={[{ name: "api", model: "openai/gpt-5.5" }]}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("option", { name: "(inherits the node's backend)" })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: BACKEND_UNSET_LABEL })).toBeNull();
+    expect(screen.getByRole("option", { name: "pi (deprecated)" })).toBeTruthy();
   });
 
   it("adds a named route through onChange", () => {

@@ -9,8 +9,11 @@ Lookups are exact; existing callers retain their normalization policy.
 ## Shape and scope
 
 [registry.json](../pkg/backend/backendcaps/registry.json) has one row for each
-of the seven backends: `claude_code`, `claw`, `codex`, `pi`, `grok`, `kimi`,
-`opencode`. Each cell has a stable name, axis, verdict, evidence (repository
+of the seven registered backends: `claude_code`, `claw`, `codex`, `pi`, `grok`,
+`kimi`, `opencode`. A row records what is wired, not a choice of peers: `claw`
+is the only harness, `claude_code` a frozen bridge whose row only moves toward
+a typed refusal (pinned by `claude_code_freeze_test.go`), and the five others
+retire in v8 ([ADR-178](adr/178-claw-is-the-only-harness.md)). Each cell has a stable name, axis, verdict, evidence (repository
 file:line at the seed commit, or test name), and optional scope detail.
 The inventory records three different observations:
 
@@ -73,8 +76,9 @@ The axes reference the still-open work in
 resume, fork, session, MCP, subagents, workspace commands, allowed tools,
 bundle skills, image/presence, proxy/SSRF, metering, interaction and provider
 routing. **None of its 19 sub-issues is implemented or closed by this seed.**
-The claw ↔ claude_code doctrine is already settled; extending it to the five
-CLI-agent backends remains the epic's decision.
+The doctrine is settled by [ADR-178](adr/178-claw-is-the-only-harness.md):
+claw is the only harness, so no axis is closed by wiring a CLI delegate — the
+five CLI-agent backends retire in v8, and `claude_code` is frozen.
 
 ## Enumeration inventory
 
@@ -176,8 +180,8 @@ therefore **not edited**. Its stale future wording can be replaced with:
 
 > The seven shipped backend registrations include opencode. The declarative
 > capability registry records their existing implementation and proof cells;
-> it does not extend the claw ↔ claude_code parity doctrine to the five
-> CLI-agent backends. That doctrine and the 19 sub-issues remain open.
+> it extends no doctrine to the five CLI-agent backends, which ADR-178
+> retires in v8. The 19 sub-issues remain open.
 
 No issue is closed, no claim is posted remotely, and no commit is created.
 

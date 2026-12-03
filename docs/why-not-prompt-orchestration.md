@@ -109,7 +109,7 @@ Any **yes** → write a `.bot`. All **no** → a Claude Code session with sub-ag
 
 ## The hybrid path
 
-The choice isn't binary. Iterion *welcomes* dynamic sub-agent orchestration **inside** a node — `backend: claude_code` lets the executing agent decide internally which sub-agents to spawn, which files to read, and which commands to run. The structural envelope (graph, budget, schemas, checkpoint, worktree, permissions, and optional sandbox) wraps a freely-orchestrating interior.
+The choice isn't binary. Iterion *welcomes* dynamic sub-agent orchestration **inside** a node — `backend: claw` with `reasoning_effort: ultracode` lets the executing agent decide internally which sub-agents to spawn, which files to read, and which commands to run. The structural envelope (graph, budget, schemas, checkpoint, worktree, permissions, and optional sandbox) wraps a freely-orchestrating interior.
 
 The maintained improvement fleet now leans especially hard into that hybrid: a
 small graph places the domain's deterministic verification, scope, and termination

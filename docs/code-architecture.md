@@ -323,16 +323,17 @@ container through the hidden `__claw-runner`
 ([ADR-029](adr/029-sandboxed-claw-via-hidden-claw-runner-ndjson-ipc.md)), and
 codemode is a property of this loop that a CLI delegate refuses
 ([ADR-165](adr/165-codemode-runs-the-models-code-in-a-child-process-behind-the-tool-door.md)).
-The CLI delegates — `claude_code` as a legacy bridge, then codex, pi, kimi,
-grok and opencode — are a lower support tier.
+The CLI delegates are a legacy bridge, not a second tier: `claude_code` is
+frozen until v9, and codex, pi, kimi, grok and opencode retire in v8
+([ADR-178](adr/178-claw-is-the-only-harness.md)).
 
-The written record is catching up: the ADR is
-[#3454](https://github.com/SocialGouv/iterion/issues/3454), the declared tier
-in `backendcaps` and its consumers
-[#3455](https://github.com/SocialGouv/iterion/issues/3455), the rules after
-the fold [#3466](https://github.com/SocialGouv/iterion/issues/3466). Until
-they land, `backendcaps`' detection order still prefers `claude_code`, and
 `AGENTS.md`, [backends.md](backends.md),
 [backend-capability-registry.md](backend-capability-registry.md) and
-[philosophy.md](philosophy.md#backend-parity--claw--claude_code-pre-arbitrated)
-still state claw↔claude_code parity.
+[philosophy.md](philosophy.md#backend-doctrine--claw-is-the-only-harness-pre-arbitrated)
+state that doctrine, and `internal/docsguard` holds the teaching pages to it.
+What has not landed yet is the code: `backendcaps`' detection order still
+prefers `claude_code` until an unset backend resolves to claw in the v9 train
+([#3461](https://github.com/SocialGouv/iterion/issues/3461)), the Tier A
+unregistration is [#3455](https://github.com/SocialGouv/iterion/issues/3455),
+and the rules after the fold are
+[#3466](https://github.com/SocialGouv/iterion/issues/3466).

@@ -5,7 +5,7 @@ native harness. Leaves, one line each:
 
 | Leaf | Read it when |
 |---|---|
-| [backend-selection.md](backend-selection.md) | Wrong backend or wiring a new one. |
+| [backend-selection.md](backend-selection.md) | Wrong backend; leaving a bridge. |
 | [Capability registry](../../backend-capability-registry.md) | Backend facts, unchanged seed, derived enumerations and mutation witnesses. |
 | [gateway.md](gateway.md) | Serving `openai_compatible/…`: catalog, price feed seats (platform/org/team), declarations, accepted efforts, refusals, images; [image-acceptance](image-acceptance.md). |
 | [key-pools.md](key-pools.md) | Named credential pools attached per scope, the fallback strategy, an entry that never serves, debugging the margins (ADR-164). |

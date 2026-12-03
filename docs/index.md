@@ -33,7 +33,7 @@ features:
     linkText: Learn the DSL
   - icon: 🤝
     title: Multi-agent, multi-model
-    details: Mix providers and backends per node — a plan from one model reviewed by another. Claude Code, in-process claw, `pi`, Kimi, and Grok, with credential auto-detection.
+    details: Mix providers and models per node — a plan from one model reviewed by another — on claw, the in-process harness, with credential auto-detection.
     link: /backends
     linkText: Backends & routing
   - icon: 🛡️
@@ -94,8 +94,10 @@ agent plan:
   system: plan_system
 
 agent implement:
-  backend: "claude_code"
+  backend: "claw"
+  model: "anthropic/claude-sonnet-4-6"
   system: implement_system
+  tools: [read_file, file_edit, write_file, bash, glob, grep]
 
 judge review:
   model: "anthropic/claude-sonnet-4-6"

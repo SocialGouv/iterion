@@ -314,15 +314,17 @@ workflow gated:
 
 ## 7. Delegation (coding-agent CLIs)
 
-Pin `backend` to run the node through an external coding-agent CLI instead of
-leaving executor selection to credential detection. `claude_code`, `codex`,
-`pi`, `kimi`, `grok`, and `opencode` are supported delegates; all but `claude_code` are
-explicit opt-ins. A separate `model:` pin is optional and does not select the
-backend.
+An implementer runs on `claw`, the only harness
+([ADR-178](../adr/178-claw-is-the-only-harness.md)): pin `backend: "claw"`
+rather than leaving executor selection to credential detection, which still
+prefers the `claude_code` bridge where its OAuth is present. The node's
+`tools:` list is its whole tool surface. A separate `model:` pin does not
+select the backend.
 
 ```iter fragment
 agent implementer:
-  backend: "claude_code"
+  backend: "claw"
+  model: "anthropic/claude-sonnet-4-6"
   input: task_input
   output: task_output
   system: impl_system
@@ -333,12 +335,12 @@ agent implementer:
 ```
 
 **Key points:**
-- `backend: "claude_code"`, `codex`, `pi`, `kimi`, `grok`, and `opencode` select supported coding-agent CLIs with different capability boundaries. For an in-process review, set both `backend: "claw"` and a model such as `model: "openai/gpt-5.4-mini"`.
+- Delegation to an external coding-agent CLI is a legacy bridge: `claude_code` is frozen until v9, and `codex`, `pi`, `kimi`, `grok` and `opencode` are deprecated and retire in v8. A node still on one moves to `claw` through `fallbacks:` or a per-node override.
 - Delegation supports `interaction` (forwarding human input to the subprocess)
 - `readonly: true` marks the node as non-mutating for workspace safety
 - Multiple mutating delegates cannot run in parallel (workspace safety constraint)
 - A `tools:` list uses the snake_case built-in names; it constrains `claw`
-  and is inert on CLI backends, which keep their full native toolset
+  and is inert on the CLI bridges, which keep their full native toolset
 
 ---
 
@@ -380,9 +382,11 @@ judge verify:
   output: verify_output
 
 agent fixer:
-  backend: "claude_code"
+  backend: "claw"
+  model: "${MODEL:-anthropic/claude-sonnet-4-6}"
   input: fix_input
   output: fix_output
+  tools: [read_file, file_edit, write_file, bash, glob, grep]
 
 workflow ci_fix:
   entry: fixer
@@ -420,7 +424,8 @@ Fork a session to let multiple readonly agents extract information without consu
 dsl: 2
 
 agent worker:
-  backend: "claude_code"
+  backend: "claw"
+  model: "anthropic/claude-sonnet-4-6"
   session: fresh
   tools: [read_file, file_edit, write_file, bash]
 
@@ -428,13 +433,15 @@ router extract_router:
   mode: fan_out_all
 
 agent summarizer:
-  backend: "claude_code"
+  backend: "claw"
+  model: "anthropic/claude-sonnet-4-6"
   session: fork
   readonly: true
   tools: [read_file, glob, grep]
 
 agent commit_namer:
-  backend: "claude_code"
+  backend: "claw"
+  model: "anthropic/claude-sonnet-4-6"
   session: fork
   readonly: true
   tools: [read_file, bash]
