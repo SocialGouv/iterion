@@ -154,11 +154,29 @@ func (r *Runner) awaitWarm(ctx context.Context, msg *queue.RunMessage, held *run
 	// Subscribed before the hold is recorded: once the hold reads live, a
 	// request that finds no subscriber means its runner is gone.
 	requests := make(chan warmRequest, 8)
+	// closed is set once the hold has ended, under reqMu: a request the
+	// transport delivers after that — its handler racing the subject's
+	// close — is refused at once rather than queued where nobody reads.
+	var (
+		reqMu  sync.Mutex
+		closed bool
+	)
 	unsubscribe, err := r.warmTransport.SubscribeWarm(ctx, msg.RunID, store.LeaseIdentity{TenantID: msg.TenantID, Pool: msg.RunnerPool}, func(cmd queue.WarmCommand, reply func(queue.WarmReply)) {
-		select {
-		case requests <- warmRequest{cmd: cmd, reply: reply}:
+		reqMu.Lock()
+		refusal := ""
+		switch {
+		case closed:
+			refusal = "the run is no longer held warm"
 		default:
-			reply(queue.WarmReply{Outcome: queue.WarmRefused, Error: "the warm holder is busy"})
+			select {
+			case requests <- warmRequest{cmd: cmd, reply: reply}:
+			default:
+				refusal = "the warm holder is busy"
+			}
+		}
+		reqMu.Unlock()
+		if refusal != "" {
+			reply(queue.WarmReply{Outcome: queue.WarmRefused, Error: refusal})
 		}
 	})
 	if err != nil {
@@ -170,6 +188,9 @@ func (r *Runner) awaitWarm(ctx context.Context, msg *queue.RunMessage, held *run
 	// finds the run already moved.
 	defer func() {
 		unsubscribe()
+		reqMu.Lock()
+		closed = true
+		reqMu.Unlock()
 		for {
 			select {
 			case req := <-requests:

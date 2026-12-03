@@ -586,3 +586,33 @@ func TestWarmHold_aContinuationReassertsTheDeliverysPlaces(t *testing.T) {
 		})
 	}
 }
+
+// A request the transport delivers as the hold ends — its handler called
+// after the subject closed and the leftovers were refused — is answered at
+// once: never left in a queue nobody reads, where its caller would wait out
+// its timeout before falling back.
+func TestWarmHold_aRequestDeliveredAfterTheHoldEndedIsAnswered(t *testing.T) {
+	g := newWarmRig(t, "run-warm-late-request", "15m")
+	done := g.start(context.Background())
+	g.awaitHeld()
+	g.fake.mu.Lock()
+	handler := g.fake.subs[g.msg.RunID]
+	g.fake.mu.Unlock()
+	if handler == nil {
+		t.Fatal("the holder did not subscribe its warm subject")
+	}
+	if err := g.r.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	_ = g.wait(done)
+	got := make(chan queue.WarmReply, 1)
+	handler(queue.WarmCommand{Kind: queue.WarmAnswer, Answers: map[string]any{"ok": true}, ExpectedCASVersion: g.run().CASVersion}, func(r queue.WarmReply) { got <- r })
+	select {
+	case r := <-got:
+		if r.Outcome != queue.WarmRefused {
+			t.Fatalf("late request answered %+v, want refused", r)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("a request delivered after the hold ended was never answered")
+	}
+}
