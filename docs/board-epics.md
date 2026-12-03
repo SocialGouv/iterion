@@ -167,6 +167,8 @@ means *what is left*.
 3. Attach it as a sub-issue of its epic (`gh issue edit` in the UI, or
    `addSubIssue`).
 4. `task board:epics:sync` — it must say `board is consistent`.
+   A follow-up a chantier opens also carries `debt:caused` or `debt:revealed`
+   and `Refs #<anchor>` ([debt balance](agents/workflow/debt-balance.md)).
 5. Closing it later? Update its epic's **`Latest`**. Picking up the next one?
    Update its **`Next`**.
 
