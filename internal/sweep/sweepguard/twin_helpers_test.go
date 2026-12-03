@@ -38,7 +38,7 @@ const minTwinFiles = 4000
 
 // twinSite is one top-level declaration: where it sits and its name.
 type twinSite struct {
-	dir  string // repository-relative package directory
+	pkg  string // repository-relative package directory, then the package clause
 	file string // repository-relative file
 	name string // a method reads (Recv).Name
 }
@@ -46,7 +46,11 @@ type twinSite struct {
 // TestNoTestHelperIsCopiedAcrossPackages refuses a top-level declaration of a
 // _test.go file — a function, a method, a type, or a package-level var or
 // const with a value — whose source text is byte-identical to one in a test
-// file of a DIFFERENT package directory under bots/, pkg/ or internal/sweep/.
+// file of a DIFFERENT package under bots/, pkg/ or internal/sweep/. A
+// directory's external test package (package x_test) is a package of its
+// own: it sees what package x's test files export (export_test.go), so a
+// copy between the two is a twin too. Two copies in one package can only be
+// files of exclusive build constraints, which no build compiles together.
 //
 // A test helper cannot be imported across packages, so a copy is the only
 // way two packages share one, and a list or rule edited in one copy changes
@@ -84,7 +88,7 @@ func TestNoTestHelperIsCopiedAcrossPackages(t *testing.T) {
 				if len(body) < twinFloor && !rule {
 					return
 				}
-				bySource[body] = append(bySource[body], twinSite{dir: path.Dir(rel), file: rel, name: name})
+				bySource[body] = append(bySource[body], twinSite{pkg: path.Dir(rel) + " " + f.Name.Name, file: rel, name: name})
 			}
 			for _, decl := range f.Decls {
 				switch d := decl.(type) {
@@ -122,11 +126,11 @@ func TestNoTestHelperIsCopiedAcrossPackages(t *testing.T) {
 	seen := map[string]bool{}
 	var twins []string
 	for source, sites := range bySource {
-		dirs := map[string]bool{}
+		pkgs := map[string]bool{}
 		for _, s := range sites {
-			dirs[s.dir] = true
+			pkgs[s.pkg] = true
 		}
-		if len(dirs) < 2 {
+		if len(pkgs) < 2 {
 			continue
 		}
 		where := make([]string, 0, len(sites))
