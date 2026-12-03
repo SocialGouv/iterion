@@ -141,6 +141,9 @@ schema collect_output:
   code: string
   reason: string
   open_count: int
+  ## Always []: the board a degraded run hands the report (it records no
+  ## escalation).
+  no_board: json
 
 schema delta_output:
   ok: bool
@@ -184,6 +187,10 @@ schema board_diff_input:
 schema board_diff_output:
   has_missing: bool
   missing: json
+
+schema report_input:
+  ## The board as last read: the escalations it holds are the ones recorded.
+  board: json
 
 schema report_output:
   ok: bool
@@ -407,7 +414,7 @@ tool collect:
     pre = json.load(open(os.path.join(scratch, 'preflight.json'), encoding='utf-8'))
     state = json.load(open(os.path.join(scratch, 'state.json'), encoding='utf-8'))
     repo = pre['repo']
-    out = {'ok': True, 'degraded': False, 'code': '', 'reason': '', 'open_count': 0}
+    out = {'ok': True, 'degraded': False, 'code': '', 'reason': '', 'open_count': 0, 'no_board': []}
 
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, *a, **k):
@@ -447,7 +454,10 @@ tool collect:
             collected['errors'].append(source + ' open: ' + str(ans.get('code')) + ': ' + str(ans.get('reason'))[:300])
             continue
         if state.get('cursor'):
-            status, ans = ask({'kind': 'alerts', 'source': source, 'states': ['fixed', 'dismissed', 'auto_dismissed'], 'updated_since': state['cursor']})
+            ## The terminal states each producer has: code scanning knows no
+            ## auto_dismissed, and the forge refuses a read that names it.
+            left_states = ['fixed', 'dismissed'] + (['auto_dismissed'] if source == 'dependabot' else [])
+            status, ans = ask({'kind': 'alerts', 'source': source, 'states': left_states, 'updated_since': state['cursor']})
             if status == 200 and isinstance(ans.get('alerts'), list):
                 collected['left'] += ans['alerts']
             else:
@@ -731,6 +741,19 @@ tool escalate_diff:
   input: board_diff_input
   output: board_diff_output
 
+## escalate_verify — the fan-out's collector, best_effort: a failed filing
+## does not fail the run (the dismissals of this run must still reach the
+## state). It reads the board back, and report records as escalated only
+## the alerts whose issue is really there: a failed filing is filed again
+## next run.
+tool escalate_verify:
+  action: board.issue.list
+  params:
+    label: "{{vars.board_label}}"
+  timeout: 30s
+  await: best_effort
+  capabilities: [board.read]
+
 tool escalate_create:
   action: board.issue.create
   params:
@@ -761,14 +784,21 @@ tool report:
     delta = json.load(open(os.path.join(scratch, 'delta.json'), encoding='utf-8')) if os.path.exists(os.path.join(scratch, 'delta.json')) else None
     dis = json.load(open(os.path.join(scratch, 'dismissals.json'), encoding='utf-8')) if os.path.exists(os.path.join(scratch, 'dismissals.json')) else None
     esc = json.load(open(os.path.join(scratch, 'escalations.json'), encoding='utf-8')) if os.path.exists(os.path.join(scratch, 'escalations.json')) else []
+    board = {{input.board}}
+    if isinstance(board, str):
+        board = json.loads(board) if board.strip() else []
+    board_text = json.dumps(board).replace('-->', ' -->')
+    filed = [it for it in esc if ('yellow-card:' + it['id'] + ' ') in board_text]
+    unfiled = [it for it in esc if it not in filed]
     now = datetime.datetime.now(datetime.timezone.utc)
     out = {'ok': False, 'issue_url': '', 'code': '', 'reason': ''}
     degraded = bool(col.get('errors'))
 
-    ## The escalations filed this run go into the state: the board answered
-    ## before this node ran (escalate_create precedes it).
+    ## Only the escalations the board really holds go into the state (the
+    ## board was read back after the filings); one whose filing failed is
+    ## filed again next run.
     if not degraded:
-        for it in esc:
+        for it in filed:
             state['escalated'].setdefault(it['id'], {'at': now.strftime('%Y-%m-%dT%H:%M:%SZ'), 'run': run_url})
 
     alerts = delta['alerts'] if delta else state['alerts']
@@ -789,6 +819,9 @@ tool report:
 
     latest = {}
     for an in col.get('analyses') or []:
+        ## An upload the forge rejected (error set) keeps no channel alive.
+        if an.get('error'):
+            continue
         k = (an.get('tool', ''), an.get('category', ''))
         if an.get('created_at', '') > latest.get(k, ''):
             latest[k] = an.get('created_at', '')
@@ -828,8 +861,10 @@ tool report:
             lines += ['', '## Proposed dismissals' + (' (dry_run: none made)' if dis.get('mode') != 'enforce' else ''), '']
             for i, p in sorted(props.items()):
                 lines.append('- ' + i + ' — `' + p['reason'] + '` (' + p['expected_severity'] + '): ' + p['note'])
-    if esc:
-        lines.append('- Escalated to the board: ' + ', '.join(it['id'] for it in esc))
+    if filed:
+        lines.append('- Escalated to the board: ' + ', '.join(it['id'] for it in filed))
+    if unfiled and not degraded:
+        lines.append('- Not filed on the board this run (filed again next run): ' + ', '.join(it['id'] for it in unfiled))
     if state['unconfirmed']:
         lines += ['', '## Dismissals to re-read by a person (answer lost)', ''] + ['- ' + i for i in sorted(state['unconfirmed'])]
     body = '\n'.join(lines) + '\n\n<!-- yellow-card:report -->\n'
@@ -872,6 +907,7 @@ tool report:
     out['issue_url'] = issue.get('html_url', '')
     finish('', 'posture issue ' + out['issue_url'])
   language: py
+  input: report_input
   output: report_output
 
 ## save_state — state.json pushed on the lease's sha: a run that lost the
@@ -993,7 +1029,9 @@ workflow security_posture:
   lease -> lease_lost when not ok
 
   ## A degraded collection decides nothing: straight to the report.
-  collect -> report when degraded
+  collect -> report when degraded with {
+    board: "{{outputs.collect.no_board}}"
+  }
 
   collect -> delta when not degraded
 
@@ -1022,11 +1060,17 @@ workflow security_posture:
 
   escalate_diff -> escalate_each when has_missing
 
-  escalate_diff -> report when not has_missing
+  escalate_diff -> report when not has_missing with {
+    board: "{{outputs.escalate_list.data}}"
+  }
 
   escalate_each -> escalate_create
 
-  escalate_create -> report
+  escalate_create -> escalate_verify
+
+  escalate_verify -> report with {
+    board: "{{outputs.escalate_verify.data}}"
+  }
 
   ## The state is saved whatever the report's fate (save_output).
   report -> save_state

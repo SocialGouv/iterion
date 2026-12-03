@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/SocialGouv/iterion/internal/gittest"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
@@ -43,6 +44,7 @@ type ypWorld struct {
 	dismissAns func(items []map[string]any) (int, map[string]any)
 	issues     []map[string]any
 	board      []map[string]any
+	boardFail  map[string]bool // alert ids whose board filing fails
 	run        int
 }
 
@@ -108,6 +110,16 @@ func (w *ypWorld) serve(rw http.ResponseWriter, r *http.Request) {
 				return
 			}
 			states, _ := body["states"].([]any)
+			// The states the GitHub adapter accepts per source
+			// (pkg/forge/github/security_alerts.go codeScanningState,
+			// dependabotState): code scanning has no auto_dismissed, and
+			// the server answers such a read as a forge error.
+			for _, st := range states {
+				if st == "auto_dismissed" && src == "code_scanning" {
+					reply(502, map[string]any{"error_code": "security_alerts_forge_error", "error": `github: Code scanning has no "auto_dismissed" state`})
+					return
+				}
+			}
 			list := w.open[src]
 			if len(states) > 0 && states[0] != "open" {
 				list = w.left[src]
@@ -231,7 +243,7 @@ func (w *ypWorld) posture(over map[string]any, classify func(batch []any) []any)
 		return out
 	}
 	if truthy(step("collect", nil)["degraded"]) {
-		step("report", nil)
+		step("report", map[string]any{"board": []any{}})
 		step("save_state", nil)
 		return out
 	}
@@ -253,10 +265,13 @@ func (w *ypWorld) posture(over map[string]any, classify func(batch []any) []any)
 		missing, _ := diff["missing"].([]any)
 		for _, m := range missing {
 			item, _ := m.(map[string]any)
+			if id, _ := item["id"].(string); w.boardFail[id] {
+				continue // escalate_create failed for this item; the best_effort collector runs on
+			}
 			w.board = append(w.board, item) // escalate_create, per item
 		}
 	}
-	step("report", nil)
+	step("report", map[string]any{"board": w.board}) // escalate_verify's read, or escalate_list's
 	step("save_state", nil)
 	return out
 }
@@ -507,11 +522,16 @@ func TestSecurityPosture_TheGraphRoutesAsTheRunAssumes(t *testing.T) {
 		{"delta", "merge_triage", "has_batch", true},
 		{"merge_triage", "triage_mismatch", "ok", true},
 		{"report", "save_state", "", false},
+		{"escalate_create", "escalate_verify", "", false},
+		{"escalate_verify", "report", "", false},
 		{"save_state", "report_not_written", "report_not_written", false},
 	} {
 		if !has(c.from, c.to, c.cond, c.negated) {
 			t.Errorf("no edge %s -> %s on %q (negated=%v)", c.from, c.to, c.cond, c.negated)
 		}
+	}
+	if n, ok := wf.Nodes["escalate_verify"].(*ir.ToolNode); !ok || n.AwaitMode != ir.AwaitBestEffort {
+		t.Fatalf("escalate_verify is not a best_effort collector: a failed filing would fail the run before the state is saved")
 	}
 	if n, ok := wf.Nodes["triage"].(*ir.AgentNode); !ok || strings.Contains(strings.Join(n.Tools, ","), "bash") {
 		t.Fatalf("triage is not a read-only agent: %+v", wf.Nodes["triage"])
@@ -548,4 +568,57 @@ func TestSecurityPosture_AnEscalationIsFiledOnce(t *testing.T) {
 			t.Fatalf("board = %v, want nothing filed again: the state remembers the escalation", w.board)
 		}
 	})
+}
+
+// A channel is alive only through uploads the forge accepted: an analysis
+// that carries an error says the scanner ran and its result was refused, so
+// an expected channel whose recent uploads all errored is never reported
+// fresh.
+//
+// Mutation witnessed: the errored analyses counted in the report → red.
+func TestSecurityPosture_AnErroredUploadKeepsNoChannelAlive(t *testing.T) {
+	w := newYPWorld(t)
+	w.analyses = []map[string]any{
+		{"tool": "Trivy", "category": "fs", "created_at": time.Now().UTC().Format(time.RFC3339), "error": "the SARIF upload was rejected"},
+		{"tool": "govulncheck", "category": "go", "created_at": time.Now().UTC().Format(time.RFC3339)},
+	}
+	out := w.posture(map[string]any{"expected_channels": []any{
+		map[string]any{"tool": "Trivy"}, map[string]any{"tool": "govulncheck"},
+	}}, nil)
+	if out["save_state"]["outcome"] != "done" {
+		t.Fatalf("run = %v, want done", out)
+	}
+	body, _ := w.issues[0]["body"].(string)
+	if !strings.Contains(body, "| Trivy | * | never observed |") || !strings.Contains(body, "| govulncheck | * | fresh |") {
+		t.Fatalf("channel table does not tell the errored Trivy upload from the good govulncheck one:\n%s", body)
+	}
+}
+
+// A board filing that fails does not fail the run: the collector of the
+// filings is best_effort, so the dismissals already made reach the state,
+// and the alert whose filing failed is not recorded as escalated, so the
+// next run files it.
+//
+// Mutation witnessed: report recording every escalation instead of the ones
+// the board holds → red (the failed filing is never retried).
+func TestSecurityPosture_AFailedFilingLosesNoDismissal(t *testing.T) {
+	w := newYPWorld(t)
+	w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "tests/a.js"), ypAlert("code_scanning", 2, "critical", "src/x.js")}
+	w.boardFail = map[string]bool{"code_scanning:2": true}
+	out := w.posture(map[string]any{"security_alerts_mode": "enforce"}, classifyAs(map[string][2]string{"code_scanning:2": {"unknown", ""}}))
+	if out["save_state"]["outcome"] != "done" {
+		t.Fatalf("run with a failed filing = %v, want done", out["save_state"])
+	}
+	st := w.state()
+	if d, _ := st["dismissed"].(map[string]any); d["code_scanning:1"] == nil {
+		t.Fatalf("the enforce dismissal was lost with the failed filing: %v", st["dismissed"])
+	}
+	if e, _ := st["escalated"].(map[string]any); e["code_scanning:2"] != nil {
+		t.Fatalf("escalated = %v, want the failed filing NOT recorded", e)
+	}
+	w.boardFail = nil
+	w.posture(map[string]any{"security_alerts_mode": "enforce"}, nil)
+	if len(w.board) != 1 {
+		t.Fatalf("board after the next run = %v, want the failed filing filed again", w.board)
+	}
 }
