@@ -42,7 +42,10 @@ func (s *FilesystemRunStore) ListAliveRunsForTeam(ctx context.Context, teamID st
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		_, run, err := ObserveRun(ctx, s, id)
+		// A listed record (ObserveListedRun): the header is observed without
+		// the run's write lock, so one writer holding it neither stalls the
+		// backstop nor fails it after the lock's timeout.
+		listed, err := ObserveListedRun(ctx, s, id)
 		if err != nil {
 			// A concurrent completed deletion is harmless. An existing incomplete or
 			// corrupt directory remains unknown, even when the read says not found.
@@ -54,6 +57,7 @@ func (s *FilesystemRunStore) ListAliveRunsForTeam(ctx context.Context, teamID st
 			}
 			return nil, fmt.Errorf("store: alive team runs: read run %s: %w", id, err)
 		}
+		run := listed.Run
 		if run.ID != id {
 			return nil, fmt.Errorf("store: alive team runs: run %s has inconsistent identity %q", id, run.ID)
 		}
