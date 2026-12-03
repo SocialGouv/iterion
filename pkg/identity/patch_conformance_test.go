@@ -411,6 +411,31 @@ func runPatchSuite(t *testing.T, s Store) {
 		}
 	})
 
+	t.Run("team: the platform overrides round-trip apart from the team's own caps", func(t *testing.T) {
+		own, conc, rate := 3, 500, -1
+		if _, err := s.PatchTeam(ctx, "pt1", TeamPatch{MaxConcurrentRuns: &own}); err != nil {
+			t.Fatalf("set the team's own cap: %v", err)
+		}
+		got, err := s.PatchTeam(ctx, "pt1", TeamPatch{MaxConcurrentRunsOverride: &conc, LaunchRatePerMinOverride: &rate})
+		if err != nil {
+			t.Fatalf("set the overrides: %v", err)
+		}
+		if got.MaxConcurrentRunsOverride != 500 || got.LaunchRatePerMinOverride != -1 || got.MaxConcurrentRuns != 3 {
+			t.Fatalf("overrides = %+v; want 500 and -1 beside the team's own 3", got)
+		}
+		name := "Overrides Kept"
+		if _, err = s.PatchTeam(ctx, "pt1", TeamPatch{Name: &name}); err != nil {
+			t.Fatalf("rename: %v", err)
+		}
+		if got, err = s.GetTeam(ctx, "pt1"); err != nil || got.MaxConcurrentRunsOverride != 500 || got.LaunchRatePerMinOverride != -1 {
+			t.Fatalf("read back after an unrelated patch = %+v, %v; want both overrides", got, err)
+		}
+		zero := 0
+		if got, err = s.PatchTeam(ctx, "pt1", TeamPatch{MaxConcurrentRunsOverride: &zero}); err != nil || got.MaxConcurrentRunsOverride != 0 || got.LaunchRatePerMinOverride != -1 || got.MaxConcurrentRuns != 3 {
+			t.Fatalf("clearing one override = %+v, %v; want it alone at 0", got, err)
+		}
+	})
+
 	t.Run("team: an empty patch reads back rather than erroring", func(t *testing.T) {
 		got, err := s.PatchTeam(ctx, "pt2", TeamPatch{})
 		if err != nil {

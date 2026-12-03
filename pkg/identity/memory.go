@@ -583,6 +583,12 @@ func (m *MemoryStore) PatchTeam(_ context.Context, id string, p TeamPatch) (Team
 	if p.MonthlyCostCapUSD != nil {
 		cur.MonthlyCostCapUSD = *p.MonthlyCostCapUSD
 	}
+	if p.MaxConcurrentRunsOverride != nil {
+		cur.MaxConcurrentRunsOverride = *p.MaxConcurrentRunsOverride
+	}
+	if p.LaunchRatePerMinOverride != nil {
+		cur.LaunchRatePerMinOverride = *p.LaunchRatePerMinOverride
+	}
 	cur.UpdatedAt = time.Now().UTC()
 	m.teams[id] = cur
 	return cur, nil

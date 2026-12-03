@@ -154,8 +154,9 @@ their settings).`,
 // orgLimitDefaultsFromEnv reads the platform-wide launch limits
 // applied to teams without a per-org override. Unset / invalid /
 // zero values mean "no limit" — the safe default for existing
-// deployments. Per-org overrides live on the Team document and are
-// managed via PATCH /api/admin/orgs/{id}.
+// deployments. A team's own executor caps (the org admin's) stay under
+// these defaults; the platform lifts one past them through the team's
+// caps override (PUT /api/admin/teams/{id}/caps-override).
 //
 // The fork review lane's per-contributor bound is the exception
 // (ADR-162 Q4): its platform default is 20 runs / $20, because it is

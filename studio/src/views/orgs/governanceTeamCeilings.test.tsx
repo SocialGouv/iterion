@@ -134,6 +134,15 @@ describe("GovernanceTab per-team monthly ceilings", () => {
     expect(screen.queryByText("used: $0.00")).toBeNull();
   });
 
+  it("names the platform override of an executor cap", async () => {
+    state.teams = [
+      { id: "t1", name: "alpha", slug: "alpha", status: "active", max_concurrent_runs: 3, max_concurrent_runs_override: 50, launch_rate_per_min_override: -1 },
+    ];
+    renderTab(true);
+    expect(await screen.findByText("platform override: 50")).toBeTruthy();
+    expect(screen.getByText("platform override: unbounded")).toBeTruthy();
+  });
+
   it("keeps the ceilings editable when the usage fetch fails", async () => {
     state.usage.mockImplementation(async () => {
       throw new Error("usage down");

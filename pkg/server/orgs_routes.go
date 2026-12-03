@@ -218,9 +218,10 @@ func (s *Server) handleUpdateOrgTeamCaps(w http.ResponseWriter, r *http.Request)
 //
 //   - The executor caps may not lift the team past the layer above it: a
 //     value above it is refused, and so is an explicit unbounded (-1)
-//     whatever the layer above says — written while no platform default is
-//     set it would change nothing, then keep the team unbounded past a
-//     default set later. Lifting a cap stays super-admin (#3753).
+//     whatever the layer above says. The resolver holds the team's own
+//     value under a platform default set later anyway (foldExecutorCap);
+//     refusing here says so at the write. Lifting a cap is the platform's
+//     override (PUT /api/admin/teams/{id}/caps-override, #3753).
 //   - A monthly ceiling may not exceed the org's own monthly limit: a
 //     ceiling above its envelope could never bind. -1, no ceiling at the
 //     team, is always allowed: the org's limit still holds the team.
@@ -242,10 +243,10 @@ func (s *Server) teamCapsClamp(org identity.Org, p identity.TeamPatch) string {
 			continue
 		}
 		if *c.v < 0 {
-			return fmt.Sprintf("%s -1 (unbounded) is a platform admin's to set — 0 inherits the platform default", c.name)
+			return fmt.Sprintf("%s -1 (unbounded) is a platform admin's to set, through the team's caps override — 0 inherits the platform default", c.name)
 		}
 		if l := above(c.field); l.exceeds(float64(*c.v)) {
-			return fmt.Sprintf("%s %d exceeds the platform ceiling %d — a platform admin must raise it", c.name, *c.v, l.runs())
+			return fmt.Sprintf("%s %d exceeds the platform ceiling %d — a platform admin lifts it through the team's caps override", c.name, *c.v, l.runs())
 		}
 	}
 	if p.MonthlyRunQuota != nil && *p.MonthlyRunQuota > 0 {

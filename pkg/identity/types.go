@@ -294,6 +294,15 @@ type Team struct {
 	// LaunchRatePerMin caps run-launch requests per minute (token
 	// bucket, burst = the same value).
 	LaunchRatePerMin int `bson:"launch_rate_per_min,omitempty" json:"launch_rate_per_min,omitempty"`
+	// MaxConcurrentRunsOverride and LaunchRatePerMinOverride are the
+	// platform's word on the two executor caps above, written by a
+	// super-admin alone (PUT /api/admin/teams/{id}/caps-override). The
+	// team's own value, the org admin's, never lifts the team past the
+	// platform default, even one set after it was written; an override
+	// does, and it wins over the team's own value. 0 is no override; a
+	// negative value is explicitly unbounded; a positive value is the cap.
+	MaxConcurrentRunsOverride int `bson:"max_concurrent_runs_override,omitempty" json:"max_concurrent_runs_override,omitempty"`
+	LaunchRatePerMinOverride  int `bson:"launch_rate_per_min_override,omitempty" json:"launch_rate_per_min_override,omitempty"`
 	// MonthlyRunQuota and MonthlyCostCapUSD are the team's CEILINGS under
 	// its org's monthly budget (ADR-175 D2): the most this team may consume
 	// of the org's month, counted on orgusage.TeamSubject. A ceiling
@@ -967,6 +976,11 @@ type TeamPatch struct {
 	LaunchRatePerMin  *int
 	MonthlyRunQuota   *int
 	MonthlyCostCapUSD *float64
+	// MaxConcurrentRunsOverride / LaunchRatePerMinOverride, when non-nil,
+	// set the platform's override of the executor caps (nil = untouched;
+	// the super-admin caps-override route is the writer).
+	MaxConcurrentRunsOverride *int
+	LaunchRatePerMinOverride  *int
 }
 
 // Empty reports whether the patch would write nothing.
@@ -974,7 +988,8 @@ func (p TeamPatch) Empty() bool {
 	return p.Name == nil && p.Slug == nil && p.OrgID == nil && p.Status == nil &&
 		p.RunnerPool == nil && p.LLMFallback == nil && p.RunVisibility == nil &&
 		p.MaxConcurrentRuns == nil && p.LaunchRatePerMin == nil &&
-		p.MonthlyRunQuota == nil && p.MonthlyCostCapUSD == nil
+		p.MonthlyRunQuota == nil && p.MonthlyCostCapUSD == nil &&
+		p.MaxConcurrentRunsOverride == nil && p.LaunchRatePerMinOverride == nil
 }
 
 // OrgPatch is TeamPatch's org-level twin, for the same reason: the org

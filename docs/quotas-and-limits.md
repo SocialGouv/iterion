@@ -405,10 +405,20 @@ The org admin sets the team fields through
 `launch_rate_per_min`, `monthly_run_quota`, `monthly_cost_cap_usd`), clamped
 by what the layers above the team resolve to: an executor cap may not lift
 the team past the platform default — a value above it is refused, and so is
--1, which would keep the team unbounded past a default set later — and a
-monthly ceiling may not exceed the org's own resolved monthly limit; -1 for
-a ceiling is always allowed. Raising past the platform default
-stays super-admin ([#3753](https://github.com/SocialGouv/iterion/issues/3753)).
+-1 — and a monthly ceiling may not exceed the org's own resolved monthly
+limit; -1 for a ceiling is always allowed. The resolver holds the team's own
+executor caps under the platform default whenever that default was set: a
+value an org admin wrote while no default existed is held at the default
+once one is set ([#4008](https://github.com/SocialGouv/iterion/issues/4008)).
+
+Lifting a team past the platform default is the platform's override, set by
+a super-admin alone through `PUT /api/admin/teams/{id}/caps-override`
+(`max_concurrent_runs_override`, `launch_rate_per_min_override`; `0` clears
+it, `-1` is explicitly unbounded, a positive value is the cap). An override
+wins over the team's own value and over the default, and every write is
+audited as `team.caps_override_set` on the team and its org
+([#3753](https://github.com/SocialGouv/iterion/issues/3753)). The team views
+carry both values, so the org admin sees the override that applies.
 
 A limit this table does NOT carry: **whose credential funds the run**. That
 is a separate question with its own two gates — the org's

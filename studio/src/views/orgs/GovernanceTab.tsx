@@ -499,6 +499,7 @@ function TeamCapsRow({
         ) : (
           capLabel(team.max_concurrent_runs)
         )}
+        <OverrideLine value={team.max_concurrent_runs_override} />
       </Td>
       <Td>
         {canManage ? (
@@ -514,6 +515,7 @@ function TeamCapsRow({
         ) : (
           capLabel(team.launch_rate_per_min)
         )}
+        <OverrideLine value={team.launch_rate_per_min_override} />
       </Td>
       <Td>
         {canManage ? (
@@ -556,6 +558,17 @@ function TeamCapsRow({
         </Td>
       )}
     </Tr>
+  );
+}
+
+// OverrideLine names the platform's override of an executor cap: it, not
+// the value above it, is what the gate applies to this team.
+function OverrideLine({ value }: { value: number | undefined }) {
+  if (value === undefined || value === 0) return null;
+  return (
+    <div className="text-xs text-fg-muted mt-1">
+      platform override: {value < 0 ? "unbounded" : value}
+    </div>
   );
 }
 

@@ -559,6 +559,12 @@ func (s *MongoStore) PatchTeam(ctx context.Context, id string, p TeamPatch) (Tea
 	if p.MonthlyCostCapUSD != nil {
 		set["ceiling_monthly_cost_cap_usd"] = *p.MonthlyCostCapUSD
 	}
+	if p.MaxConcurrentRunsOverride != nil {
+		set["max_concurrent_runs_override"] = *p.MaxConcurrentRunsOverride
+	}
+	if p.LaunchRatePerMinOverride != nil {
+		set["launch_rate_per_min_override"] = *p.LaunchRatePerMinOverride
+	}
 	var out Team
 	err := s.teams.FindOneAndUpdate(ctx, bson.M{"_id": id}, bson.M{"$set": set},
 		options.FindOneAndUpdate().SetReturnDocument(options.After)).Decode(&out)

@@ -323,9 +323,20 @@ func TestResolveLimit_FoldsTheLayersInOrder(t *testing.T) {
 		want resolvedLimit
 	}{
 		{"team value wins", limitTeamConcurrency, identity.Org{}, identity.Team{MaxConcurrentRuns: 3}, resolvedLimit{3, true, limitLayerTeam}},
-		{"team -1 is unbounded over the env", limitTeamConcurrency, identity.Org{}, identity.Team{MaxConcurrentRuns: -1}, resolvedLimit{0, false, limitLayerTeam}},
 		{"team 0 inherits the env", limitTeamConcurrency, identity.Org{}, identity.Team{}, resolvedLimit{8, true, limitLayerEnv}},
 		{"env 0 is no limit", limitTeamLaunchRate, identity.Org{}, identity.Team{}, resolvedLimit{0, false, limitLayerBuiltin}},
+		// #4008: the team's own value never lifts it past an env default,
+		// whenever that default was set.
+		{"team -1 cannot lift past the env", limitTeamConcurrency, identity.Org{}, identity.Team{MaxConcurrentRuns: -1}, resolvedLimit{8, true, limitLayerEnv}},
+		{"team value above the env is held at the env", limitTeamConcurrency, identity.Org{}, identity.Team{MaxConcurrentRuns: math.MaxInt32}, resolvedLimit{8, true, limitLayerEnv}},
+		{"team value with no env is the cap", limitTeamLaunchRate, identity.Org{}, identity.Team{LaunchRatePerMin: 1000}, resolvedLimit{1000, true, limitLayerTeam}},
+		{"team -1 with no env is unbounded", limitTeamLaunchRate, identity.Org{}, identity.Team{LaunchRatePerMin: -1}, resolvedLimit{0, false, limitLayerTeam}},
+		// #3753: the platform's override decides, past the env if it says so.
+		{"an override lifts past the env", limitTeamConcurrency, identity.Org{}, identity.Team{MaxConcurrentRuns: 3, MaxConcurrentRunsOverride: 50}, resolvedLimit{50, true, limitLayerOverride}},
+		{"an override wins below the team's own value", limitTeamConcurrency, identity.Org{}, identity.Team{MaxConcurrentRuns: 5, MaxConcurrentRunsOverride: 2}, resolvedLimit{2, true, limitLayerOverride}},
+		{"an override -1 is unbounded over the env", limitTeamConcurrency, identity.Org{}, identity.Team{MaxConcurrentRunsOverride: -1}, resolvedLimit{0, false, limitLayerOverride}},
+		{"the rate override is the rate's", limitTeamLaunchRate, identity.Org{}, identity.Team{LaunchRatePerMin: 5, LaunchRatePerMinOverride: 30, MaxConcurrentRunsOverride: 99}, resolvedLimit{30, true, limitLayerOverride}},
+		{"the concurrency override is the concurrency's", limitTeamConcurrency, identity.Org{}, identity.Team{LaunchRatePerMinOverride: 30}, resolvedLimit{8, true, limitLayerEnv}},
 		{"org value wins", limitOrgMonthlyRuns, identity.Org{MonthlyRunQuota: 7}, identity.Team{}, resolvedLimit{7, true, limitLayerOrg}},
 		{"org -1 is unbounded over the env", limitOrgMonthlyCostUSD, identity.Org{MonthlyCostCapUSD: -1}, identity.Team{}, resolvedLimit{0, false, limitLayerOrg}},
 		{"org 0 inherits the env", limitOrgMonthlyCostUSD, identity.Org{}, identity.Team{}, resolvedLimit{50, true, limitLayerEnv}},
@@ -718,6 +729,35 @@ func TestOrgUsageView_AnUnlistableTeamSetIsReported(t *testing.T) {
 	v := r.s.buildOrgUsageView(context.Background(), unlistableTeams{r.s.authStore()}, o)
 	if !strings.Contains(v.TeamsError, "could not be listed") {
 		t.Fatalf("TeamsError = %q, want the failed listing named", v.TeamsError)
+	}
+}
+
+// #4008, through the org admin's route: an executor cap written while no
+// platform default was set is held at the default the platform sets
+// afterwards — the stored value no longer keeps the team past it.
+func TestTeamCaps_AValueWrittenBeforeADefaultIsHeldAtIt(t *testing.T) {
+	r := newCeilingRig(t, identity.Org{}, identity.Team{})
+	if err := r.s.authStore().UpsertOrgMembership(context.Background(), identity.OrgMembership{UserID: "orgadmin", OrgID: "o1", Role: identity.OrgRoleAdmin}); err != nil {
+		t.Fatal(err)
+	}
+	req := orgReq(orgAdminCtx(), http.MethodPatch, "/api/orgs/o1/teams/t1/caps", `{"max_concurrent_runs":9223372036854775807}`, "o1")
+	req.SetPathValue("team_id", "t1")
+	w := httptest.NewRecorder()
+	r.s.handleUpdateOrgTeamCaps(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("with no default the write is accepted: code=%d body=%s", w.Code, w.Body.String())
+	}
+	r.s.orgDefaults = OrgLimitDefaults{MaxConcurrentRuns: 10}
+	tm, err := r.s.authStore().GetTeam(context.Background(), "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err := r.s.authStore().GetOrg(context.Background(), "o1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.s.resolveLimit(limitTeamConcurrency, o, tm); got != (resolvedLimit{10, true, limitLayerEnv}) {
+		t.Fatalf("the gate's concurrency cap = %+v, want the later default 10 — the stored %d must not keep the team past it", got, tm.MaxConcurrentRuns)
 	}
 }
 

@@ -25,10 +25,11 @@ import (
 type limitField int
 
 const (
-	// limitTeamConcurrency is the team's active-run cap: team, then env.
-	// D1 adds the org layer here.
+	// limitTeamConcurrency is the team's active-run cap and
+	// limitTeamLaunchRate its launches per minute (foldExecutorCap): the
+	// platform's override, then the team's own value under the env
+	// default, then env. D1 adds the org layer here.
 	limitTeamConcurrency limitField = iota
-	// limitTeamLaunchRate is the team's launches per minute: team, then env.
 	limitTeamLaunchRate
 	// limitOrgMonthlyRuns and limitOrgMonthlyCostUSD are the org's monthly
 	// budget: org, then env.
@@ -50,10 +51,13 @@ const (
 type limitLayer string
 
 const (
-	limitLayerTeam    limitLayer = "team"
-	limitLayerOrg     limitLayer = "org"
-	limitLayerEnv     limitLayer = "env"
-	limitLayerBuiltin limitLayer = "builtin"
+	// limitLayerOverride is a super-admin's override of a team's executor
+	// cap (Team.*Override), the one layer that may lift it past env.
+	limitLayerOverride limitLayer = "override"
+	limitLayerTeam     limitLayer = "team"
+	limitLayerOrg      limitLayer = "org"
+	limitLayerEnv      limitLayer = "env"
+	limitLayerBuiltin  limitLayer = "builtin"
 )
 
 // resolvedLimit is a folded limit: bounded with its value, or unbounded,
@@ -116,6 +120,23 @@ func foldLimit(env float64, tenants ...tenantLayer) resolvedLimit {
 	return resolvedLimit{layer: limitLayerBuiltin}
 }
 
+// foldExecutorCap folds a team executor cap. The platform's override, when
+// set, decides — above env if the super-admin says so. Otherwise the
+// team's own value, the org admin's, is the cap only under env: once a
+// platform default exists it bounds the team, whatever the team stored
+// and whenever it stored it — a value written while no default was set
+// must not keep the team past a default set later.
+func foldExecutorCap(env, override, team float64) resolvedLimit {
+	if override != 0 {
+		return foldLimit(env, tenantLayer{limitLayerOverride, override})
+	}
+	r := foldLimit(env, tenantLayer{limitLayerTeam, team})
+	if env > 0 && (!r.bounded || r.value > env) {
+		return resolvedLimit{value: env, bounded: true, layer: limitLayerEnv}
+	}
+	return r
+}
+
 // resolveLimit folds field f for a team of an org. A field whose layers
 // do not include the org or the team ignores the value passed for it;
 // pass identity.Team{} to resolve what the layers above the team decide.
@@ -125,9 +146,9 @@ func (s *Server) resolveLimit(f limitField, org identity.Org, t identity.Team) r
 	orgL := func(v float64) tenantLayer { return tenantLayer{limitLayerOrg, v} }
 	switch f {
 	case limitTeamConcurrency:
-		return foldLimit(float64(d.MaxConcurrentRuns), team(float64(t.MaxConcurrentRuns)))
+		return foldExecutorCap(float64(d.MaxConcurrentRuns), float64(t.MaxConcurrentRunsOverride), float64(t.MaxConcurrentRuns))
 	case limitTeamLaunchRate:
-		return foldLimit(float64(d.LaunchRatePerMin), team(float64(t.LaunchRatePerMin)))
+		return foldExecutorCap(float64(d.LaunchRatePerMin), float64(t.LaunchRatePerMinOverride), float64(t.LaunchRatePerMin))
 	case limitOrgMonthlyRuns:
 		return foldLimit(float64(d.MonthlyRunQuota), orgL(float64(org.MonthlyRunQuota)))
 	case limitOrgMonthlyCostUSD:

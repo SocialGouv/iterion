@@ -86,6 +86,10 @@ type teamSummaryView struct {
 	Personal          bool   `json:"personal,omitempty"`
 	MaxConcurrentRuns int    `json:"max_concurrent_runs,omitempty"`
 	LaunchRatePerMin  int    `json:"launch_rate_per_min,omitempty"`
+	// The platform's override of the two executor caps above (#3753): when
+	// set, it is the cap, whatever the team's own value.
+	MaxConcurrentRunsOverride int `json:"max_concurrent_runs_override,omitempty"`
+	LaunchRatePerMinOverride  int `json:"launch_rate_per_min_override,omitempty"`
 	// MonthlyRunQuota and MonthlyCostCapUSD are the team's ceilings under
 	// its org's month (ADR-175 D2), as stored: 0 none, -1 explicitly none.
 	MonthlyRunQuota   int     `json:"monthly_run_quota,omitempty"`
@@ -113,12 +117,15 @@ func toTeamSummaryView(t identity.Team) teamSummaryView {
 		Personal:          t.Personal,
 		MaxConcurrentRuns: t.MaxConcurrentRuns,
 		LaunchRatePerMin:  t.LaunchRatePerMin,
-		MonthlyRunQuota:   t.MonthlyRunQuota,
-		MonthlyCostCapUSD: t.MonthlyCostCapUSD,
-		RunnerPool:        t.RunnerPool,
-		LLMFallback:       t.LLMFallback,
-		RunVisibility:     t.RunVisibility,
-		CreatedAt:         t.CreatedAt.Format(time.RFC3339),
+
+		MaxConcurrentRunsOverride: t.MaxConcurrentRunsOverride,
+		LaunchRatePerMinOverride:  t.LaunchRatePerMinOverride,
+		MonthlyRunQuota:           t.MonthlyRunQuota,
+		MonthlyCostCapUSD:         t.MonthlyCostCapUSD,
+		RunnerPool:                t.RunnerPool,
+		LLMFallback:               t.LLMFallback,
+		RunVisibility:             t.RunVisibility,
+		CreatedAt:                 t.CreatedAt.Format(time.RFC3339),
 	}
 }
 
