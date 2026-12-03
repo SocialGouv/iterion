@@ -325,10 +325,14 @@ tool preflight:
             except OSError:
                 return False
             return False
+        ## A worker whose lease ran out has outlived its run's budget (the lease,
+        ## renewed at every dismiss push, lasts as long as max_duration), and the
+        ## 30 minutes past it cover the budget's exit grace (report, save_state):
+        ## only then is it gone. Before that it may still run on these files.
         try:
             lease = json.load(open(os.path.join(scratch, 'lease.json'), encoding='utf-8'))
             if lease['ident'] == run_id + '.' + str(m.get('nonce')):
-                return datetime.datetime.fromisoformat(lease['until'].replace('Z', '+00:00')) <= now
+                return datetime.datetime.fromisoformat(lease['until'].replace('Z', '+00:00')) <= now - datetime.timedelta(minutes=30)
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             pass
         ## A finished preflight with no lease of its own: its worker reaches the
@@ -1112,11 +1116,14 @@ tool dismiss:
         ## The run's decisions reach the branch before any board work: a board
         ## that fails after this point loses none of them.
         if out['code'] != 'LEASE_LOST' and not push_state():
+            ## Whatever this node's outcome, a checkpoint that did not land
+            ## means the branch is not this worker's: no board work follows.
+            out['lease_lost'] = True
             out['code'] = out['code'] or 'CHECKPOINT_LOST'
             out['reason'] = (out['reason'] + '; ' if out['reason'] else '') + 'the decisions could not be saved on the lease (the state branch moved, or the push was refused)'
     with open(os.path.join(scratch, 'state.json'), 'w', encoding='utf-8') as f:
         json.dump(state, f)
-    out['lease_lost'] = out['code'] in ('LEASE_LOST', 'CHECKPOINT_LOST')
+    out['lease_lost'] = out['lease_lost'] or out['code'] == 'LEASE_LOST'
     with open(os.path.join(scratch, 'dismissals.json'), 'w', encoding='utf-8') as f:
         json.dump({'mode': mode, 'results': results, 'code': out['code'], 'reason': out['reason'], 'stale': stale}, f)
     print(json.dumps(out))
@@ -1471,6 +1478,9 @@ workflow security_posture:
 
   entry: preflight
 
+  ## max_duration stays within the lease's two hours (lease, dismiss):
+  ## preflight takes a run over from a worker whose lease ran out on the
+  ## ground that its budget has ended. Raise one only with the other.
   budget:
     max_parallel_branches: 1
     max_duration: "2h"

@@ -50,7 +50,10 @@ type ypWorld struct {
 	// dismissHijack closes the connection after the dismiss request is read:
 	// the server got it, the answer is lost.
 	dismissHijack bool
-	issuesFirst   int // issues served on page one (0 = all)
+	// dismissHook runs when a dismiss request arrives, before the answer: what
+	// happens elsewhere while the request is out.
+	dismissHook func()
+	issuesFirst int // issues served on page one (0 = all)
 	run           int
 }
 
@@ -171,6 +174,9 @@ func (w *ypWorld) serve(rw http.ResponseWriter, r *http.Request) {
 			items = append(items, m)
 		}
 		w.dismissed = append(w.dismissed, items)
+		if w.dismissHook != nil {
+			w.dismissHook()
+		}
 		if w.dismissHijack {
 			// The request reached the server and the answer is lost.
 			if hj, ok := rw.(http.Hijacker); ok {
@@ -1375,6 +1381,10 @@ func TestSecurityPosture_AWorkerProvenGoneIsTakenOver(t *testing.T) {
 	if out := w.node("preflight", v, nil); out["code"] != "WORKER_DUPLICATE" { // its lease is live
 		t.Fatalf("preflight beside a leased worker = %v, want WORKER_DUPLICATE", out)
 	}
+	w.editLease("run-1", func(l map[string]any) { l["until"] = time.Now().UTC().Add(-10 * time.Minute).Format(time.RFC3339) })
+	if out := w.node("preflight", v, nil); out["code"] != "WORKER_DUPLICATE" { // its exit grace may still run
+		t.Fatalf("preflight ten minutes after a worker's lease ran out = %v, want WORKER_DUPLICATE", out)
+	}
 	w.editLease("run-1", func(l map[string]any) { l["until"] = "2000-01-01T00:00:00Z" }) // the leased worker is gone
 	w.expireHead()
 	for _, id := range []string{"preflight", "load_state", "lease"} {
@@ -1645,5 +1655,40 @@ func TestSecurityPosture_AnUnusablePathIsRefusedNotACrash(t *testing.T) {
 	gittest.Run(t, seed, "push", "-q", "--force", w.origin, "HEAD:refs/heads/iterion/state/security-posture")
 	if out := w.posture(nil, classifyAs(nil)); out["load_state"]["code"] != "STATE_CORRUPT" {
 		t.Fatalf("a saved control character in a cited path = %v, want STATE_CORRUPT before the lease", out["load_state"])
+	}
+}
+
+// Revi round on #4092.
+
+// R4165cd. A final checkpoint that fails after dismiss already carries a code
+// (here an answer lost while another run moved the branch) still marks the
+// lease lost: no board work follows.
+//
+// Mutation witnessed: lease_lost read back from the code alone → red.
+func TestSecurityPosture_ALostCheckpointAfterAnyOutcomeSkipsTheBoard(t *testing.T) {
+	w := newYPWorld(t)
+	w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "tests/a.js")}
+	w.posture(nil, classifyAs(nil))
+	_, v := w.upTo(map[string]any{"security_alerts_mode": "enforce"}, nil)
+	moved := t.TempDir()
+	gittest.Run(t, moved, "init", "-q")
+	w.dismissHook = func() { // the branch moves while the request is out
+		for _, args := range [][]string{
+			{"fetch", "-q", w.origin, "iterion/state/security-posture"},
+			{"checkout", "-q", "FETCH_HEAD"},
+			{"commit", "-q", "--allow-empty", "-m", "moved"},
+			{"push", "-q", "--force", w.origin, "HEAD:refs/heads/iterion/state/security-posture"},
+		} {
+			c := exec.Command("git", args...)
+			c.Dir, c.Env = moved, gittest.Env()
+			if out, err := c.CombinedOutput(); err != nil {
+				panic("moving the branch: " + err.Error() + ": " + string(out))
+			}
+		}
+	}
+	w.dismissHijack = true
+	out := w.node("dismiss", v, nil)
+	if out["code"] != "DISMISS_OUTCOME_UNKNOWN" || out["lease_lost"] != true {
+		t.Fatalf("dismiss whose answer was lost and whose checkpoint then failed = %v, want DISMISS_OUTCOME_UNKNOWN with lease_lost (no board work)", out)
 	}
 }
