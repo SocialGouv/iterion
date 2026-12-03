@@ -22,6 +22,9 @@ func TestFileEventSource_TailsAppendsToBroker(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
 	}
+	// Registered after TempDir, so it runs first: the tailer is joined
+	// before the directory goes.
+	t.Cleanup(func() { stopService(t, svc) })
 
 	const runID = "run-tail"
 	if _, err := svc.store.CreateRun(context.Background(), runID, "wf", nil); err != nil {
@@ -33,7 +36,9 @@ func TestFileEventSource_TailsAppendsToBroker(t *testing.T) {
 
 	done := make(chan struct{})
 	defer close(done)
-	startEventSource(svc, runID, done)
+	if err := startEventSource(svc, runID, done, nil); err != nil {
+		t.Fatalf("startEventSource: %v", err)
+	}
 
 	// Write three events one at a time, each with a small gap so the
 	// tailer's fsnotify Write event fires per append. We assert
@@ -97,6 +102,9 @@ func TestFileEventSource_DrainsExistingBacklogOnStart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
 	}
+	// Registered after TempDir, so it runs first: the tailer is joined
+	// before the directory goes.
+	t.Cleanup(func() { stopService(t, svc) })
 
 	const runID = "run-backlog"
 	if _, err := svc.store.CreateRun(context.Background(), runID, "wf", nil); err != nil {
@@ -124,7 +132,9 @@ func TestFileEventSource_DrainsExistingBacklogOnStart(t *testing.T) {
 
 	done := make(chan struct{})
 	defer close(done)
-	startEventSource(svc, runID, done)
+	if err := startEventSource(svc, runID, done, nil); err != nil {
+		t.Fatalf("startEventSource: %v", err)
+	}
 
 	for i := 0; i < 2; i++ {
 		select {
@@ -149,6 +159,9 @@ func TestFileEventSource_HandlesPartialLine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
 	}
+	// Registered after TempDir, so it runs first: the tailer is joined
+	// before the directory goes.
+	t.Cleanup(func() { stopService(t, svc) })
 
 	const runID = "run-partial"
 	if _, err := svc.store.CreateRun(context.Background(), runID, "wf", nil); err != nil {
@@ -160,7 +173,9 @@ func TestFileEventSource_HandlesPartialLine(t *testing.T) {
 
 	done := make(chan struct{})
 	defer close(done)
-	startEventSource(svc, runID, done)
+	if err := startEventSource(svc, runID, done, nil); err != nil {
+		t.Fatalf("startEventSource: %v", err)
+	}
 
 	eventsPath := filepath.Join(dir, "runs", runID, "events.jsonl")
 	if err := os.MkdirAll(filepath.Dir(eventsPath), 0o755); err != nil {

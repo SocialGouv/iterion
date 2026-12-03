@@ -1135,6 +1135,10 @@ type Service struct {
 	// subscribers; the tailer stops when the last subscriber releases.
 	fileSrcMu sync.Mutex
 	fileSrcs  map[string]*fileSrcHandle
+	// eventTailers owns every events tailer startEventSource spawns (the
+	// fileSrcs ones and the detached producers' ones): Stop and Drain join
+	// them, so none emits or persists an alert's run_health twin after.
+	eventTailers eventTailerSet
 	// logSrcs is the run.log twin of fileSrcs: on-demand run.log tailers
 	// started by ensureLogSource for active runs not produced in this process,
 	// so the WS log stream is live instead of a one-shot replay. Guarded by

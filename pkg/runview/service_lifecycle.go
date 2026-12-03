@@ -529,7 +529,9 @@ func watchDetachedExit(s *Service, runID string, pid int, done chan struct{}, lo
 // runstream.ErrSourceClosed, not a terminal completion), within ctx, then ends
 // every PERIODIC worker the service owns — the orphan reconcile ticker, the
 // pipeline scheduler, the alert manager's stall poll — and leaves the
-// in-flight runs strictly alone.
+// in-flight runs strictly alone, the events tailers that bridge them
+// included: those end at their run's exit, or at Stop or Drain, which join
+// them.
 //
 // It exists for the caller that REPLACES a service without draining it (the
 // studio's project hot-swap): the engines that already captured this service
@@ -571,7 +573,9 @@ func (s *Service) stopBackground(ctx context.Context, liveEvents bool) {
 // Stop cancels every active run and waits for their goroutines to
 // finish, but does not flip persisted statuses or emit any
 // observability event. Use Stop in tests or for a quiet teardown
-// where the caller takes responsibility for the on-disk state.
+// where the caller takes responsibility for the on-disk state. The
+// events tailers end last and are joined within ctx: once Stop returned,
+// none of them writes under the store root.
 //
 // Production shutdown should call Drain instead, which additionally
 // publishes EventRunInterrupted and flips each in-flight run to
@@ -579,6 +583,7 @@ func (s *Service) stopBackground(ctx context.Context, liveEvents bool) {
 func (s *Service) Stop(ctx context.Context) {
 	s.StopBackground(ctx)
 	s.manager.Stop(ctx)
+	s.stopEventTailers(ctx)
 }
 
 // Drain performs a graceful shutdown of every active run:
@@ -595,7 +600,8 @@ func (s *Service) Stop(ctx context.Context) {
 // The live event streams end last, on both return paths: a stream of a
 // drained run first gets up to liveEventsDrainGrace (within ctx) to end on its
 // own with its run, delivering what the run persisted on its way out; every
-// stream still open then ends with runstream.ErrSourceClosed.
+// stream still open then ends with runstream.ErrSourceClosed, and the events
+// tailers are stopped and joined after them.
 //
 // Drain is intended to be called once during process shutdown. After
 // it returns, the service should not be used to launch new work.
@@ -611,6 +617,7 @@ func (s *Service) Drain(ctx context.Context) {
 	defer func() {
 		s.liveEvents.awaitRuns(ctx, drained, liveEventsDrainGrace)
 		s.stopLiveEvents(ctx)
+		s.stopEventTailers(ctx)
 	}()
 
 	for _, h := range handles {

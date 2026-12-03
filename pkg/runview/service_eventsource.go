@@ -54,8 +54,12 @@ func (s *Service) ensureEventSource(ctx context.Context, runID string) (release 
 			return nil, fmt.Errorf("runview: alert registration of %s: %w", runID, regErr)
 		}
 		h = &fileSrcHandle{done: make(chan struct{}), releaseAlerts: rel}
+		if err := startEventSource(s, runID, h.done, nil); err != nil {
+			s.fileSrcMu.Unlock()
+			rel()
+			return nil, fmt.Errorf("runview: events tailer of %s: %w", runID, err)
+		}
 		s.fileSrcs[runID] = h
-		startEventSource(s, runID, h.done)
 	}
 	h.refs++
 	s.fileSrcMu.Unlock()
