@@ -18,6 +18,7 @@ package identity
 
 import (
 	"errors"
+	"net/mail"
 	"slices"
 	"strings"
 	"time"
@@ -223,6 +224,14 @@ type User struct {
 	// (the "create a GitHub App" org picker) or at GitHub SSO login. Used only as
 	// UI hints (the org dropdown); never an authorization input.
 	GitHubOrgs []string `bson:"github_orgs,omitempty" json:"github_orgs,omitempty"`
+	// EmailHistory is every address the account has held, the current one
+	// included, normalized. A unique multikey index holds each address to one
+	// account until that account is erased, so an address the account left
+	// cannot name another person: an erasure reaches the traces of every
+	// address in the list (invitations, run-note authors, audit rows) and
+	// no one else's. Empty on a row written before the field existed: its
+	// current address is held by the email index alone.
+	EmailHistory []string `bson:"email_history,omitempty" json:"-"`
 }
 
 // TeamStatus controls whether a team (org) can run work. An empty
@@ -689,6 +698,14 @@ var (
 	// ErrUserPasswordChanged is UserPatch.IfPasswordHash refusing the write:
 	// the row's password hash is no longer the one the caller verified.
 	ErrUserPasswordChanged = errors.New("identity: user password changed under this write")
+	// ErrUserEmailChanged is UserPatch.IfEmail refusing the write: the row's
+	// address is no longer the one the caller read.
+	ErrUserEmailChanged = errors.New("identity: user email changed under this write")
+	// ErrEmailPatchUnguarded is a UserPatch naming Email without IfEmail: an
+	// address change is written over the address it replaces, never blind.
+	ErrEmailPatchUnguarded = errors.New("identity: an email change names the address it replaces (IfEmail)")
+	// ErrInvalidEmail is an address that does not parse as one bare mailbox.
+	ErrInvalidEmail = errors.New("identity: invalid email address")
 	// ErrReservedEmail is a store refusing to create an account under
 	// ErasedEmailDomain: the domain is the erasure markers', and a row
 	// registered there would block the erasure whose marker it takes.
@@ -704,6 +721,43 @@ var (
 // users collection is on the normalized form.
 func NormalizeEmail(s string) string {
 	return strings.ToLower(strings.TrimSpace(s))
+}
+
+// ValidateEmail answers addr normalized when it is one bare mailbox
+// ("a@b.example", no display name, no angle brackets) outside the erasure
+// markers' domain: ErrInvalidEmail otherwise, or ErrReservedEmail.
+func ValidateEmail(addr string) (string, error) {
+	norm := NormalizeEmail(addr)
+	parsed, err := mail.ParseAddress(norm)
+	if err != nil || parsed.Name != "" || parsed.Address != norm {
+		return "", ErrInvalidEmail
+	}
+	if IsErasedEmail(norm) {
+		return "", ErrReservedEmail
+	}
+	return norm, nil
+}
+
+// createdEmailHistory is the EmailHistory a new row is written with: the
+// addresses the caller handed, normalized, then the account's own address.
+func createdEmailHistory(u User) []string {
+	history := make([]string, 0, len(u.EmailHistory)+1)
+	for _, a := range u.EmailHistory {
+		history = addEmailHistory(history, NormalizeEmail(a))
+	}
+	return addEmailHistory(history, NormalizeEmail(u.Email))
+}
+
+// addEmailHistory answers history with each of addrs appended once, in
+// order: the `$addToSet` with `$each` the Mongo twin writes.
+func addEmailHistory(history []string, addrs ...string) []string {
+	out := slices.Clone(history)
+	for _, a := range addrs {
+		if !slices.Contains(out, a) {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // SlugifyTeamName produces a URL-safe slug from a team name. We
@@ -778,6 +832,17 @@ type UserPatch struct {
 	// stamps under the hash it verified, so a sign-in whose password was
 	// replaced while it was being checked is refused rather than recorded.
 	IfPasswordHash *string
+	// Email, when non-nil, moves the account to this address (normalized by
+	// the store) and adds both it and the address it replaces (IfEmail) to
+	// EmailHistory. It requires IfEmail (ErrEmailPatchUnguarded). An address
+	// another account holds, now or in its history, answers
+	// ErrEmailAlreadyTaken; the erasure markers' domain, ErrReservedEmail.
+	Email *string
+	// IfEmail, when non-nil, is a precondition evaluated with the write: the
+	// row's address must still equal it, or the row is left untouched and the
+	// call returns ErrUserEmailChanged. It is what keeps two address changes
+	// from both landing, each over a history the other no longer matches.
+	IfEmail *string
 }
 
 // UserLockout is the brute-force lockout pair UserPatch.Lockout writes
@@ -793,7 +858,7 @@ type UserLockout struct {
 func (p UserPatch) Empty() bool {
 	return p.Name == nil && p.PasswordHash == nil && p.Status == nil && p.IsSuperAdmin == nil &&
 		p.DefaultTeamID == nil && p.DefaultOrgID == nil && p.GitHubOrgs == nil &&
-		p.LastLoginAt == nil && p.Lockout == nil
+		p.LastLoginAt == nil && p.Lockout == nil && p.Email == nil
 }
 
 // refusedStatuses lists every status the patch does not write over: the ones
@@ -818,12 +883,30 @@ func (p UserPatch) statusRefused(status UserStatus) bool {
 
 // validate refuses a patch no store may write whatever the row: one that
 // sets UserStatusErased, which Store.EraseUser alone writes, together with
-// the anonymization it stands for.
+// the anonymization it stands for; one that moves the address blind (no
+// IfEmail) or into the erasure markers' domain.
 func (p UserPatch) validate() error {
 	if p.Status != nil && *p.Status == UserStatusErased {
 		return ErrErasedStatusReserved
 	}
+	if p.Email != nil {
+		if p.IfEmail == nil {
+			return ErrEmailPatchUnguarded
+		}
+		if IsErasedEmail(*p.Email) {
+			return ErrReservedEmail
+		}
+	}
 	return nil
+}
+
+// newEmail is the normalized address an Email patch writes, and the one
+// it replaces; ok is false when the patch moves no address.
+func (p UserPatch) newEmail() (to, from string, ok bool) {
+	if p.Email == nil {
+		return "", "", false
+	}
+	return NormalizeEmail(*p.Email), NormalizeEmail(*p.IfEmail), true
 }
 
 // precondition is the refusal the patch's preconditions give the row u: nil
@@ -834,6 +917,9 @@ func (p UserPatch) precondition(u User) error {
 	}
 	if p.IfPasswordHash != nil && u.PasswordHash != *p.IfPasswordHash {
 		return ErrUserPasswordChanged
+	}
+	if p.IfEmail != nil && u.Email != NormalizeEmail(*p.IfEmail) {
+		return ErrUserEmailChanged
 	}
 	return nil
 }

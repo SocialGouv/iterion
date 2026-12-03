@@ -61,6 +61,12 @@ func (s *MongoStore) EnsureSchema(ctx context.Context) error {
 	if _, err := s.users.Indexes().CreateMany(ctx, []mongo.IndexModel{
 		{Keys: bson.D{{Key: "email", Value: 1}}, Options: options.Index().SetUnique(true).SetName("email_unique")},
 		{Keys: bson.D{{Key: "status", Value: 1}}, Options: options.Index().SetName("status")},
+		// Every address an account has held belongs to it until its erasure
+		// (User.EmailHistory). Partial on string elements: a row written
+		// before the field existed carries none (its current address is held
+		// by email_unique), and an empty or null value is no address — under
+		// `$exists` two of them would collide.
+		{Keys: bson.D{{Key: "email_history", Value: 1}}, Options: options.Index().SetUnique(true).SetName("email_history_unique").SetPartialFilterExpression(bson.M{"email_history": bson.M{"$type": "string"}})},
 	}); err != nil && !mongoutil.IsIndexConflict(err) {
 		return fmt.Errorf("identity: ensure users indexes: %w", err)
 	}
@@ -178,6 +184,7 @@ func (s *MongoStore) CreateUser(ctx context.Context, u User) (User, error) {
 		return User{}, ErrReservedEmail
 	}
 	u.Email = NormalizeEmail(u.Email)
+	u.EmailHistory = createdEmailHistory(u)
 	if _, err := s.users.InsertOne(ctx, u); err != nil {
 		if mongoutil.IsDuplicateKey(err) {
 			return User{}, ErrEmailAlreadyTaken
@@ -194,6 +201,13 @@ func (s *MongoStore) GetUser(ctx context.Context, id string) (User, error) {
 func (s *MongoStore) GetUserByEmail(ctx context.Context, email string) (User, error) {
 	email = NormalizeEmail(email)
 	return mongoutil.FindOne[User](ctx, s.users, bson.M{"email": email}, ErrNotFound, "identity: get user by email")
+}
+
+func (s *MongoStore) GetUserHoldingEmail(ctx context.Context, email string) (User, error) {
+	email = NormalizeEmail(email)
+	return mongoutil.FindOne[User](ctx, s.users,
+		bson.M{"$or": bson.A{bson.M{"email": email}, bson.M{"email_history": email}}},
+		ErrNotFound, "identity: get user holding email")
 }
 
 func (s *MongoStore) GetUsersByIDs(ctx context.Context, ids []string) (map[string]User, error) {
@@ -225,15 +239,32 @@ func (s *MongoStore) PatchUser(ctx context.Context, id string, p UserPatch) (Use
 		return out, err
 	}
 	var out User
-	err := s.users.FindOneAndUpdate(ctx, filter, bson.M{"$set": userPatchSet(p, time.Now().UTC())},
+	err := s.users.FindOneAndUpdate(ctx, filter, userPatchUpdate(p, time.Now().UTC()),
 		options.FindOneAndUpdate().SetReturnDocument(options.After)).Decode(&out)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return User{}, s.userPatchMiss(ctx, id, p)
 		}
+		if mongoutil.IsDuplicateKey(err) {
+			// The one unique keys a patch can collide on are the address
+			// ones (email_unique, email_history_unique): another account
+			// holds the address, now or in its history.
+			return User{}, ErrEmailAlreadyTaken
+		}
 		return User{}, fmt.Errorf("identity: patch user: %w", err)
 	}
 	return out, nil
+}
+
+// userPatchUpdate is PatchUser's update document: the `$set` of
+// userPatchSet and, for an address change, the `$addToSet` that records the
+// address replaced and the new one in email_history.
+func userPatchUpdate(p UserPatch, at time.Time) bson.M {
+	update := bson.M{"$set": userPatchSet(p, at)}
+	if to, from, ok := p.newEmail(); ok {
+		update["$addToSet"] = bson.M{"email_history": bson.M{"$each": []string{from, to}}}
+	}
+	return update
 }
 
 // MarkUserErased sets the erased status in one update filtered on the
@@ -298,6 +329,7 @@ func eraseUserUpdate(id string, at time.Time) bson.M {
 			"default_team_id": "",
 			"default_org_id":  "",
 			"github_orgs":     "",
+			"email_history":   "",
 		},
 	}
 }
@@ -320,6 +352,9 @@ func userPatchFilter(id string, p UserPatch) bson.M {
 	if p.IfPasswordHash != nil {
 		filter["password_hash"] = *p.IfPasswordHash
 	}
+	if p.IfEmail != nil {
+		filter["email"] = NormalizeEmail(*p.IfEmail)
+	}
 	return filter
 }
 
@@ -335,6 +370,9 @@ func userPatchSet(p UserPatch, at time.Time) bson.M {
 	set := bson.M{"updated_at": at}
 	if p.Name != nil {
 		set["name"] = *p.Name
+	}
+	if to, _, ok := p.newEmail(); ok {
+		set["email"] = to
 	}
 	if p.PasswordHash != nil {
 		set["password_hash"] = *p.PasswordHash

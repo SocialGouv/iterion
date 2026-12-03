@@ -39,16 +39,29 @@ The email becomes `identity.ErasedEmail(id)` — `erased-<id>@erased.invalid`
 under `ErasedEmailDomain` (`ErrReservedEmail`), so no registration can take
 a marker first.
 
+An account that changed its address keeps every address it held in
+`users.email_history` (the current one included), under the unique
+multikey index `email_history_unique`: an address it left stays its own,
+no other account registers or moves onto it, so the traces of that address
+are this person's alone ([ADR-185](../../adr/185-an-account-email-changes-only-on-proof-of-the-new-mailbox.md)).
+The erasure reaches every one of them (`auth.Service.ErasureAddressesOf`,
+read from the row once it is marked erased — no address change lands after
+the mark — and leaving out a past address another account currently holds,
+a state only a writer predating the history can leave) and `$unset`s the
+history: the addresses are free again once the person is gone. Until then
+an invitation to any address the account holds is refused
+(`refuseAddressUnderErasure` reads `GetUserHoldingEmail`).
+
 ## The seams, each half in its own store
 
 | Store seam | Erasure method | What it does |
 |---|---|---|
 | `identity.Store` | `MarkUserErased(ctx, id)` | Status erased, everything else kept — the commit point no sign-in or patch passes. |
-| `identity.Store` | `EraseUser(ctx, id)` | One write: marker email, status erased, `updated_at`; `name`, `password_hash`, `github_orgs`, `last_login_at`, lockout, defaults and super-admin flag unset (`eraseUserUpdate` ↔ `erasedUser`). A row already under its marker answers unchanged. |
+| `identity.Store` | `EraseUser(ctx, id)` | One write: marker email, status erased, `updated_at`; `name`, `password_hash`, `github_orgs`, `email_history`, `last_login_at`, lockout, defaults and super-admin flag unset (`eraseUserUpdate` ↔ `erasedUser`). A row already under its marker answers unchanged. |
 | `identity.Store` | `DeleteInvitationsByEmail(ctx, email)` | The invitations addressed to the row's address, in every team, matched as `Invitation.AddressedTo` does (case, surrounding whitespace). |
 | `identity.Store` | `DeleteInvitationsByInviter(ctx, userID)` | The invitations the account created (`invited_by`), in every team: accepting one a session minted reads nothing of its creator (one a personal access token emailed reads that token's standing, ADR-174). |
 | `auth.SessionStore` | `DeleteAccountSessions(ctx, userID)` | DELETES the rows (they carry the sign-in's IP and user agent); the account's revocation records stay. |
-| `audit.Store` | `ScrubActor(ctx, userID, email)` | Unsets `ip`, `user_agent` and `meta.<ScrubbedMetaKeys>` (`email`, `subject_hash`) on every row whose `actor_id` is the account, and the meta keys alone on every other row whose `target_id` is the account or whose `meta.email` is its address (an admin's act on it, an invitation; their IP is the actor's and stays); ids, action and the rest of `meta` stay. A writer putting a direct identifier in `meta` uses one of those keys. |
+| `audit.Store` | `ScrubActor(ctx, userID, email)` | Unsets `ip`, `user_agent` and `meta.<ScrubbedMetaKeys>` (`email`, `previous_email`, `subject_hash`) on every row whose `actor_id` is the account, and the meta keys alone on every other row whose `target_id` is the account or whose `meta.email` is its address (an admin's act on it, an invitation; their IP is the actor's and stays); ids, action and the rest of `meta` stay. A writer putting a direct identifier in `meta` uses one of those keys. |
 | `secrets.ApiKeyStore`, `GenericSecretStore` | `DeleteByScopeUser(ctx, userID)` | Every user-scoped key or secret, in every tenant; team-wide rows never (an empty id is refused). |
 | `store.RunNoteStore` | `ReattributeRunNotes(ctx, from, to)` | Every note authored by the address (case, blanks ignored), every run and tenant, rewritten to the id. |
 | `configshare.Store` | `ScrubActor(ctx, actor)` | `source_ip` and `user_agent` cleared on every delivery of `ActorUser(id)`. |
@@ -79,11 +92,13 @@ count); release the shared ownerships and recount — none left (a racing
 erasure or demotion) puts them back and refuses; `MarkUserErased` (no
 sign-in opens from here); mark the personal orgs for deletion (the nightly
 `orgsweep` purge removes them with everything in them); record the account
-revocation; sweep the invitations by address, the team and org
+revocation; sweep the invitations by every address it held, the team and org
 memberships and the SSO links (`sweepAccountGrants` — a shared ownership
 granted since the first read is released with the same recount, and
-refuses the erasure when none is left); run
-`EraseOptions.BeforeAnonymize` with the address; anonymize the row; sweep
+refuses the erasure when none is left) — the account revocation also
+ends its pending address change (`email_changes`, the address it was
+moving to); run
+`EraseOptions.BeforeAnonymize` with the addresses; anonymize the row; sweep
 again (what a sign-in in flight wrote) and delete the sessions.
 `EraseResult` carries the counts, `AlreadyErased` and `Marked` (answered
 with an error too).
@@ -92,8 +107,9 @@ with an error too).
 super-admin, refused on the caller's own account) runs that, handing it as
 `BeforeAnonymize` the stores it owns (`eraseAccountHoldings`): personal
 access tokens, pledges then forfaits, personal keys and secrets, push
-subscriptions, notes (through the run service, the store notes are
-written to), config-share deliveries, audit rows (the refused sign-ins
+subscriptions, notes by every address it held (through the run service,
+the store notes are written to), config-share deliveries, audit rows (by
+every address, `meta.previous_email` included; the refused sign-ins
 by address found by `auth.Service.SubjectDigests`, ADR-157; scrubbed
 twice — once, then again past the bound every background audit insert is
 held to from its queueing (`waitOutAuditInserts`), so a line queued on any

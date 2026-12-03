@@ -22,6 +22,7 @@ const PUBLIC_ROUTES: { path: string; reason: string }[] = [
   { path: "/auth/password/change", reason: "password door — authenticates on the URL token" },
   { path: "/auth/forgot-password", reason: "password door — authenticates on the URL token" },
   { path: "/auth/reset", reason: "password door — authenticates on the URL token" },
+  { path: "/auth/email/confirm", reason: "email-change door — authenticates on the URL token" },
   { path: "/invitations/accept", reason: "pre-auth invitation door" },
   { path: "/config/:id", reason: "shell-less config-share editor — self-authenticating" },
   { path: "/legal/:slug", reason: "public legal page outside StudioShell — sets its own document.title" },

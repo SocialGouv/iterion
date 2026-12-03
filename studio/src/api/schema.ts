@@ -947,6 +947,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/email/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /api/auth/email/confirm
+         * @description Redeems the link POST /api/me/email sent: the account moves to the address the link reached. Public (the link is the credential); opens no session.
+         */
+        post: operations["postAuthEmailConfirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/invitations/accept": {
         parameters: {
             query?: never;
@@ -1586,6 +1606,26 @@ export interface paths {
         head?: never;
         /** PATCH /api/me/api-keys/{key_id} */
         patch: operations["patchMeApiKeysByKeyId"];
+        trace?: never;
+    };
+    "/api/me/email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST /api/me/email
+         * @description Asks for the caller's account to move to new_email: the current password proves the request, a one-shot link sent to new_email (valid 60 minutes) proves the address. Nothing changes until POST /api/auth/email/confirm redeems it; a new request replaces the pending one.
+         */
+        post: operations["postMeEmail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/me/github-orgs": {
@@ -9462,6 +9502,7 @@ export interface components {
             runs: components["schemas"]["adminRunRow"][];
         };
         adminUpdateUserReq: {
+            email?: string;
             is_super_admin?: boolean;
             name?: string;
             status?: string;
@@ -9654,6 +9695,9 @@ export interface components {
             email: string;
             new_password: string;
         };
+        confirmEmailChangeReq: {
+            token: string;
+        };
         connectionCreateReq: {
             alias?: string;
             base_url?: string;
@@ -9752,6 +9796,13 @@ export interface components {
             implementer: string;
             revi_converse: string;
             reviewer: string;
+        };
+        emailChangePendingResponse: {
+            expires_at: string;
+            pending_email: string;
+        };
+        emailChangedResponse: {
+            email: string;
         };
         forgeAvatarReq: {
             force?: boolean;
@@ -10264,6 +10315,10 @@ export interface components {
             invitation?: string;
             name?: string;
             password: string;
+        };
+        requestMyEmailChangeReq: {
+            current_password: string;
+            new_email: string;
         };
         resumeCodemodeStoreRequest: {
             store_bytes?: number;
@@ -12939,6 +12994,51 @@ export interface operations {
             };
         };
     };
+    postAuthEmailConfirm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["confirmEmailChangeReq"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["emailChangedResponse"];
+                };
+            };
+            /** @description email_change_link_invalid (unknown, used, expired or outdated) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description email_taken (another account took the address meanwhile) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Throttled like a sign-in */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     postAuthInvitationsAccept: {
         parameters: {
             query?: never;
@@ -13794,6 +13894,65 @@ export interface operations {
         responses: {
             /** @description Response */
             default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    postMeEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["requestMyEmailChangeReq"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["emailChangePendingResponse"];
+                };
+            };
+            /** @description invalid_email, email_unchanged */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The change conflicts with the account's state (see the error code in the body). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The proof is throttled like the sign-in it stands for; Retry-After names the wait. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

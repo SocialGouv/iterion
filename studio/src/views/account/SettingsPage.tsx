@@ -9,6 +9,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { Tabs } from "@/components/ui/Tabs";
 import { useConfirm } from "@/hooks/useConfirm";
 import ApiKeysPanel from "./ApiKeys";
+import ChangeEmailSection from "./ChangeEmailSection";
 import NotificationsPanel from "./NotificationsPanel";
 import OAuthConnections from "./OAuthConnections";
 import SharedQuota from "./SharedQuota";
@@ -112,6 +113,12 @@ export default function SettingsPage() {
                   <div className="text-warning-fg">You are a platform super-admin.</div>
                 )}
               </section>
+              {showAuthTabs && (
+                <ChangeEmailSection
+                  currentEmail={user?.email}
+                  emailEnabled={serverInfo?.email_enabled !== false}
+                />
+              )}
               {showAuthTabs && <ConnectedSSOSection userEmail={user?.email} />}
               {showAuthTabs && <ChangePasswordSection />}
               {showAuthTabs && <SignOutEverywhereSection />}

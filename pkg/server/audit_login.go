@@ -45,6 +45,10 @@ const (
 	// signed-in account rather than opening a session; it is audited only
 	// where the callback's login-CSRF guard refuses it.
 	loginFlowSSOLink = "sso_link"
+	// loginFlowEmailChange is the current-password proof of an address
+	// change: no session comes of it, but a wrong password is a refusal of
+	// the sign-in's proof and audited as one.
+	loginFlowEmailChange = "email_change"
 )
 
 // errAgentBindingMismatch is the OIDC callback's login-CSRF refusal: the

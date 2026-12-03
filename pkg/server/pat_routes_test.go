@@ -45,13 +45,9 @@ func newPATTestServer(t *testing.T) (*Server, context.Context) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// The super-admin superAdminCtx presents: a token is minted from a live
-	// account only (auth.Service.CheckDerivation reads it).
-	if _, err := s.authStore().CreateUser(context.Background(), identity.User{
-		ID: "admin", Email: "admin@x", Status: identity.UserStatusActive, IsSuperAdmin: true,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	// The super-admin superAdminCtx presents — a token is minted from a live
+	// account only (auth.Service.CheckDerivation reads it) — is the one
+	// newOrgTestServer seeds.
 	ctx := auth.WithIdentity(context.Background(), auth.Identity{UserID: "u1", Email: "u1@x", TeamID: "t1", Role: identity.RoleMember, Credential: auth.CredentialAccessToken})
 	return s, ctx
 }

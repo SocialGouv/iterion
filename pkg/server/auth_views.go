@@ -146,6 +146,10 @@ type adminUpdateUserReq struct {
 	Status       *string `json:"status,omitempty"`
 	IsSuperAdmin *bool   `json:"is_super_admin,omitempty"`
 	Name         *string `json:"name,omitempty"`
+	// Email moves the account to this address at once: the administrator
+	// vouches for it, no confirmation link is sent; both addresses are
+	// notified.
+	Email *string `json:"email,omitempty"`
 }
 
 // ---- Helpers ----
@@ -399,6 +403,9 @@ func mapAuthErrorStatus(err error) int {
 		errors.Is(err, auth.ErrPasswordWeak),
 		errors.Is(err, identity.ErrInvalidRole),
 		errors.Is(err, identity.ErrReservedEmail),
+		errors.Is(err, identity.ErrInvalidEmail),
+		errors.Is(err, auth.ErrEmailUnchanged),
+		errors.Is(err, auth.ErrEmailChangeLinkInvalid),
 		errors.Is(err, identity.ErrErasedStatusReserved):
 		return http.StatusBadRequest
 	case errors.Is(err, auth.ErrLinkRequiresConsent),
@@ -419,6 +426,10 @@ func mapAuthErrorStatus(err error) int {
 		errors.Is(err, identity.ErrOrgSlugAlreadyTaken),
 		errors.Is(err, identity.ErrRunnerPoolHeld),
 		errors.Is(err, identity.ErrUserStatusChanged),
+		errors.Is(err, identity.ErrUserEmailChanged),
+		errors.Is(err, auth.ErrPasswordRequired),
+		errors.Is(err, auth.ErrEmailDeliveryUnavailable),
+		errors.Is(err, auth.ErrEmailDeclaredByOperator),
 		errors.Is(err, identity.ErrInvitationUsed),
 		errors.Is(err, auth.ErrLastOrgOwner):
 		return http.StatusConflict

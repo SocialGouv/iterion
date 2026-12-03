@@ -168,6 +168,23 @@ operator may cap token lifetimes (`ITERION_PAT_MAX_TTL`). Details:
   admin to force a password rotation on your account.
 - **Change password** — `/account` → Profile: rotating your password
   signs out every *other* session; yours continues seamlessly.
+- **Change email** — `/account` → Profile → Change email (the studio only:
+  it takes a signed-in session, which the CLI's stored token is not): enter
+  the new address and your
+  current password; a confirmation link (valid 60 minutes, single use) is
+  sent to the **new** address, and nothing changes until you open it and
+  press **Confirm new address**. A new request replaces the pending one;
+  changing your password or signing out everywhere cancels it. Once
+  confirmed you sign in with the new address, your sessions stay open,
+  your old address gets a notice, and password-reset links sent to it stop
+  working. An address that belongs, or belonged, to another account is
+  refused. An address you leave stays yours: no other account can take it
+  until your account is erased. An account with no password (SSO only)
+  sets one first with **Forgot password**; a deployment without email
+  cannot confirm a new address — a platform administrator changes it for
+  you (Users → the account → Change email, effective at once, both
+  addresses notified). Pending invitations sent to your old address no
+  longer match your account: ask for new ones.
 - **Sign out everywhere** — same page; ends every signed-in session,
   revokes every personal access token of your account, your CLI and CI
   tokens included — issue new ones afterwards — and disconnects every SSO

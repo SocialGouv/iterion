@@ -80,16 +80,13 @@ func (s *Server) handlePasswordResetConfirm(w http.ResponseWriter, r *http.Reque
 
 // handleChangeMyPassword is the authenticated self-service rotation.
 // Other sessions are revoked; this one continues via the re-issued
-// cookies in the response. A personal access token is refused (403): the
-// proof is the current password, but the route answers with a SESSION —
+// cookies in the response. A personal access token is refused (403,
+// refusePATProof, before the proof's limiter): the proof is the current
+// password, but the route answers with a SESSION —
 // a pinned, non-minting credential must not be upgraded into one that
 // mints. The caller signs in and proves the password there.
 func (s *Server) handleChangeMyPassword(w http.ResponseWriter, r *http.Request) {
 	id, _ := auth.FromContext(r.Context())
-	if id.Credential == auth.CredentialPAT {
-		httpError(w, http.StatusForbidden, "a personal access token cannot change the account password: sign in to change it")
-		return
-	}
 	var req changeMyPasswordReq
 	if err := readJSON(r, &req); err != nil || req.CurrentPassword == "" || req.NewPassword == "" {
 		httpError(w, http.StatusBadRequest, "current_password + new_password required")

@@ -16,6 +16,11 @@ type Store interface {
 	CreateUser(ctx context.Context, u User) (User, error)
 	GetUser(ctx context.Context, id string) (User, error)
 	GetUserByEmail(ctx context.Context, email string) (User, error)
+	// GetUserHoldingEmail returns the account that holds email, as its
+	// current address or in its EmailHistory (ErrNotFound when none does):
+	// the address-change paths' read of what the unique indexes would
+	// refuse at the write. Sign-in reads GetUserByEmail, never this.
+	GetUserHoldingEmail(ctx context.Context, email string) (User, error)
 	// GetUsersByIDs returns the users matching ids, keyed by id. An id
 	// with no matching user is simply absent from the result — the bulk
 	// analogue of a per-id GetUser ErrNotFound — so callers resolving a

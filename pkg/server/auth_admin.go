@@ -101,10 +101,38 @@ func (s *Server) handleAdminUpdateUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// The address travels in the same write as the rest of the edit, guarded
+	// by the address read (IfEmail): one commit, no half-applied edit. It is
+	// prepared last — it ends the account's pending links — so a request the
+	// checks above refuse ends nothing.
+	if req.Email != nil {
+		// The address is the account's recovery channel: moving the caller's
+		// OWN address lets a password reset mint a password for it, which a
+		// personal access token may not do (it would outlive the token's
+		// expiry and revocation) — the chokepoint is asked for that mint, as
+		// reset-password asks it.
+		if caller, _ := auth.FromContext(r.Context()); caller.UserID == u.ID {
+			if _, err := s.checkDerivation(r.Context(), caller, auth.MintPassword); err != nil {
+				s.derivationError(w, r, err)
+				return
+			}
+		}
+		moved, err := s.authSvc.PrepareEmailChangeByAdmin(r.Context(), u, *req.Email)
+		if err != nil {
+			s.emailChangeError(w, r, err)
+			return
+		}
+		patch.Email, patch.IfEmail = moved.Email, moved.IfEmail
+	}
 	// No precondition: the super-admin console is the authority on a status,
 	// not a reader of one.
+	previousEmail := u.Email
 	u, err = s.authStore().PatchUser(r.Context(), u.ID, patch)
 	if err != nil {
+		if patch.Email != nil && emailChangeCode(err) != "" {
+			s.emailChangeError(w, r, err)
+			return
+		}
 		httpError(w, mapAuthErrorStatus(err), "%s", err.Error())
 		return
 	}
@@ -113,6 +141,14 @@ func (s *Server) handleAdminUpdateUser(w http.ResponseWriter, r *http.Request) {
 		meta["super_admin_changed"] = true
 	}
 	s.auditPlatform(r, "", "user.updated", "user", u.ID, meta)
+	if patch.Email != nil {
+		s.auditPlatform(r, "", "user.email_changed", "user", u.ID, map[string]any{
+			"email":          u.Email,
+			"previous_email": previousEmail,
+			"by":             "admin",
+		})
+		s.authSvc.NotifyEmailChangedByAdmin(r.Context(), previousEmail, u.Email)
+	}
 	// On admin-disable, every live refresh session and every personal access
 	// token is revoked, and every SSO link a session wrote is removed, AFTER
 	// the status lands, so a sign-in committed before the deactivation dies

@@ -93,6 +93,9 @@ export interface AdminUpdateUserInput {
   status?: UserStatus;
   is_super_admin?: boolean;
   name?: string;
+  // email moves the account's address at once (no confirmation link); the
+  // server notifies both the old and the new address.
+  email?: string;
 }
 
 export function listAdminUsers(q: AdminListUsersQuery = {}): Promise<AdminUsersResponse> {

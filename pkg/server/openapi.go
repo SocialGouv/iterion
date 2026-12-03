@@ -278,6 +278,7 @@ var gatedRouteChokepointCodes = map[string][]int{
 	"POST /api/me/tokens/{token_id}/enable":              {http.StatusUnauthorized, http.StatusForbidden},
 	"POST /api/me/tokens/{token_id}/purge":               {http.StatusUnauthorized, http.StatusForbidden},
 	"POST /api/me/password":                              {http.StatusUnauthorized, http.StatusForbidden, http.StatusConflict, http.StatusTooManyRequests},
+	"POST /api/me/email":                                 {http.StatusUnauthorized, http.StatusForbidden, http.StatusConflict, http.StatusTooManyRequests},
 	"POST /api/me/sessions/revoke-all":                   {http.StatusUnauthorized, http.StatusForbidden, http.StatusServiceUnavailable},
 	"POST /api/admin/users/{id}/reset-password":          {http.StatusUnauthorized, http.StatusForbidden},
 	"POST /api/orgs/{id}/sso/providers":                  {http.StatusUnauthorized, http.StatusForbidden},

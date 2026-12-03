@@ -20,6 +20,9 @@
   (anonymisation)" action. Witnesses: `pkg/identity/erase_conformance_test.go`,
   `pkg/auth/erase_test.go`, the audit, session, secrets, run-note and
   config-share conformance suites, `pkg/server/admin_users_erase_test.go`.
+- **Amended by**: [ADR-185](185-an-account-email-changes-only-on-proof-of-the-new-mailbox.md)
+  — an account's address can change, every address it held stays its own,
+  and the erasure reaches all of them.
 - **Relates to**: [ADR-048](048-org-team-hierarchy.md) (the identity
   domain) · [cloud-admin-guide.md §1.11](../cloud-admin-guide.md) (the
   procedure) · [cloud-backup.md](../cloud-backup.md) (the remanence this
