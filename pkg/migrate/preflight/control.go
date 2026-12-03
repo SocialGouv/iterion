@@ -12,14 +12,17 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
+	"github.com/SocialGouv/iterion/pkg/auth"
 	"github.com/SocialGouv/iterion/pkg/identity"
 	"github.com/SocialGouv/iterion/pkg/migrate"
 )
 
-// The control-plane collections a census reads; every name is the one its
-// owning package writes (pkg/auth, pkg/identity, pkg/store/mongo).
+// The control-plane collections a census reads whose owner keeps the name
+// unexported (pkg/identity, pkg/store/mongo): each repeats the owner's
+// name, and the Mongo census fixture, which writes through those owners,
+// turns red when one is renamed. The sessions name is read from
+// auth.SessionsCollectionName at its site.
 const (
-	colSessions     = "sessions"
 	colOrgs         = "orgs"
 	colTeams        = "teams"
 	colMemorySpaces = "memory_spaces"
@@ -81,7 +84,7 @@ func (i preLineageSessions) Census(ctx context.Context, src migrate.Source) (mig
 	rows, err := sortedFind[struct {
 		ID        string     `bson:"_id"`
 		RevokedAt *time.Time `bson:"revoked_at"`
-	}](ctx, db.Collection(colSessions), bson.D{{Key: "lineage", Value: blank()}}, bson.D{{Key: "_id", Value: 1}, {Key: "revoked_at", Value: 1}})
+	}](ctx, db.Collection(auth.SessionsCollectionName), bson.D{{Key: "lineage", Value: blank()}}, bson.D{{Key: "_id", Value: 1}, {Key: "revoked_at", Value: 1}})
 	if err != nil {
 		return migrate.ItemCensus{}, err
 	}

@@ -48,8 +48,8 @@ var gatingInputs = map[string]any{store.ForgePublishTokenVar: "grant", "pr_url":
 // lost its run document, two finished child runs (one of a live run, one
 // whose parent was deleted), a finished fork with its delegation and
 // lineage, a deleted run whose delete stopped after its tombstone, the
-// platform's records a local server keeps (seedFSPointers) and incarnation
-// run data.
+// platform's records a local server keeps (seedFSPointers), incarnation
+// run data and per-run worktrees and merge clones.
 var censusFixture = []fixtureRun{
 	{id: "r01-running", status: store.RunStatusRunning, inputs: gatingInputs, bank: bankPlain},
 	{id: "r02-running", status: store.RunStatusRunning, inputs: map[string]any{store.ForgePublishTokenVar: "grant"}},
@@ -150,6 +150,15 @@ func seedFSFixture(t *testing.T) string {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(dir, "1.json"), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A run's worktree (pkg/runtime/worktree.go) and merge clone
+	// (pkg/runview/merge_remote.go), of a live run and of the deleted
+	// r12-deleted, laid out where their owners create them, beside the
+	// pool's dot-prefixed store state, which holds no run.
+	for _, dir := range []string{"worktrees/r01-running", "worktrees/r12-deleted", "worktrees/.state", "merges/r12-deleted"} {
+		if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(dir)), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -334,7 +343,7 @@ func TestTheFSCensusCountsTheFixtureExactly(t *testing.T) {
 		map[string]int64{"status:running": 1, "status:failed_resumable": 1},
 		"r01-running", "r06-resumable")
 	assertItem(t, rep, "dlq-parked-runs", 1, map[string]int64{"status:failed_resumable": 1}, "r07-resumable")
-	assertItem(t, rep, "run-references", 17, wantFSRunReferences(), "r13-orphan", "r20-interrupted")
+	assertItem(t, rep, "run-references", 19, wantFSRunReferences(), "r13-orphan", "r20-interrupted")
 	assertItem(t, rep, "scratch-banks", 3,
 		map[string]int64{"not-gzip": 1, "status:running": 1, "status:paused_waiting_human": 1, "status:failed_resumable": 1},
 		"r01-running", "r03-human", "r06-resumable")
@@ -352,7 +361,8 @@ func TestTheFSCensusCountsTheFixtureExactly(t *testing.T) {
 // (r13-orphan without its document, r20-interrupted deleted with its
 // records left), the live runs' links, the platform's pointers a local
 // server keeps — total and dangling per collection.field, the labels the
-// cloud census uses — and the incarnation run data.
+// cloud census uses — the incarnation run data, and the per-run worktrees
+// and merge clones.
 func wantFSRunReferences() map[string]int64 {
 	want := map[string]int64{
 		"run-dirs": 15, "run-dirs:deleted": 3, "run-dirs:deleted-leftover": 1, "run-dirs:no-document": 1,
@@ -381,6 +391,8 @@ func wantFSRunReferences() map[string]int64 {
 		"board_issues.issue.runs.runid":                 {2, 1},
 		"board_issues.issue.gaveup.runid":               {1, 1},
 		store.FSRunDataDir:                              {2, 1},
+		"worktrees":                                     {2, 1},
+		"merges":                                        {1, 1},
 	} {
 		want[label], want[label+":dangling"] = n[0], n[1]
 	}

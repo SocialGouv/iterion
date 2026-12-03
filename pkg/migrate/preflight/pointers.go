@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"path"
 	"slices"
+	"strings"
 
 	"github.com/SocialGouv/iterion/pkg/store"
 )
@@ -78,6 +79,11 @@ func readFSRecords(ctx context.Context, fsys fs.FS, set fsRecords) ([]any, error
 				continue
 			}
 			rec, err := readJSONFile(fsys, path.Join(set.dir, e.Name()))
+			if errors.Is(err, fs.ErrNotExist) {
+				// Removed after the listing: the record is gone, as the
+				// owner's own scan reads it (pkg/dispatcher/native).
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -159,6 +165,47 @@ func jsonPathValues(v any, p []string) []any {
 	return jsonPathValues(child, p[1:])
 }
 
+// fsRunKeyedDir is a directory under the store root that holds one
+// subdirectory per run id.
+type fsRunKeyedDir struct {
+	dir string
+	// skipDot skips the dot-prefixed entries, which hold no run.
+	skipDot bool
+}
+
+// fsRunKeyedDirs are the per-run directories a local server keeps under the
+// store root, outside the run store: a run's git worktree
+// (pkg/runtime/worktree.go setupWorktree; the dot-prefixed entries are the
+// pool's store state, pkg/worktreepool) and its merge clone
+// (pkg/runview/merge_remote.go repoTargetedMergeRoot).
+var fsRunKeyedDirs = []fsRunKeyedDir{
+	{dir: "worktrees", skipDot: true},
+	{dir: "merges"},
+}
+
+// fsRunDirs reads the run ids of a directory that holds one subdirectory
+// per run id, one record each. A directory that is not there holds none.
+func fsRunDirs(ctx context.Context, fsys fs.FS, d fsRunKeyedDir) ([]runRefGroup, error) {
+	entries, err := fs.ReadDir(fsys, d.dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", d.dir, err)
+	}
+	var out []runRefGroup
+	for _, e := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if !e.IsDir() || (d.skipDot && strings.HasPrefix(e.Name(), ".")) {
+			continue
+		}
+		out = append(out, runRefGroup{RunID: e.Name(), N: 1})
+	}
+	return out, nil
+}
+
 // fsRunDataRuns reads the run ids that hold incarnation run data, one
 // record per run id and format: store.FSRunDataDir/f<format>/<run id>/.
 func fsRunDataRuns(ctx context.Context, fsys fs.FS) ([]runRefGroup, error) {
@@ -174,19 +221,11 @@ func fsRunDataRuns(ctx context.Context, fsys fs.FS) ([]runRefGroup, error) {
 		if !f.IsDir() {
 			continue
 		}
-		dir := path.Join(store.FSRunDataDir, f.Name())
-		runs, err := fs.ReadDir(fsys, dir)
+		runs, err := fsRunDirs(ctx, fsys, fsRunKeyedDir{dir: path.Join(store.FSRunDataDir, f.Name())})
 		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", dir, err)
+			return nil, err
 		}
-		for _, r := range runs {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			if r.IsDir() {
-				out = append(out, runRefGroup{RunID: r.Name(), N: 1})
-			}
-		}
+		out = append(out, runs...)
 	}
 	return out, nil
 }

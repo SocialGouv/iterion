@@ -11,24 +11,28 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
+	"github.com/SocialGouv/iterion/pkg/cloudsched"
+	"github.com/SocialGouv/iterion/pkg/dispatcher/boardmongo"
 	"github.com/SocialGouv/iterion/pkg/migrate"
+	"github.com/SocialGouv/iterion/pkg/secrets"
 	"github.com/SocialGouv/iterion/pkg/store"
+	"github.com/SocialGouv/iterion/pkg/trigger"
 )
 
-// The records outside the run store that name a run; every name is the one
-// its owning package writes.
+// The records outside the run store that name a run whose owner keeps the
+// collection's name unexported: each repeats the owner's name, and the
+// Mongo census fixture (pkg/store/mongo/preflight_census_test.go), which
+// writes every record through its owner's store, turns red when an owner
+// renames one. A name its owner exports is read from that constant at each
+// site (secrets, trigger, cloudsched, boardmongo).
 const (
-	colRunSecrets           = "run_secrets"                  // pkg/secrets
-	colCredLeases           = "cred_leases"                  // pkg/credpool
-	colWebhookDeliveries    = "webhook_deliveries"           // pkg/webhooks
-	colConnectorPairs       = "connector_pairs"              // pkg/connector/intake
-	colRunWatches           = "assistant_run_watches"        // pkg/runwatch
-	colRunWatchEpisodes     = "assistant_run_watch_episodes" // pkg/runwatch
-	colAssistantMissions    = "assistant_missions"           // pkg/assistantmission
-	colTriggerSubscriptions = "trigger_subscriptions"        // pkg/trigger
-	colScheduledBots        = "scheduled_bots"               // pkg/cloudsched
-	colRetryCircuits        = "retry_circuits"               // pkg/store/mongo
-	colBoardIssues          = "board_issues"                 // pkg/dispatcher/boardmongo
+	colCredLeases        = "cred_leases"                  // pkg/credpool
+	colWebhookDeliveries = "webhook_deliveries"           // pkg/webhooks
+	colConnectorPairs    = "connector_pairs"              // pkg/connector/intake
+	colRunWatches        = "assistant_run_watches"        // pkg/runwatch
+	colRunWatchEpisodes  = "assistant_run_watch_episodes" // pkg/runwatch
+	colAssistantMissions = "assistant_missions"           // pkg/assistantmission
+	colRetryCircuits     = "retry_circuits"               // pkg/store/mongo
 )
 
 // runLinks are the run document's fields that name another run: the run
@@ -72,7 +76,7 @@ func (p platformPointer) mongoPath() string {
 // store root holds no run secret, lease, delivery, schedule or retry
 // circuit: their stores are Mongo or memory.
 var platformPointers = []platformPointer{
-	{coll: colRunSecrets, field: "run_id"},
+	{coll: secrets.RunSecretsCollectionName, field: "run_id"},
 	{coll: colCredLeases, field: "run_id"},
 	{coll: colWebhookDeliveries, field: "run_id"},
 	{coll: colConnectorPairs, field: "run_id", fs: fsConnectorPairs, fsPath: []string{"run_id"}},
@@ -86,14 +90,14 @@ var platformPointers = []platformPointer{
 	{coll: colAssistantMissions, field: "target_run_id", fs: fsAssistantMissions, fsPath: []string{"target_run_id"}},
 	{coll: colAssistantMissions, field: "assistant_run_id", fs: fsAssistantMissions, fsPath: []string{"assistant_run_id"}},
 	{coll: colAssistantMissions, array: "receipts", field: "assistant_run_id", fs: fsAssistantMissions, fsPath: []string{"receipts", fsEach, "assistant_run_id"}},
-	{coll: colTriggerSubscriptions, field: "last_run_id", fs: fsTriggerSubscriptions, fsPath: []string{"last_run_id"}},
-	{coll: colScheduledBots, field: "last_run_id"},
+	{coll: trigger.SubscriptionsCollectionName, field: "last_run_id", fs: fsTriggerSubscriptions, fsPath: []string{"last_run_id"}},
+	{coll: cloudsched.Collection, field: "last_run_id"},
 	{coll: colRetryCircuits, field: "last_failure_run_id"},
 	// A board card is stored under issue with the driver's default keys:
 	// native.Issue carries json tags only.
-	{coll: colBoardIssues, field: "issue.lastrunid", fs: fsBoardIssues, fsPath: []string{"last_run_id"}},
-	{coll: colBoardIssues, array: "issue.runs", field: "runid", fs: fsBoardIssues, fsPath: []string{"runs", fsEach, "run_id"}},
-	{coll: colBoardIssues, field: "issue.gaveup.runid", fs: fsBoardIssues, fsPath: []string{"gave_up", "run_id"}},
+	{coll: boardmongo.IssuesCollection, field: "issue.lastrunid", fs: fsBoardIssues, fsPath: []string{"last_run_id"}},
+	{coll: boardmongo.IssuesCollection, array: "issue.runs", field: "runid", fs: fsBoardIssues, fsPath: []string{"runs", fsEach, "run_id"}},
+	{coll: boardmongo.IssuesCollection, field: "issue.gaveup.runid", fs: fsBoardIssues, fsPath: []string{"gave_up", "run_id"}},
 }
 
 // runReferences counts the records that name a run no live run document
@@ -165,12 +169,13 @@ func (t *refTally) census() migrate.ItemCensus {
 }
 
 // fs counts the run directories, the live runs' links, the platform's
-// pointers a local server keeps under the store root and the incarnation
-// run data. Every record of a run lives in its directory: a directory
-// without a run document, and without the tombstone of a deleted run, is
-// records naming a run that is not there; a tombstoned directory holding
-// more than a delete leaves (store.FSRunDeletionKeeps) is records of a
-// deleted run its delete did not remove. Both are named in Refs.
+// pointers a local server keeps under the store root, the incarnation run
+// data and the per-run worktrees and merge clones. Every record of a run
+// lives in its directory: a directory without a run document, and without
+// the tombstone of a deleted run, is records naming a run that is not
+// there; a tombstoned directory holding more than a delete leaves
+// (store.FSRunDeletionKeeps) is records of a deleted run its delete did not
+// remove. Both are named in Refs.
 func (i runReferences) fs(ctx context.Context, src migrate.Source) (migrate.ItemCensus, error) {
 	var dirs []fsRunDir
 	live := map[string]bool{}
@@ -251,6 +256,13 @@ func (i runReferences) fs(ctx context.Context, src migrate.Source) (migrate.Item
 		return migrate.ItemCensus{}, err
 	}
 	t.add(store.FSRunDataDir, dataRuns)
+	for _, d := range fsRunKeyedDirs {
+		groups, err := fsRunDirs(ctx, src.FS, d)
+		if err != nil {
+			return migrate.ItemCensus{}, err
+		}
+		t.add(d.dir, groups)
+	}
 	return t.census(), nil
 }
 
@@ -334,8 +346,8 @@ func runRefSources(db *migrate.ReadDB) ([]runRefSource, error) {
 // lists is refused.
 func pointerCollection(db *migrate.ReadDB, name string) (*migrate.ReadCollection, error) {
 	switch name {
-	case colRunSecrets:
-		return db.Collection(colRunSecrets), nil
+	case secrets.RunSecretsCollectionName:
+		return db.Collection(secrets.RunSecretsCollectionName), nil
 	case colCredLeases:
 		return db.Collection(colCredLeases), nil
 	case colWebhookDeliveries:
@@ -348,14 +360,14 @@ func pointerCollection(db *migrate.ReadDB, name string) (*migrate.ReadCollection
 		return db.Collection(colRunWatchEpisodes), nil
 	case colAssistantMissions:
 		return db.Collection(colAssistantMissions), nil
-	case colTriggerSubscriptions:
-		return db.Collection(colTriggerSubscriptions), nil
-	case colScheduledBots:
-		return db.Collection(colScheduledBots), nil
+	case trigger.SubscriptionsCollectionName:
+		return db.Collection(trigger.SubscriptionsCollectionName), nil
+	case cloudsched.Collection:
+		return db.Collection(cloudsched.Collection), nil
 	case colRetryCircuits:
 		return db.Collection(colRetryCircuits), nil
-	case colBoardIssues:
-		return db.Collection(colBoardIssues), nil
+	case boardmongo.IssuesCollection:
+		return db.Collection(boardmongo.IssuesCollection), nil
 	}
 	return nil, fmt.Errorf("platform pointer collection %q has no case in pointerCollection", name)
 }

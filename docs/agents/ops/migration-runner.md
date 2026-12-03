@@ -156,7 +156,7 @@ item implements `migrate.CensusItem`, joins `preflight.Items()`, and bumps
 | `human-queue` | `paused_waiting_human` + `failed_resumable` (plan A5) |
 | `forge-gated-runs` | runs to drain holding a forge publish grant on a pull request |
 | `dlq-parked-runs` | runs whose failure code is `DLQ_PARKED` |
-| `run-references` | records naming no live run: run-store tables, runs' links (`parent_run_id`, `forked_from`, delegation, lineage root), the platform's pointers by `collection.field` (board cards included); FS: run dirs without `run.json`, deleted ones still holding records, the same links, the pointers' local twins, `.run-data-v1` |
+| `run-references` | records naming no live run: run-store tables, runs' links (`parent_run_id`, `forked_from`, delegation, lineage root), the platform's pointers by `collection.field` (board cards included); FS: run dirs without `run.json`, deleted ones still holding records, the same links, the pointers' local twins, `.run-data-v1`, `worktrees/` and `merges/` |
 | `untenanted-documents` | run-store documents without `tenant_id` (Mongo) |
 | `pre-lineage-sessions` | refresh sessions without a lineage (Mongo) |
 | `orgs` | teams with no org, or a gone one; orgs by status (Mongo) |
