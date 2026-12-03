@@ -328,7 +328,7 @@ func Parse(name string, content []byte) *Document {
 		inComment  bool
 		prevText   string // previous non-skipped line, for setext headings
 		prevIsText bool
-		listCol    int // content column of the list item being continued, 0 outside a list
+		lists      listState // the list items the current line may continue
 	)
 	refDefs := map[string]Link{}
 
@@ -367,8 +367,9 @@ func Parse(name string, content []byte) *Document {
 		for _, m := range htmlAnchorRe.FindAllStringSubmatch(line, -1) {
 			doc.Anchors[m[1]] = true
 		}
-		listCol = listColumnAfter(line, listCol)
-		if m := atxHeadingRe.FindStringSubmatch(line); m != nil && headingIndentOK(line, listCol) {
+		heading := atxHeadingRe.FindStringSubmatch(line)
+		lists.advance(line, heading != nil)
+		if m := heading; m != nil && lists.headingIndentOK(line) {
 			doc.addHeading(lineNo, raw, m[2], &slugger)
 			prevIsText = false
 			continue
@@ -718,28 +719,64 @@ func indentWidth(line string) int {
 	return w
 }
 
-// listColumnAfter is the content column of the list item a line belongs to,
-// given the column the previous lines left: a list marker opens an item at
-// its text's column, a blank line or a line indented to the item keeps it,
-// and any other line ends the list.
-func listColumnAfter(line string, listCol int) int {
-	if m := listItemRe.FindStringSubmatch(line); m != nil && indentWidth(m[1]) <= listCol+3 {
-		return indentWidth(m[1]) + len(m[2]) + indentWidth(m[3])
+// listState is the stack of content columns of the list items a line may
+// continue, the outermost first: a nested item pushes its column, and a line
+// that sits left of an item's column leaves it, unless it is a lazy
+// continuation of the paragraph above.
+type listState struct {
+	cols []int
+	lazy bool // the previous line was paragraph text inside an item
+}
+
+// advance moves the stack past one line: a list marker opens an item at its
+// text's column (closing the items it is not inside), a blank line keeps
+// every item, a line indented to an item stays in it, a non-blank line right
+// under paragraph text is a lazy continuation of its item, and any other
+// line leaves the items it sits left of.
+func (l *listState) advance(line string, isHeading bool) {
+	if strings.TrimSpace(line) == "" {
+		l.lazy = false
+		return
 	}
-	if strings.TrimSpace(line) == "" || (listCol > 0 && indentWidth(line) >= listCol) {
-		return listCol
+	if m := listItemRe.FindStringSubmatch(line); m != nil {
+		at := indentWidth(m[1])
+		if at <= l.top()+3 {
+			for len(l.cols) > 0 && l.top() > at {
+				l.cols = l.cols[:len(l.cols)-1]
+			}
+			l.cols = append(l.cols, at+len(m[2])+indentWidth(m[3]))
+			l.lazy = !isHeading
+			return
+		}
 	}
-	return 0
+	n := indentWidth(line)
+	if !(l.lazy && n < l.top()) {
+		for len(l.cols) > 0 && l.top() > n {
+			l.cols = l.cols[:len(l.cols)-1]
+		}
+	}
+	l.lazy = len(l.cols) > 0 && !isHeading
+}
+
+// top is the innermost item's content column, 0 outside a list.
+func (l *listState) top() int {
+	if len(l.cols) == 0 {
+		return 0
+	}
+	return l.cols[len(l.cols)-1]
 }
 
 // headingIndentOK says whether an ATX heading line sits where CommonMark
-// reads a heading: at most three columns past the content column of the list
-// item it continues, or past the margin outside a list. Four columns more is
-// an indented code block, whose `#` lines are text, not anchors.
-func headingIndentOK(line string, listCol int) bool {
-	base := 0
-	if listCol > 0 && indentWidth(line) >= listCol {
-		base = listCol
+// reads a heading: at most three columns past the content column of the
+// deepest list item it is indented into, or past the margin outside a list.
+// Four columns more is an indented code block, whose `#` lines are text, not
+// anchors.
+func (l *listState) headingIndentOK(line string) bool {
+	n, base := indentWidth(line), 0
+	for _, c := range l.cols {
+		if c <= n {
+			base = c
+		}
 	}
-	return indentWidth(line)-base <= 3
+	return n-base <= 3
 }

@@ -265,12 +265,24 @@ func TestParseHeadingAndAnchorForms(t *testing.T) {
 		"1. step",
 		"",
 		"   ### Under a numbered step",
+		"",
+		"- outer",
+		"  - inner",
+		"",
+		"  more of outer",
+		"",
+		"    ## Back in the outer item",
+		"",
+		"- lazy item",
+		"wrapped at the margin",
+		"",
+		"    ## After a lazy line",
 	}, "\n")
 	doc := Parse("t.md", []byte(src))
 	for _, want := range []string{
 		"tiers", "review-tiers--glance--guard--audit", "explicit", "setext-title",
 		"html-heading", "quoted-heading", "dup", "dup-1", "dup-2", "indented-in-a-list",
-		"under-a-numbered-step",
+		"under-a-numbered-step", "back-in-the-outer-item", "after-a-lazy-line",
 	} {
 		if !doc.Anchors[want] {
 			t.Errorf("anchor %q missing from %v", want, doc.Anchors)
