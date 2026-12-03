@@ -6,10 +6,12 @@ import { Route, Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
 import type { AdminUserDetail } from "@/api/admin";
+import { apiErrorFrom } from "@/api/client";
 import { setupMatchMedia, expectNoViolationsStrict } from "@/__tests__/a11y/axeHelpers";
 
 const getAdminUser = vi.fn<(id: string) => Promise<AdminUserDetail>>();
 const eraseAdminUser = vi.fn<(id: string) => Promise<unknown>>();
+const updateAdminUser = vi.fn<(id: string, input: unknown) => Promise<unknown>>();
 const listOrgs = vi.fn(async () => [] as unknown[]);
 const listAdminOrgTeams = vi.fn(async () => [] as unknown[]);
 
@@ -19,6 +21,7 @@ vi.mock("@/api/admin", async (importOriginal) => {
     ...actual,
     getAdminUser: (id: string) => getAdminUser(id),
     eraseAdminUser: (id: string) => eraseAdminUser(id),
+    updateAdminUser: (id: string, input: unknown) => updateAdminUser(id, input),
   };
 });
 vi.mock("@/api/orgs", async (importOriginal) => {
@@ -80,6 +83,7 @@ setupMatchMedia();
 beforeEach(() => {
   getAdminUser.mockReset();
   eraseAdminUser.mockReset().mockResolvedValue({});
+  updateAdminUser.mockReset().mockResolvedValue({});
   listOrgs.mockReset().mockResolvedValue([]);
   listAdminOrgTeams.mockReset().mockResolvedValue([]);
 });
@@ -458,5 +462,51 @@ describe("UserDrawer — erasure", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Relancer l'effacement" }));
     await waitFor(() => expect(eraseAdminUser).toHaveBeenCalledWith("u1"));
+  });
+});
+
+describe("UserDrawer — the operator's email change", () => {
+  async function openEmailEdit(): Promise<void> {
+    renderDrawer();
+    fireEvent.click(await screen.findByRole("button", { name: "Change email" }));
+    fireEvent.change(screen.getByLabelText("New email"), {
+      target: { value: "moved@example.org" },
+    });
+  }
+
+  it("patches the account with the new email and re-reads its file", async () => {
+    getAdminUser.mockResolvedValue(detail());
+    await openEmailEdit();
+    expect(screen.getByText("Takes effect at once; both addresses are notified.")).toBeTruthy();
+    getAdminUser.mockResolvedValue(
+      detail({ user: { ...detail().user, email: "moved@example.org" } }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(updateAdminUser).toHaveBeenCalledWith("u1", { email: "moved@example.org" }),
+    );
+    // The edit closes and the file shows the address the server now holds.
+    await waitFor(() => expect(screen.queryByLabelText("New email")).toBeNull());
+    expect(await screen.findByText("moved@example.org", { selector: "span" })).toBeTruthy();
+    expect(getAdminUser).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the edit open and names a taken address in its own words", async () => {
+    getAdminUser.mockResolvedValue(detail());
+    updateAdminUser.mockRejectedValue(
+      apiErrorFrom(409, {
+        message: "identity: email already taken",
+        errorCode: "email_taken",
+        body: { error: "identity: email already taken", error_code: "email_taken" },
+      }),
+    );
+    await openEmailEdit();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("This address belongs to another account.");
+    expect(screen.queryByText(/identity: email already taken/)).toBeNull();
+    expect(screen.getByLabelText("New email")).toBeTruthy();
   });
 });

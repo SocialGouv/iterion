@@ -6193,6 +6193,9 @@
       },
       "adminUpdateUserReq": {
         "properties": {
+          "email": {
+            "type": "string"
+          },
           "is_super_admin": {
             "type": "boolean"
           },
@@ -6842,6 +6845,17 @@
         ],
         "type": "object"
       },
+      "confirmEmailChangeReq": {
+        "properties": {
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "type": "object"
+      },
       "connectionCreateReq": {
         "properties": {
           "alias": {
@@ -7201,6 +7215,32 @@
           "revi_converse",
           "brancher",
           "implementer"
+        ],
+        "type": "object"
+      },
+      "emailChangePendingResponse": {
+        "properties": {
+          "expires_at": {
+            "type": "string"
+          },
+          "pending_email": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "pending_email",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "emailChangedResponse": {
+        "properties": {
+          "email": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
         ],
         "type": "object"
       },
@@ -8992,6 +9032,21 @@
         "required": [
           "email",
           "password"
+        ],
+        "type": "object"
+      },
+      "requestMyEmailChangeReq": {
+        "properties": {
+          "current_password": {
+            "type": "string"
+          },
+          "new_email": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "new_email",
+          "current_password"
         ],
         "type": "object"
       },
@@ -11705,6 +11760,47 @@
         ]
       }
     },
+    "/api/auth/email/confirm": {
+      "post": {
+        "description": "Redeems the link POST /api/me/email sent: the account moves to the address the link reached. Public (the link is the credential); opens no session.",
+        "operationId": "postAuthEmailConfirm",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/confirmEmailChangeReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/emailChangedResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "email_change_link_invalid (unknown, used, expired or outdated)"
+          },
+          "409": {
+            "description": "email_taken (another account took the address meanwhile)"
+          },
+          "429": {
+            "description": "Throttled like a sign-in"
+          }
+        },
+        "summary": "POST /api/auth/email/confirm",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/auth/invitations/accept": {
       "post": {
         "operationId": "postAuthInvitationsAccept",
@@ -12505,6 +12601,53 @@
           }
         },
         "summary": "PATCH /api/me/api-keys/{key_id}",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/api/me/email": {
+      "post": {
+        "description": "Asks for the caller's account to move to new_email: the current password proves the request, a one-shot link sent to new_email (valid 60 minutes) proves the address. Nothing changes until POST /api/auth/email/confirm redeems it; a new request replaces the pending one.",
+        "operationId": "postMeEmail",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/requestMyEmailChangeReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/emailChangePendingResponse"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "400": {
+            "description": "invalid_email, email_unchanged"
+          },
+          "401": {
+            "description": "The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone."
+          },
+          "403": {
+            "description": "The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route."
+          },
+          "409": {
+            "description": "The change conflicts with the account's state (see the error code in the body)."
+          },
+          "429": {
+            "description": "The proof is throttled like the sign-in it stands for; Retry-After names the wait."
+          }
+        },
+        "summary": "POST /api/me/email",
         "tags": [
           "me"
         ]

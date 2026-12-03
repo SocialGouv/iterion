@@ -88,6 +88,7 @@ describe("a live session whose identity the server cannot read", () => {
   // marketplace is public.
   for (const [url, door] of [
     ["/auth/reset?token=iar_reset-token-1", "Reset your password"],
+    ["/auth/email/confirm?token=iae_change-token-1", "Confirm your new email"],
     ["/config/share-1#token=cs_abc", "Config share editor"],
     ["/login", "Sign in to iterion"],
     ["/studio/marketplace", "Public marketplace"],

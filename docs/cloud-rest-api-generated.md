@@ -158,6 +158,7 @@ by `board_cloud_routes.go`, `board_forge.go`, `local_secrets_routes.go`, `mcp_bo
 | Method | Path | Auth | Spec |
 |---|---|---|---|
 | `POST` | `/api/auth/desktop/exchange` | open | yes |
+| `POST` | `/api/auth/email/confirm` | open | yes |
 | `POST` | `/api/auth/invitations/accept` | open | yes |
 | `GET` | `/api/auth/invitations/lookup` | open | yes |
 | `POST` | `/api/auth/login` | open | yes |
@@ -349,6 +350,7 @@ by `board_cloud_routes.go`, `board_forge.go`, `local_secrets_routes.go`, `mcp_bo
 | `POST` | `/api/me/api-keys` | session | yes |
 | `DELETE` | `/api/me/api-keys/{key_id}` | session | yes |
 | `PATCH` | `/api/me/api-keys/{key_id}` | session | yes |
+| `POST` | `/api/me/email` | session | yes |
 | `GET` | `/api/me/github-orgs` | session | yes |
 | `GET` | `/api/me/maintenance` | session | yes |
 | `GET` | `/api/me/oauth/connections` | session | yes |

@@ -58,6 +58,7 @@ const OrgPage = lazy(() => import("@/views/orgs/OrgPage"));
 const ForcedPasswordChange = lazy(() => import("@/views/auth/ForcedPasswordChange"));
 const ForgotPassword = lazy(() => import("@/views/auth/ForgotPassword"));
 const ResetPassword = lazy(() => import("@/views/auth/ResetPassword"));
+const ConfirmEmail = lazy(() => import("@/views/auth/ConfirmEmail"));
 const AcceptInvitation = lazy(() => import("@/views/auth/AcceptInvitation"));
 const Login = lazy(() => import("@/views/Login"));
 const LegalPage = lazy(() => import("@/views/Legal"));
@@ -160,8 +161,9 @@ function isUnderStudioBase(location: string): boolean {
   return location === STUDIO_BASE || location.startsWith(STUDIO_BASE + "/");
 }
 
-// PasswordDoors are the password side-doors: they authenticate on the token
-// in the URL, not on the session, so they answer whatever the session is.
+// PasswordDoors are the credential side-doors (the password ones and the
+// email-change confirmation): they authenticate on the token in the URL, not
+// on the session, so they answer whatever the session is.
 // otherwise renders for an /auth/ path that names none of them.
 function PasswordDoors({ otherwise }: { otherwise: ReactNode }) {
   return (
@@ -170,6 +172,7 @@ function PasswordDoors({ otherwise }: { otherwise: ReactNode }) {
         <Route path="/auth/password/change" component={ForcedPasswordChange} />
         <Route path="/auth/forgot-password" component={ForgotPassword} />
         <Route path="/auth/reset" component={ResetPassword} />
+        <Route path="/auth/email/confirm" component={ConfirmEmail} />
         <Route>{otherwise}</Route>
       </Switch>
     </Suspense>
@@ -255,7 +258,7 @@ function identityIndependentDoor(location: string, serverInfo: ServerInfo | null
   if (location === "/login") {
     return <Suspense fallback={<BootLoading />}><Login /></Suspense>;
   }
-  if (location === "/auth/password/change" || location === "/auth/forgot-password" || location === "/auth/reset") {
+  if (location === "/auth/password/change" || location === "/auth/forgot-password" || location === "/auth/reset" || location === "/auth/email/confirm") {
     return <PasswordDoors otherwise={null} />;
   }
   if (location.startsWith("/config/")) {
@@ -355,6 +358,7 @@ function AuthGate() {
           <Route path="/auth/password/change" component={ForcedPasswordChange} />
           <Route path="/auth/forgot-password" component={ForgotPassword} />
           <Route path="/auth/reset" component={ResetPassword} />
+          <Route path="/auth/email/confirm" component={ConfirmEmail} />
           <Route path="/invitations/accept" component={AcceptInvitation} />
           {/* Self-authenticating config-share editor. Renders shell-less
               (no AppShell/Sidebar/Header) — the visitor is NOT an

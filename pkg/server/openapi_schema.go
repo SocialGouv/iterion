@@ -91,9 +91,15 @@ func routeSchemas() map[string]routeOp {
 		"POST /api/auth/password/reset/confirm": {request: passwordResetConfirmReq{}, response: AuthSessionResponse{}},
 		"POST /api/auth/desktop/exchange":       {request: desktopExchangeReq{}, response: AuthSessionResponse{}},
 		"POST /api/me/password":                 {request: changeMyPasswordReq{}, response: AuthSessionResponse{}},
-		"POST /api/auth/me/team/{team_id}":      {response: AuthSessionResponse{}},
-		"POST /api/auth/me/org/{org_id}":        {response: AuthSessionResponse{}},
-		"GET /api/auth/me":                      {response: AuthMeResponse{}},
+		"POST /api/me/email": {request: requestMyEmailChangeReq{}, response: emailChangePendingResponse{}, responseStatus: 202,
+			description: "Asks for the caller's account to move to new_email: the current password proves the request, a one-shot link sent to new_email (valid 60 minutes) proves the address. Nothing changes until POST /api/auth/email/confirm redeems it; a new request replaces the pending one.",
+			errors:      map[int]string{400: "invalid_email, email_unchanged", 401: "Wrong current password, or the credential is refused", 403: "A personal access token cannot change the account email", 409: "email_taken, password_required (an SSO-only account sets a password first), email_delivery_unavailable (no mailer), email_declared_by_operator", 429: "The proof is throttled like a sign-in"}},
+		"POST /api/auth/email/confirm": {request: confirmEmailChangeReq{}, response: emailChangedResponse{},
+			description: "Redeems the link POST /api/me/email sent: the account moves to the address the link reached. Public (the link is the credential); opens no session.",
+			errors:      map[int]string{400: "email_change_link_invalid (unknown, used, expired or outdated)", 409: "email_taken (another account took the address meanwhile)", 429: "Throttled like a sign-in"}},
+		"POST /api/auth/me/team/{team_id}": {response: AuthSessionResponse{}},
+		"POST /api/auth/me/org/{org_id}":   {response: AuthSessionResponse{}},
+		"GET /api/auth/me":                 {response: AuthMeResponse{}},
 
 		// The caller's connected SSO identities: session_linked is the
 		// kept-identity marker "sign out everywhere" acts on, so the response

@@ -1275,6 +1275,7 @@ type authStack struct {
 	sessions      *iterauth.MongoSessionStore
 	signer        *iterauth.JWTSigner
 	resetStore    *iterauth.MongoPasswordResetStore
+	emailChanges  *iterauth.MongoEmailChangeStore
 	authSvc       *iterauth.Service
 }
 
@@ -1289,6 +1290,7 @@ func buildAuthStack(ctx context.Context, cfg iterconfig.Config, st *mongostore.S
 		identityStore: identity.NewMongoStore(st.DB()),
 		sessions:      iterauth.NewMongoSessionStore(st.DB()),
 		resetStore:    iterauth.NewMongoPasswordResetStore(st.DB()),
+		emailChanges:  iterauth.NewMongoEmailChangeStore(st.DB()),
 	}
 
 	if err := runSchemaEnsurers(ctx, []schemaEnsurer{
@@ -1313,6 +1315,7 @@ func buildAuthStack(ctx context.Context, cfg iterconfig.Config, st *mongostore.S
 	}
 	if err := runSchemaEnsurers(ctx, []schemaEnsurer{
 		{"password_resets", a.resetStore.EnsureSchema},
+		{"email_changes", a.emailChanges.EnsureSchema},
 	}); err != nil {
 		return nil, err
 	}
@@ -1327,6 +1330,8 @@ func buildAuthStack(ctx context.Context, cfg iterconfig.Config, st *mongostore.S
 		RefreshReuseGrace:        &cfg.Auth.RefreshReuseGrace,
 		Logger:                   logger,
 		Resets:                   a.resetStore,
+		EmailChanges:             a.emailChanges,
+		BootstrapAdminEmail:      cfg.Auth.BootstrapAdminEmail,
 		Mailer:                   mailer,
 		PublicURL:                cfg.Auth.PublicURL,
 		OrgSSO:                   stores.orgSSO,

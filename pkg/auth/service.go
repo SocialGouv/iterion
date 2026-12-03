@@ -165,6 +165,12 @@ type Service struct {
 	resets    PasswordResetStore
 	mailer    mail.Mailer
 	publicURL string
+	// emailChanges holds the pending self-service address changes
+	// (email_change.go); nil refuses every request.
+	emailChanges EmailChangeStore
+	// bootstrapAdminEmail is the operator-declared bootstrap admin address,
+	// normalized: an address no change moves.
+	bootstrapAdminEmail string
 	// teamGrantSweep takes the pending invitations kept on a team grant a
 	// write of this service revokes (SetTeamGrantSweep). The selection and
 	// its audit line live in pkg/server, which owns the invitation rules and
@@ -256,6 +262,12 @@ type Config struct {
 	Resets    PasswordResetStore
 	Mailer    mail.Mailer
 	PublicURL string
+	// EmailChanges enables the self-service address change (with Mailer).
+	// Optional: nil refuses every request.
+	EmailChanges EmailChangeStore
+	// BootstrapAdminEmail is ITERION_BOOTSTRAP_ADMIN_EMAIL: the account
+	// holding it keeps it — its reconcile at boot is keyed on it.
+	BootstrapAdminEmail string
 }
 
 // NewService validates the config and returns a wired Service.
@@ -320,6 +332,8 @@ func NewService(cfg Config) (*Service, error) {
 		resets:                   cfg.Resets,
 		mailer:                   cfg.Mailer,
 		publicURL:                strings.TrimRight(cfg.PublicURL, "/"),
+		emailChanges:             cfg.EmailChanges,
+		bootstrapAdminEmail:      identity.NormalizeEmail(cfg.BootstrapAdminEmail),
 	}, nil
 }
 
@@ -2884,7 +2898,9 @@ func (s *Service) mintInvitation(ctx context.Context, req InvitationRequest, not
 // erased account — one whose erasure has not yet anonymized the row, since
 // an anonymized row no longer carries the address.
 func (s *Service) refuseAddressUnderErasure(ctx context.Context, email string) error {
-	u, err := s.store.GetUserByEmail(ctx, email)
+	// The account holding the address, as its current one or in its history:
+	// the erasure reaches both until it frees them.
+	u, err := s.store.GetUserHoldingEmail(ctx, email)
 	if errors.Is(err, identity.ErrNotFound) {
 		return nil
 	}

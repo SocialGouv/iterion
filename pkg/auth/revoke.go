@@ -50,6 +50,14 @@ func (s *Service) revokeAccount(ctx context.Context, userID string) (int64, erro
 	if err != nil {
 		return 0, fmt.Errorf("auth: revoke every session of user %s: %w", userID, err)
 	}
+	// A pending address change was asked under the password or a session
+	// this revocation answers (a credential change, a sign-out everywhere, a
+	// disable, a refresh reuse, an erasure): its link ends with them, or
+	// whoever knew the password could still move the account after the
+	// owner's compromise response.
+	if _, err := s.DeleteEmailChanges(rctx, userID); err != nil {
+		return generation, fmt.Errorf("auth: end the pending email change of user %s: %w", userID, err)
+	}
 	s.runPass(ctx, fmt.Sprintf("the sessions of user %s below generation %d", userID, generation), func(pctx context.Context) (int64, error) {
 		return s.sessions.RevokeAccountSessions(pctx, userID, generation, now)
 	})

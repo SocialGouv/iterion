@@ -52,14 +52,17 @@ func userPatchSeed() User {
 		DefaultTeamID: "seed-team",
 		DefaultOrgID:  "seed-org",
 		GitHubOrgs:    []string{"seed-org-login"},
+		EmailHistory:  []string{"patch-keys-before@example.org", "patch-keys@example.org"},
 	}
 }
 
 // applyUserPatchSetThroughBSON is the Mongo leg without a Mongo: it encodes
-// the seed row with the driver's own codec, applies PatchUser's `$set`
-// document key by key the way the server would, and decodes the result back
-// into a User. A key the User type does not carry survives in the document
-// and changes nothing in the decoded row — exactly Mongo's behaviour.
+// the seed row with the driver's own codec, applies PatchUser's update
+// document (userPatchUpdate) the way the server would — the `$set` key by
+// key, the `$addToSet` with `$each` value by value — and decodes the result
+// back into a User. A key the User type does not carry survives in the
+// document and changes nothing in the decoded row — exactly Mongo's
+// behaviour.
 func applyUserPatchSetThroughBSON(t *testing.T, seed User, p UserPatch) User {
 	t.Helper()
 	raw, err := bson.Marshal(seed)
@@ -70,8 +73,24 @@ func applyUserPatchSetThroughBSON(t *testing.T, seed User, p UserPatch) User {
 	if err := bson.Unmarshal(raw, &doc); err != nil {
 		t.Fatalf("unmarshal seed into a document: %v", err)
 	}
-	for k, v := range userPatchSet(p, patchAfterTime) {
+	update := userPatchUpdate(p, patchAfterTime)
+	for k, v := range update["$set"].(bson.M) {
 		doc[k] = v
+	}
+	if add, ok := update["$addToSet"].(bson.M); ok {
+		for k, v := range add {
+			cur, _ := doc[k].(bson.A)
+			for _, each := range v.(bson.M)["$each"].([]string) {
+				present := false
+				for _, have := range cur {
+					present = present || have == each
+				}
+				if !present {
+					cur = append(cur, each)
+				}
+			}
+			doc[k] = cur
+		}
 	}
 	out, err := bson.Marshal(doc)
 	if err != nil {
@@ -116,6 +135,7 @@ func TestUserPatchSetWritesTheSameRowAsTheMemoryTwin(t *testing.T) {
 	// an empty one on the other.
 	var nilOrgs []string
 	lockedAt := patchAfterTime.Add(3 * time.Hour)
+	newAddr, seedAddr, pastAddr := "patch-keys-after@example.org", "patch-keys@example.org", "patch-keys-before@example.org"
 
 	cases := []struct {
 		field string
@@ -133,11 +153,14 @@ func TestUserPatchSetWritesTheSameRowAsTheMemoryTwin(t *testing.T) {
 		{"last_login_at", UserPatch{LastLoginAt: &patchAfterTime}},
 		{"lockout set", UserPatch{Lockout: &UserLockout{FailedLogins: 2, LockedUntil: &lockedAt}}},
 		{"lockout cleared", UserPatch{Lockout: &UserLockout{}}},
+		{"email", UserPatch{Email: &newAddr, IfEmail: &seedAddr}},
+		{"email back to one the history holds", UserPatch{Email: &pastAddr, IfEmail: &seedAddr}},
 		{"every field at once", UserPatch{
 			Name: &name, PasswordHash: &hash, Status: &pending, IsSuperAdmin: &notSuper,
 			DefaultTeamID: &team, DefaultOrgID: &org, GitHubOrgs: &orgs,
 			LastLoginAt: &patchAfterTime,
 			Lockout:     &UserLockout{FailedLogins: 2, LockedUntil: &lockedAt},
+			Email:       &newAddr, IfEmail: &seedAddr,
 		}},
 	}
 	for _, tc := range cases {
@@ -182,6 +205,15 @@ func TestUserPatchFilterCarriesThePrecondition(t *testing.T) {
 			IfNotStatus: []UserStatus{UserStatusDisabled, UserStatusPendingPasswordChange},
 		})
 		want := bson.M{"_id": "u1", "status": bson.M{"$nin": []string{"disabled", "pending_password_change", "erased"}}}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("filter = %+v, want %+v", got, want)
+		}
+	})
+
+	t.Run("an address change is filtered on the address it replaces", func(t *testing.T) {
+		to, from := "new@example.org", " Old@Example.org "
+		got := userPatchFilter("u1", UserPatch{Email: &to, IfEmail: &from})
+		want := bson.M{"_id": "u1", "status": bson.M{"$nin": []string{"erased"}}, "email": "old@example.org"}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("filter = %+v, want %+v", got, want)
 		}

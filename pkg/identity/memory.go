@@ -16,6 +16,7 @@ type MemoryStore struct {
 	mu          sync.RWMutex
 	users       map[string]User            // id → user
 	emails      map[string]string          // normalized email → user id
+	held        map[string]string          // every address in an email_history → user id
 	orgs        map[string]Org             // id → org
 	orgSlugs    map[string]string          // slug → org id
 	orgMem      map[string]OrgMembership   // user_id|org_id → org membership
@@ -33,6 +34,7 @@ func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{
 		users:       make(map[string]User),
 		emails:      make(map[string]string),
+		held:        make(map[string]string),
 		orgs:        make(map[string]Org),
 		orgSlugs:    make(map[string]string),
 		orgMem:      make(map[string]OrgMembership),
@@ -56,14 +58,38 @@ func (m *MemoryStore) CreateUser(_ context.Context, u User) (User, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	email := NormalizeEmail(u.Email)
-	if _, ok := m.emails[email]; ok {
+	if _, exists := m.users[u.ID]; exists {
+		// Mongo's duplicate _id, which CreateUser maps with every duplicate key.
 		return User{}, ErrEmailAlreadyTaken
 	}
+	email := NormalizeEmail(u.Email)
+	history := createdEmailHistory(u)
+	for _, a := range history {
+		if m.addressHeldByOther(a, u.ID) {
+			return User{}, ErrEmailAlreadyTaken
+		}
+	}
 	u.Email = email
+	u.EmailHistory = history
 	m.users[u.ID] = u
 	m.emails[email] = u.ID
+	for _, a := range history {
+		m.held[a] = u.ID
+	}
 	return u, nil
+}
+
+// addressHeldByOther reports whether an account other than id holds addr,
+// as its current address or in its history — the memory reading of
+// email_unique and email_history_unique together. Callers hold the lock.
+func (m *MemoryStore) addressHeldByOther(addr, id string) bool {
+	if holder, ok := m.emails[addr]; ok && holder != id {
+		return true
+	}
+	if holder, ok := m.held[addr]; ok && holder != id {
+		return true
+	}
+	return false
 }
 
 func (m *MemoryStore) GetUser(_ context.Context, id string) (User, error) {
@@ -86,6 +112,20 @@ func (m *MemoryStore) GetUserByEmail(_ context.Context, email string) (User, err
 	return m.users[id], nil
 }
 
+func (m *MemoryStore) GetUserHoldingEmail(_ context.Context, email string) (User, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	email = NormalizeEmail(email)
+	id, ok := m.emails[email]
+	if !ok {
+		id, ok = m.held[email]
+	}
+	if !ok {
+		return User{}, ErrNotFound
+	}
+	return m.users[id], nil
+}
+
 func (m *MemoryStore) GetUsersByIDs(_ context.Context, ids []string) (map[string]User, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -100,12 +140,23 @@ func (m *MemoryStore) UpdateUser(_ context.Context, u User) error {
 		return ErrNotFound
 	}
 	newEmail := NormalizeEmail(u.Email)
-	if newEmail != cur.Email {
-		if _, taken := m.emails[newEmail]; taken {
+	if m.addressHeldByOther(newEmail, u.ID) {
+		return ErrEmailAlreadyTaken
+	}
+	for _, a := range u.EmailHistory {
+		if m.addressHeldByOther(a, u.ID) {
 			return ErrEmailAlreadyTaken
 		}
+	}
+	if newEmail != cur.Email {
 		delete(m.emails, cur.Email)
 		m.emails[newEmail] = u.ID
+	}
+	for _, a := range cur.EmailHistory {
+		delete(m.held, a)
+	}
+	for _, a := range u.EmailHistory {
+		m.held[a] = u.ID
 	}
 	u.Email = newEmail
 	m.users[u.ID] = u
@@ -131,6 +182,17 @@ func (m *MemoryStore) PatchUser(_ context.Context, id string, p UserPatch) (User
 	}
 	if p.Empty() {
 		return cur, nil
+	}
+	if to, from, ok := p.newEmail(); ok {
+		if m.addressHeldByOther(to, id) {
+			return User{}, ErrEmailAlreadyTaken
+		}
+		delete(m.emails, cur.Email)
+		m.emails[to] = id
+		cur.Email = to
+		cur.EmailHistory = addEmailHistory(cur.EmailHistory, from, to)
+		m.held[from] = id
+		m.held[to] = id
 	}
 	if p.Name != nil {
 		cur.Name = *p.Name
@@ -209,6 +271,11 @@ func (m *MemoryStore) EraseUser(_ context.Context, id string) (User, error) {
 		return User{}, ErrEmailAlreadyTaken
 	}
 	delete(m.emails, cur.Email)
+	for _, a := range cur.EmailHistory {
+		if m.held[a] == id {
+			delete(m.held, a)
+		}
+	}
 	m.users[id] = erasedUser(cur, marker, time.Now().UTC())
 	m.emails[marker] = id
 	return m.users[id], nil

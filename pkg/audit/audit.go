@@ -66,7 +66,7 @@ var ErrNotFound = errors.New("audit: not found")
 // person — what ScrubActor removes. Every writer that puts an address or a
 // subject hash in Meta uses one of these keys, so the scrub finds them: a
 // new key naming a person joins this list, not a writer's own.
-var ScrubbedMetaKeys = []string{"email", "subject_hash"}
+var ScrubbedMetaKeys = []string{"email", "previous_email", "subject_hash"}
 
 // Store persists and lists audit events. Implementations: MongoStore
 // (production) and MemoryStore (tests/local). Keep in lock-step.

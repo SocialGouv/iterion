@@ -86,6 +86,17 @@ var sentinelStatus = map[string]struct {
 	"identity.ErrUserStatusChanged":    {identity.ErrUserStatusChanged, http.StatusConflict},
 	"identity.ErrInvitationUsed":       {identity.ErrInvitationUsed, http.StatusConflict},
 	"identity.ErrInvitationExpired":    {identity.ErrInvitationExpired, http.StatusGone},
+	// The address change's refusals (emailChangeError adds their codes).
+	"identity.ErrInvalidEmail":         {identity.ErrInvalidEmail, http.StatusBadRequest},
+	"identity.ErrUserEmailChanged":     {identity.ErrUserEmailChanged, http.StatusConflict},
+	"auth.ErrEmailUnchanged":           {auth.ErrEmailUnchanged, http.StatusBadRequest},
+	"auth.ErrEmailChangeLinkInvalid":   {auth.ErrEmailChangeLinkInvalid, http.StatusBadRequest},
+	"auth.ErrPasswordRequired":         {auth.ErrPasswordRequired, http.StatusConflict},
+	"auth.ErrEmailDeliveryUnavailable": {auth.ErrEmailDeliveryUnavailable, http.StatusConflict},
+	"auth.ErrEmailDeclaredByOperator":  {auth.ErrEmailDeclaredByOperator, http.StatusConflict},
+	// A patch naming Email without IfEmail is the writer's defect, never a
+	// client's: every writer names the address it replaces.
+	"identity.ErrEmailPatchUnguarded": {identity.ErrEmailPatchUnguarded, http.StatusInternalServerError},
 }
 
 // sentinelAnsweredElsewhere lists the sentinels of the scanned packages that
@@ -116,6 +127,7 @@ var sentinelAnsweredElsewhere = map[string]struct {
 	"pat.ErrRevoked":                    {pat.ErrRevoked, "patStateError, behind handleDisablePAT and handleEnablePAT: 409 pat_revoked"},
 	"pat.ErrNotRevoked":                 {pat.ErrNotRevoked, "patStateError, behind handlePurgePAT: 409 pat_not_revoked"},
 	"auth.ErrPasswordChangedSignIn":     {auth.ErrPasswordChangedSignIn, "credentialChangeError: 409 password_changed_sign_in, the cookies cleared"},
+	"auth.ErrEmailChangeNotFound":       {auth.ErrEmailChangeNotFound, "ConfirmEmailChange: collapsed into ErrEmailChangeLinkInvalid (400 email_change_link_invalid) before any caller sees it"},
 	"auth.ErrCredentialChangeBusy":      {auth.ErrCredentialChangeBusy, "credentialChangeError and handleAdminResetUserPassword: 409 credential_change_busy"},
 	"identity.ErrUserPasswordChanged":   {identity.ErrUserPasswordChanged, "the password sign-in's stamp and the credential flows' commits: auth.ErrInvalidCredentials"},
 }

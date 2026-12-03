@@ -54,6 +54,9 @@ func (s *Server) registerAuthRoutes() {
 	// confirm redeems the one-shot emailed token.
 	s.mux.HandleFunc("POST /api/auth/password/reset/request", loginLimit(s.handlePasswordResetRequest))
 	s.mux.HandleFunc("POST /api/auth/password/reset/confirm", loginLimit(s.handlePasswordResetConfirm))
+	// Redeem the link an address change sent to the new address: public (the
+	// link is the credential) and throttled like a sign-in.
+	s.mux.HandleFunc("POST /api/auth/email/confirm", loginLimit(s.handleConfirmEmailChange))
 	s.mux.HandleFunc("POST /api/auth/register", registerLimit(s.handleRegister))
 	s.mux.HandleFunc("POST /api/auth/refresh", refreshLimit(s.handleRefresh))
 	s.mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
@@ -90,8 +93,12 @@ func (s *Server) registerAuthRoutes() {
 			return ""
 		},
 	)
-	s.mux.Handle("POST /api/me/password", s.requireAuth(s.gateDerivation(auth.ChangeCredential, passwordProofLimit(s.handleChangeMyPassword))))
+	s.mux.Handle("POST /api/me/password", s.requireAuth(s.gateDerivation(auth.ChangeCredential, refusePATProof("password", passwordProofLimit(s.handleChangeMyPassword)))))
 	s.mux.Handle("POST /api/me/sessions/revoke-all", s.requireAuth(s.gateDerivation(auth.ChangeCredential, s.handleRevokeAllSessions)))
+	// An address change moves the account's sign-in identifier and recovery
+	// channel: the chokepoint first, and the current-password proof throttled
+	// on the account like the password change's.
+	s.mux.Handle("POST /api/me/email", s.requireAuth(s.gateDerivation(auth.ChangeCredential, refusePATProof("email", passwordProofLimit(s.handleRequestMyEmailChange)))))
 	// Connected SSO identities (self-service): list, connect a new one (the exit
 	// from the 409 link-required dead-end), and disconnect one.
 	s.mux.Handle("GET /api/me/sso/links", s.requireAuth(http.HandlerFunc(s.handleListMySSOLinks)))

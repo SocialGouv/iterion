@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/SocialGouv/iterion/pkg/identity"
@@ -79,14 +80,17 @@ type EraseOptions struct {
 //     opts.PersonalOrgGrace, for the nightly purge to remove with everything
 //     in them;
 //  5. records the account's session revocation, which refuses every access
-//     token minted before it (revokeAccount);
-//  6. removes the invitations addressed to the row's address, then every
+//     token minted before it and ends its pending address change
+//     (revokeAccount);
+//  6. removes the invitations addressed to the row's addresses — its
+//     current one and those its history holds (ErasureAddresses) — then every
 //     team and organization membership — an ownership of a shared org
 //     granted since step 1 is released with step 2's recount, and refused
 //     (ErrLastOrgOwner) when no other owner remains — then every SSO link;
-//  7. runs opts.BeforeAnonymize, with the row's address still on it;
+//  7. runs opts.BeforeAnonymize, with the row's addresses still on it;
 //  8. anonymizes the row (identity.Store.EraseUser): email replaced with its
-//     marker, name, password, GitHub orgs cleared;
+//     marker, name, password, GitHub orgs and address history cleared — the
+//     addresses it held are free again;
 //  9. sweeps step 6 again, and DELETES the account's session rows, which
 //     carry the IP and user agent of each sign-in: a sign-in that read the
 //     account before step 3 and wrote after step 6 — a link, a membership,
@@ -144,13 +148,18 @@ func (s *Service) EraseUser(ctx context.Context, userID string, opts EraseOption
 	}
 
 	if !res.Marked {
-		if _, err := s.store.MarkUserErased(ctx, userID); err != nil {
+		marked, err := s.store.MarkUserErased(ctx, userID)
+		if err != nil {
 			// The account stays active: what step 2 released is put back,
 			// so the failed erasure leaves it as it was.
 			return res, errors.Join(
 				fmt.Errorf("auth: erase user %s: mark the row erased: %w", userID, err),
 				s.restoreOwnerships(ctx, released, &res))
 		}
+		// The row as it stands once marked: no patch writes over an erased
+		// row, so its addresses are final — an address change committed
+		// after the read above is on it, and every step below reaches it.
+		u = marked
 		res.Marked = true
 	}
 
@@ -168,14 +177,14 @@ func (s *Service) EraseUser(ctx context.Context, userID string, opts EraseOption
 		return res, fmt.Errorf("auth: erase user %s: %w", userID, err)
 	}
 
-	// The address the row carries, kept for the second sweep once the row
-	// lost it: an anonymized row carries its marker, to which nothing was
-	// ever addressed.
-	address := ""
-	if !identity.IsErasedEmail(u.Email) {
-		address = u.Email
+	// The addresses the row carries, kept for the second sweep once the
+	// row lost them: an anonymized row carries its marker, to which nothing
+	// was ever addressed, and no history.
+	addresses, err := s.ErasureAddressesOf(ctx, u)
+	if err != nil {
+		return res, fmt.Errorf("auth: erase user %s: %w", userID, err)
 	}
-	if err := s.sweepAccountGrants(ctx, userID, address, &res); err != nil {
+	if err := s.sweepAccountGrants(ctx, userID, addresses, &res); err != nil {
 		return res, err
 	}
 
@@ -190,7 +199,7 @@ func (s *Service) EraseUser(ctx context.Context, userID string, opts EraseOption
 		return res, fmt.Errorf("auth: erase user %s: anonymize the row: %w", userID, err)
 	}
 
-	if err := s.sweepAccountGrants(ctx, userID, address, &res); err != nil {
+	if err := s.sweepAccountGrants(ctx, userID, addresses, &res); err != nil {
 		return res, fmt.Errorf("%w — the row is anonymized: repeat the erasure", err)
 	}
 	dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sessionOpTimeout)
@@ -204,6 +213,48 @@ func (s *Service) EraseUser(ctx context.Context, userID string, opts EraseOption
 }
 
 // lastOwnerRefusal is ErrLastOrgOwner naming o.
+// ErasureAddresses is every address an erasure of u reaches the traces of:
+// its current one and each one its history holds (identity.User.EmailHistory
+// — an address the account left stays its own until the erasure, so its
+// traces are this person's alone). The erasure marker is none: nothing was
+// ever addressed to it.
+func ErasureAddresses(u identity.User) []string {
+	var out []string
+	for _, a := range append([]string{u.Email}, u.EmailHistory...) {
+		a = identity.NormalizeEmail(a)
+		if a == "" || identity.IsErasedEmail(a) || slices.Contains(out, a) {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// ErasureAddressesOf is ErasureAddresses(u) less every past address whose
+// CURRENT holder is another account. The unique indexes refuse that state;
+// only a writer that predates email_history (a replica of an earlier
+// release, mid-deploy) can leave it, and the erasure must then not reach the
+// other person's invitations, notes and audit rows. A left-out address is
+// logged. The server's half of an erasure reads the same list.
+func (s *Service) ErasureAddressesOf(ctx context.Context, u identity.User) ([]string, error) {
+	current := identity.NormalizeEmail(u.Email)
+	var out []string
+	for _, a := range ErasureAddresses(u) {
+		if a != current {
+			holder, err := s.store.GetUserByEmail(ctx, a)
+			switch {
+			case err == nil && holder.ID != u.ID:
+				s.logf("auth: erase user %s: a past address of it is account %s's current one — left out of the erasure", u.ID, holder.ID)
+				continue
+			case err != nil && !errors.Is(err, identity.ErrNotFound):
+				return nil, fmt.Errorf("read the holder of a past address: %w", err)
+			}
+		}
+		out = append(out, a)
+	}
+	return out, nil
+}
+
 func lastOwnerRefusal(o identity.Org) error {
 	return fmt.Errorf("%w: %s (%s) — transfer its ownership or delete it first", ErrLastOrgOwner, o.Slug, o.ID)
 }
@@ -337,8 +388,8 @@ func (s *Service) restoreOwnerships(ctx context.Context, released []identity.Org
 // and org membership, every SSO link. It runs twice in an erasure — before
 // the hook and after the anonymization — and adds what each pass removed to
 // res.
-func (s *Service) sweepAccountGrants(ctx context.Context, userID, address string, res *EraseResult) error {
-	if address != "" {
+func (s *Service) sweepAccountGrants(ctx context.Context, userID string, addresses []string, res *EraseResult) error {
+	for _, address := range addresses {
 		n, err := s.store.DeleteInvitationsByEmail(ctx, address)
 		if err != nil {
 			return fmt.Errorf("auth: erase user %s: %w", userID, err)

@@ -6,6 +6,8 @@
 // cross-origin dev (vite proxy) still attaches them.
 
 import { apiBase } from "@/lib/scope";
+import { ApiError as TransportApiError } from "@/api/client";
+import { errorMessage } from "@/lib/errorHints";
 
 const BASE = apiBase().replace(/\/$/, "");
 
@@ -387,6 +389,98 @@ export async function changeMyPassword(
       current_password: currentPassword,
       new_password: newPassword,
     }),
+  });
+}
+
+// ---- Email change ----
+
+// EMAIL_TAKEN_CODE is the 409 an email change answers when another account
+// already holds the requested address.
+export const EMAIL_TAKEN_CODE = "email_taken";
+
+// PASSWORD_REQUIRED_CODE is the 409 a self-service email change answers for
+// an account with no password (SSO-only): the change is confirmed by the
+// current password, so the user sets one first through "Forgot password".
+export const PASSWORD_REQUIRED_CODE = "password_required";
+
+// EMAIL_DELIVERY_UNAVAILABLE_CODE is the 409 a self-service email change
+// answers when the server has no mailer: the confirmation link cannot be
+// sent, so only a platform administrator can move the address.
+export const EMAIL_DELIVERY_UNAVAILABLE_CODE = "email_delivery_unavailable";
+
+// EMAIL_DECLARED_BY_OPERATOR_CODE is the 409 an email change answers for the
+// bootstrap admin address, which the operator's configuration owns.
+export const EMAIL_DECLARED_BY_OPERATOR_CODE = "email_declared_by_operator";
+
+// EMAIL_CHANGE_LINK_INVALID_CODE is the 400 the confirmation answers for a
+// link that is unknown, already used, expired or replaced by a newer request.
+export const EMAIL_CHANGE_LINK_INVALID_CODE = "email_change_link_invalid";
+
+// INVALID_EMAIL_CODE is the 400 an email change answers for an address that
+// is not one single valid email.
+export const INVALID_EMAIL_CODE = "invalid_email";
+
+// EMAIL_UNCHANGED_CODE is the 400 an email change answers when the new
+// address is the account's current one.
+export const EMAIL_UNCHANGED_CODE = "email_unchanged";
+
+// EMAIL_CHANGED_MEANWHILE_CODE is the 409 the operator's email change answers
+// when the account's address moved between the read and the write.
+export const EMAIL_CHANGED_MEANWHILE_CODE = "email_changed_meanwhile";
+
+const EMAIL_CHANGE_TEXT: Record<string, string> = {
+  [INVALID_EMAIL_CODE]: "Enter a single valid email address.",
+  [EMAIL_UNCHANGED_CODE]: "This is already your email address.",
+  [EMAIL_TAKEN_CODE]: "This address belongs to another account.",
+  [EMAIL_DECLARED_BY_OPERATOR_CODE]:
+    "This account's address is set by the server's configuration and can't be changed here.",
+  [EMAIL_CHANGED_MEANWHILE_CODE]: "The account's address changed meanwhile. Reload and try again.",
+  [EMAIL_CHANGE_LINK_INVALID_CODE]:
+    "This link is invalid, already used or expired. Request a new link from your account settings.",
+  [EMAIL_DELIVERY_UNAVAILABLE_CODE]:
+    "This server sends no email; ask a platform administrator to change your address.",
+  [PASSWORD_REQUIRED_CODE]:
+    "Your account has no password yet, and an email change is confirmed with it. Set one first through Forgot password, then come back here.",
+};
+
+// emailChangeMessage is the user-facing sentence for a refused email change,
+// self-service or operator, keyed on the envelope's error_code. An uncoded
+// refusal falls back to the server's message. It reads both error classes:
+// this module's (self-service routes) and the transport's (admin routes).
+export function emailChangeMessage(err: unknown): string {
+  const code =
+    errorCodeOf(err) || (err instanceof TransportApiError ? (err.errorCode ?? "") : "");
+  const mapped = EMAIL_CHANGE_TEXT[code];
+  if (mapped) return mapped;
+  if (err instanceof ApiError) return err.message;
+  if (err instanceof TransportApiError) return err.detail || err.message;
+  return errorMessage(err);
+}
+
+export interface EmailChangePending {
+  pending_email: string;
+  expires_at: string;
+}
+
+// requestMyEmailChange asks for the signed-in account's address to move to
+// newEmail. Nothing changes yet: the server mails a one-shot confirmation
+// link to the NEW address, and a later request replaces the pending one.
+export async function requestMyEmailChange(
+  newEmail: string,
+  currentPassword: string,
+): Promise<EmailChangePending> {
+  return send("/me/email", {
+    method: "POST",
+    body: JSON.stringify({ new_email: newEmail, current_password: currentPassword }),
+  });
+}
+
+// confirmEmailChange redeems the emailed token. The route is public and opens
+// no session: it answers the account's new address.
+export async function confirmEmailChange(token: string): Promise<{ email: string }> {
+  return send("/auth/email/confirm", {
+    method: "POST",
+    body: JSON.stringify({ token }),
   });
 }
 

@@ -28,6 +28,7 @@ erDiagram
     users {
         string _id PK
         string email UK
+        string[] email_history UK "every address held, current included - one account each until its erasure"
         string password_hash "argon2id"
         string status "active, disabled or pending_password_change"
         bool is_super_admin
@@ -153,8 +154,19 @@ erDiagram
     sessions }o--o| sessions : "sessions.lineage - every session of a lineage names its root, the root itself included"
     session_revocations }o--|| users : "user_id"
     session_revocations |o..o{ sessions : "_id lineage:<sessions.lineage> covers every session of the lineage - the account row covers every session of a lower generation"
+    email_changes {
+        string _id PK "users._id - one pending change per account"
+        string user_id FK "users._id"
+        string from_email "the address the change replaces - the commit's IfEmail"
+        string to_email "the address the link was sent to"
+        string token_hash UK "SHA-256 of the 'iae_' token"
+        datetime expires_at
+        datetime consumed_at
+    }
     password_resets }o--|| users : "user_id"
     password_resets |o..o{ sessions : "no field: Consume then RevokeUserSessions by user_id"
+    email_changes |o--|| users : "user_id"
+    email_changes |o..o{ password_resets : "no field: a confirmed change deletes the account's resets"
     personal_access_tokens }o--|| users : "user_id"
     oidc_states }o--o| users : "pending.linkuserid"
     oidc_states |o..o| desktop_sso_tickets : "no field: a desktop flow mints the ticket at callback"
@@ -235,7 +247,7 @@ erDiagram
 
 | collection | package | document struct | tenant field (values) | unique / TTL indexes | twin |
 |---|---|---|---|---|---|
-| `users` | `pkg/identity` | `identity.User` | none — platform-global | `email` unique; `status` | none (cloud-only) |
+| `users` | `pkg/identity` | `identity.User` | none — platform-global | `email` unique; `email_history` unique multikey, partial on its presence ([ADR-185](../adr/185-an-account-email-changes-only-on-proof-of-the-new-mailbox.md)); `status` | none (cloud-only) |
 | `orgs` | `pkg/identity` | `identity.Org` | `_id` IS the org tenant | `slug` unique; `migrated_from_team_id` unique partial on `$exists`; `created_at`, `status` | none (cloud-only) |
 | `teams` | `pkg/identity` | `identity.Team` | `_id` IS the resource tenant | `slug` unique; `runner_pool` unique partial on non-empty; `org_id`, `created_at`, `status` | none (cloud-only) |
 | `org_memberships` | `pkg/identity` | `identity.OrgMembership` | `org_id` — an org | `{user_id, org_id}` unique; `{org_id, role}` | none (cloud-only) |
@@ -245,6 +257,7 @@ erDiagram
 | `sessions` | `pkg/auth` | `auth.Session` | none — the hash is the credential | `token_hash` unique; TTL `expires_at` at 0s; `{user_id, issued_at}`; `{user_id, lineage}` | none (cloud-only) |
 | `session_revocations` | `pkg/auth` | `auth.sessionRevocation` | none — `user_id` names the account | `_id` only, no TTL: no row is reaped | none (cloud-only) |
 | `password_resets` | `pkg/auth` | `auth.PasswordReset` | none — the hash is the credential | `token_hash` unique; TTL `expires_at` at 0s | none (cloud-only) |
+| `email_changes` | `pkg/auth` | `auth.EmailChange` | none — `_id` is the account | `token_hash` unique; TTL `expires_at` at 0s | none (cloud-only) |
 | `personal_access_tokens` | `pkg/pat` | `pat.Token` | none — `team_id` is an optional pin to a team | `token_hash` unique; `{user_id, created_at}`; no TTL | none (cloud-only) |
 | `oidc_states` | `pkg/auth/oidc` | `oidc.mongoStateDoc` wrapping `oidc.PendingAuth` | none; `pending.tenantid` is the org's primary team | TTL `expires_at` at 0s, 10 min as wired | memory-only |
 | `desktop_sso_tickets` | `pkg/auth/desktopsso` | `{_id, pending, expires_at}` — `_id` is the ticket's SHA-256, the payload is `auth.DesktopLogin` (the deferred login: account, lineage, landing team — no token) | none; `pending.preferred_team` is a team | TTL `expires_at` at 0s, 2 min as wired | memory-only |

@@ -171,6 +171,7 @@ var notPurged = map[string]string{
 	"sessions":            "a user's refresh sessions: the user outlives the org",
 	"session_revocations": "revocation markers of a user's sessions, TTL-reaped",
 	"password_resets":     "a user's reset tokens, TTL-reaped",
+	"email_changes":       "a user's pending address change, TTL-reaped; the account's erasure deletes it",
 	"oidc_states":         "in-flight OIDC states, TTL-reaped, carry no tenant",
 	"ws_tickets":          "single-use WebSocket tickets, TTL-reaped",
 	"desktop_sso_tickets": "single-use desktop SSO tickets, TTL-reaped",
