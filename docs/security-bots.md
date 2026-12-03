@@ -261,8 +261,11 @@ no alert credential; the server mints one per call, narrowed to the repository.
 - **Dismissals:**
   - for a test fixture or a false positive only, with a factual reason (`false positive`,
     `used in tests`, `inaccurate`, `not_used`);
-  - proposed in `dry_run`, made by the server in `enforce` (the schedule row's
-    `security_alerts_mode`, set by a team admin);
+  - proposed in `dry_run`; made by the server in `enforce` (the schedule row's
+    `security_alerts_mode`, set by a team admin) from the next version on.
+    **0.1.0 serves `dry_run` only:** an enforce row makes proposals and the
+    posture issue says so (`experimental_enforce` is the explicit escape
+    hatch until the enforce hardening ships);
   - **never for a critical or unrated alert**, a rule both the bot and the server hold.
 - **Escalations:**
   - a deprecated component, a real alert that needs a decision, an alert it cannot classify;

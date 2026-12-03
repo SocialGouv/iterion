@@ -878,7 +878,7 @@ leased at the start of a run so two runs never interleave.
   Declare the scanners you expect (`expected_channels`) so a scanner that
   stops reporting is noticed.
 - **Tags**: security, scheduled, board, triage
-- **Vars**: `board_label` (string), `expected_channels` (json), `forge_dismiss_alerts_url` (string), `forge_publish_token` (string), `forge_security_alerts_url` (string), `github_api_url` (string), `max_triage_per_run` (int), `repo` (string), `report_issue_title` (string), `scratch_dir` (string), `security_alerts_mode` (string), `stale_after_days` (int), `state_branch` (string)
+- **Vars**: `board_label` (string), `expected_channels` (json), `experimental_enforce` (bool), `forge_dismiss_alerts_url` (string), `forge_publish_token` (string), `forge_security_alerts_url` (string), `github_api_url` (string), `max_triage_per_run` (int), `repo` (string), `report_issue_title` (string), `scratch_dir` (string), `security_alerts_mode` (string), `stale_after_days` (int), `state_branch` (string)
 - **Path**: `bots/security-posture/main.bot`
 
 ### `test-coverage` — Testy

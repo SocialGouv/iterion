@@ -59,6 +59,11 @@ vars:
   ## "enforce" makes the bot ask the server to dismiss. The server reads
   ## the same row again and refuses anything else (security_alerts_not_enforce).
   security_alerts_mode: string = "dry_run"
+  ## 0.1.0 serves dry_run only: an enforce row makes proposals, said in the
+  ## report, until the enforce hardening ships with the next version. This
+  ## is the explicit escape hatch to run enforce before then, at one's own
+  ## risk; never set it in a manifest.
+  experimental_enforce: bool = false
   ## Minted by the server with the run's publish grant. Empty means no
   ## grant was minted: the run ends NO_SECURITY_GRANT.
   forge_publish_token: string = ""
@@ -347,7 +352,9 @@ tool load_state:
             for i, rec in (state.get(k) or {}).items():
                 if not isinstance(rec, dict) or any(key not in rec for key in keys):
                     finish('STATE_CORRUPT', branch + '@' + sha[:12] + ' state.json ' + k + '[' + repr(i) + '] is not a record with ' + ', '.join(keys or ('fields',)))
-        types = {'alerts': {'source': str, 'number': int, 'fingerprint': str},
+        if not isinstance(state.get('reopened', {}), dict):
+            finish('STATE_CORRUPT', branch + '@' + sha[:12] + ' state.json reopened is not a map')
+        types = {'alerts': {'source': str, 'number': int, 'fingerprint': str, 'severity': str, 'tool': str},
                  'classifications': {'class': str, 'fingerprint': str, 'reason': str, 'evidence': str},
                  'proposals': {'source': str, 'number': int, 'reason': str, 'expected_severity': str, 'note': str}}
         for k, want in types.items():
@@ -741,6 +748,10 @@ tool dismiss:
     tok = os.environ.get('__ITERION_SECRET_forge_publish_token__', '')
     mode = {{vars.security_alerts_mode}}
     run_id = {{run.id}}
+    gated = ''
+    if mode == 'enforce' and not {{vars.experimental_enforce}}:
+        gated = 'enforce is not served by security-posture 0.1.0: proposals only (the enforce hardening ships with the next version)'
+        mode = 'dry_run'
     pre = json.load(open(os.path.join(scratch, 'preflight.json'), encoding='utf-8'))
     state = json.load(open(os.path.join(scratch, 'state.json'), encoding='utf-8'))
     now = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
@@ -802,7 +813,7 @@ tool dismiss:
         p = subprocess.run(['git', 'ls-remote', '--heads', 'origin', 'refs/heads/' + branch], capture_output=True, text=True, timeout=120)
         return p.returncode == 0 and p.stdout.split()[:1] == [lease['lease_sha']]
     if mode != 'enforce' or not props:
-        out['reason'] = 'dry_run: ' + str(len(state['proposals'])) + ' proposal(s) reported, none sent' if mode != 'enforce' else 'nothing to dismiss'
+        out['reason'] = (gated or 'dry_run') + ': ' + str(len(state['proposals'])) + ' proposal(s) reported, none sent' if mode != 'enforce' else 'nothing to dismiss'
     elif not str(url).strip():
         out['code'], out['reason'] = 'NO_DISMISS_GRANT', 'security_alerts_mode is enforce but no dismiss endpoint was bound to this run'
     elif not holds_lease():
@@ -877,7 +888,7 @@ tool dismiss:
     with open(os.path.join(scratch, 'state.json'), 'w', encoding='utf-8') as f:
         json.dump(state, f)
     with open(os.path.join(scratch, 'dismissals.json'), 'w', encoding='utf-8') as f:
-        json.dump({'mode': mode, 'results': results, 'code': out['code'], 'reason': out['reason']}, f)
+        json.dump({'mode': mode, 'results': results, 'code': out['code'], 'reason': out['reason'], 'gated': gated}, f)
     print(json.dumps(out))
   language: py
   output: dismiss_output
@@ -1032,6 +1043,8 @@ tool report:
         props = state['proposals']
         if props:
             lines += ['', '## Proposed dismissals' + (' (dry_run: none made)' if dis.get('mode') != 'enforce' else ''), '']
+            if dis.get('gated'):
+                lines += ['> ' + dis['gated'], '']
             for i, p in sorted(props.items()):
                 lines.append('- ' + i + ' — `' + p['reason'] + '` (' + p['expected_severity'] + '): ' + p['note'])
     if filed:
@@ -1144,6 +1157,12 @@ tool save_state:
         return subprocess.run(['git', '-C', sdir, 'rev-parse', 'HEAD'], capture_output=True, text=True, check=True).stdout.strip()
 
     degraded = bool(col.get('errors'))
+    if degraded:
+        ## A producer switched off cannot be read even on a degraded run: its
+        ## kept observations are marked unverified all the same.
+        for a in state['alerts'].values():
+            if a.get('source') in (col.get('disabled') or []):
+                a['unverified'] = True
     if delta and not degraded:
         state['alerts'] = delta['alerts']
         for i in delta['vanished']:

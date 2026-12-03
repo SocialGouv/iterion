@@ -18,5 +18,9 @@
 - Method: the hermetic witnesses in `e2e/security_posture_test.go`. Each node is the real
   compiled program, run against a bare origin, a fake alert server, a fake issues API and a
   board. Ten guards are each seen red under their own mutation (the PR lists them).
+- **0.1.0 serves `dry_run` only.** An enforce row makes proposals, and the posture issue
+  says so. The enforce path ships hardened in the next version, after the cross-family review
+  (4 rounds) found its last defects there. `experimental_enforce` is the explicit escape hatch
+  until then.
 - Not yet: remediation pull requests and the Vetty launch (P1b, #3998). A live run, its cost,
   and the channel table on a real repository come with the first enablement.

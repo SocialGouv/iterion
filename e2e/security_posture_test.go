@@ -261,7 +261,7 @@ func (w *ypWorld) vars(over map[string]any) map[string]any {
 	v := map[string]any{
 		"repo": ypRepo, "state_branch": "iterion/state/security-posture", "max_triage_per_run": 40,
 		"expected_channels": []any{}, "stale_after_days": 14, "report_issue_title": "Security posture (Yellow Card)",
-		"board_label": "source:security-posture", "security_alerts_mode": "dry_run",
+		"board_label": "source:security-posture", "security_alerts_mode": "dry_run", "experimental_enforce": true,
 		"forge_publish_token": "", "forge_security_alerts_url": w.srv.URL + "/alerts",
 		"forge_dismiss_alerts_url": w.srv.URL + "/dismiss", "scratch_dir": w.scratch,
 		"github_api_url": w.srv.URL + "/gh",
@@ -1020,5 +1020,51 @@ func TestSecurityPosture_ASecondWorkerOverwritesNothing(t *testing.T) {
 	}
 	if out := w.node("dismiss", v, nil); out["sent"] != float64(1) {
 		t.Fatalf("the lease holder's dismiss after a refused second worker = %v, want its proposal sent", out)
+	}
+}
+
+// Closing (operator, 2026-12-03): 0.1.0 serves dry_run only.
+
+// An enforce row without the experimental escape hatch sends nothing and
+// says so in the posture issue.
+func TestSecurityPosture_EnforceIsNotServedByThisVersion(t *testing.T) {
+	w := newYPWorld(t)
+	w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "tests/a.js")}
+	w.posture(map[string]any{"security_alerts_mode": "enforce", "experimental_enforce": false}, classifyAs(nil))
+	if len(w.dismissed) != 0 {
+		t.Fatalf("an enforce row sent %d dismiss request(s) without experimental_enforce", len(w.dismissed))
+	}
+	if body, _ := w.issues[0]["body"].(string); !strings.Contains(body, "enforce is not served by security-posture 0.1.0") {
+		t.Fatalf("the posture issue does not say enforce is not served:\n%s", body)
+	}
+}
+
+// A saved alert whose severity is not a string is corrupt, before the lease;
+// a producer switched off while the other is degraded leaves its kept
+// observations unverified.
+func TestSecurityPosture_TheLastShapesHold(t *testing.T) {
+	w := newYPWorld(t)
+	seed := t.TempDir()
+	gittest.Run(t, seed, "init", "-q", "-b", "s")
+	st := `{"schema_version":1,"cursor":"","alerts":{"code_scanning:1":{"source":"code_scanning","number":1,"fingerprint":"x","severity":["high"],"tool":"CodeQL"}},"classifications":{},"proposals":{},"dismissed":{},"unconfirmed":{},"escalated":{},"runs":[]}`
+	if err := os.WriteFile(filepath.Join(seed, "state.json"), []byte(st), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Run(t, seed, "add", "state.json")
+	gittest.Run(t, seed, "commit", "-q", "-m", "Yellow Card: state")
+	gittest.Run(t, seed, "push", "-q", w.origin, "HEAD:refs/heads/iterion/state/security-posture")
+	if out := w.posture(nil, nil); out["load_state"]["code"] != "STATE_CORRUPT" {
+		t.Fatalf("a list severity = %v, want STATE_CORRUPT before the lease", out["load_state"])
+	}
+
+	d := newYPWorld(t)
+	d.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "src/a.js")}
+	d.posture(nil, classifyAs(map[string][2]string{"code_scanning:1": {"real_fixable", ""}}))
+	d.disabled = map[string]bool{"code_scanning": true}
+	d.failSource = "dependabot"
+	d.posture(nil, nil)
+	alerts, _ := d.state()["alerts"].(map[string]any)
+	if a, _ := alerts["code_scanning:1"].(map[string]any); a == nil || a["unverified"] != true {
+		t.Fatalf("a disabled producer's alert on a degraded run = %v, want kept and unverified", alerts)
 	}
 }
