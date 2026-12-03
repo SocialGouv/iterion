@@ -26,6 +26,11 @@
 // that needs a compiled capability refuses to apply on a binary that
 // lacks it.
 //
+// A census item (CensusItem) is a count with no apply: it reads the same
+// read-only Source, the runner reports it beside the steps' censuses
+// (Runner.CensusItems) and records nothing, so a cut's preflight is
+// repeated as often as needed without touching the store or the ledger.
+//
 // The ledger has two twins behind one Ledger interface and one contract
 // suite (pkg/migrate/migratetest): the JSON file under a filesystem store
 // root (FSLedger) and the schema_migrations collection

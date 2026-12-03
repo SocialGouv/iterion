@@ -183,9 +183,9 @@ func IterionSpec() Spec {
 			Names: []string{"connections"},
 		}, {
 			Site: "pkg/migrate/readonly.go:Collection",
-			Evidence: "the read-only census handle takes the name a migration step asks for. The steps are the " +
-				"list in pkg/migrate/epoch, empty in v7.x, so no production caller reaches a collection through it; " +
-				"a step that joins the list adds the names its census and verify read here.",
+			Evidence: "the read-only census handle takes the name a migration item asks for. The census items in " +
+				"pkg/migrate/preflight reach collections through it, each named at its own static .Collection site " +
+				"that resolves the name, so this row names none; an item that passes a computed name adds it here.",
 			Names: []string{},
 		}},
 		Gates: []GateRef{

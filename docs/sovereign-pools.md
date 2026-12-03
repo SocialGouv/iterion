@@ -280,7 +280,7 @@ iterion remote admin teams runner-pool TEAM --pool alpha
 iterion remote admin teams runner-pool TEAM --clear
 iterion remote admin teams llm-fallback TEAM --policy none
 iterion remote admin teams llm-fallback TEAM --clear
-iterion remote admin dlq list --pool alpha
+iterion remote admin dlq --pool alpha
 iterion remote admin dlq show 42 --pool alpha
 iterion remote admin dlq replay 42 --pool alpha
 iterion remote admin dlq delete 42 --pool alpha

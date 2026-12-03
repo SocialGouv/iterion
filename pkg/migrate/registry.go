@@ -17,10 +17,13 @@ import (
 var stepIDShape = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*$`)
 
 // Registry is the ordered list of steps a binary knows. Order is apply
-// order: a step may rely on every step before it being applied.
+// order: a step may rely on every step before it being applied. It also
+// holds the census items the binary reports (WithCensusItems), in report
+// order; steps and items share one id namespace.
 type Registry struct {
 	steps []Step
 	byID  map[string]Step
+	items []CensusItem
 }
 
 // NewRegistry validates and orders steps. Ids must be well-formed and
@@ -51,6 +54,36 @@ func NewRegistry(steps ...Step) (*Registry, error) {
 
 // Steps returns the steps in apply order.
 func (r *Registry) Steps() []Step { return slices.Clone(r.steps) }
+
+// WithCensusItems returns a registry holding r's steps and, as its census
+// items, items in report order. Ids must be well-formed, unique among the
+// items and name no step; versions start at 1.
+func (r *Registry) WithCensusItems(items ...CensusItem) (*Registry, error) {
+	seen := make(map[string]bool, len(items))
+	for i, it := range items {
+		if it == nil {
+			return nil, fmt.Errorf("migrate: registry: nil census item at position %d", i)
+		}
+		id := it.ID()
+		if !stepIDShape.MatchString(id) {
+			return nil, fmt.Errorf("migrate: registry: census item id %q is not of the form %s", id, stepIDShape)
+		}
+		if _, step := r.byID[id]; step {
+			return nil, fmt.Errorf("migrate: registry: census item id %q is a step id", id)
+		}
+		if seen[id] {
+			return nil, fmt.Errorf("migrate: registry: census item id %q registered twice", id)
+		}
+		if v := it.Version(); v < 1 {
+			return nil, fmt.Errorf("migrate: registry: census item %q has version %d, want 1 or more", id, v)
+		}
+		seen[id] = true
+	}
+	return &Registry{steps: r.steps, byID: r.byID, items: slices.Clone(items)}, nil
+}
+
+// CensusItems returns the census items in report order.
+func (r *Registry) CensusItems() []CensusItem { return slices.Clone(r.items) }
 
 // Lookup finds a step by id.
 func (r *Registry) Lookup(id string) (Step, bool) {

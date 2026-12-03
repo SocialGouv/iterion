@@ -1,7 +1,8 @@
 # Migration runner — `iterion migrate epoch` and the boot floor
 
 **Read it when** you add a persisted-data migration, run one against a store,
-or a server or runner pod refuses to boot on its migration ledger.
+read the v8 census preflight, or a server or runner pod refuses to boot on its
+migration ledger.
 
 Every data migration is a registered **step** of one runner
 ([`pkg/migrate`](../../../pkg/migrate/migrate.go)), never a one-off script and
@@ -91,7 +92,8 @@ iterion migrate epoch --verify   # exit non-zero unless all applied at zero
 `--step <id>` (repeatable) narrows the run. The store is the Mongo database
 when `ITERION_MODE=cloud` (the pod's full environment, as for `migrate orgs`),
 else the filesystem store of the working directory or `--store-dir`.
-`--json` prints `{mode, backend, location, steps, unknown, error}`. An
+`--json` prints `{mode, backend, location, steps, preflight, unknown, error}`
+(`preflight`: `--census` only, [below](#the-v8-census-preflight)). An
 `unknown` entry is a step the ledger records and this binary does not know;
 `apply_recorded` is true when the ledger records an apply of it, finished or
 not, which the boot floor refuses whatever the entry's state. The text report names such a
@@ -133,3 +135,61 @@ the floor: run them with a binary that knows every step the ledger records.
 refusal at error level (`migration floor skipped`), whatever
 `ITERION_LOG_LEVEL` says; setting it on one leaves the other's floor closed.
 Local mode does not check the floor.
+
+## The v8 census preflight
+
+`--census` also runs the census items of
+[`pkg/migrate/preflight`](../../../pkg/migrate/preflight/preflight.go)
+(v8 L6-02): named, versioned counts of what the store holds that the v8 cut
+must drain, answer or carry. They read through the steps' read-only `Source`
+and record nothing, the ledger included; an unchanged store gives the same
+report and fingerprint. `--json` carries them under `preflight`, with `refs`
+naming the records to act on. An item with nothing to count on a backend
+reports `applies: false` and why, never 0; a source that is not a run store
+(a root without `runs/`, a database without `runs`) fails the census. A new
+item implements `migrate.CensusItem`, joins `preflight.Items()`, and bumps
+`Version()` when what it counts changes.
+
+| Item | Counts |
+|---|---|
+| `runs-to-drain` | runs not terminal, plus `failed_resumable`, by status |
+| `human-queue` | `paused_waiting_human` + `failed_resumable` (plan A5) |
+| `forge-gated-runs` | runs to drain holding a forge publish grant on a pull request |
+| `dlq-parked-runs` | runs whose failure code is `DLQ_PARKED` |
+| `run-references` | records naming no live run: run-store tables, runs' links (`parent_run_id`, `forked_from`, delegation, lineage root), the platform's pointers by `collection.field` (board cards included); FS: run dirs without `run.json`, deleted ones still holding records, the same links, the pointers' local twins, `.run-data-v1`, `worktrees/` and `merges/` |
+| `untenanted-documents` | run-store documents without `tenant_id` (Mongo) |
+| `pre-lineage-sessions` | refresh sessions without a lineage (Mongo) |
+| `orgs` | teams with no org, or a gone one; orgs by status (Mongo) |
+| `memory-entries` | memory documents by space visibility (Mongo) |
+| `scratch-banks` | gzip'd scratch banks of parked runs (FS; the cloud keeps them in the bucket) |
+| `fleet-registry` | the nodes: NATS, out of the handle's reach, so `applies: false` naming the read |
+
+### Runbook: at T-weeks, T-7, T-1 and in the window
+
+Operator steps, against prod only on the operator's go; time the census on
+the R1 restored dump first, since it reads every run-keyed collection.
+
+1. **Drift.** The cluster runs what GitOps holds: the generation check of
+   [sync liveness](../../cloud-deployment.md#verifying-that-an-infra-apps-push-landed-argocd-sync-liveness),
+   and the pods' `imageID` against the pinned digests.
+2. **Backups as deployed.** Read the applied CronJobs (the Mongo dump, the
+   `backup.*` tiers) against [cloud-backup.md](../../cloud-backup.md):
+   schedule, destination, last success, each bucket copy starting after its
+   dump ended.
+3. **Proof of an S3 copy.** List the latest dump and copy at the
+   destination (`rclone lsl`), compare object count and a sampled checksum
+   with the source, and keep the listing beside the census report.
+4. **Census.** In a pod with the server's environment:
+   `iterion migrate epoch --census --json > census-<date>.json`. Compare
+   fingerprints across runs: equal means nothing the items read moved.
+5. **What the census does not reach.** The dead-letter streams, one page
+   per call: `iterion remote api GET '/api/admin/dlq?limit=200&cursor=0'`,
+   again with `cursor=<next_cursor>` until it is 0, `&pool=<name>` per
+   dedicated pool, to match `dlq-parked-runs` and export; the fleet
+   registry: `iterion remote api GET /api/admin/fleet`, empty during
+   `--apply`; from the bucket copy, the scratch banks and the run ids of the
+   per-run key spaces, against the live runs. A test runs each named
+   command (`TestMigrateEpochCensusOperatorReadsRunAsWritten`).
+6. **Gate.** `human-queue` at 0, its runs answered, exported or exempted by
+   name on the v8 migration page; `forge-gated-runs` at 0; the DLQ exported.
+   Every other count is carried by a step or named as a loss.

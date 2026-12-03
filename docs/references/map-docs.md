@@ -256,7 +256,7 @@ One row per page under `docs/`, ADRs included. An ADR's **status** is the column
 | [`docs/agents/engine/worktree-finalization.md`](../agents/engine/worktree-finalization.md) | Worktree finalization (`worktree: auto`) | Read it when a run's workspace finalization misbehaves, or you touch `finalizeWorktree`. | — |
 | [`docs/agents/ops/README.md`](../agents/ops/README.md) | Ops — the domain | — | — |
 | [`docs/agents/ops/dependency-surface.md`](../agents/ops/dependency-surface.md) | Dependency surface — measure it before arguing about it | cutting a dependency — or judging "how much third-party code do we actually | — |
-| [`docs/agents/ops/migration-runner.md`](../agents/ops/migration-runner.md) | Migration runner — `iterion migrate epoch` and the boot floor | or a server or runner pod refuses to boot on its migration ledger. | — |
+| [`docs/agents/ops/migration-runner.md`](../agents/ops/migration-runner.md) | Migration runner — `iterion migrate epoch` and the boot floor | read the v8 census preflight, or a server or runner pod refuses to boot on its | — |
 | [`docs/agents/ops/runbooks.md`](../agents/ops/runbooks.md) | Operational runbook index — capture what a session cost you to discover | The discovery entry point for "how do I configure / operate / debug X on | — |
 | [`docs/agents/ops/security-selfaudit.md`](../agents/ops/security-selfaudit.md) | Security self-audit — running iterion's own security bots on iterion | How this repo audits itself: the scanner toolchain, the sec sandbox image, the | — |
 | [`docs/agents/orientation/README.md`](../agents/orientation/README.md) | Orientation — the domain | Exact questions (where, impact, path) go to `iterion map` and the committed | — |
