@@ -180,8 +180,10 @@ from a plausible one (#1417). The cells:
   sync `interaction:` whose pause can never fire), and the author sees
   it before launch.
 - **unwired (gap)** — no code path **and** no diagnostic guards it. On
-  `claw` it is a gap to close; on the frozen bridge or a deprecated backend
-  it stays unwired, and a node that needs it moves to `claw`.
+  `claw` it is a gap to close. On the frozen `claude_code` bridge a gap may
+  move only toward a typed refusal, never to a new wiring; on the five
+  deprecated backends it stays as it is until the backend retires. Either
+  way, a node that needs the capability moves to `claw`.
 - **unwired (no image)** — a variant of the gap above: the code path is
   there, but no image iterion publishes ships the CLI, so the capability
   cannot be reached from a sandboxed run at all. The gap is the image's
@@ -403,8 +405,11 @@ The citations, per cell that is not self-evident from the table:
   `TestLive_Feat_Cursors` asserts the reviewer's output against its
   schema (`task test:live`). Permission `ask`:
   `TestLive_Feat_Permission_Ask`, the run lands `paused_waiting_human`
-  (`task test:live:feat:permission-ask`). Fork:
-  `TestLive_Feat_Fork` (`task test:live:feat:fork`). Tool events:
+  (`task test:live:feat:permission-ask`). Run fork — a RUN fork, not a
+  session fork: `TestLive_Feat_Fork` forks a finished claw run at a
+  node/turn through `runview.Service.Fork` (what `iterion fork` drives) and
+  asserts a distinct, resumable child run (`task test:live:feat:fork`).
+  Tool events:
   `TestLive_ClawToolCoverage` (`task test:live:coverage`). Cost: the
   metered figure crosses a $0.0001 cap and fires `budget_exceeded`
   (`TestLive_Feat_Budget`, `task test:live:feat:budget`) — the budget
@@ -417,9 +422,15 @@ The citations, per cell that is not self-evident from the table:
   must-dispatch list — a run where the tool never fires, or never
   succeeds, fails — and asserts the human's answer round-trips through
   the model into the node's output schema (`task test:live:coverage`).
-  Claw's session *resume*
-  (conversation rehydration) is wired but not live-asserted; only the
-  fork half of its cell is proven.
+  Claw's session column speaks of runs, not sessions: `proven (fork)` is
+  that run fork and nothing more, and `unknown (resume)` is a resumed run's
+  conversation rehydration, wired but not live-asserted. Resume and fork
+  by session id are **inert** on claw (the registry's `session-id-resume`
+  cell): a claw node returns no `_session_id`, so a `session: inherit` or
+  `session: fork` node downstream runs a fresh session and logs that it
+  did. A claw node keeps its own conversation across visits with
+  `session: persist`; a reader that needs what an upstream claw node
+  learned gets it through that node's output.
 - **claude_code.** Two cells are proven. Session resume:
   `TestLive_Lite_SessionInheritValidation`
   (`task test:live:session-inherit`) requires `fix._session_id ==
@@ -512,12 +523,17 @@ The citations, per cell that is not self-evident from the table:
   `interaction: async` (`ask_user_async`) is refused outright for
   codex/kimi/grok/opencode (C267).
 
-The unwired cells, in one list — on the bridges they stay unwired until
-the backend retires, and a node that needs one moves to `claw`:
-codex/kimi/grok/opencode MCP servers; kimi/grok session resume/fork (silent, unguarded); opencode's
-`session: persist` (no packer for its SQLite session store); pi's print-mode
-runtime refusals without diagnostic codes; and every `unknown` cell,
-which is one live e2e away from proven.
+The unwired cells, in one list — all on the five deprecated backends, where
+they stay as they are until the backend retires, and a node that needs one
+moves to `claw`: codex/kimi/grok/opencode MCP servers; kimi/grok session
+resume/fork (silent, unguarded); opencode's `session: persist` (no packer
+for its SQLite session store); pi's print-mode runtime refusals without
+diagnostic codes. A gap found on the frozen `claude_code` bridge moves only
+to a typed refusal ([ADR-178](adr/178-claw-is-the-only-harness.md)).
+
+The `unknown` cells are another list: wired, not unwired, and each one live
+e2e away from proven. On `claw` that e2e is worth paying; on a bridge or a
+deprecated backend an unknown is not a reason to stay there.
 
 ## Ambient context (ADR-119) — what a node inherits besides its prompt
 
@@ -3667,7 +3683,10 @@ workflow that depends on those tools.**
   `a -> b` edge does not forward it, so the node silently runs fresh and the
   agent "forgets" the previous conversation. iterion now warns; the fix is
   `a -> b with { _session_id: "{{outputs.a._session_id}}" }`. This is not
-  pi-specific: it applies to every backend.
+  pi-specific: it applies to every backend that resumes by session id. On
+  `claw` that resume is inert — a claw node returns no `_session_id`, so the
+  node runs fresh with the same warning; `session: persist` is how a claw
+  node keeps its conversation.
 
 #### 💳 Subscription credentials bill to *extra usage*
 

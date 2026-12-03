@@ -430,8 +430,18 @@ through the worker's output instead.
 ```iter
 dsl: 2
 
+prompt work_user:
+  Implement the change described in TASK.md.
+
+prompt summary_user:
+  Summarize the change you just made in three bullets.
+
+prompt commit_user:
+  Propose a conventional commit message for the change you just made.
+
 agent worker:
   backend: "claude_code"
+  user: work_user
   session: fresh
   tools: [read_file, file_edit, write_file, bash]
 
@@ -440,12 +450,14 @@ router extract_router:
 
 agent summarizer:
   backend: "claude_code"
+  user: summary_user
   session: fork
   readonly: true
   tools: [read_file, glob, grep]
 
 agent commit_namer:
   backend: "claude_code"
+  user: commit_user
   session: fork
   readonly: true
   tools: [read_file, bash]
@@ -455,10 +467,12 @@ workflow fork_extract:
 
   worker -> extract_router
   extract_router -> summarizer with {
-    _session_id: "{{outputs.worker._session_id}}"
+    _session_id: "{{outputs.worker._session_id}}",
+    _session_fingerprint: "{{outputs.worker._session_fingerprint}}",
   }
   extract_router -> commit_namer with {
-    _session_id: "{{outputs.worker._session_id}}"
+    _session_id: "{{outputs.worker._session_id}}",
+    _session_fingerprint: "{{outputs.worker._session_fingerprint}}",
   }
 
   summarizer -> done
@@ -469,6 +483,10 @@ workflow fork_extract:
 - `session: fork` creates a non-consuming fork of the parent session
 - `readonly: true` allows multiple agents to read in parallel without workspace safety conflicts
 - `_session_id` is passed via `with` to specify which session to fork from
+- `_session_fingerprint` travels beside it: the bridge forks only a session whose
+  provider it can match, and starts the reader fresh (with a warning) when the
+  parent's fingerprint is missing
+- every node carries a `user:` prompt — the bridge refuses an empty one
 
 ---
 

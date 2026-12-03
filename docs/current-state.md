@@ -252,7 +252,8 @@ Iterion is still highly experimental. DSL syntax, APIs, and persisted formats
 can evolve before a stable compatibility promise. In particular:
 
 - Codex delegation is explicitly selected and cannot use Iterion's outer sandbox.
-- Kimi and Grok do not yet support session resume/fork.
+- Session resume and fork by session id are inert on `claw` (a claw node keeps
+  its own conversation with `session: persist`) and not wired for Kimi and Grok.
 - Anthropic and OpenAI are the validated provider lanes; Bedrock, Vertex, and
   Foundry are available through `claw` but are not claimed as equally tested.
 - Local and cloud stores share interfaces and run semantics, not a single
