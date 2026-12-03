@@ -188,3 +188,113 @@ func TestRunPRFilesystemOrphanAndOrder(t *testing.T) {
 		})
 	}
 }
+
+// feedRunJSON serves the reads of run.json in order, one FIFO per read: each
+// read opens the FIFO at the path, and once it has, the next FIFO is renamed
+// over the path, so read n is served contents[n] and no other. done is closed
+// once every content has been written.
+func feedRunJSON(t *testing.T, s *FilesystemRunStore, id string, contents [][]byte) (done <-chan error) {
+	t.Helper()
+	p := s.runJSONPath(id)
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(p, 0600); err != nil {
+		t.Fatal(err)
+	}
+	out := make(chan error, 1)
+	go func() {
+		out <- func() error {
+			for n, raw := range contents {
+				writer, err := os.OpenFile(p, os.O_WRONLY, 0)
+				if err != nil {
+					return err
+				}
+				if n < len(contents)-1 {
+					next := filepath.Join(s.runDir(id), fmt.Sprintf("run.json.%d", n+1))
+					if err := syscall.Mkfifo(next, 0600); err != nil {
+						_ = writer.Close()
+						return err
+					}
+					if err := os.Rename(next, p); err != nil {
+						_ = writer.Close()
+						return err
+					}
+				}
+				if _, err := writer.Write(raw); err != nil {
+					_ = writer.Close()
+					return err
+				}
+				if err := writer.Close(); err != nil {
+					return err
+				}
+			}
+			return nil
+		}()
+	}()
+	return out
+}
+
+// TestRunPRFilesystemRebirthMidScanIsObservedOnce: a run born again between
+// the scan's header read and its load is observed once more, so a strict
+// scan reads the successor instead of failing; a run that changes again on
+// that second observation is refused as before.
+func TestRunPRFilesystemRebirthMidScanIsObservedOnce(t *testing.T) {
+	t.Parallel()
+	incarnation := func(format ValueFormat) []byte {
+		t.Helper()
+		s, err := New(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = s.CreateRunWithValueFormat(t.Context(), RunCreateSpec{ID: "r", Format: format, Inputs: map[string]any{"pr_url": "pr"}}); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(s.runJSONPath("r"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	legacy, exact := incarnation(LegacyValueFormat), incarnation(ExactValueFormat)
+	cases := []struct {
+		name  string
+		reads [][]byte
+		want  []string
+		err   error
+	}{
+		{"born again once", [][]byte{legacy, exact, exact, exact}, []string{"r"}, nil},
+		{"born again twice", [][]byte{legacy, exact, legacy, exact}, nil, ErrRunDataIdentityChanged},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s, err := New(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = s.CreateRunWithValueFormat(t.Context(), RunCreateSpec{ID: "r", Format: LegacyValueFormat, Inputs: map[string]any{"pr_url": "pr"}}); err != nil {
+				t.Fatal(err)
+			}
+			fed := feedRunJSON(t, s, "r", c.reads)
+			ids, err := s.ListRunsForPR(t.Context(), "pr")
+			if c.err != nil {
+				if !errors.Is(err, c.err) || ids != nil {
+					t.Fatalf("ids=%v err=%v, want the refusal %v", ids, err, c.err)
+				}
+			} else if err != nil || !reflect.DeepEqual(ids, c.want) {
+				t.Fatalf("ids=%v err=%v, want %v", ids, err, c.want)
+			}
+			// Every read served proves the scan observed the run as many
+			// times as the case says, and no more were made.
+			select {
+			case err := <-fed:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatalf("the scan left run.json reads unserved: it made fewer than %d", len(c.reads))
+			}
+		})
+	}
+}
