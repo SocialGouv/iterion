@@ -447,6 +447,7 @@ One row per page under `docs/`, ADRs included. An ADR's **status** is the column
 | [`docs/memory-and-knowledge.md`](../memory-and-knowledge.md) | Memory and knowledge spaces | `memory_write` / `memory_list`), org admins enforcing a quota on | — |
 | [`docs/merge-gate.md`](../merge-gate.md) | Merge gate — Revi arbitrates, determinism disposes | Revi (`bots/review-pr`) can post a **deterministic merge-gate status** on a | — |
 | [`docs/merge-policy.md`](../merge-policy.md) | Merge policy — how a change reaches main | `main` is guarded by ruleset 18857412, enforcement `active`: no deletion, no | — |
+| [`docs/migrations/v8.md`](../migrations/v8.md) | Migrating to v8 | v8 is the pruning release of iterion: **one cut, one breaking release, | — |
 | [`docs/models.md`](../models.md) | 🧠 The model registry, and choosing which model runs | Two questions this answers, both of which used to have no answer at all: | — |
 | [`docs/native-tracker.md`](../native-tracker.md) | Native kanban tracker | Iterion ships with a first-class issue tracker — no Linear, no GitHub | — |
 | [`docs/notifications.md`](../notifications.md) | User notifications (web push) | Iterion cloud can notify a user **through the browser** when one of their | — |

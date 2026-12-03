@@ -105,6 +105,19 @@ ships or reviews one ([merge and gate](review-and-merge.md)).
   step of `test-unit` does (#3979): it reads those files with the base's
   reader and the head's, and refuses a moved reading unless the pull request
   carries the `reader-change` label (`task corpus:reader-change` locally).
+- **A breaking change names its migration anchor.** A `!` commit or pull
+  request carries the Conventional Commits breaking-change footer naming its
+  section of [docs/migrations/v8.md](../../migrations/v8.md), and adds that
+  section and its entry in the registry [`pkg/removed`](../../../pkg/removed)
+  in the same change. The page's [summary](../../migrations/v8.md#summary) is
+  the 8.0.0 release body: when 8.0.0 is cut it replaces, by hand, the notes
+  release-it generates from the commits. The registry side is a test
+  (`pkg/removed`: every entry has a remedy and an anchor that is a heading
+  naming it under its kind's section of the page). The footer is held by
+  review only: a pull request's title and body live on GitHub, the
+  repository ships no pull request template, and release-it reads commit
+  messages from git history, so no check of the tree can decide it
+  ([the rule](../../migrations/v8.md#the-rule-for-a-breaking-change)).
 - **tests.yml** — on push/PR: gofmt, go vet, unit tests, e2e tests
 - **release.yml** — on git tags (v*): multi-platform builds (linux/darwin/windows × amd64/arm64), GitHub release
 - **version.yml** — conventional changelog via release-it, version from `package.json`.

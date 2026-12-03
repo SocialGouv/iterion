@@ -297,6 +297,7 @@ One row per package of this module, excluding vendored and generated trees. The 
 | `pkg/queue/nats` | wraps the NATS / JetStream / KV layer for iterion's cloud queue. | — |
 | `pkg/recordcodec` | adapts explicitly selected record fields to exact-value frames. | `Codec` |
 | `pkg/reliability` | centralises the staged rollout knobs and the small compatibility/baseline reports operators need while enabling workflow reliability contracts. | — |
+| `pkg/removed` | declares what the v8 pruning release removes: one registry of retired names, each with the release that removes it, its remedy and the anchor of its… | — |
 | `pkg/repograph` | builds one deterministic graph of this repository: Go packages and the symbols they declare, the calls between them, the links between documentation… | — |
 | `pkg/repomap` | generates this repository's discoverability commons: small, committed indexes that let an agent — one working on the repo, or a bot running inside… | `Extractor` |
 | `pkg/retrycoord` | contains the policy shared by runner replicas when deciding whether a retry wave should be admitted. | — |
