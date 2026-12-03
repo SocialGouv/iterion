@@ -300,23 +300,13 @@ func (c *RemoteClient) API(ctx context.Context, method, path string, body []byte
 // the slug this login takes. The RESOLVED id comes back, so the caller
 // persists the scope the token actually carries and not the argument as typed.
 func (c *RemoteClient) LoginWithPassword(ctx context.Context, email, password, patName, teamID string) (string, string, error) {
-	loginBody, _ := json.Marshal(map[string]string{"email": email, "password": password})
-	code, body, err := c.do(ctx, "POST", "/api/auth/login", loginBody, "")
+	accessToken, _, err := c.signIn(ctx, email, password)
 	if err != nil {
 		return "", "", err
 	}
-	if code/100 != 2 {
-		return "", "", fmt.Errorf("login failed (HTTP %d): %s", code, describeErrorBody(body))
-	}
-	var lr struct {
-		AccessToken string `json:"access_token"`
-	}
-	if err := json.Unmarshal(body, &lr); err != nil || lr.AccessToken == "" {
-		return "", "", fmt.Errorf("login succeeded but no access token was returned (cloud-mode instance required)")
-	}
 	patReq := map[string]any{"name": patName, "expires_in_days": 0}
 	if teamID != "" {
-		resolved, rerr := resolveRemoteTeamIDAs(ctx, c, lr.AccessToken, teamID)
+		resolved, rerr := resolveRemoteTeamIDAs(ctx, c, accessToken, teamID)
 		if rerr != nil {
 			return "", "", rerr
 		}
@@ -324,7 +314,7 @@ func (c *RemoteClient) LoginWithPassword(ctx context.Context, email, password, p
 		patReq["team_id"] = teamID
 	}
 	patBody, _ := json.Marshal(patReq)
-	code, body, err = c.do(ctx, "POST", "/api/me/tokens", patBody, lr.AccessToken)
+	code, body, err := c.do(ctx, "POST", "/api/me/tokens", patBody, accessToken)
 	if err != nil {
 		return "", "", err
 	}
@@ -341,6 +331,73 @@ func (c *RemoteClient) LoginWithPassword(ctx context.Context, email, password, p
 		return "", "", fmt.Errorf("token endpoint returned no token")
 	}
 	return pr.Token, teamID, nil
+}
+
+// signIn exchanges email+password for the access token of a fresh session.
+// It never presents the stored token: a sign-in proves the password alone.
+// A refusal answers the HTTP status beside the error, so a caller can tell a
+// wrong password (401) from the rest.
+func (c *RemoteClient) signIn(ctx context.Context, email, password string) (string, int, error) {
+	anon := &RemoteClient{cfg: RemoteConfig{BaseURL: c.cfg.BaseURL}, http: c.http}
+	loginBody, _ := json.Marshal(map[string]string{"email": email, "password": password})
+	code, body, err := anon.do(ctx, "POST", "/api/auth/login", loginBody, "")
+	if err != nil {
+		return "", code, err
+	}
+	if code/100 != 2 {
+		return "", code, fmt.Errorf("login failed (HTTP %d): %s", code, describeErrorBody(body))
+	}
+	var lr struct {
+		AccessToken string `json:"access_token"`
+	}
+	if err := json.Unmarshal(body, &lr); err != nil || lr.AccessToken == "" {
+		return "", code, fmt.Errorf("login succeeded but no access token was returned (cloud-mode instance required)")
+	}
+	return lr.AccessToken, code, nil
+}
+
+// ChangePassword changes the password of the account the stored token
+// belongs to. A personal access token never changes a credential of its own
+// account (the server's derivation chokepoint answers 403), so the change
+// rides a session the current password signs in, the studio's path: the
+// address is read from /api/auth/me (the account as it is now, not the
+// address the login was typed with), the sign-in proves the password, and
+// POST /api/me/password runs under that session's access token. The change
+// ends the account's other sessions, not its personal access tokens: the
+// stored token keeps working. The session's refresh token stays in a cookie
+// the CLI does not keep, as with `remote login --email`.
+func (c *RemoteClient) ChangePassword(ctx context.Context, current, next string) error {
+	code, body, err := c.do(ctx, "GET", "/api/auth/me", nil, "")
+	if err != nil {
+		return err
+	}
+	if code/100 != 2 {
+		return fmt.Errorf("read your account (HTTP %d): %s", code, describeErrorBody(body))
+	}
+	var me struct {
+		User struct {
+			Email string `json:"email"`
+		} `json:"user"`
+	}
+	if err := json.Unmarshal(body, &me); err != nil || me.User.Email == "" {
+		return fmt.Errorf("read your account: the answer names no email address")
+	}
+	accessToken, code, err := c.signIn(ctx, me.User.Email, current)
+	if err != nil {
+		if code == http.StatusUnauthorized {
+			return fmt.Errorf("sign in with the current password: %w (an account that signs in only through SSO has no password yet: set one with Forgot password on the sign-in page)", err)
+		}
+		return fmt.Errorf("sign in with the current password: %w", err)
+	}
+	change, _ := json.Marshal(map[string]string{"current_password": current, "new_password": next})
+	code, body, err = c.do(ctx, "POST", "/api/me/password", change, accessToken)
+	if err != nil {
+		return err
+	}
+	if code/100 != 2 {
+		return fmt.Errorf("change the password (HTTP %d): %s", code, describeErrorBody(body))
+	}
+	return nil
 }
 
 // firstLine is a body's first line, made fit for a terminal and bounded
