@@ -240,7 +240,11 @@ func (s *Server) handleForgeLaunchReview(w http.ResponseWriter, r *http.Request)
 			out.Reason = fmt.Sprintf("an earlier launch of %s on this head names no run and is no longer in flight (it died on the way, or its run is unknown): no automatic door relaunches this head; a person can", req.Bot)
 		}
 		if err := s.releaseReviewLaunch(call.token, req); err != nil {
-			out.Reason += fmt.Sprintf("; this call's claim could not be released (%v), so it keeps a slot of the cap", err)
+			out.Reason += fmt.Sprintf("; this call's claim could not be released (%v), so it keeps a slot of the cap and this head answers %s through this grant", err, reviewRefusedRepeat)
+			if res.RunID == "" {
+				// "Ask again later" would now answer repeat: say that instead.
+				status, out.Code = http.StatusServiceUnavailable, reviewLaunchUnreleased
+			}
 		}
 	default:
 		if res.mayHaveStarted {

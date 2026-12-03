@@ -98,3 +98,24 @@ func TestReviewLaunch_AStrandedClaimRowIsNamedPastTheWindow(t *testing.T) {
 		t.Fatalf("retry past the window = %d %s, want 409 %s", code, raw, reviewLaunchStranded)
 	}
 }
+
+// A run-less duplicate tells the caller to ask again later; if its claim
+// could not be released, asking again answers repeat, so the answer names
+// that instead (the #4007 rule on this path).
+//
+// Mutation witnessed: the run-less release failure answered in_flight →
+// red.
+func TestReviewLaunch_ARunLessDuplicateWithAnUnreleasedClaimSaysSo(t *testing.T) {
+	w := newReviewWorld(t)
+	w.s.webhookDeliveries = failingDeliveryUpdates{w.s.webhookDeliveries}
+	w.s.webhookLaunchBot = func(context.Context, string, map[string]string, string, string, string, map[string]string, map[string]string) (string, error) {
+		return "", errors.New("run service failed before starting")
+	}
+	if _, out, raw := w.launch(t, w.req(reviewHead)); out.Code != reviewLaunchNotStarted {
+		t.Fatalf("first launch = %s, want %s", raw, reviewLaunchNotStarted)
+	}
+	w.s.forgePublishTokens = releaseFailingStore{w.s.forgePublishTokens}
+	if code, out, raw := w.launch(t, w.req(reviewHead)); code != http.StatusServiceUnavailable || out.Code != reviewLaunchUnreleased {
+		t.Fatalf("run-less duplicate whose release failed = %d %s, want 503 %s", code, raw, reviewLaunchUnreleased)
+	}
+}
