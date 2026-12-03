@@ -1291,7 +1291,7 @@ func (e *Engine) resumeFromPauseWithHostInputs(ctx context.Context, r *store.Run
 			return e.lostQueuedMove(ctx, r.ID, fmt.Errorf("runtime: exact tool approval resume is stale or already consumed"))
 		}
 		exactClaim = &claim
-		return e.markResumed(ctx, r.ID, nil)
+		return e.markResumed(ctx, r.ID, nil, answerCause(cp))
 	}
 	claimFirst := e.claimsFirst(r) || len(cp.BackendPermissionInput) != 0
 	if claimFirst {
@@ -1946,7 +1946,11 @@ func (e *Engine) claimForResume(ctx context.Context, r *store.Run, cp *store.Che
 	} else {
 		e.consumePausePointer(ctx, r, cp)
 	}
-	return e.markResumed(ctx, r.ID, data)
+	cause := answerCause(cp)
+	if from, _ := data["resumed_from"].(string); from == "recovery_pause" {
+		cause = store.AttemptCause{Kind: store.AttemptResumedAfterFailure, NodeID: cause.NodeID, PausedAt: cause.PausedAt}
+	}
+	return e.markResumed(ctx, r.ID, data, cause)
 }
 
 // casResumeClaim is the compare-and-set of every resume claim: running from
@@ -2104,25 +2108,57 @@ func (e *Engine) lostQueuedMove(ctx context.Context, runID string, otherwise err
 // the platform ceiling is only known here — see stampEffectiveBudget),
 // then emit run_resumed. One tail, so a second resume path cannot ship
 // without the stamp the first one needs.
-func (e *Engine) markResumed(ctx context.Context, runID string, data map[string]any) error {
+func (e *Engine) markResumed(ctx context.Context, runID string, data map[string]any, cause store.AttemptCause) error {
 	if claimed := e.onResumeClaimed; claimed != nil {
 		e.onResumeClaimed = nil
 		claimed()
 	}
 	e.stampEffectiveBudget(ctx, runID)
-	if e.resumeReceiptID != "" {
-		if data == nil {
-			data = map[string]any{}
-		} else {
-			copy := make(map[string]any, len(data)+1)
-			for key, value := range data {
-				copy[key] = value
-			}
-			data = copy
-		}
-		data["receipt_id"] = e.resumeReceiptID
+	out := make(map[string]any, len(data)+2)
+	for key, value := range data {
+		out[key] = value
 	}
-	return e.emit(ctx, runID, store.EventRunResumed, "", e.inPlaceResumedData(data))
+	if e.resumeReceiptID != "" {
+		out["receipt_id"] = e.resumeReceiptID
+	}
+	// The cause travels on the event, and into the attempt it opens
+	// (recordAttempt): no reader rebuilds it from the stream (ADR-184).
+	if e.resumeCause != "" {
+		cause.Kind = e.resumeCause
+	}
+	cause.Warm = e.inPlace != nil
+	causeData, err := attemptCauseData(cause)
+	if err != nil {
+		return err
+	}
+	out[resumeCauseKey] = causeData
+	return e.emit(ctx, runID, store.EventRunResumed, "", e.inPlaceResumedData(out))
+}
+
+// resumeCauseKey is the run_resumed data key that carries the resume's
+// store.AttemptCause.
+const resumeCauseKey = "cause"
+
+// answerCause is the cause of a resume a human answer drives at cp's gate.
+func answerCause(cp *store.Checkpoint) store.AttemptCause {
+	c := store.AttemptCause{Kind: store.AttemptResumedAfterAnswer}
+	if cp != nil {
+		c.NodeID, c.InteractionID, c.PausedAt = cp.NodeID, cp.InteractionID, cp.PausedAt
+	}
+	return c
+}
+
+// failureResumeCause is the cause of a resume claimed from status: an
+// operator's pause or cancel, or a failure. A run claimed queued was
+// flipped there by its trigger, which names the cause (WithResumeCause);
+// without one it reads as a failure resume.
+func failureResumeCause(status store.RunStatus) store.AttemptCause {
+	switch status {
+	case store.RunStatusPausedOperator, store.RunStatusCancelled:
+		return store.AttemptCause{Kind: store.AttemptOperatorResume}
+	default:
+		return store.AttemptCause{Kind: store.AttemptResumedAfterFailure}
+	}
 }
 
 // consumePausePointer clears the interaction evidence off the persisted
@@ -2680,7 +2716,7 @@ func (e *Engine) claimForFailureResume(ctx context.Context, run *store.Run, cp *
 	if cp == nil {
 		resumeData["from_entry"] = true
 	}
-	return e.markResumed(ctx, runID, resumeData)
+	return e.markResumed(ctx, runID, resumeData, failureResumeCause(run.Status))
 }
 
 // restoreResumeWorkspace re-establishes the per-run working environment on
@@ -4295,6 +4331,8 @@ func (e *Engine) doPause(rs *runState, nodeID string, questions map[string]any, 
 
 	// Atomically save checkpoint and set status to paused in a single write.
 	cp := buildCheckpoint(rs, nodeID)
+	pausedAt := time.Now().UTC()
+	cp.PausedAt = &pausedAt
 	cp.InteractionID = interactionID
 	cp.InteractionQuestions = questions
 	cp.BackendSessionID = info.BackendSessionID

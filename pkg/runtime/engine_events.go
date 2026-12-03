@@ -62,7 +62,7 @@ func (e *Engine) emitBranchPersisted(ctx context.Context, runID, branchID string
 	// the one its pause belongs to.
 	if typ == store.EventRunStarted || (typ == store.EventRunResumed && !resumedInPlace(data)) {
 		var err error
-		data, err = e.recordAttempt(ctx, runID, data)
+		data, err = e.recordAttempt(ctx, runID, data, attemptCause(typ, data))
 		if err != nil {
 			return nil, err
 		}

@@ -229,6 +229,7 @@ type Engine struct {
 	recordRetryPause         time.Duration                        // first pause between tries at writing a record a resume decides from (emitRecord); zero is recordRetryPauseDefault
 	expectedResumeStatus     store.RunStatus                      // optional exact CAS source status for a durable host action
 	resumeReceiptID          string                               // durable host action correlation stamped on run_resumed
+	resumeCause              store.AttemptCauseKind               // the trigger's cause for this resume (WithResumeCause); "" = the claim path's own
 	onResumeClaimed          func()                               // called once when a resume claims the run (WithOnResumeClaimed)
 	onResumeAdmitted         func()                               // called once when a resume is past its refusals (WithOnResumeAdmitted)
 	queuedAttempt            time.Time                            // the publication of the delivery a queued resume claims for (WithQueuedAttempt)

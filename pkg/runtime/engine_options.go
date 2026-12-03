@@ -763,6 +763,14 @@ func WithResumeReceiptID(id string) EngineOption {
 	return func(e *Engine) { e.resumeReceiptID = id }
 }
 
+// WithResumeCause names why the trigger resumes the run (ADR-184): a
+// capacity retry, a recovery after a lost runner, an operator resume of a
+// run the claim finds queued. It wins over the cause the claim path knows
+// (an answer, a failure), keeping that path's gate; "" leaves the path's own.
+func WithResumeCause(kind store.AttemptCauseKind) EngineOption {
+	return func(e *Engine) { e.resumeCause = kind }
+}
+
 // WithArtifactContractsPrevalidated avoids re-running the contract-only gate
 // when an in-process launch authority has just validated the same immutable
 // artifact set synchronously. Under enforce, exact checkpoint bodies are still

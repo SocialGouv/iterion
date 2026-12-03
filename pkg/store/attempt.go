@@ -20,6 +20,48 @@ type RunAttempt struct {
 	StartedAt    time.Time  `json:"started_at" bson:"started_at"`
 	WorkflowHash string     `json:"workflow_hash,omitempty" bson:"workflow_hash,omitempty"`
 	Budget       *RunBudget `json:"budget,omitempty" bson:"budget,omitempty"`
+	// Cause is why the attempt was opened (ADR-184), written by the producer
+	// that opened it. Nil on an attempt recorded before causes existed.
+	Cause *AttemptCause `json:"cause,omitempty" bson:"cause,omitempty"`
+}
+
+// AttemptCauseKind names why an attempt was opened.
+type AttemptCauseKind string
+
+const (
+	// AttemptStarted is the run's launch.
+	AttemptStarted AttemptCauseKind = "started"
+	// AttemptResumedAfterAnswer is a resume a human answer drove, at the
+	// node and interaction the run waited on.
+	AttemptResumedAfterAnswer AttemptCauseKind = "resumed_after_answer"
+	// AttemptResumedAfterFailure is a resume of a run that failed (or
+	// paused to recover from a failure).
+	AttemptResumedAfterFailure AttemptCauseKind = "resumed_after_failure"
+	// AttemptOperatorResume is an operator resuming a run they paused or
+	// cancelled.
+	AttemptOperatorResume AttemptCauseKind = "operator_resume"
+	// AttemptCapacityRetry is a resume the platform scheduled once capacity
+	// (a usage window, a credential slot) came back.
+	AttemptCapacityRetry AttemptCauseKind = "capacity_retry"
+	// AttemptRecovered is a resume after the runner executing the run was
+	// lost: its delivery came back to another runner.
+	AttemptRecovered AttemptCauseKind = "recovered"
+)
+
+// AttemptCause is why an attempt was opened, and the gap it closed. A warm
+// continuation (ADR-183) opens no attempt: its gap is on its run_resumed
+// event, which carries the same cause with Warm set.
+type AttemptCause struct {
+	Kind AttemptCauseKind `json:"kind" bson:"kind"`
+	// NodeID and InteractionID name the human gate an answer resumed.
+	NodeID        string `json:"node_id,omitempty" bson:"node_id,omitempty"`
+	InteractionID string `json:"interaction_id,omitempty" bson:"interaction_id,omitempty"`
+	// PausedAt is when the run paused at that gate, when the pause recorded
+	// it; the resume's own time is the attempt's StartedAt.
+	PausedAt *time.Time `json:"paused_at,omitempty" bson:"paused_at,omitempty"`
+	// Warm is a continuation in the sandbox the pause kept (ADR-183);
+	// false is a cold resume in a new sandbox.
+	Warm bool `json:"warm,omitempty" bson:"warm,omitempty"`
 }
 
 // AttemptSnapshot is authoritative even when Source is absent (a programmatic
@@ -29,6 +71,7 @@ type AttemptSnapshot struct {
 	WorkflowHash string                 `json:"workflow_hash,omitempty"`
 	Source       *workflowfile.Snapshot `json:"source,omitempty"`
 	Budget       *RunBudget             `json:"budget,omitempty"`
+	Cause        *AttemptCause          `json:"cause,omitempty"`
 }
 
 // AttemptStore persists content-addressed snapshots before indexing them on
@@ -49,7 +92,7 @@ func EncodeAttempt(a *AttemptSnapshot) (RunAttempt, []byte, error) {
 		return RunAttempt{}, nil, err
 	}
 	digest := sha256.Sum256(body)
-	return RunAttempt{ID: hex.EncodeToString(digest[:]), StartedAt: a.StartedAt, WorkflowHash: a.WorkflowHash, Budget: a.Budget}, body, nil
+	return RunAttempt{ID: hex.EncodeToString(digest[:]), StartedAt: a.StartedAt, WorkflowHash: a.WorkflowHash, Budget: a.Budget, Cause: a.Cause}, body, nil
 }
 
 func DecodeAttempt(id string, body []byte) (*AttemptSnapshot, error) {
