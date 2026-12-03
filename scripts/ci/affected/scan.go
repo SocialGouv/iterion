@@ -482,9 +482,11 @@ func relativeReads(root string, f *scanFile) []evidence {
 				add(n, prefix)
 			} else if k == 0 {
 				// filepath.Join(x, "..", ...): the climb is relative to
-				// x, not to the package; never a package read by itself.
+				// x, not to the package; never a package read by itself,
+				// in any spelling the BasicLit case below reads as a
+				// climb ("./../y" too).
 				for _, a := range n.Args {
-					if s, ok := stringLit(a); ok && (s == ".." || climbs(s)) {
+					if s, ok := stringLit(a); ok && climbs(trimDotSlash(s)) {
 						consumed[a] = true
 					}
 				}
