@@ -113,6 +113,12 @@ export function BudgetSection({ run, metrics }: BudgetSectionProps) {
           <div key={r.key}>{r.node}</div>
         ))}
       </div>
+      {/* The budget's scope (ADR-184): a resume restores the spend from the
+          checkpoint, so it counts for the whole run, while each attempt
+          re-reads its caps. */}
+      <p className="text-micro text-fg-subtle pt-1" data-testid="budget-scope">
+        Spend counts for the whole run, across attempts; each attempt re-reads the caps.
+      </p>
       {steerable && (
         <RaiseBudgetDialog
           open={raiseOpen}

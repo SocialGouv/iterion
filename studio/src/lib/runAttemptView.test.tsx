@@ -75,6 +75,8 @@ it("keeps cumulative duration spend in the current attempt budget meter", () => 
   const metrics = { costUsd: 0, totalTokens: 0, durationMs: 5000 } as import("@/hooks/useRunMetrics").RunMetrics;
   const { container } = render(<BudgetSection run={snap.run} metrics={metrics} />);
   expect(container.textContent).toContain("55s");
+  // ADR-184 point 5: the budget says its scope.
+  expect(container.querySelector('[data-testid="budget-scope"]')?.textContent).toContain("whole run");
 });
 
 // Mutation: ignore historical in useInlineSubbotData. The cached current
