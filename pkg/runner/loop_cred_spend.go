@@ -65,7 +65,11 @@ func (r *Runner) recordCredentialSpend(ctx context.Context, msg *queue.RunMessag
 		}
 		return
 	}
-	bg, cancel := context.WithTimeout(context.Background(), spendWriteTimeout)
+	// Detached from the attempt's cancellation, never from the run its
+	// delivery picked up: the repository is read from that incarnation
+	// (carryPickedRun), and a run born again under its ID since is
+	// attributed to no repository rather than charged to the successor's.
+	bg, cancel := context.WithTimeout(carryPickedRun(context.Background(), ctx), spendWriteTimeout)
 	defer cancel()
 	repoID := r.repoForSpend(bg, msg)
 	for route, totals := range routes {

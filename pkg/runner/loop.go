@@ -2324,6 +2324,27 @@ func (r *Runner) processOne(parent context.Context, delivery *natsq.Delivery) {
 	// landing after the Ack/Nak would log a spurious already-acked error.
 	var usage *metricsEmitter
 	err := r.executeHoldingLease(runCtx, runCancel, msg, pre.preRun, lock, delivery, &usage)
+	// The engine has returned: a run born again under its ID since the pickup
+	// is the successor's, and nothing below — a park, a release, the
+	// continuation promote, an announced outcome, a re-offer — acts on it.
+	// The delivery's own pool lease is reported final and its capacity
+	// transit forgotten, as the capacity park leaves a successor
+	// (leaveToSuccessor).
+	if !stoppedAttempt(err) {
+		if born := r.bornAgainAfterEngine(runCtx, msg, logger); born != nil {
+			if capacity != nil {
+				capacity.disown()
+				capacity.reportPoolSpend(usage, err, false)
+			} else {
+				r.recordPoolSpend(msg, usage, err, false)
+			}
+			out := incarnationChangedOutcome(msg, born)
+			logAt(logger, out.level, out.logFmt, out.logArgs...)
+			finalStatus = out.finalStatus
+			dispatchPrecondition(logger, rec, out, msg.RunID)
+			return
+		}
+	}
 	if capacity != nil {
 		if status, handled := capacity.afterEngine(runCtx, err, rec, usage); handled {
 			finalStatus = status
@@ -2404,7 +2425,15 @@ func (r *Runner) processOne(parent context.Context, delivery *natsq.Delivery) {
 	// committed allowance until the 12h lease TTL.
 	if handled, retryStatus := r.parkUsageLimitRetry(runCtx, err, rec, msg, usage, logger); handled {
 		r.recordPoolSpend(msg, usage, err, false)
-		fireOutcome()
+		if retryStatus == incarnationChangedStatus {
+			// The run is the successor's: nothing of this delivery is
+			// announced, and its transit is forgotten (leaveToSuccessor).
+			if capacity != nil {
+				capacity.disown()
+			}
+		} else {
+			fireOutcome()
+		}
 		finalStatus = retryStatus
 		return
 	}
@@ -3552,10 +3581,11 @@ func (r *Runner) executeRun(ctx context.Context, msg *queue.RunMessage, usageOut
 // failing the pickup. Sandbox override is intentionally NOT replayed — the
 // runner pod IS the isolation boundary, per docs/sandbox.md.
 //
-// The read is made under the binding the delivery's pickup observed, and it
-// is the delivery's last read of its run before the engine starts: a run born
-// again under its ID since is an error (incarnationChanged), which stops the
-// attempt — the engine never runs this delivery on the successor.
+// The read is made under the binding the delivery's pickup observed: a run
+// born again under its ID by then is an error (incarnationChanged), which
+// stops the attempt before its engine starts. It is the last pre-engine read
+// that stops one: a supervisor spawn on a resume reads the run's inputs after
+// it and falls back to the message's own.
 func (r *Runner) readFinalizationRun(ctx context.Context, msg *queue.RunMessage) (*store.Run, error) {
 	finalCtx, finalCancel := context.WithTimeout(
 		store.WithIdentity(carryPickedRun(context.Background(), ctx), msg.TenantID, msg.OwnerID),
@@ -3570,6 +3600,29 @@ func (r *Runner) readFinalizationRun(ctx context.Context, msg *queue.RunMessage)
 	}
 	r.cfg.Logger.Warn("runner: load run for finalization replay %s: %v — falling back to engine defaults", msg.RunID, err)
 	return nil, nil
+}
+
+// bornAgainAfterEngine reads the delivery's run once its engine has returned,
+// under the binding the pickup observed, and returns the refusal when the run
+// was born again under its ID since: every post-engine step of processOne
+// acts on msg.RunID, and from then on that ID names the successor. Any other
+// read failure is logged and nil: the post-engine steps read what they need
+// and answer their own failures.
+func (r *Runner) bornAgainAfterEngine(ctx context.Context, msg *queue.RunMessage, logger *iterlog.Logger) error {
+	if r.cfg.Store == nil {
+		return nil
+	}
+	rctx, cancel := context.WithTimeout(store.WithIdentity(context.WithoutCancel(ctx), msg.TenantID, msg.OwnerID), parkStoreOpTimeout)
+	defer cancel()
+	_, err := readRun(rctx, r.cfg.Store, msg.RunID)
+	switch {
+	case err == nil:
+		return nil
+	case incarnationChanged(err):
+		return fmt.Errorf("runner: run %s: read after its engine returned: %w", msg.RunID, err)
+	}
+	logger.Warn("runner: run %s: read after its engine returned: %v — the post-engine steps go on", msg.RunID, err)
+	return nil
 }
 
 // awaitedAfterEngine reports whether a resume can wait on a run its engine

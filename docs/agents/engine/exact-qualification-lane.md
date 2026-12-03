@@ -149,7 +149,7 @@ hands on the run record it read bare is a relay: a result whose type holds it
 (a pointer, a slice, a struct field), or a callback it passes it to. Each
 reference to a relay counts as a bare read too (an unexported one in its
 package), to a fixed point. A reason
-opens with its tag: `door`, `store`, `test`, or the follow-up that clears the
+opens with its tag: `door`, `store`, `birth`, `test`, or the follow-up that clears the
 line, `P5d` (#3951) or `P5e` (#3952). A new fresh read goes
 through the door; a migration drops its line.
 
@@ -157,6 +157,8 @@ through the door; a migration drops its line.
 its run through the door and carries the binding on the delivery's context
 (`pkg/runner/pickup_binding.go`): every later read of the run in that delivery
 (`readRun`) is bound to it, so a run born again under its ID is refused and
-the delivery dropped. A run this build cannot serve (`ErrRunDataCapability`)
-is re-offered with a delay, archived on the DLQ on its last delivery, never
-terminated.
+the delivery dropped. After the engine, a bound read precedes the delivery's
+disposition (`bornAgainAfterEngine`): a run born again by then is acked, never
+parked, promoted, announced or re-offered. A run this build cannot serve
+(`ErrRunDataCapability`) is re-offered with a delay, archived on the DLQ on
+its last delivery, never terminated.

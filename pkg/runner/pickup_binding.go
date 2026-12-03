@@ -90,12 +90,20 @@ func carriesAnotherRun(ctx context.Context, id string) bool {
 // other run is observed afresh. The bound context ObserveRun returns stays
 // here: the runner's writes and the engine's context carry no data binding.
 func readRun(ctx context.Context, runs store.RunStore, id string) (*store.Run, error) {
+	_, run, err := readRunBound(ctx, runs, id)
+	return run, err
+}
+
+// readRunBound is readRun that also returns the context ObserveRun bound to
+// the incarnation it read. A further read of the same run in the same step
+// (its events) is made under that context, so it compares the incarnation it
+// reaches with the one the run was read from. Writes never take it.
+func readRunBound(ctx context.Context, runs store.RunStore, id string) (context.Context, *store.Run, error) {
 	rctx, err := runReadContext(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	_, run, err := store.ObserveRun(rctx, runs, id)
-	return run, err
+	return store.ObserveRun(rctx, runs, id)
 }
 
 // incarnationChanged reports whether err says the run reading now is another
@@ -105,12 +113,16 @@ func incarnationChanged(err error) bool {
 	return errors.Is(err, store.ErrRunDataIdentityChanged)
 }
 
+// incarnationChangedStatus is the final status of a delivery dropped because
+// its run was born again under its ID after the pickup observed it.
+const incarnationChangedStatus = "incarnation_changed"
+
 // incarnationChangedOutcome drops a delivery whose run was born again under
 // its ID after the pickup observed it: the successor carries its own
 // delivery, and nothing of this one may act on it.
 func incarnationChangedOutcome(msg *queue.RunMessage, err error) preconditionOutcome {
 	return preconditionOutcome{
-		finalStatus: "incarnation_changed",
+		finalStatus: incarnationChangedStatus,
 		op:          "ack-incarnation-changed",
 		action:      actionAck,
 		level:       logWarn,

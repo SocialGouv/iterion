@@ -167,6 +167,13 @@ func TestTheDeliveryRefusesARunBornAgainAfterItsPickup(t *testing.T) {
 		"recordBankFailure": func(t *testing.T, r *Runner, ctx context.Context, msg *queue.RunMessage, _ preconditionOutcome) {
 			r.recordBankFailure(ctx, msg, "bank refused: probe")
 		},
+		"restoreBankedChain": func(t *testing.T, r *Runner, ctx context.Context, msg *queue.RunMessage, _ preconditionOutcome) {
+			msg.Resume = &queue.ResumeSpec{}
+			base, err := r.restoreBankedChain(store.WithIdentity(ctx, msg.TenantID, msg.OwnerID), msg, t.TempDir(), "", nil)
+			if !errors.Is(err, store.ErrRunDataIdentityChanged) || !stoppedAttempt(err) || base != "" {
+				t.Fatalf("restoreBankedChain = (%q, %v), want ErrRunDataIdentityChanged, a stopped attempt: the restore stops the attempt", base, err)
+			}
+		},
 		"readFinalizationRun": func(t *testing.T, r *Runner, ctx context.Context, msg *queue.RunMessage, _ preconditionOutcome) {
 			run, err := r.readFinalizationRun(ctx, msg)
 			if !errors.Is(err, store.ErrRunDataIdentityChanged) || !stoppedAttempt(err) || run != nil {

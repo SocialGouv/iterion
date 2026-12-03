@@ -375,7 +375,11 @@ func (r *Runner) prepareRepoWorkspace(ctx context.Context, wf *ir.Workflow, msg 
 	// nodes must find it in the tree, not only in the checkpoint's outputs.
 	baseline := ""
 	if reason != "" {
-		baseline = r.restoreBankedChain(ctx, msg, dir, tok, gitEnv)
+		restored, err := r.restoreBankedChain(ctx, msg, dir, tok, gitEnv)
+		if err != nil {
+			return "", "", err
+		}
+		baseline = restored
 	}
 	// Cloud sandboxes have no ~/.gitconfig (the host bind-mount is dropped on
 	// kubernetes and the runner pod has none of its own), so seed an
