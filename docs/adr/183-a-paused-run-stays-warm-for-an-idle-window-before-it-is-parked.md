@@ -1,6 +1,6 @@
 # ADR-183 — A paused run stays warm for an idle window before it is parked
 
-- **Status**: Proposed
+- **Status**: Accepted — the operator chose the direction and the default on 2026-12-02 and accepted the record with its implementation, [#4068](https://github.com/SocialGouv/iterion/pull/4068), on 2026-12-03. Where the implementation had to choose is in *Implementation notes*.
 - **Date**: 2026-12-02
 - **Deciders**: jo (the direction and the default), Claude (the design and the measurements)
 - **Relates to**: [ADR-106](106-resume-restores-the-scratch-banked-at-teardown.md) (a resume restores the scratch banked at teardown) · [ADR-081](081-async-human-interaction.md) (async human interaction) · [ADR-176](176-a-launch-past-capacity-waits-as-a-run.md) (a launch past capacity waits as a run) · [ADR-184](184-a-resumed-run-says-why-and-reads-as-one-story.md) (a resumed run says why)
