@@ -626,7 +626,9 @@ func freeCapacityParkSource(code store.FailureCode) bool {
 // what it then reads (parkStoreFailed). On the last delivery that error, a
 // park the store cannot arm, or a charged park over a spent budget, ends the
 // transit as final with the cause said; a run that moved past the transit is
-// left to whoever moved it.
+// left to whoever moved it. The run is read under the binding the delivery's
+// pickup observed: a run born again under its ID since is left to the
+// successor's own delivery (leaveToSuccessor).
 func (g *capacityGuard) parkLostPlace(ctx context.Context, lost string) (status string, reoffer bool) {
 	owned, _, _ := g.ownedTransit()
 	if owned.IsZero() {
@@ -650,6 +652,9 @@ func (g *capacityGuard) parkLostPlace(ctx context.Context, lost string) (status 
 	lctx, lcancel := g.storeCtx(ctx)
 	run, err := readRun(lctx, g.r.cfg.Store, g.msg.RunID)
 	lcancel()
+	if incarnationChanged(err) {
+		return g.leaveToSuccessor(err)
+	}
 	if err != nil {
 		return g.parkStoreFailed(ctx, owned, "capacity_park_unreadable", fmt.Sprintf("%s, and the run could not be read to park it (%v)", what, err))
 	}
@@ -709,6 +714,9 @@ func (g *capacityGuard) parkLostPlace(ctx context.Context, lost string) (status 
 	}
 	if charge {
 		after, rerr := readRun(sctx, g.r.cfg.Store, g.msg.RunID)
+		if incarnationChanged(rerr) {
+			return g.leaveToSuccessor(rerr)
+		}
 		if rerr != nil {
 			return g.parkStoreFailed(ctx, owned, "capacity_park_unreadable", fmt.Sprintf("%s, its charged park was refused, and the run could not be re-read to tell a spent budget from a move (%v)", what, rerr))
 		}
@@ -723,6 +731,17 @@ func (g *capacityGuard) parkLostPlace(ctx context.Context, lost string) (status 
 	g.disown()
 	g.logger.Warn("runner: run %s moved past its capacity transit before the park — left to whoever moved it", g.msg.RunID)
 	return "capacity_place_lost_moved", false
+}
+
+// leaveToSuccessor is the park's answer to a run born again under its ID since
+// the delivery's pickup observed it (incarnationChanged): the transit this
+// delivery wrote was on the run it picked up, which no longer exists, so
+// nothing is parked, ended or re-offered, and the delivery is dropped — the
+// successor carries its own delivery.
+func (g *capacityGuard) leaveToSuccessor(cause error) (string, bool) {
+	g.disown()
+	g.logger.Warn("runner: run %s was deleted and born again under its ID since this delivery picked it up (%v) — NOT parking it: the successor carries its own delivery", g.msg.RunID, cause)
+	return "capacity_place_lost_incarnation_changed", false
 }
 
 // parkStoreFailed is the park's answer to a store error, cause said: while the

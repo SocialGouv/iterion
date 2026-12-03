@@ -3108,27 +3108,10 @@ func (r *Runner) executeRun(ctx context.Context, msg *queue.RunMessage, usageOut
 	// fingerprints the delegate actually spent tokens on.
 	defer func() { r.recordOrgSpend(ctx, msg, usage) }()
 
-	// Read the run's persisted launch-time worktree-finalization
-	// decisions (Run.Name / MergeInto / BranchName / MergeStrategy /
-	// AutoMerge) so a cloud resume finalises with the same branch name
-	// and merge target the CLI/studio launch chose (#1366, PR #1490
-	// gate finding on the ticket gap). Best-effort: a load error just
-	// leaves the engine defaults, matching the pre-fix behaviour rather
-	// than failing the pickup. Sandbox override is intentionally NOT
-	// replayed here — the runner pod IS the isolation boundary, per
-	// docs/sandbox.md. The read is made under the binding the pickup
-	// observed: a run born again under its ID since is refused, and its
-	// decisions are never replayed onto this attempt.
-	var finalizationRun *store.Run
-	finalCtx, finalCancel := context.WithTimeout(
-		store.WithIdentity(carryPickedRun(context.Background(), ctx), msg.TenantID, msg.OwnerID),
-		5*time.Second)
-	if fr, ferr := readRun(finalCtx, r.cfg.Store, msg.RunID); ferr == nil {
-		finalizationRun = fr
-	} else {
-		r.cfg.Logger.Warn("runner: load run for finalization replay %s: %v — falling back to engine defaults", msg.RunID, ferr)
+	finalizationRun, ferr := r.readFinalizationRun(ctx, msg)
+	if ferr != nil {
+		return r.refuseBeforeEngine(ctx, msg, "finalization", ferr)
 	}
-	finalCancel()
 	// The attempt that follows a pull answers its credential window's probe
 	// (probe_answer.go), from the record read before the engine runs.
 	r.armProbeAnswer(msg, usage, finalizationRun, runLogger)
@@ -3559,6 +3542,34 @@ func (r *Runner) executeRun(ctx context.Context, msg *queue.RunMessage, usageOut
 		r.deleteRunSecrets(msg)
 	}
 	return runErr
+}
+
+// readFinalizationRun reads the run's persisted launch-time
+// worktree-finalization decisions (Run.Name / MergeInto / BranchName /
+// MergeStrategy / AutoMerge) so a cloud resume finalises with the same branch
+// name and merge target the CLI/studio launch chose (#1366). Best-effort: a
+// read failure returns no run and leaves the engine defaults, rather than
+// failing the pickup. Sandbox override is intentionally NOT replayed — the
+// runner pod IS the isolation boundary, per docs/sandbox.md.
+//
+// The read is made under the binding the delivery's pickup observed, and it
+// is the delivery's last read of its run before the engine starts: a run born
+// again under its ID since is an error (incarnationChanged), which stops the
+// attempt — the engine never runs this delivery on the successor.
+func (r *Runner) readFinalizationRun(ctx context.Context, msg *queue.RunMessage) (*store.Run, error) {
+	finalCtx, finalCancel := context.WithTimeout(
+		store.WithIdentity(carryPickedRun(context.Background(), ctx), msg.TenantID, msg.OwnerID),
+		5*time.Second)
+	defer finalCancel()
+	run, err := readRun(finalCtx, r.cfg.Store, msg.RunID)
+	switch {
+	case err == nil:
+		return run, nil
+	case incarnationChanged(err):
+		return nil, fmt.Errorf("runner: run %s: read the finalization decisions: %w", msg.RunID, err)
+	}
+	r.cfg.Logger.Warn("runner: load run for finalization replay %s: %v — falling back to engine defaults", msg.RunID, err)
+	return nil, nil
 }
 
 // awaitedAfterEngine reports whether a resume can wait on a run its engine

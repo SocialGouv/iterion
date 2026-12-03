@@ -167,6 +167,24 @@ func TestTheDeliveryRefusesARunBornAgainAfterItsPickup(t *testing.T) {
 		"recordBankFailure": func(t *testing.T, r *Runner, ctx context.Context, msg *queue.RunMessage, _ preconditionOutcome) {
 			r.recordBankFailure(ctx, msg, "bank refused: probe")
 		},
+		"readFinalizationRun": func(t *testing.T, r *Runner, ctx context.Context, msg *queue.RunMessage, _ preconditionOutcome) {
+			run, err := r.readFinalizationRun(ctx, msg)
+			if !errors.Is(err, store.ErrRunDataIdentityChanged) || !stoppedAttempt(err) || run != nil {
+				t.Fatalf("readFinalizationRun = (%+v, %v), want ErrRunDataIdentityChanged, a stopped attempt: the engine never starts on the successor", run, err)
+			}
+		},
+		"parkLostPlace": func(t *testing.T, r *Runner, ctx context.Context, msg *queue.RunMessage, _ preconditionOutcome) {
+			r.maxDeliverOverride = 3
+			g := &capacityGuard{r: r, msg: msg, delivered: 1, maxDeliver: r.maxDeliver(), logger: iterlog.Nop()}
+			g.own(time.Now().Add(time.Hour), nil)
+			status, reoffer := g.parkLostPlace(ctx, "fp-probe")
+			if reoffer || status != "capacity_place_lost_incarnation_changed" {
+				t.Fatalf("parkLostPlace = (%q, reoffer %v), want capacity_place_lost_incarnation_changed, never re-offered onto the successor", status, reoffer)
+			}
+			if owned, _, _ := g.ownedTransit(); !owned.IsZero() {
+				t.Fatalf("the guard still owns a transit (%v) on a run that no longer exists", owned)
+			}
+		},
 		"readRun": func(t *testing.T, r *Runner, ctx context.Context, msg *queue.RunMessage, _ preconditionOutcome) {
 			if run, err := readRun(ctx, r.cfg.Store, msg.RunID); !errors.Is(err, store.ErrRunDataIdentityChanged) || run != nil {
 				t.Fatalf("readRun = (%+v, %v), want ErrRunDataIdentityChanged and no run", run, err)

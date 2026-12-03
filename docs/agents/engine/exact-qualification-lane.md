@@ -153,14 +153,10 @@ opens with its tag: `door`, `store`, `test`, or the follow-up that clears the
 line, `P5d` (#3951) or `P5e` (#3952). A new fresh read goes
 through the door; a migration drops its line.
 
-**Queue pickup (P5c).** The runner observes the run it picked up through the
-door before its first load (`resolveDeliveryPreconditions`) and keeps the
-binding on the delivery's context under its own key (`pkg/runner/pickup_binding.go`).
-Every later read of that run in the delivery (`readRun`) is bound to it: a run
-born again under its ID mid-delivery is refused and the delivery dropped,
-nothing recorded on the successor. The store's binding key stays off the
-engine's context. A binding the context carries at pickup (what a message
-carrying its run's header will bind) is compared, never replaced. A run whose
-data this build cannot serve (`ErrRunDataCapability`, an unsupported protocol
-or format) is re-offered with a delay, then archived on the DLQ on its last
-delivery, run unchanged: never terminated.
+**Queue pickup (P5c).** The pickup (`resolveDeliveryPreconditions`) observes
+its run through the door and carries the binding on the delivery's context
+(`pkg/runner/pickup_binding.go`): every later read of the run in that delivery
+(`readRun`) is bound to it, so a run born again under its ID is refused and
+the delivery dropped. A run this build cannot serve (`ErrRunDataCapability`)
+is re-offered with a delay, archived on the DLQ on its last delivery, never
+terminated.
