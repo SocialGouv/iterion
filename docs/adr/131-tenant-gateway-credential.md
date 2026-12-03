@@ -1,6 +1,6 @@
 # ADR-131 — A tenant's OpenAI-compatible gateway is a credential: base URL + key, sealed per run, spent in and out of the sandbox, never the pod environment
 
-- **Status**: Accepted (2026-10-21; #2005 closed on 2026-11-13, PR-A in #2671, PR-C' in #3165 — the plan it records was arbitrated by the operator on six points; it landed with PR-A of #2005 and was reviewed there; **Delivery** below says which decisions PR-A makes true and which wait for PR-B'/PR-C'/PR-R)
+- **Status**: Accepted (2026-10-21; #2005 closed on 2026-11-13, PR-A in #2671, PR-B' in #2709 and #2721, PR-C' in #3165 — the plan it records was arbitrated by the operator on six points; it landed with PR-A of #2005 and was reviewed there; **Delivery** below assigns each decision to its slice: PR-A, PR-B', PR-C' or PR-R)
 - **Amended by**: [ADR-164](164-configurable-key-pools-attach-per-scope-with-a-fallback-strategy.md)
 - **Amends**: [ADR-121](121-adaptive-routing-policy.md), [ADR-122](122-gateway-models-resolved-exactly.md) and [ADR-129](129-per-integration-typed-routing-overrides.md) — the clauses the Extends line names
 - **Date**: 2026-10-21

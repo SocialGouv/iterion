@@ -1,7 +1,7 @@
 # Architecture decision records
 
 The index of the records is generated: every record's number, title, opening
-sentence and status is a row of [the docs and ADR map](../references/map-docs.md),
+line and status is a row of [the docs and ADR map](../references/map-docs.md),
 which `task map:gen` writes from each record's header. This page keeps no index:
 it holds the rules every record follows.
 
@@ -27,7 +27,18 @@ until the header is fixed.
   ```
 
   `<Word>` is one of `Proposed`, `Accepted`, `Deprecated`, `Superseded`,
-  written so. A note may follow the word after a non-letter — a date in
+  written so:
+
+  - `Proposed` — under review: the decision is not taken yet, or a condition
+    the record sets for its own acceptance is unmet.
+  - `Accepted` — the decision is taken and in force; slices the record names
+    as owed may still be open.
+  - `Deprecated` — still in force, and a later record, named in the note,
+    decides its retirement.
+  - `Superseded` — replaced whole by the record its `Superseded by` line
+    names.
+
+  A note may follow the word after a non-letter — a date in
   parentheses, a dash and a sentence — and the next lines may continue it;
   a status or a relation declared with a colon inside the note
   (`Accepted — Superseded by: x`) is refused.

@@ -1,8 +1,7 @@
 # ADR-011: whole_improve_loop fragments the workspace by package into per-pass token-budgeted chunks
 
-- **Status**: Accepted
-- **Amended by**: [ADR-057](057-axis-driven-work-list-sweep.md)
-- **Amended by**: [ADR-058](058-minimal-framing-lean-on-the-agent.md)
+- **Status**: Superseded
+- **Superseded by**: [ADR-057](057-axis-driven-work-list-sweep.md)
 - **Date**: 2026-06-02
 - **Authors**: devthejo
 - **Code context**: [`bots/whole-improve-loop/main.bot`](../../bots/whole-improve-loop/main.bot)
