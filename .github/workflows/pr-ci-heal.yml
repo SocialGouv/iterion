@@ -1,0 +1,96 @@
+# pr-ci-heal (#3807) reruns a pull request's labelled 🧪 Tests run that a
+# stale refusal superseded.
+#
+# tests.yml judges pull request CI on the labels of the event that started
+# each run. A push followed by a label, or `gh pr create --label`, gives two
+# runs on one head in no guaranteed order, and the later one cancels the
+# other. When the unlabelled snapshot comes last, it cancels the labelled run
+# and refuses: the pull request carries `ci:run` and ends red. When such a
+# refusal completes, this job reruns the labelled run it cancelled. The rerun
+# replays the labelled event, so it runs the light layer. Every check run it
+# creates is newer than the refusal's, which completed first, so the newest
+# check of each name — the one GitHub reads — is the rerun's.
+#
+# The decision lives in scripts/ci/prciheal (tested offline). It reruns only
+# a first attempt, only on a head the pull request still has, only when the
+# pull request carries `ci:run` or `ci:full` and nothing newer runs there.
+#
+# Trust boundary (internal/ciguard's pr_ci_heal_test.go pins each line): a
+# workflow_run job runs with this repository's token whatever triggered the
+# watched run. So the job runs only for a pull request run whose code is
+# THIS repository's; it checks out main, never the watched head; no
+# expression is interpolated into a shell; its one write is a rerun
+# (`actions: write`); and scripts/ci/prciheal refuses the same runs again,
+# which also covers a dispatched run id.
+#
+# Dry run: dispatch with a `run_id` and `dry_run` (the default) — everything
+# is read, the rerun is printed instead of made.
+name: pr-ci-heal
+
+on:
+  workflow_run:
+    workflows: ["🧪 Tests"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "A 🧪 Tests pull request run id to judge"
+        required: true
+      dry_run:
+        description: "Print the rerun instead of making it"
+        type: boolean
+        default: true
+
+permissions: {}
+
+# One judge per head: two refusals of one head completing together would
+# otherwise both find the same cancelled run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_sha || inputs.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  heal:
+    if: >-
+      github.repository == 'SocialGouv/iterion' && (
+      github.event_name == 'workflow_dispatch' || (
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write        # rerun the superseded run
+      pull-requests: read   # the pull request's live labels and head
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+
+      - name: Heal
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          WATCHED_RUN_ID: ${{ github.event.workflow_run.id }}
+          INPUT_RUN_ID: ${{ inputs.run_id }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          case "$EVENT" in
+            workflow_run) args=(-run-id "$WATCHED_RUN_ID") ;;
+            workflow_dispatch)
+              args=(-run-id "$INPUT_RUN_ID")
+              if [ "$INPUT_DRY_RUN" = "true" ]; then args+=(-dry-run); fi
+              ;;
+            *) echo "::error::pr-ci-heal does not handle the $EVENT event"; exit 1 ;;
+          esac
+          go run -mod=vendor ./scripts/ci/prciheal "${args[@]}"

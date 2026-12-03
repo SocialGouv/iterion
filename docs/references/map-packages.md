@@ -359,6 +359,7 @@ One row per package of this module, excluding vendored and generated trees. The 
 | `scripts/ci/deadcode` | Command deadcode is the repository's dead-code gate (`task deadcode`, a member of `task check`). | — |
 | `scripts/ci/inpodbench` | Command inpodbench reports what a codemode child actually confines itself to under the posture it is GIVEN, whether that confinement REFUSES, and… | — |
 | `scripts/ci/mainwatch` | Command mainwatch keeps main from staying red (#3692). | `Git`, `GitHub` |
+| `scripts/ci/prciheal` | Command prciheal reruns a pull request's labelled 🧪 Tests run that a stale refusal superseded (#3807). | `GitHub` |
 | `scripts/ci/readerchange` | Command readerchange is the witness of a reader change confined to the files a pull request edits (#3979). | — |
 | `scripts/ci/readerchange/probe` | Command probe prints how internal/mdcode reads the files named on its standard input, one root-relative slash path per line: for each, the path, the… | — |
 | `scripts/ci/sandboxbenchpod` | Command sandboxbenchpod renders the pod the kubernetes sandbox driver creates for a run, so the codemode posture bench measures THAT pod and not a… | — |
