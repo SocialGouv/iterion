@@ -82,6 +82,7 @@ vi.mock("./PresetsCard", () => ({ default: () => null }));
 vi.mock("./RecentRunsCard", () => ({ default: () => null }));
 vi.mock("./SecretBindingsCard", () => ({ default: () => null }));
 vi.mock("./VarsCard", () => ({ default: () => null }));
+vi.mock("@/components/shared/RunPolicySection", () => ({ default: () => <div data-testid="run-policy-section" /> }));
 // A started test run's live view reads its own endpoints and socket; here
 // only what the page does when that run starts and settles is asserted.
 vi.mock("@/components/Runs/runView/useRunSnapshot", () => ({
@@ -421,12 +422,14 @@ describe("the bot page is the hub in cloud, and unchanged locally", () => {
     mount(cloudInfo, storedBot);
     expect(screen.getByTestId("setup-checklist")).toBeTruthy();
     expect(screen.queryByTestId("automations-card")).toBeNull();
+    expect(screen.getByTestId("run-policy-section")).toBeTruthy();
   });
 
   it("keeps the automations card and no checklist locally", () => {
     mount(localInfo, workspaceBot);
     expect(screen.getByTestId("automations-card")).toBeTruthy();
     expect(screen.queryByTestId("setup-checklist")).toBeNull();
+    expect(screen.queryByTestId("run-policy-section")).toBeNull();
   });
 });
 

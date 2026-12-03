@@ -43,6 +43,7 @@ export const ADMIN_SECTIONS = [
       { path: "/settings/usage-caps", label: "Usage caps" },
       { path: "/settings/bot-roles", label: "Bot roles" },
       { path: "/settings/sandbox", label: "Sandbox" },
+      { path: "/settings/run-policy", label: "Run policy" },
       { path: "/settings/bot-vars", label: "Bot vars" },
       { path: "/settings/platform-credentials", label: "Platform creds" },
       { path: "/bots", label: "Bot overrides" },

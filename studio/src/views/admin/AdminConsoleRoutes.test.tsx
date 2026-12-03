@@ -27,6 +27,9 @@ vi.mock("@/views/admin/settings/BotRolesPage", () => ({
 vi.mock("@/views/admin/settings/SandboxPage", () => ({
   default: () => <div>page:/settings/sandbox</div>,
 }));
+vi.mock("@/views/admin/settings/RunPolicyPage", () => ({
+  default: () => <div>page:/settings/run-policy</div>,
+}));
 vi.mock("@/views/admin/settings/BotVarsPage", () => ({
   default: () => <div>page:/settings/bot-vars</div>,
 }));

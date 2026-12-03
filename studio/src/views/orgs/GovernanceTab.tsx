@@ -26,6 +26,7 @@ import {
   updateOrgTeamCaps,
 } from "@/api/orgGovernance";
 import RoutingPolicySection from "./RoutingPolicySection";
+import RunPolicySection from "@/components/shared/RunPolicySection";
 
 // GovernanceTab groups the org-admin-run controls: the ex-ante
 // provisioning approval flag + its pending queue, and the per-team
@@ -130,6 +131,8 @@ export default function GovernanceTab({
         getPolicy={getOrgRoutingPolicy}
         putPolicy={putOrgRoutingPolicy}
       />
+
+      <RunPolicySection level={{ scope: "org", orgID }} canManage={canManage} />
 
       <section className="bg-surface-1 border border-border-subtle rounded-[var(--radius-lg)] shadow-[var(--shadow-sm)] p-4 space-y-2">
         <h3 className="font-medium">Provisioning approval</h3>

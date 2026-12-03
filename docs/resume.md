@@ -1255,7 +1255,9 @@ platform (`PUT /api/admin/run-policy`), an org (`/api/orgs/{id}/run-policy`), a
 team (`/api/teams/{id}/run-policy`) and a bot in its team
 (`/api/teams/{id}/bots/{bot}/run-policy`). The body is
 `{"policy": {"human_pause_warm": "15m"}}`; `{"policy": null}` clears the level,
-and `expected_updated_at` makes the write a compare-and-set. The nearest level
+and `expected_updated_at` makes the write a compare-and-set. The CLI is
+`iterion remote run-policy get|set|clear` with one level flag
+([cloud-cli](cloud-cli.md#command-tree)). The nearest level
 that sets it wins, and `"0s"` parks at once. It is resolved at launch and
 frozen on the run (`run_policy`, with the level that won); a run launched
 before it existed parks at once, and a run whose levels could not be read is
