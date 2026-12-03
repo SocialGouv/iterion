@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -197,5 +198,47 @@ func TestARenameThatFailsIsAnsweredNotUndone(t *testing.T) {
 	}
 	if tm := f.teamOf(t, team.ID); tm.Slug != "newexampleorg" || len(res.PersonalSpaceRenamed) != 1 {
 		t.Fatalf("team slug %q, renamed %v; want the team moved despite the org", tm.Slug, res.PersonalSpaceRenamed)
+	}
+}
+
+// patchOrgFailsWhile is an identity store whose organization writes fail
+// while fail is set.
+type patchOrgFailsWhile struct {
+	identity.Store
+	fail *atomic.Bool
+}
+
+func (s patchOrgFailsWhile) PatchOrg(ctx context.Context, id string, p identity.OrgPatch) (identity.Org, error) {
+	if s.fail.Load() {
+		return identity.Org{}, errOrgWriteFails
+	}
+	return s.Store.PatchOrg(ctx, id, p)
+}
+
+// TestARenameThatFailedOnceIsMadeAtTheNextChange: a rename that failed at one
+// change leaves a slug derived from an address the account has since left
+// twice; the next change still reads it as derived — from the address
+// history, not only the address just left — and moves it.
+func TestARenameThatFailedOnceIsMadeAtTheNextChange(t *testing.T) {
+	fail := &atomic.Bool{}
+	f := newEmailChangeFixture(t, func(c *Config) { c.Store = patchOrgFailsWhile{Store: c.Store, fail: fail} })
+	ctx := context.Background()
+	org, _ := personalSpaceOf(t, f, "u1")
+
+	fail.Store(true)
+	res, err := f.svc.ConfirmEmailChange(ctx, f.request(t, "mid@example.org"))
+	if err != nil || !errors.Is(res.PersonalSpaceErr, errOrgWriteFails) {
+		t.Fatalf("first change: %v, PersonalSpaceErr %v; want the org write's failure", err, res.PersonalSpaceErr)
+	}
+	if o := f.orgOf(t, org.ID); o.Slug != "oldexampleorg" {
+		t.Fatalf("org slug after the failed rename = %q", o.Slug)
+	}
+
+	fail.Store(false)
+	if _, err := f.svc.ConfirmEmailChange(ctx, f.request(t, "new@example.org")); err != nil {
+		t.Fatalf("second change: %v", err)
+	}
+	if o := f.orgOf(t, org.ID); o.Slug != "newexampleorg" || o.Name != "new@example.org" {
+		t.Fatalf("org after the second change: %q/%q; want newexampleorg, new@example.org", o.Slug, o.Name)
 	}
 }

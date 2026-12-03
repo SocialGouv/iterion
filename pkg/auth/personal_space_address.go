@@ -15,12 +15,14 @@ const personalSlugAttempts = 10
 
 // FollowAddressInPersonalSpace rewrites the slug and the name of the
 // personal organization and team account userID created, where they are
-// still the ones its creation derived from the address it left (from): the
-// slug from the slugified address (or a -N variant a collision chose), the
-// name from the address itself (an account with no name). They become what
-// the address it moved to (to) derives, so the left address does not stay
-// on what the account and the platform's administrators read. A slug or a
-// name that is not the derived one was chosen by someone and stays, and a
+// still ones derived from an address the account held — the address it left
+// (from), or any older one its history keeps (identity.User.EmailHistory):
+// the slug from the slugified address (or a -N variant a collision chose),
+// the name from the address itself (an account with no name). They become
+// what the address it moved to (to) derives, so no address it left stays on
+// what the account and the platform's administrators read — a rename that
+// failed at one change is made at the next. A slug or a name that is not
+// derived from one of its addresses was chosen by someone and stays, and a
 // personal space of another account this one is a member of is not touched.
 //
 // It runs after the address change is committed, detached from the request
@@ -33,6 +35,17 @@ func (s *Service) FollowAddressInPersonalSpace(ctx context.Context, userID, from
 	defer cancel()
 	var renamed []string
 	var errs []error
+
+	held := []string{from}
+	u, err := s.store.GetUser(rctx, userID)
+	if err != nil {
+		errs = append(errs, fmt.Errorf("read the address history of user %s: %w", userID, err))
+	}
+	for _, a := range u.EmailHistory {
+		if a != from && a != to {
+			held = append(held, a)
+		}
+	}
 
 	oms, err := s.store.ListOrgMembershipsByUser(rctx, userID)
 	if err != nil {
@@ -50,7 +63,7 @@ func (s *Service) FollowAddressInPersonalSpace(ctx context.Context, userID, from
 		if !o.Personal || o.CreatedBy != userID {
 			continue
 		}
-		line, err := renameDerived(o.ID, o.Slug, o.Name, from, to, "org", func(p identity.OrgPatch) error {
+		line, err := renameDerived(o.ID, o.Slug, o.Name, held, to, "org", func(p identity.OrgPatch) error {
 			_, err := s.store.PatchOrg(rctx, o.ID, p)
 			return err
 		}, identity.ErrOrgSlugAlreadyTaken, func(name, slug *string) identity.OrgPatch {
@@ -79,7 +92,7 @@ func (s *Service) FollowAddressInPersonalSpace(ctx context.Context, userID, from
 		if !t.Personal || t.CreatedBy != userID {
 			continue
 		}
-		line, err := renameDerived(t.ID, t.Slug, t.Name, from, to, "team", func(p identity.TeamPatch) error {
+		line, err := renameDerived(t.ID, t.Slug, t.Name, held, to, "team", func(p identity.TeamPatch) error {
 			_, err := s.store.PatchTeam(rctx, t.ID, p)
 			return err
 		}, identity.ErrSlugAlreadyTaken, func(name, slug *string) identity.TeamPatch {
@@ -100,17 +113,20 @@ func (s *Service) FollowAddressInPersonalSpace(ctx context.Context, userID, from
 }
 
 // renameDerived moves one personal organization or team (id, its current
-// slug and name) from the address from to the address to, for whichever of
-// the two fields is still the one from derived, trying the slug to derives
-// and its -N variants while another holds it. It answers a line naming what
-// moved, empty when nothing was derived from the address.
-func renameDerived[P any](id, slug, name, from, to, fallback string, patch func(P) error, taken error, build func(name, slug *string) P) (string, error) {
+// slug and name) to the address to, for whichever of the two fields is still
+// one an address in held (the addresses the account left) derived, trying
+// the slug to derives and its -N variants while another holds it. It answers
+// a line naming what moved, empty when nothing was derived from them.
+func renameDerived[P any](id, slug, name string, held []string, to, fallback string, patch func(P) error, taken error, build func(name, slug *string) P) (string, error) {
 	var newName *string
-	if name == from {
-		n := to
-		newName = &n
+	slugMoves := false
+	for _, addr := range held {
+		if name == addr && newName == nil {
+			n := to
+			newName = &n
+		}
+		slugMoves = slugMoves || slugDerivedFrom(slug, addr)
 	}
-	slugMoves := slugDerivedFrom(slug, from)
 	if newName == nil && !slugMoves {
 		return "", nil
 	}

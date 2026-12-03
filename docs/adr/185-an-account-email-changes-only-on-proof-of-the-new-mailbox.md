@@ -106,8 +106,10 @@ Two risks follow:
    collision chose), the name is the address itself when the account has no
    name. Once a change is committed, by the link or by a super-admin,
    `auth.Service.FollowAddressInPersonalSpace` rewrites whichever of the two
-   is still the derived one into what the new address derives, so the left
-   address does not stay on what the account and the administrators read —
+   is still derived from an address the account held — the one it left or an
+   older one in its history, so a rename that failed at one change is made
+   at the next — into what the new address derives, so no left address stays
+   on what the account and the administrators read —
    it matters most to someone who changes address because their name
    changed. A slug or a name that is not the derived one was chosen and
    stays; a personal space another account created is not touched. It runs
