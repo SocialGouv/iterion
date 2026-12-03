@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/envtrust"
 	"github.com/SocialGouv/iterion/pkg/botsource"
 	"github.com/SocialGouv/iterion/pkg/bundle"
 	"github.com/SocialGouv/iterion/pkg/dsl/ast"
@@ -137,22 +138,193 @@ func TestGuardEngineRequirement_AdmitsWhatThisBuildCanRun(t *testing.T) {
 	}
 }
 
-// A build with no orderable version (a `dev` build, a fork's naming scheme)
-// cannot decide the comparison. It must WARN and proceed — refusing would
-// stop every developer build, and passing in silence is the failure mode the
-// declaration exists to close.
-func TestGuardEngineRequirement_UnorderableBuildWarnsAndProceeds(t *testing.T) {
-	pinEngineBuild(t, "dev")
-	var logged strings.Builder
-	st := requirementRun(t, "run-dev")
-	r := &Runner{cfg: Config{Store: st, Logger: iterlog.New(iterlog.LevelWarn, &logged)}}
-	msg := &queue.RunMessage{RunID: "run-dev", WorkflowName: "main", BotID: "needy"}
+// A cloud runner whose build carries no orderable version — a prerelease
+// image, a `dev` build — cannot hold a declared floor against itself. Passing
+// would silently disable every `requires.iterion` on that fleet, so the run is
+// refused with the same terminal verdict and acked delivery as a build below
+// the floor, and the refusal names the build and the floor.
+func TestGuardEngineRequirement_RefusesAFlooredBundleOnAnUnorderableBuild(t *testing.T) {
+	for _, build := range []string{"8.0.0-rc.1", "v8.0.0-rc.1+abc123def456", "dev", "vdev+docker-compose"} {
+		t.Run(build, func(t *testing.T) {
+			pinEngineBuild(t, build)
+			t.Setenv(AllowUnorderedBuildEnv, "")
+			st := requirementRun(t, "run-unordered")
+			ctx := context.Background()
+			r := &Runner{cfg: Config{Store: st, Logger: iterlog.New(iterlog.LevelDebug, nil)}}
+			msg := &queue.RunMessage{RunID: "run-unordered", WorkflowName: "main", BotID: "needy"}
 
-	if err := r.guardEngineRequirement(context.Background(), msg, bundleRequiring(t, ">= 3.112.14")); err != nil {
-		t.Fatalf("an inconclusive check refused the run: %v", err)
+			err := r.guardEngineRequirement(ctx, msg, bundleRequiring(t, ">= 3.112.14"))
+			if !errors.Is(err, ErrEngineBuildUnorderable) {
+				t.Fatalf("guard err = %v, want ErrEngineBuildUnorderable: an unorderable build ran a floored bundle unchecked", err)
+			}
+			if !errors.Is(err, ErrBotRequiresNewerEngine) {
+				t.Fatalf("guard err = %v does not wrap ErrBotRequiresNewerEngine: the delivery would not be acked as the deterministic refusal it is", err)
+			}
+			if got := classifyExecResult(err, "r1"); got.action != actionAck || got.finalStatus != "bot_requires_newer_engine" {
+				t.Fatalf("classified as %s/%v, want bot_requires_newer_engine/ack", got.finalStatus, got.action)
+			}
+			if !strings.Contains(err.Error(), ">= 3.112.14") || !strings.Contains(err.Error(), build) {
+				t.Fatalf("err = %q, want both the floor and the running build named", err)
+			}
+
+			run, _ := st.LoadRun(ctx, "run-unordered")
+			if run.Status != store.RunStatusFailed || run.FailureCode != store.FailureBotRequiresNewerEngine {
+				t.Fatalf("run = %s/%s, want failed/BOT_REQUIRES_NEWER_ENGINE", run.Status, run.FailureCode)
+			}
+			// The run_failed hint is checked before run.Error, which embeds that
+			// hint: a hint missing the escape hatch fails on the hint itself.
+			evs, _ := st.LoadEvents(ctx, "run-unordered")
+			var found bool
+			for _, ev := range evs {
+				if ev.Type == store.EventRunFailed && ev.Data["code"] == string(store.FailureBotRequiresNewerEngine) {
+					found = true
+					if ev.Data["runner_version"] != build || ev.Data["required"] != ">= 3.112.14" || ev.Data["build_orderable"] != false {
+						t.Fatalf("run_failed must name the build, the requirement and that the build is unorderable: %v", ev.Data)
+					}
+					if hint, _ := ev.Data["hint"].(string); !strings.Contains(hint, AllowUnorderedBuildEnv) {
+						t.Fatalf("run_failed hint = %q, want the escape hatch named", hint)
+					}
+				}
+			}
+			if !found {
+				t.Fatal("no run_failed {code: BOT_REQUIRES_NEWER_ENGINE}: the refusal is not readable from the run")
+			}
+			if !strings.Contains(run.Error, AllowUnorderedBuildEnv) {
+				t.Fatalf("final error = %q, want the escape hatch named for an operator on a dev runner", run.Error)
+			}
+		})
 	}
-	if !strings.Contains(logged.String(), "3.112.14") {
-		t.Fatalf("the unchecked requirement left no trace in the log: %q", logged.String())
+}
+
+// An unorderable build only matters when there is a floor to hold: a bundle
+// that declares none, and a run with no bundle, still run on a prerelease or
+// dev runner.
+func TestGuardEngineRequirement_UnorderableBuildRunsWhatDeclaresNoFloor(t *testing.T) {
+	for _, build := range []string{"8.0.0-rc.1", "dev"} {
+		t.Run(build, func(t *testing.T) {
+			pinEngineBuild(t, build)
+			t.Setenv(AllowUnorderedBuildEnv, "")
+			st := requirementRun(t, "run-nofloor")
+			r := &Runner{cfg: Config{Store: st, Logger: iterlog.New(iterlog.LevelDebug, nil)}}
+			msg := &queue.RunMessage{RunID: "run-nofloor", WorkflowName: "main", BotID: "modest"}
+			if err := r.guardEngineRequirement(context.Background(), msg, bundleRequiring(t, "")); err != nil {
+				t.Fatalf("guard refused a bundle declaring no floor: %v", err)
+			}
+			if err := r.guardEngineRequirement(context.Background(), msg, nil); err != nil {
+				t.Fatalf("guard refused a run with no bundle: %v", err)
+			}
+			run, _ := st.LoadRun(context.Background(), "run-nofloor")
+			if run.Status == store.RunStatusFailed {
+				t.Fatal("run was failed although its bundle declares no floor")
+			}
+		})
+	}
+}
+
+// The escape hatch: an explicit developer runner sets AllowUnorderedBuildEnv,
+// and a floored bundle then proceeds — with a warning naming the unchecked
+// floor and the variable that let it through, never in silence.
+func TestGuardEngineRequirement_EscapeHatchLetsAnUnorderableBuildProceedWithAWarning(t *testing.T) {
+	for _, value := range []string{"1", "true"} {
+		t.Run(value, func(t *testing.T) {
+			pinEngineBuild(t, "dev")
+			t.Setenv(AllowUnorderedBuildEnv, value)
+			var logged strings.Builder
+			st := requirementRun(t, "run-dev")
+			r := &Runner{cfg: Config{Store: st, Logger: iterlog.New(iterlog.LevelWarn, &logged)}}
+			msg := &queue.RunMessage{RunID: "run-dev", WorkflowName: "main", BotID: "needy"}
+			if err := r.guardEngineRequirement(context.Background(), msg, bundleRequiring(t, ">= 3.112.14")); err != nil {
+				t.Fatalf("the escape hatch is set and the run was refused: %v", err)
+			}
+			run, _ := st.LoadRun(context.Background(), "run-dev")
+			if run.Status == store.RunStatusFailed {
+				t.Fatal("the escape hatch is set and the run was failed")
+			}
+			if !strings.Contains(logged.String(), "3.112.14") || !strings.Contains(logged.String(), AllowUnorderedBuildEnv) {
+				t.Fatalf("the unchecked requirement left no trace naming the floor and the hatch: %q", logged.String())
+			}
+		})
+	}
+}
+
+// The hatch closes on anything but a true boolean: "0" and "false" keep the
+// refusal, and a value that is not a boolean is reported in the refusal
+// rather than read as a silent no.
+func TestGuardEngineRequirement_EscapeHatchStaysClosedOnAnythingButTrue(t *testing.T) {
+	for _, value := range []string{"0", "false", "yes"} {
+		t.Run(value, func(t *testing.T) {
+			pinEngineBuild(t, "dev")
+			t.Setenv(AllowUnorderedBuildEnv, value)
+			st := requirementRun(t, "run-closed")
+			r := &Runner{cfg: Config{Store: st, Logger: iterlog.New(iterlog.LevelDebug, nil)}}
+			msg := &queue.RunMessage{RunID: "run-closed", WorkflowName: "main", BotID: "needy"}
+			err := r.guardEngineRequirement(context.Background(), msg, bundleRequiring(t, ">= 3.112.14"))
+			if !errors.Is(err, ErrEngineBuildUnorderable) {
+				t.Fatalf("%s=%q: guard err = %v, want ErrEngineBuildUnorderable", AllowUnorderedBuildEnv, value, err)
+			}
+			if value == "yes" && !strings.Contains(err.Error(), "is not a boolean") {
+				t.Fatalf("err = %q, want the malformed hatch value reported", err)
+			}
+		})
+	}
+}
+
+// The hatch is a process variable on the runner pod: operator-grade, so a
+// bot's stored variable and a project dotenv file can never open it.
+func TestAllowUnorderedBuildEnvIsOperatorGrade(t *testing.T) {
+	if !envtrust.InfraGradeName(AllowUnorderedBuildEnv) {
+		t.Fatalf("%s is not operator-grade in internal/envtrust: a stored bot variable could lift the engine-floor refusal", AllowUnorderedBuildEnv)
+	}
+	if !envtrust.OperatorGradeRefused(AllowUnorderedBuildEnv) {
+		t.Fatalf("%s is not refused to a project dotenv file: a repository could lift the engine-floor refusal", AllowUnorderedBuildEnv)
+	}
+}
+
+// A refused RESUME on an unorderable build is not a terminal failure: the
+// guard leaves it queued for the release, which puts the run back where it
+// came from with the unorderable cause in its error (and, back to
+// failed_resumable, the BOT_REQUIRES_NEWER_ENGINE code), as it does for a
+// build below the floor.
+func TestGuardEngineRequirement_UnorderableBuildReleasesARefusedResume(t *testing.T) {
+	for _, from := range []store.RunStatus{store.RunStatusFailedResumable, store.RunStatusPausedWaitingHuman} {
+		t.Run(string(from), func(t *testing.T) {
+			pinEngineBuild(t, "v8.0.0-rc.1+abc123def456")
+			t.Setenv(AllowUnorderedBuildEnv, "")
+			ctx := store.WithIdentity(context.Background(), "team-1", "u1")
+			st, msg := queuedResume(t, from, from)
+			msg.BotID = "needy"
+			r := &Runner{cfg: Config{Store: st, Logger: iterlog.Nop()}}
+
+			err := r.guardEngineRequirement(ctx, msg, bundleRequiring(t, ">= 3.112.14"))
+			if !errors.Is(err, ErrEngineBuildUnorderable) {
+				t.Fatalf("guard err = %v, want ErrEngineBuildUnorderable", err)
+			}
+			if run, _ := st.LoadRun(ctx, msg.RunID); run.Status != store.RunStatusQueued {
+				t.Fatalf("the guard moved a resume to %s before the release", run.Status)
+			}
+			if n := runFailedEvents(t, st, msg.RunID); n != 0 {
+				t.Fatalf("the guard announced %d failure(s) for a resume left to the release", n)
+			}
+			if got := r.releaseRefusedResume(msg, err, iterlog.Nop()); got != from {
+				t.Fatalf("released to %q, want %q", got, from)
+			}
+			run, _ := st.LoadRun(ctx, msg.RunID)
+			if !strings.Contains(run.Error, "no orderable version") {
+				t.Fatalf("released run error = %q, want the unorderable build named", run.Error)
+			}
+			if from == store.RunStatusFailedResumable && run.FailureCode != store.FailureBotRequiresNewerEngine {
+				t.Fatalf("released failure code = %q, want BOT_REQUIRES_NEWER_ENGINE", run.FailureCode)
+			}
+			r.recordDeliveryEnd(msg, err, classifyExecResult(err, msg.RunID).finalStatus, from)
+			evs, _ := st.LoadEvents(ctx, msg.RunID)
+			var skipped bool
+			for _, ev := range evs {
+				skipped = skipped || (ev.Type == store.EventRunRetrySkipped && ev.Data["code"] == string(store.FailureBotRequiresNewerEngine) && ev.Data["status"] == string(from))
+			}
+			if !skipped {
+				t.Fatalf("no run_retry_skipped {code: BOT_REQUIRES_NEWER_ENGINE, status: %s} on the released resume: %v", from, evs)
+			}
+		})
 	}
 }
 

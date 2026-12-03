@@ -370,8 +370,9 @@ It is a version FLOOR rather than a feature list because the only channel a
 deployment has to its runners is a version string — the build each runner
 stamps on the runs it executes. The cost is named: a fork or a backport
 carrying the feature under a different version reads as too old, and a build
-with no orderable version (`dev`, a fork's scheme) makes the check
-*inconclusive*, which is reported, never passed in silence.
+with no orderable version (`dev`, a prerelease such as `8.0.0-rc.1`, a fork's
+scheme) makes the check *inconclusive*, which is never passed in silence: the
+local surfaces report it, and the cloud runner refuses it.
 
 Two things a bundle's sources use ask for a floor by themselves: a syntax
 profile above 1 (`dsl: 2`, read since v3.141.0) and `import "lib/x.bot"` (a
@@ -395,7 +396,23 @@ Four surfaces honour it, all through the same predicate
 | `iterion validate` | **C250** (error) when unmet, **C251** (warning) when this build carries no orderable version |
 | `iterion remote admin bots push` (and any bot-source write) | **409** naming the floor and where it came from; `--force` pushes anyway and the response carries the overridden requirement as a warning |
 | `iterion run` / `resume`, studio, dispatcher, subbot children | refused before a worktree or sandbox is created; run ends `failed` with `BOT_REQUIRES_NEWER_ENGINE` |
-| cloud runner | refused before the first node; run ends `failed` (never `failed_resumable`) with `BOT_REQUIRES_NEWER_ENGINE`, the delivery is **acked** so no redelivery repeats the same arithmetic |
+| cloud runner | refused before the first node, the delivery **acked** so no redelivery repeats the same arithmetic. A launch ends `failed` (never `failed_resumable`) with `BOT_REQUIRES_NEWER_ENGINE`; a runner whose build carries no orderable version is refused the same way, with `build_orderable: false` and the escape hatch named on the `run_failed` event. A refused resume emits no `run_failed`: it is released back to the state it came from (`failed_resumable` with `BOT_REQUIRES_NEWER_ENGINE`, `paused_waiting_human` with its pending question) with the cause in the run's error, and a `run_retry_skipped` event whose hint says to bump the runner image |
+
+**An unorderable build on each lane.** The local surfaces warn — C251 at
+`iterion validate`, a log line at `iterion run` / `resume`, the studio and the
+dispatcher — and run: a developer's own binary is not a fleet. The cloud runner refuses a
+bundle that declares a floor when its own build cannot be ordered — a fleet on
+a prerelease or `dev` image would otherwise run with every floor disabled —
+and a bundle declaring no floor still runs there. The refusal holds on the
+run's own bundle: a subbot child the runner opens from another bundle meets
+the engine's gate only, which warns. The one escape hatch is
+`ITERION_RUNNER_ALLOW_UNORDERED_BUILD=1` on the runner process, for an
+explicit dev runner (a `go build` without the version ldflags, the
+`docker-compose.cloud.yml` stack whose image is built with `VERSION: dev`):
+the run then proceeds with a warning naming the floor it did not check. It is
+operator-grade — neither a bot's stored variable nor a project `.env` can set
+it. A push to such a fleet is not refused: the push guard reports the floor as
+unverified, and the runner is where the refusal holds.
 
 The push guard's floor is the **minimum** over the processes that can take a
 run launched now, read from the live fleet registry: every live server (the

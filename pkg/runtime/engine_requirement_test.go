@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/SocialGouv/iterion/pkg/bundle"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
+	iterlog "github.com/SocialGouv/iterion/pkg/log"
 	"github.com/SocialGouv/iterion/pkg/store"
 )
 
@@ -132,5 +134,41 @@ func TestEngineRun_AdmitsWhatThisBuildCanRun(t *testing.T) {
 		if run.Status != store.RunStatusFinished {
 			t.Fatalf("status = %q with requires %q, want finished", run.Status, requires)
 		}
+	}
+}
+
+// The LOCAL lane keeps the warning: a developer's own binary (`dev`, a
+// prerelease) runs a floored bundle, and the log says the floor went
+// unchecked. The cloud runner refuses the same pair (pkg/runner); its escape
+// hatch is not consulted here, so the local verdict does not depend on it.
+func TestEngineRun_UnorderableBuildWarnsAndRuns(t *testing.T) {
+	for _, build := range []string{"dev", "8.0.0-rc.1"} {
+		t.Run(build, func(t *testing.T) {
+			pinEngineBuild(t, build)
+			t.Setenv("ITERION_RUNNER_ALLOW_UNORDERED_BUILD", "")
+			st, err := store.New(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var logs bytes.Buffer
+			wf := &ir.Workflow{Name: "main", Entry: "done", Nodes: map[string]ir.Node{
+				"done": &ir.DoneNode{BaseNode: ir.BaseNode{ID: "done"}},
+			}}
+			e := New(wf, st, nil, WithBundle(requireBundle(t, ">= 3.112.14")), WithWorkDir(t.TempDir()), WithLogger(iterlog.New(iterlog.LevelWarn, &logs)))
+			ctx := context.Background()
+			if _, err := st.CreateRun(ctx, "run-dev", "main", nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.Run(ctx, "run-dev", nil); err != nil {
+				t.Fatalf("the local lane refused a floored bundle on an unorderable build: %v", err)
+			}
+			run, _ := st.LoadRun(ctx, "run-dev")
+			if run.Status != store.RunStatusFinished {
+				t.Fatalf("status = %q, want finished", run.Status)
+			}
+			if !strings.Contains(logs.String(), "3.112.14") || !strings.Contains(logs.String(), "proceeds unchecked") {
+				t.Fatalf("the unchecked floor left no warning: %q", logs.String())
+			}
+		})
 	}
 }

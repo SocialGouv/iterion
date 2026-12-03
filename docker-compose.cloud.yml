@@ -224,6 +224,10 @@ services:
       ITERION_PUBLIC_URL: ${ITERION_PUBLIC_URL:-http://localhost:4891}
       ITERION_LOG_FORMAT: json
       ITERION_LOG_LEVEL: info
+      # This image is built with VERSION=dev, which no requires.iterion
+      # floor can be ordered against: a cloud runner refuses a floored bot
+      # on such a build unless this explicit dev hatch is set.
+      ITERION_RUNNER_ALLOW_UNORDERED_BUILD: "1"
       # Cloud mode refuses to start without a JWT secret: the same value
       # as the server's.
       ITERION_JWT_SECRET: ${ITERION_JWT_SECRET:-ZGV2LWp3dC1zZWNyZXQtcGxlYXNlLXJvdGF0ZS1iZWZvcmUtcHJvZHVjdGlvbi11c2U=}
