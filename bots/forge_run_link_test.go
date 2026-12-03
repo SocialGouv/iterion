@@ -56,8 +56,8 @@ const (
 var forgeFacingExpected = []string{
 	"app-dev", "branch-improve-loop", "dep-update-guard", "docs-refresh",
 	"feature-dev", "gitops-warden", "instrument", "product-docs",
-	"revi-converse", "review-pr", "rgaa-review", "supply-shield",
-	"supply-shield-cve", "whole-improve-loop",
+	"revi-converse", "review-pr", "rgaa-review", "security-posture",
+	"supply-shield", "supply-shield-cve", "whole-improve-loop",
 }
 
 // postingSkills returns the forge-posting skills a bundle ships.
