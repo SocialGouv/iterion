@@ -133,6 +133,15 @@ func runRunner(cmd *cobra.Command, _ []string) error {
 	}
 	defer closeCloudStoreWithTimeout(st)
 
+	// 3a. The migration boot floor: a ledger this binary cannot honour
+	//     stops the runner after the NATS stream and KV ensure (step 1)
+	//     and the store's own indexes, before the Mongo schema ensures
+	//     beyond those, the consumer bind, the fleet registry join and the
+	//     rollout epoch claim.
+	if err := runnerMigrationFloor.enforce(rootCtx, mongostore.NewSchemaMigrations(st.DB()), logger); err != nil {
+		return err
+	}
+
 	// 4. Prometheus metrics + the kubelet probes on a dedicated port.
 	//    Bound before the runner is built so a port conflict surfaces at
 	//    boot; until runner.New publishes the health source the probes
