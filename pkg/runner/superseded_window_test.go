@@ -57,17 +57,17 @@ func TestAdmission_aDeliveryReadInsideARefusedFlipsWindowIsReofferedNotLost(t *t
 	if err != nil || !ok {
 		t.Fatalf("A's flip: %v %v", ok, err)
 	}
-	during := r.lastDeliveryDisposition(r.resolveDeliveryPreconditions(redelivery), 3)
+	during := r.lastDeliveryDisposition(r.resolveDeliveryPreconditions(context.Background(), redelivery), 3)
 	if during.proceed || !isNakAction(during.action) {
 		t.Fatalf("the pending redelivery admitted inside A's window: proceed=%v op=%q action=%v — want it re-offered: an ack is forever, and A may be refused", during.proceed, during.op, during.action)
 	}
-	if last := r.lastDeliveryDisposition(r.resolveDeliveryPreconditions(redelivery), 8); last.proceed || last.action != actionAck {
+	if last := r.lastDeliveryDisposition(r.resolveDeliveryPreconditions(context.Background(), redelivery), 8); last.proceed || last.action != actionAck {
 		t.Fatalf("the same delivery on its last permitted attempt: op=%q action=%v — want it dropped: there is nothing left to re-offer", last.op, last.action)
 	}
 	if ok, err := store.AsQueuedFlipper(st).RevertQueuedFlip(ctx, redelivery.RunID, flipA, "queue resume: refused"); err != nil || !ok {
 		t.Fatalf("A's revert: %v %v", ok, err)
 	}
-	if after := r.resolveDeliveryPreconditions(redelivery); !after.proceed {
+	if after := r.resolveDeliveryPreconditions(context.Background(), redelivery); !after.proceed {
 		t.Fatalf("after A's revert the redelivery is %q — want it to run, as the run's current attempt", after.op)
 	}
 	// Claimed past it — the newer attempt's own delivery took the run — it
@@ -79,7 +79,7 @@ func TestAdmission_aDeliveryReadInsideARefusedFlipsWindowIsReofferedNotLost(t *t
 	if ok, err := st.UpdateRunStatusIf(ctx, redelivery.RunID, store.RunStatusRunning, "", []store.RunStatus{store.RunStatusQueued}); err != nil || !ok {
 		t.Fatalf("B's claim: %v %v", ok, err)
 	}
-	if claimed := r.lastDeliveryDisposition(r.resolveDeliveryPreconditions(redelivery), 3); claimed.proceed || claimed.action != actionAck {
+	if claimed := r.lastDeliveryDisposition(r.resolveDeliveryPreconditions(context.Background(), redelivery), 3); claimed.proceed || claimed.action != actionAck {
 		t.Fatalf("a delivery whose run a newer attempt claimed: op=%q action=%v — want it dropped", claimed.op, claimed.action)
 	}
 }
@@ -97,16 +97,16 @@ func TestSupersededAfterEngine_reoffersWhileTheNewerAttemptIsUnclaimed(t *testin
 	if err != nil || !ok {
 		t.Fatalf("B's flip: %v %v", ok, err)
 	}
-	if out := r.supersededAfterEngine(msg, engineErr); out.proceed || !isNakAction(out.action) {
+	if out := r.supersededAfterEngine(context.Background(), msg, engineErr); out.proceed || !isNakAction(out.action) {
 		t.Fatalf("superseded while the newer attempt is unclaimed: op=%q action=%v, want a re-offer", out.op, out.action)
 	}
-	if out := r.lastDeliveryDisposition(r.supersededAfterEngine(msg, engineErr), 8); out.action != actionAck {
+	if out := r.lastDeliveryDisposition(r.supersededAfterEngine(context.Background(), msg, engineErr), 8); out.action != actionAck {
 		t.Fatalf("on the last permitted attempt: op=%q action=%v, want the drop", out.op, out.action)
 	}
 	if ok, err := store.AsQueuedFlipper(st).RevertQueuedFlip(ctx, msg.RunID, flipB, "refused"); err != nil || !ok {
 		t.Fatalf("B's revert: %v %v", ok, err)
 	}
-	if out := r.supersededAfterEngine(msg, engineErr); !isNakAction(out.action) {
+	if out := r.supersededAfterEngine(context.Background(), msg, engineErr); !isNakAction(out.action) {
 		t.Fatalf("superseded by a flip since reverted: op=%q action=%v, want a re-offer — this attempt is the run's current one", out.op, out.action)
 	}
 	time.Sleep(2 * time.Millisecond)
@@ -116,7 +116,7 @@ func TestSupersededAfterEngine_reoffersWhileTheNewerAttemptIsUnclaimed(t *testin
 	if ok, err := st.UpdateRunStatusIf(ctx, msg.RunID, store.RunStatusRunning, "", []store.RunStatus{store.RunStatusQueued}); err != nil || !ok {
 		t.Fatalf("C's claim: %v %v", ok, err)
 	}
-	if out := r.supersededAfterEngine(msg, engineErr); out.action != actionAck || !errors.Is(engineErr, runtime.ErrResumeSuperseded) {
+	if out := r.supersededAfterEngine(context.Background(), msg, engineErr); out.action != actionAck || !errors.Is(engineErr, runtime.ErrResumeSuperseded) {
 		t.Fatalf("superseded by a claimed attempt: op=%q action=%v, want the drop", out.op, out.action)
 	}
 }

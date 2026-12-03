@@ -587,7 +587,7 @@ func (r *Runner) finishUnappliedQuotaUsageRefusal(ctx context.Context, msg *queu
 	// reading the meter. This delivery must never release or park that run.
 	if err == nil {
 		superseded := fmt.Errorf("%w: run %s: usage refusal lost the exact quota attempt", runtime.ErrResumeSuperseded, msg.RunID)
-		out := r.lastDeliveryDisposition(r.supersededAfterEngine(msg, superseded), delivery.NumDelivered())
+		out := r.lastDeliveryDisposition(r.supersededAfterEngine(ctx, msg, superseded), delivery.NumDelivered())
 		logAt(logger, out.level, out.logFmt, out.logArgs...)
 		dispatchPrecondition(logger, delivery, out, msg.RunID)
 		return out.finalStatus, isNakAction(out.action)
@@ -678,7 +678,7 @@ func (r *Runner) armUsageWindowRetry(
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), usageRetryStoreTimeout)
 	defer cancel()
 
-	runMeta, err := r.cfg.Store.LoadRun(ctx, runID)
+	runMeta, err := readRun(ctx, r.cfg.Store, runID)
 	if err != nil {
 		// Without the run doc we cannot read the policy; treating that as
 		// "no retry" is the honest degradation.

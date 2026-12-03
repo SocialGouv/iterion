@@ -495,6 +495,11 @@ type cancelAwareStore struct {
 	events []store.Event
 }
 
+// ObserveRunDataHeader observes the held run's header (heldRunHeader).
+func (c *cancelAwareStore) ObserveRunDataHeader(ctx context.Context, id string) (store.RunDataHeader, error) {
+	return heldRunHeader(ctx, id, c.run)
+}
+
 func (c *cancelAwareStore) LoadRun(ctx context.Context, _ string) (*store.Run, error) {
 	c.calls++
 	if err := ctx.Err(); err != nil {

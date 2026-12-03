@@ -78,7 +78,7 @@ func TestSupersededUnderLock_readsTheRunAsItIsNow(t *testing.T) {
 			}
 			r := &Runner{cfg: Config{Store: st, Logger: iterlog.Nop()}}
 			msg := &queue.RunMessage{RunID: runID, TenantID: "team-1", OwnerID: "u1", PublishedAtRFC: published.Format(time.RFC3339Nano), Resume: &queue.ResumeSpec{}}
-			out, stale := r.supersededUnderLock(msg, iterlog.Nop())
+			out, stale := r.supersededUnderLock(context.Background(), msg, iterlog.Nop())
 			if stale != tc.stale {
 				t.Fatalf("under the lock: stale=%v %+v, want stale=%v", stale, out, tc.stale)
 			}

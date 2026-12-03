@@ -1117,7 +1117,7 @@ func (r *Runner) storedLaunchVars(ctx context.Context, msg *queue.RunMessage, lo
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), usageCapStoreTimeout)
 	defer cancel()
 	rctx = store.WithIdentity(rctx, msg.TenantID, msg.OwnerID)
-	run, err := r.cfg.Store.LoadRun(rctx, msg.RunID)
+	run, err := readRun(rctx, r.cfg.Store, msg.RunID)
 	if err != nil || run == nil {
 		if logger != nil {
 			logger.Warn("runner: run %s: launch inputs unreadable for the usage-cap walk (%v) — judging the whole graph, which may park a run whose launch vars exclude the capped route", msg.RunID, err)

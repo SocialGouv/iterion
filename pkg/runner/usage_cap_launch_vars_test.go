@@ -360,6 +360,18 @@ type inputStore struct {
 	load int
 }
 
+// ObserveRunDataHeader answers the read door the way LoadRun answers a
+// load: the same error, the same absence, the held run's header otherwise.
+func (s *inputStore) ObserveRunDataHeader(ctx context.Context, id string) (store.RunDataHeader, error) {
+	if s.err != nil {
+		return store.RunDataHeader{}, s.err
+	}
+	if s.run == nil || s.run.ID != id {
+		return store.RunDataHeader{}, fmt.Errorf("no run %s", id)
+	}
+	return heldRunHeader(ctx, id, s.run)
+}
+
 func (s *inputStore) LoadRun(_ context.Context, id string) (*store.Run, error) {
 	s.load++
 	if s.err != nil {

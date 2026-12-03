@@ -331,8 +331,11 @@ func (g *capacityGuard) deliveryStage(ctx context.Context) (preconditionOutcome,
 // write did not match it, so its places are not proven.
 func (g *capacityGuard) notInTransit(ctx context.Context) (preconditionOutcome, bool) {
 	lctx, cancel := g.storeCtx(ctx)
-	run, err := g.r.cfg.Store.LoadRun(lctx, g.msg.RunID)
+	run, err := readRun(lctx, g.r.cfg.Store, g.msg.RunID)
 	cancel()
+	if incarnationChanged(err) {
+		return incarnationChangedOutcome(g.msg, err), false
+	}
 	if err != nil || run == nil {
 		return preconditionOutcome{
 			finalStatus: "store_load_transient",
@@ -645,7 +648,7 @@ func (g *capacityGuard) parkLostPlace(ctx context.Context, lost string) (status 
 		what = fmt.Sprintf("the capacity place its admission reserved on %s was taken while the queue redelivered it", lost)
 	}
 	lctx, lcancel := g.storeCtx(ctx)
-	run, err := g.r.cfg.Store.LoadRun(lctx, g.msg.RunID)
+	run, err := readRun(lctx, g.r.cfg.Store, g.msg.RunID)
 	lcancel()
 	if err != nil {
 		return g.parkStoreFailed(ctx, owned, "capacity_park_unreadable", fmt.Sprintf("%s, and the run could not be read to park it (%v)", what, err))
@@ -705,7 +708,7 @@ func (g *capacityGuard) parkLostPlace(ctx context.Context, lost string) (status 
 		return "capacity_parked", false
 	}
 	if charge {
-		after, rerr := g.r.cfg.Store.LoadRun(sctx, g.msg.RunID)
+		after, rerr := readRun(sctx, g.r.cfg.Store, g.msg.RunID)
 		if rerr != nil {
 			return g.parkStoreFailed(ctx, owned, "capacity_park_unreadable", fmt.Sprintf("%s, its charged park was refused, and the run could not be re-read to tell a spent budget from a move (%v)", what, rerr))
 		}

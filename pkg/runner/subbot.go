@@ -280,7 +280,7 @@ func (r *Runner) subbotRunnerUnder(tree *subbotRoot, msg *queue.RunMessage, pare
 		childBotID, childBot := runview.SubbotChildBotIdentity(childPath, childBundle)
 		root := tree
 		if root == nil {
-			rootRun, lerr := r.cfg.Store.LoadRun(ctx, msg.RunID)
+			rootRun, lerr := readRun(ctx, r.cfg.Store, msg.RunID)
 			if lerr != nil {
 				return nil, fmt.Errorf("subbot %q: %w: the routing policy of root run %q cannot be read, so child bot %q cannot fold it: %w", req.Source, store.ErrChildParentUnreadable, msg.RunID, childBotID, lerr)
 			}
@@ -343,7 +343,14 @@ func (r *Runner) subbotRunnerUnder(tree *subbotRoot, msg *queue.RunMessage, pare
 		childContext.LaunchSurface = "runner-subbot"
 		child.ExecutionContext = childContext
 
-		if parentCtx, _, err := store.LoadRunWithValueFormat(ctx, r.cfg.Store, req.ParentRunID); err == nil {
+		// The parent's original format stays the child's lease context: the
+		// read is bound (readRun), the context it returns is not handed on —
+		// the child's birth and writes carry no data binding of the parent's.
+		if parent, err := readRun(ctx, r.cfg.Store, req.ParentRunID); err == nil {
+			parentCtx, berr := store.BindRunValueFormat(ctx, parent)
+			if berr != nil {
+				return nil, berr
+			}
 			ctx = parentCtx
 		} else if !errors.Is(err, store.ErrRunNotFound) {
 			return nil, err

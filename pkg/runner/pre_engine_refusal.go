@@ -25,8 +25,17 @@ type preEngineVerdict struct {
 
 // refuseBeforeEngine returns the identical error. Delivery classification,
 // bundle cleanup and retry ownership remain with processOne. Only callers
-// that have not entered Engine.Run/Resume use this adapter.
+// that have not entered Engine.Run/Resume use this adapter. A cause saying
+// the run was born again under its ID since the pickup (incarnationChanged)
+// is not recorded: the run that reads now is not this delivery's, and the
+// refusal belongs to nobody on it.
 func (r *Runner) refuseBeforeEngine(ctx context.Context, msg *queue.RunMessage, phase string, cause error) error {
+	if incarnationChanged(cause) {
+		if r.cfg.Logger != nil && msg != nil {
+			r.cfg.Logger.Warn("runner: run %s: pre-engine refusal %s not recorded: %v", msg.RunID, phase, cause)
+		}
+		return cause
+	}
 	v := preEngineVerdict{Phase: phase, Code: refusalCode(cause), Disposition: store.PreEngineRetryPending}
 	if v.Code == "" {
 		v.Code = store.FailureExecutionFailed

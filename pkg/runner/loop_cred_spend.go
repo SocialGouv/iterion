@@ -152,7 +152,7 @@ func (r *Runner) repoForSpend(ctx context.Context, msg *queue.RunMessage) string
 	if r.cfg.Store == nil || msg == nil || msg.RunID == "" {
 		return ""
 	}
-	run, err := r.cfg.Store.LoadRun(store.WithIdentity(ctx, msg.TenantID, msg.OwnerID), msg.RunID)
+	run, err := readRun(store.WithIdentity(ctx, msg.TenantID, msg.OwnerID), r.cfg.Store, msg.RunID)
 	if err != nil || run == nil {
 		return ""
 	}

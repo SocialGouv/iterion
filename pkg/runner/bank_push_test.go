@@ -199,6 +199,12 @@ type bankRetryCancelStore struct {
 	cancel context.CancelFunc
 }
 
+// ObserveRunDataHeader serves the read door (store.ObserveRun) from the
+// backing store, and no other of its capabilities.
+func (s *bankRetryCancelStore) ObserveRunDataHeader(ctx context.Context, id string) (store.RunDataHeader, error) {
+	return store.ObserveRunDataHeader(ctx, s.RunStore, id)
+}
+
 func (s *bankRetryCancelStore) AppendEvent(ctx context.Context, id string, e store.Event) (*store.Event, error) {
 	out, err := s.RunStore.AppendEvent(ctx, id, e)
 	if e.Type == store.EventRunBankRetry {
@@ -438,7 +444,7 @@ func TestBankFailureEventSurvivesDocumentWriteFailure(t *testing.T) {
 			r, msg, work, _, base := bankFixture(t)
 			r.cfg.Store = &parkIOProbeStore{RunStore: r.cfg.Store, saveErr: errors.New("store down")}
 			if integrity {
-				r.recordBankFailure(msg, "export refused")
+				r.recordBankFailure(context.Background(), msg, "export refused")
 			} else {
 				bankFaultGit(t, `if test "$op" = push; then echo 'push refused' >&2; exit 12; fi`)
 				r.pushBank(context.Background(), msg, work, base, "finished")

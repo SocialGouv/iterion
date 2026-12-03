@@ -26,7 +26,7 @@ func TestHeldLockDoesNotSpendFinalDeliverySilently(t *testing.T) {
 	before := seedRunningRun(t, st, id)
 	r := &Runner{cfg: Config{Store: lockHeldStore{st}, Logger: iterlog.Nop()}, maxDeliverOverride: 3}
 	parks := 0
-	r.lockFailureDLQ = func(_ context.Context, _ jsDelivery, reason string) error {
+	r.dlqArchive = func(_ context.Context, _ jsDelivery, reason string) error {
 		parks++
 		if !strings.Contains(reason, "run state unchanged") {
 			t.Fatal(reason)
@@ -68,7 +68,7 @@ func TestLockFailureReasonSeparatesHeldFromUnconfirmed(t *testing.T) {
 		t.Helper()
 		var reason string
 		r := &Runner{cfg: Config{Store: st, Logger: iterlog.Nop()}, maxDeliverOverride: 3}
-		r.lockFailureDLQ = func(_ context.Context, _ jsDelivery, got string) error {
+		r.dlqArchive = func(_ context.Context, _ jsDelivery, got string) error {
 			reason = got
 			return nil
 		}
@@ -242,7 +242,7 @@ func TestHeldLockArchiveFailureLeavesDurableEvidence(t *testing.T) {
 	}
 	before := seedRunningRun(t, st, "held-archive-failure")
 	r := &Runner{cfg: Config{Store: lockHeldStore{st}, Logger: iterlog.Nop()}, maxDeliverOverride: 3,
-		lockFailureDLQ: func(context.Context, jsDelivery, string) error { return errors.New("broker unavailable") },
+		dlqArchive: func(context.Context, jsDelivery, string) error { return errors.New("broker unavailable") },
 	}
 	d := &fakeDelivery{delivered: 3}
 	r.acquireRunLock(context.Background(), &queue.RunMessage{RunID: before.ID, TenantID: "team-1", OwnerID: "u1"}, d, iterlog.Nop())
@@ -291,7 +291,7 @@ func TestExhaustedPublishDeadlineStillRecordsTheAuditRow(t *testing.T) {
 		publishTimeout:     time.Millisecond,
 		// A broker that never answers: the publish returns only once its own
 		// deadline expires, exactly as PublishMsg does awaiting a PubAck.
-		lockFailureDLQ: func(ctx context.Context, _ jsDelivery, _ string) error {
+		dlqArchive: func(ctx context.Context, _ jsDelivery, _ string) error {
 			<-ctx.Done()
 			return ctx.Err()
 		},
@@ -389,7 +389,7 @@ func TestAcquireRunLock_aHeldLockOutlastsTheLongestTeardown(t *testing.T) {
 	seedRunningRun(t, st, id)
 	deliveries := natsq.DefaultStreamMaxRetry
 	r := &Runner{cfg: Config{Store: lockHeldStore{st}, Logger: iterlog.Nop()}, maxDeliverOverride: deliveries}
-	r.lockFailureDLQ = func(context.Context, jsDelivery, string) error { return nil }
+	r.dlqArchive = func(context.Context, jsDelivery, string) error { return nil }
 	for first := 1; first < deliveries; first++ {
 		var before time.Duration
 		for n := first; n < deliveries; n++ {

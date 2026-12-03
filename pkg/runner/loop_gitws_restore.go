@@ -23,7 +23,7 @@ type bankedChain struct {
 // attempt ref on the timeline. Nothing found is the ordinary re-execution of
 // a run that never committed, not an error.
 func (r *Runner) findBankedChain(ctx context.Context, runID string) (bankedChain, error) {
-	run, err := r.cfg.Store.LoadRun(ctx, runID)
+	run, err := readRun(ctx, r.cfg.Store, runID)
 	if err != nil {
 		return bankedChain{}, err
 	}

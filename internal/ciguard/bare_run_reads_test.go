@@ -137,10 +137,6 @@ var bareRunReadTags = map[string]struct {
 			return strings.HasSuffix(dir, "test") && dir != "test"
 		},
 	},
-	"P5c": {
-		meaning: "queue pickup, migrated by Exact P5c (#3950): pickup binds before its first load",
-		allowed: func(string, string) bool { return true },
-	},
 	"P5d": {
 		meaning: "a listing, migrated by Exact P5d (#3951): it captures a per-record observation instead of skipping the record",
 		allowed: func(string, string) bool { return true },
@@ -358,7 +354,7 @@ func parseBareRunReadCensus(p string, raw []byte, isRead func(string) bool) (map
 		tag, reason, ok := strings.Cut(fields[4], ": ")
 		spec, known := bareRunReadTags[tag]
 		if !ok || !known || strings.TrimSpace(reason) == "" {
-			return nil, fmt.Errorf("%s:%d: reason %q does not open with a census tag and a colon (door, store, birth, test, P5c, P5d, P5e)", p, n, fields[4])
+			return nil, fmt.Errorf("%s:%d: reason %q does not open with a census tag and a colon (door, store, birth, test, P5d, P5e)", p, n, fields[4])
 		}
 		if !spec.allowed(site.file, site.function) {
 			return nil, fmt.Errorf("%s:%d: the %s tag (%s) does not apply to %s %s", p, n, tag, spec.meaning, site.file, site.function)

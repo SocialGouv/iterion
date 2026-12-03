@@ -61,6 +61,12 @@ type stuckUploader struct {
 	release chan struct{}
 }
 
+// ObserveRunDataHeader serves the read door (store.ObserveRun) from the
+// backing store, and no other of its capabilities.
+func (s *stuckUploader) ObserveRunDataHeader(ctx context.Context, id string) (store.RunDataHeader, error) {
+	return store.ObserveRunDataHeader(ctx, s.RunStore, id)
+}
+
 func (u *stuckUploader) UploadRunFiles(context.Context, string) (int, error) {
 	close(u.entered)
 	<-u.release
@@ -129,6 +135,12 @@ type deadlineUploader struct {
 	left time.Duration
 }
 
+// ObserveRunDataHeader serves the read door (store.ObserveRun) from the
+// backing store, and no other of its capabilities.
+func (s *deadlineUploader) ObserveRunDataHeader(ctx context.Context, id string) (store.RunDataHeader, error) {
+	return store.ObserveRunDataHeader(ctx, s.RunStore, id)
+}
+
 func (u *deadlineUploader) UploadRunFiles(ctx context.Context, _ string) (int, error) {
 	u.left = timeLeft(ctx)
 	return 0, nil
@@ -167,6 +179,12 @@ type deadlineGitMetaStore struct {
 	loadLeft, blobLeft, saveLeft time.Duration
 	blobs                        int
 	saved                        bool
+}
+
+// ObserveRunDataHeader serves the read door (store.ObserveRun) from the
+// backing store, and no other of its capabilities.
+func (s *deadlineGitMetaStore) ObserveRunDataHeader(ctx context.Context, id string) (store.RunDataHeader, error) {
+	return store.ObserveRunDataHeader(ctx, s.RunStore, id)
 }
 
 func (f *deadlineGitMetaStore) LoadRunGitMeta(ctx context.Context, _ string) (*store.RunGitMeta, error) {

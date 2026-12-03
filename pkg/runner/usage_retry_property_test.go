@@ -80,7 +80,7 @@ func newProbeWorld() *probeWorld {
 	}
 	st := retryprobetest.New(run)
 	reg := metrics.New()
-	return &probeWorld{st: st, r: &Runner{cfg: Config{Store: st, Metrics: reg}}, reg: reg, runID: run.ID}
+	return &probeWorld{st: st, r: &Runner{cfg: Config{Store: probeDocStore{st}, Metrics: reg}}, reg: reg, runID: run.ID}
 }
 
 func (w *probeWorld) snapshot(t *testing.T) retryprobetest.Snapshot {
