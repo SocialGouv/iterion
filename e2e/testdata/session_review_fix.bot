@@ -20,6 +20,8 @@
 ## reprend la meme session CLI). La branche gpt_* tourne en claw direct sans
 ## sessions CLI ; gpt_fix demarre fresh, c'est attendu.
 
+dsl: 2
+
 vars:
   workspace_dir: string = "${PROJECT_DIR}"
 

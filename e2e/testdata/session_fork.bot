@@ -10,6 +10,8 @@
 ##   3. Both forks share the same parent session context but
 ##      do not mutate it (--fork-session flag)
 
+dsl: 2
+
 vars:
   workspace_dir: string = "${WORKSPACE_DIR}"
   task_description: string = "Refactor the authentication module"

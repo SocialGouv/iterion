@@ -3,6 +3,8 @@
 ## conditional terminal edge) so the generated report has a real
 ## chronology, a real artifact table and a real outcome to render.
 
+dsl: 2
+
 ## `summary:` is the conventional field `iterion report` lifts into its
 ## artifact table — the fixture uses it so the rendered report carries
 ## real per-node content, not just node names.

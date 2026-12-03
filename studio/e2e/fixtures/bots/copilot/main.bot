@@ -5,6 +5,8 @@
 ## executes the real bot.create, run.launch, run.watch and run.resume requests,
 ## and the runtime delivers their host receipts back through this chat gate.
 
+dsl: 2
+
 vars:
   initial_message: string = ""
   store_dir: string = "${ITERION_E2E_STORE_DIR}"

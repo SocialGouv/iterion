@@ -136,6 +136,8 @@ Behavior:
 `0` = no sharding):
 
 ```iter fragment
+dsl: 2
+
 compute plan_shards:
   ## Lists every source file the scanners touched. If shard_size > 0,
   ## emits a shards plan; otherwise emits a single-shard plan (no fan-out).

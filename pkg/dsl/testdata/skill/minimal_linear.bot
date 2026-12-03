@@ -1,5 +1,7 @@
 ## Minimal workflow: agent produces output, judge decides pass/fail.
 
+dsl: 2
+
 prompt review_system:
   You are a code reviewer. Evaluate the submission and decide if it meets quality standards.
 

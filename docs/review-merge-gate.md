@@ -13,6 +13,8 @@ It is a fourth `interaction:` mode on `human` nodes, alongside `human`,
 ## At a glance
 
 ```iter fragment
+dsl: 2
+
 human ship_review:
   interaction: review
   model: "anthropic/claude-sonnet-4-6"   # the companion (writes test steps + verdict)

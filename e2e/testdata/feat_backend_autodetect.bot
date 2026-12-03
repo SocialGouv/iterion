@@ -2,6 +2,8 @@
 ## The agent declares NEITHER backend NOR model, so the runtime resolver
 ## must probe host credentials, pick a backend, and substitute a model.
 
+dsl: 2
+
 schema greet:
   greeting: string
 

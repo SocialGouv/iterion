@@ -3,6 +3,8 @@
 ## <workspace>/.claude/skills/ at run start. The agent reads it and reports
 ## the secret token, proving the skill was both mirrored AND usable.
 
+dsl: 2
+
 schema out:
   token: string
 

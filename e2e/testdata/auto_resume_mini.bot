@@ -6,6 +6,8 @@
 ## re-executed by the resume — its call count is the readout of "the resume
 ## started from the checkpoint, not from the entry".
 
+dsl: 2
+
 schema note:
   value: string
 

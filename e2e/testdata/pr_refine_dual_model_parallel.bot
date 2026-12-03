@@ -8,6 +8,8 @@
 ##   - boucle de raffinage simplifiée (un seul modèle alterne)
 ##   - moins de nœuds, chemin nominal plus court
 
+dsl: 2
+
 vars:
   workspace_dir: string = "${PROJECT_DIR}"
 

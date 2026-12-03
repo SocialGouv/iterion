@@ -4,6 +4,8 @@
 ## substituted by e2e/serve.mjs with the suite's own loopback origin, so
 ## the pane's iframe never leaves the test server.
 
+dsl: 2
+
 schema note:
   value: string
 

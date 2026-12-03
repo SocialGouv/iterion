@@ -4,6 +4,8 @@
 ## written by `iterion runs answer` (no in-process doorbell), so the gate
 ## only learns about it on its next level-poll of the interaction store.
 
+dsl: 2
+
 schema num:
   n: int
 

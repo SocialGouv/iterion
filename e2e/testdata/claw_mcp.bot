@@ -21,6 +21,8 @@
 ## this fixture by hand needs `--sandbox none`.
 ## See docs/sandbox.md § MCP servers under a sandbox.
 
+dsl: 2
+
 mcp_server testsrv:
   transport: stdio
   command: "${ITERION_MCP_TEST_BINARY}"

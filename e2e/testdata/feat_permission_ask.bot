@@ -4,6 +4,8 @@
 ## permission marker pauses without needing interaction: set). The test
 ## asserts the run reaches paused_waiting_human.
 
+dsl: 2
+
 schema out:
   done: bool
 

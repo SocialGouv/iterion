@@ -5,6 +5,8 @@
 ## it was handed — so the persisted run says which ceiling governed. The
 ## shipped cap (1) differs from the probe's knob (7) on purpose.
 
+dsl: 2
+
 tool probe:
   ## A shell recipe (a bare word would be read as a registered tool name).
   command: "echo knob-probe"

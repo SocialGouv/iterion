@@ -3,6 +3,8 @@
 ## persisted events, artifacts and graph are what the run console, the
 ## runs list and the pipeline board render in the e2e suite.
 
+dsl: 2
+
 schema note:
   value: string
   summary: string

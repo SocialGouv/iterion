@@ -100,6 +100,8 @@ needed.
 ### 1. Anti-secret commit gate (flagship)
 
 ```iter fragment
+dsl: 2
+
 tool generate_diff:
   command: `git diff --cached | jq -Rs '{text: .}'`
   output: diff_text
@@ -137,6 +139,8 @@ PEM, etc.) plus generic high-entropy detection.
 ### 2. Triage tickets without exposing PII to the LLM
 
 ```iter fragment
+dsl: 2
+
 schema ticket_in:
   raw: string
 schema redacted:
@@ -174,6 +178,8 @@ PII either, so the entire run trace is publishable / auditable as-is.
 ### 3. Web-fetch summarization with sanitization
 
 ```iter fragment
+dsl: 2
+
 tool fetch_doc:
   command: "web_fetch"
   input: url_in
@@ -209,6 +215,8 @@ public pages in your `events.jsonl`.
 ### 4. Two-stage customer support (redact → draft → unredact)
 
 ```iter fragment
+dsl: 2
+
 schema email_in:
   body: string
 
@@ -258,6 +266,8 @@ the placeholder format is overridable if needed.
 ### 5. Anonymized dataset / example export
 
 ```iter fragment
+dsl: 2
+
 tool list_artifacts:
   command: `ls .iterion/runs/$RUN_ID/artifacts/*.json | jq -Rn '{files: [inputs]}'`
   output: file_list
@@ -283,6 +293,8 @@ Convert real-data run traces into shareable demo material. Combine with
 ### 6. Sanitization after a Human node
 
 ```iter fragment
+dsl: 2
+
 human collect_context:
   interaction: human
   output: raw_context
@@ -311,6 +323,8 @@ artifacts.
 ### 7. Pure detect-mode audit / compliance scan
 
 ```iter fragment
+dsl: 2
+
 prompt report_prompt:
   Produce a markdown report listing: spans per category, highest-risk
   documents, recommended actions. Use the `rule` field to identify

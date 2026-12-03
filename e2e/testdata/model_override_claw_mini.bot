@@ -5,6 +5,8 @@
 ## credential — and the failure text quotes the model spec verbatim, which is
 ## what makes the value that actually reached the executor observable.
 
+dsl: 2
+
 schema note:
   value: string
 

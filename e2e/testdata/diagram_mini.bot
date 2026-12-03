@@ -5,6 +5,8 @@
 ## mapping, a router fan-out, a tool node and a human gate. Never
 ## executed — only compiled and rendered.
 
+dsl: 2
+
 vars:
   attempts: int = 2
 

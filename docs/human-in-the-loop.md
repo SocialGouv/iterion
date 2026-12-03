@@ -57,6 +57,8 @@ under **"What you're reviewing"** — on the run console, the pipeline
 board, and the kanban card alike.
 
 ```iter fragment
+dsl: 2
+
 agent draft_plan:
   output: plan_out
 

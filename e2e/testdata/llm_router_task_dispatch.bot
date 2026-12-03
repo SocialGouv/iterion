@@ -3,6 +3,8 @@
 ## based on the complexity and type of the incoming task.
 ## Primitives: agent, router (mode: llm), done, fail.
 
+dsl: 2
+
 vars:
   default_model: string = "${CLAUDE_MODEL}"
 

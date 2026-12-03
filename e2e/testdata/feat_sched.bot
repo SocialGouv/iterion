@@ -1,5 +1,7 @@
 ## Feature fixture: a trivial, cheap bot used by the schedule trigger test.
 
+dsl: 2
+
 schema out:
   ok: bool
 

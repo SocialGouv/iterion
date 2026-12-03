@@ -89,6 +89,8 @@ scoped `Tool(pattern)` matches an argument:
 Rule lists use iterion's inline-array syntax (like `capabilities:`):
 
 ```iter fragment
+dsl: 2
+
 workflow main:
   permission: ask
   allow: ["Read(**)", "Edit(pkg/**)", "Bash(go test:*)", "Grep", "mcp__github__get_*"]
@@ -119,6 +121,8 @@ expressing is a *narrowing* — a converge node that must not hold the shell
 its reviewers cannot work without.
 
 ```iter fragment
+dsl: 2
+
 agent reviewer:
   model: "anthropic/claude-opus-5"
   system: reviewer_system

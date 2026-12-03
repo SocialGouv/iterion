@@ -4094,6 +4094,8 @@ To pin a backend across an entire workflow (e.g. force `claude_code`
 even when OAuth is missing, expecting CI to inject it later):
 
 ```iter
+dsl: 2
+
 workflow review:
   entry: reviewer
   default_backend: "claude_code"   # every node without its own backend: uses it

@@ -3,6 +3,8 @@
 ## engine must emit budget_exceeded and stop (failed_resumable) before the
 ## second node runs.
 
+dsl: 2
+
 schema out:
   text: string
 

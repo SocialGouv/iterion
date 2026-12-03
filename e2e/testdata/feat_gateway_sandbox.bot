@@ -5,6 +5,8 @@
 ## env. Vendor credentials are cleared by the test, so any call that
 ## crosses to a vendor fails loudly instead of passing silently.
 
+dsl: 2
+
 schema gateway_answer:
   answer: int
 

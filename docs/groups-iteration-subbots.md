@@ -26,6 +26,8 @@ runtime. External edges address an instance's nodes via the dotted reference
 `prefix.node`.
 
 ```iter fragment
+dsl: 2
+
 group review_block(target, max_fix):
   judge check:
     model: "anthropic/claude-sonnet-4-6"
@@ -96,6 +98,8 @@ boundaries. Bounded retries and human gates can also be inlined directly in a
 counters or resumability.
 
 ```iter fragment
+dsl: 2
+
 subbot run_ticket:
   source: "child.bot"                 # resolved relative to the parent .bot
   with { issue: "{{outputs.plan.id}}" }   # → the child's vars
@@ -257,6 +261,8 @@ so siblings sharing one would take turns however high
 `max_parallel_branches` is.
 
 ```iter fragment
+dsl: 2
+
 router dispatch:
   mode: fan_out_each
   over: "{{outputs.plan.tickets}}"
@@ -290,6 +296,8 @@ concurrently. When each replay writes only to a **disjoint, item-keyed target**
 guard on a `fan_out_each`:
 
 ```iter fragment
+dsl: 2
+
 router keyframes_dispatch:
   mode: fan_out_each
   over: "{{outputs.prepare.keyframes}}"
@@ -419,6 +427,8 @@ The headline pattern — *map a sub-bot over a dependency DAG of work items, eac
 in its own worktree slot* — combines all of these:
 
 ```iter fragment
+dsl: 2
+
 router dispatch:
   mode: fan_out_each
   over: "{{outputs.plan.tickets}}"

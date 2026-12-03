@@ -9,6 +9,8 @@
 ## `reviewer` is downstream of `survey` and never executes: it exists so a
 ## selector that targets it can be shown NOT to re-target `survey`.
 
+dsl: 2
+
 schema note:
   value: string
 

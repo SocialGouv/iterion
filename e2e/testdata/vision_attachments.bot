@@ -15,6 +15,8 @@
 ##         -d '{"file_path":"examples/vision_attachments.bot",
 ##              "attachments":{"logo":"<upload_id>"}}'
 
+dsl: 2
+
 attachments:
   logo: image
     description: "Logo a analyser"

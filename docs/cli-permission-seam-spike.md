@@ -256,6 +256,8 @@ C176 screens **fallback routes** only. A **primary** backend that cannot enforce
 the gate is not screened at all — this compiles clean today:
 
 ```iter fragment
+dsl: 2
+
 agent runner:
   backend: "grok"
   model: "grok-4.5"

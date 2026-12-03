@@ -12,6 +12,8 @@ LLM's discretion (the `await_answers` tool).
 ## DSL
 
 ```iter fragment
+dsl: 2
+
 agent draft:
   interaction: async        # grants ask_user_async + await_answers (+ blocking ask_user)
   system: draft_sys

@@ -1,5 +1,7 @@
 ## Live feature fixture: Codex native hosted Web search from the DSL.
 
+dsl: 2
+
 schema research_out:
   summary: string
   source_urls: string[]

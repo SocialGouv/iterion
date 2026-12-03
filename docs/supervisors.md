@@ -57,6 +57,8 @@ arms it only while a watched node is active. Multiple supervisors are
 allowed (each watching a different node set).
 
 ```iter fragment
+dsl: 2
+
 supervisor watchdog:
   watches: [implement, fix]            # agent node(s) to steer (omit = whole run)
   model: "anthropic/claude-opus-5"  # optional pin; resolution below

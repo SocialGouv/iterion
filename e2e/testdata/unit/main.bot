@@ -1,4 +1,6 @@
 ## A bot in two files: the node lives in lib/nodes.bot.
+dsl: 2
+
 import "lib/nodes.bot"
 
 workflow unit_demo:

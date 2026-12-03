@@ -74,6 +74,8 @@ A `.bot` is a readable graph. Here's a plan → implement → review loop that k
 fixing until a judge approves — declarative, versioned, re-runnable:
 
 ```iter
+dsl: 2
+
 schema verdict:
   approved: bool
   notes: string

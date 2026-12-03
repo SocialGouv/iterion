@@ -20,6 +20,8 @@
 ##   - refine_selector alterne entre claude_refine et gpt_refine
 ##   - impl_selector alterne entre claude_implement et gpt_implement
 
+dsl: 2
+
 vars:
   workspace_dir: string = "${PROJECT_DIR}"
 

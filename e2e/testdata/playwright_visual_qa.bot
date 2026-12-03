@@ -43,6 +43,8 @@
 ##     --var objective='Verify the homepage loads, the docs link in the navbar opens the docs, and the search box is reachable from the homepage'
 ## ─────────────────────────────────────────────────────────────────
 
+dsl: 2
+
 vars:
   target_url: string = "https://playwright.dev"
   objective: string

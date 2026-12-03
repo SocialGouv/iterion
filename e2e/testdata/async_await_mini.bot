@@ -7,6 +7,8 @@
 ## The test seeds/answers async interactions directly in the store —
 ## no LLM, no shell.
 
+dsl: 2
+
 schema num:
   n: int
 

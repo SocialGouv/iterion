@@ -45,6 +45,8 @@ Declarations may appear in any order subject to validation. A `prompt`, `schema`
 ### Variables and presets
 
 ```iter fragment
+dsl: 2
+
 vars:
   project: string
   mode: string [enum: "autonomous", "interview"] = "autonomous"
@@ -994,6 +996,8 @@ Groups are compile-time macros containing agents, judges, routers, humans, tools
 Inside a group, `outputs.gate.value` in an expression and `{{outputs.gate.value}}` in a template refer to that instance's `gate` member (for example `outputs.security.gate.value`). References to nodes outside the group keep their names. Expression string literals and ordinary prose are unchanged. Parameter values are inserted once, verbatim, after local references are bound; a value supplied by `use ... with` is not reinterpreted as another parameter or as a group-local reference. Each instance owns its nested data, and expansion leaves the source AST intact.
 
 ```iter
+dsl: 2
+
 prompt inspect_prompt:
   Inspect the change and report material defects only.
 
@@ -1062,6 +1066,8 @@ See [groups, iteration, resources, and sub-bots](groups-iteration-subbots.md) fo
 A bot has a face the outside reads without opening its prompts: what it takes, what it produces, the files it delivers, the deterministic checks that condition what follows, and the effects it has. `contract <name>:` declares it once at top level; the workflow names the one it keeps with `contract: <name>`. A contract carries no prompt, tool or provider setting — and it is **bound to the program** ([ADR-099](adr/099-public-contracts.md)): every declared contract is held to what the program does — an input the program has no var for, an output no node produces — and a contract the program contradicts is a compile error, never a display.
 
 ```iter
+dsl: 2
+
 vars:
   goal: string
 
@@ -1180,6 +1186,8 @@ claw registers in-process tools.)
 A workflow selects the entry node, configures run-wide controls, and declares edges:
 
 ```iter fragment
+dsl: 2
+
 workflow review:
   entry: prepare
   default_backend: "claude_code"
@@ -1396,6 +1404,8 @@ its terminal node. Raise the cap and resume for the former; the latter is
 the case the grace was built for.
 
 ```iter fragment
+dsl: 2
+
 workflow campaign:
   entry: work
   loop_budget_guard: off    # this loop must burn its cap, not stop short
@@ -1515,6 +1525,8 @@ bot's `repo_devbox: off` holds in cloud, while `--repo-devbox` is a local
 run's override.
 
 ```iter fragment
+dsl: 2
+
 workflow review_pr:
   entry: review
   repo_devbox: off    # this run reads the repo, it does not build it
@@ -1557,6 +1569,8 @@ no per-run override yet, so a bot's `off` is final for that bot — declaring
 it is a statement about what the bot *is*, not a per-run cost dial.
 
 ```iter fragment
+dsl: 2
+
 workflow sec_audit_source:
   entry: inventory
   workspace_checkpoint: off   # reads the repo; writes findings, not commits

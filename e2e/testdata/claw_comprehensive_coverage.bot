@@ -17,6 +17,8 @@
 ##   - Phase 5 : EventLLMStepFinished avec cache_read_tokens > 0.
 ##   - Toutes les phases declarent un backend claw (model: provider/...) sans `backend: claude_code`.
 
+dsl: 2
+
 vars:
   workspace_dir: string = "${PROJECT_DIR}"
 

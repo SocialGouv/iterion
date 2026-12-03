@@ -1,0 +1,22 @@
+# Paths exempt from TestTheRepositoryDSLIsWrittenInProfile2, one per line:
+# the repository-relative path, a space, the number of findings the entry
+# exempts on that path, a space, then why it stays headerless for now. A
+# path holding more findings than its entry exempts fails the guard, and so
+# does an entry exempting more than its path holds.
+SKILL.md 1 the root authoring skill is outside the write scope of the lot that headed the docs (#3569); its program fence moves to `dsl: 2` with the skill's own lot.
+bots/whats-next/skills/iterion-dsl-quickref.md 5 a catalogue bot's skill, outside the write scope of the lot that headed the docs (#3569); its program fences move to `dsl: 2` with the bot's own lot.
+docs/adr/001-round-robin-router-mode.md 1 an ADR records the syntax of its decision and is not rewritten after the fact.
+pkg/dsl/migrate/testdata/profile1/async_await_mini.bot 1 profile-1 migration corpus, removed with profile 1 in L4-02
+pkg/dsl/migrate/testdata/profile1/ci_fix_until_green.bot 1 profile-1 migration corpus, removed with profile 1 in L4-02
+pkg/dsl/migrate/testdata/profile1/claw_reasoning_effort.bot 1 profile-1 migration corpus, removed with profile 1 in L4-02
+pkg/dsl/migrate/testdata/profile1/copilot/main.bot 1 profile-1 migration corpus, removed with profile 1 in L4-02
+pkg/dsl/migrate/testdata/profile1/exhaustive_dsl_coverage.bot 1 profile-1 migration corpus, removed with profile 1 in L4-02
+pkg/dsl/migrate/testdata/profile1/feat_sandbox_image_env.bot 1 profile-1 migration corpus, removed with profile 1 in L4-02
+pkg/dsl/migrate/testdata/profile1/feat_sched.bot 1 profile-1 migration corpus, removed with profile 1 in L4-02
+pkg/dsl/migrate/testdata/profile1/feat_verified_action.bot 1 profile-1 migration corpus, removed with profile 1 in L4-02
+pkg/dsl/migrate/testdata/profile1/feat_worktree.bot 1 profile-1 migration corpus, removed with profile 1 in L4-02
+pkg/dsl/migrate/testdata/profile1/multi-bot/lib/schemas.bot 1 profile-1 migration corpus, removed with profile 1 in L4-02
+pkg/dsl/migrate/testdata/profile1/pr_review.bot 1 profile-1 migration corpus, removed with profile 1 in L4-02
+pkg/dsl/migrate/testdata/profile1/pr_review_fix.bot 1 profile-1 migration corpus, removed with profile 1 in L4-02
+pkg/dsl/migrate/testdata/profile1/unit/lib/nodes.bot 1 profile-1 migration corpus, removed with profile 1 in L4-02
+pkg/dsl/migrate/testdata/profile1/unit/main.bot 1 profile-1 migration corpus, removed with profile 1 in L4-02

@@ -2,6 +2,8 @@
 ## A claw agent granted board.* capabilities creates one native-board
 ## issue; the test asserts the board tool was actually invoked.
 
+dsl: 2
+
 schema board_result:
   created: bool
   note: string

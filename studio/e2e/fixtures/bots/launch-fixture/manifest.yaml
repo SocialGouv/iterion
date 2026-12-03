@@ -3,3 +3,6 @@ display_name: Launch Fixture
 description: An agent-bearing fixture the studio UI e2e suite renders in the Launch form.
 version: 0.1.0
 enabled: true
+requires:
+  iterion: ">= 3.141.0"
+schema_version: 1

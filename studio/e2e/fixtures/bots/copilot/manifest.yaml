@@ -21,3 +21,6 @@ chat:
   launcher:
     prompt: "Décrivez le workflow à créer, lancer et surveiller."
     submit_label: "Démarrer la démo"
+requires:
+  iterion: ">= 3.141.0"
+schema_version: 1

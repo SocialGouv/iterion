@@ -25,6 +25,8 @@
 ## @group review: review_fanout, claude_review, review_verdict
 ## @group fix: fix
 
+dsl: 2
+
 vars:
   workspace_dir: string = "${PROJECT_DIR}"
 

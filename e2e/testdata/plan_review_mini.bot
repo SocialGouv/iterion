@@ -11,6 +11,8 @@
 ## repo-requiring bots put ahead of this phase is covered by
 ## bots/workspace_probe_test.go + e2e/campaign_plan_phase_test.go.)
 
+dsl: 2
+
 schema plan_topology_state:
   do_plan: bool
 
