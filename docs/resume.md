@@ -1264,8 +1264,11 @@ later one. The hold names the `run_paused` event that opened its pause
 a run claimed since (a review gate waiting again on the same interaction
 included) refuses the cold resume. The check asks the store for the events
 past the pause only — an index range on Mongo; the filesystem store, which
-serves single-process installs, still parses its event file to find them. A
-lost reply is attributed by
+serves single-process installs, still parses its event file to find them.
+The holder's own late write — its hold's clear once the park's bank is done —
+moves the run's revision without moving the run: the cold flip it races is
+retried on the fresh revision while the run is still that pause (same birth,
+no claim past it), never past it. A lost reply is attributed by
 the answer's receipt, which the continuation stamps on its `run_resumed`:
 found, the run continued; the pause untouched, it resumes cold; anything else
 is reported as an unknown outcome, never resumed a second time. A continuation also re-asserts the delivery's capacity places (keys,

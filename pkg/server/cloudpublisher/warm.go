@@ -34,6 +34,11 @@ const (
 	warmAnswerTimeout = 10 * time.Second
 	// warmParkTimeout bounds the wait for a holder's park reply.
 	warmParkTimeout = 10 * time.Second
+	// warmFlipRetries bounds the cold flip's retries after a warm detour:
+	// each follows a write that moved the revision, not the run (the
+	// holder's hold clear), and is made only while the run is still the
+	// judged pause.
+	warmFlipRetries = 3
 )
 
 // warmParkSettle bounds how long a mutation of a paused run waits for its

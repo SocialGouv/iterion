@@ -5016,6 +5016,19 @@ func (p *Publisher) SubmitResume(ctx context.Context, spec runview.ResumeSpec, w
 			flip, claimed, claimErr = bound.FlipAcknowledgedRevisionToQueued(claimCtx, spec.RunID, priorStatus, time.Now(), prior.CASVersion)
 		} else {
 			flip, claimed, claimErr = bound.FlipRevisionToQueued(claimCtx, spec.RunID, priorStatus, time.Now(), prior.CASVersion)
+			// After a warm detour the holder's own writes — its hold's
+			// clear once the park's bank is done — move the run's revision
+			// without moving the run. The flip is retried on the fresh
+			// revision while the run is still the pause the answer was
+			// judged against (same birth, no claim past its run_paused),
+			// never past it.
+			for retry := 0; retry < warmFlipRetries && claimErr == nil && !claimed && judged != nil; retry++ {
+				_, cur, rerr := store.ObserveRun(ctx, p.store, spec.RunID)
+				if rerr != nil || cur.BirthID != prior.BirthID || p.leftJudgedPause(ctx, cur, judged) != nil {
+					break
+				}
+				flip, claimed, claimErr = bound.FlipRevisionToQueued(claimCtx, spec.RunID, priorStatus, time.Now(), cur.CASVersion)
+			}
 		}
 	} else if flipper != nil {
 		flip, claimed, claimErr = flipper.FlipToQueued(claimCtx, spec.RunID, priorStatus, time.Now())

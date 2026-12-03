@@ -613,3 +613,154 @@ func TestSubmitResume_theAnswerPathAsksForNoWholeLog(t *testing.T) {
 		})
 	}
 }
+
+// lateWriteFlipStore runs hook once, right before the first revision-bound
+// flip: a write that lands between the cold path's read and its flip.
+type lateWriteFlipStore struct {
+	*store.FilesystemRunStore
+	mu    sync.Mutex
+	flips int
+	hook  func()
+}
+
+func (s *lateWriteFlipStore) FlipRevisionToQueued(ctx context.Context, id string, from store.RunStatus, at time.Time, expected int64) (store.QueuedFlip, bool, error) {
+	s.mu.Lock()
+	s.flips++
+	first := s.flips == 1
+	s.mu.Unlock()
+	if first && s.hook != nil {
+		s.hook()
+	}
+	return s.FilesystemRunStore.FlipRevisionToQueued(ctx, id, from, at, expected)
+}
+
+// The holder clears its hold once the park's bank is done, after it replied:
+// that write moves the run's revision, not the run. The cold flip it races
+// is retried on the fresh revision, and the answer resumes the pause it was
+// judged against. A claim racing the flip instead — the run left that pause,
+// even to wait again on the same interaction — is never retried past.
+func TestSubmitResume_aLateHoldClearDoesNotCostTheAnswer(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		claim     bool
+		wantFlip  bool
+		wantFlips int
+	}{
+		{"the hold cleared late", false, true, 2},
+		{"a claim raced the flip", true, false, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g := newWarmPublisherRig(t, true)
+			st := &lateWriteFlipStore{FilesystemRunStore: g.st}
+			st.hook = func() {
+				before := g.load(t)
+				if c.claim {
+					if err := g.st.UpdateRunStatus(g.ctx, g.runID, store.RunStatusRunning, ""); err != nil {
+						t.Error(err)
+					}
+					if _, err := g.st.AppendEvent(g.ctx, g.runID, store.Event{Type: store.EventRunResumed, Data: map[string]any{"in_place": true, "receipt_id": "another-answer"}}); err != nil {
+						t.Error(err)
+					}
+					if _, err := g.st.AppendEvent(g.ctx, g.runID, store.Event{Type: store.EventRunPaused, NodeID: "gate"}); err != nil {
+						t.Error(err)
+					}
+					if err := g.st.PauseRun(g.ctx, g.runID, &store.Checkpoint{NodeID: "gate", InteractionID: "i-1"}); err != nil {
+						t.Error(err)
+					}
+				} else if before.WarmHold != nil {
+					if err := g.st.ClearWarmHold(g.ctx, g.runID, before.WarmHold.Since); err != nil {
+						t.Error(err)
+					}
+				}
+				if after := g.load(t); after.CASVersion == before.CASVersion {
+					t.Errorf("the late write left the revision at %d: the flip would not race it", after.CASVersion)
+				}
+			}
+			g.p.store = st
+			g.fake.answer = func(queue.WarmCommand) (queue.WarmReply, error) {
+				return queue.WarmReply{Outcome: queue.WarmRefused, Error: "busy"}, nil
+			}
+			err := g.resume(t, runview.ResumeSpec{})
+			if c.wantFlip && (err != nil || len(g.published) != 1) {
+				t.Fatalf("SubmitResume: %v, published %d — the answer lost to the holder's own write", err, len(g.published))
+			}
+			if !c.wantFlip && (err == nil || len(g.published) != 0) {
+				t.Fatalf("SubmitResume: %v, published %d — retried past a claim", err, len(g.published))
+			}
+			if st.flips != c.wantFlips {
+				t.Fatalf("%d flip(s), want %d", st.flips, c.wantFlips)
+			}
+		})
+	}
+}
+
+// successorStore presents, once reborn is set, a successor born under the
+// same ID: paused on the same interaction, with a log that starts over below
+// the judged pause's seq — only its birth tells it apart. (The filesystem
+// store refuses a same-ID rebirth; Mongo can host one.)
+type successorStore struct {
+	*store.FilesystemRunStore
+	mu     sync.Mutex
+	reborn bool
+	flips  int
+}
+
+func (s *successorStore) isReborn() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reborn
+}
+
+func (s *successorStore) ObserveRunDataHeader(ctx context.Context, id string) (store.RunDataHeader, error) {
+	h, err := s.FilesystemRunStore.ObserveRunDataHeader(ctx, id)
+	if err == nil && s.isReborn() {
+		h.BirthID = "successor-birth"
+	}
+	return h, err
+}
+
+func (s *successorStore) LoadRun(ctx context.Context, id string) (*store.Run, error) {
+	if !s.isReborn() {
+		return s.FilesystemRunStore.LoadRun(ctx, id)
+	}
+	r, err := s.FilesystemRunStore.LoadRun(store.WithoutRunDataBinding(ctx), id)
+	if err != nil {
+		return nil, err
+	}
+	succ := *r
+	succ.BirthID = "successor-birth"
+	return &succ, nil
+}
+
+func (s *successorStore) FlipRevisionToQueued(ctx context.Context, id string, from store.RunStatus, at time.Time, expected int64) (store.QueuedFlip, bool, error) {
+	s.mu.Lock()
+	s.flips++
+	first := s.flips == 1
+	if first {
+		s.reborn = true
+	}
+	s.mu.Unlock()
+	if first {
+		// The successor's own writes moved the revision the cold path read.
+		return store.QueuedFlip{}, false, nil
+	}
+	return s.FilesystemRunStore.FlipRevisionToQueued(ctx, id, from, at, expected)
+}
+
+// A run born again under the same ID between the cold path's read and its
+// flip is never flipped by the retry: the answer was judged against its
+// predecessor.
+func TestSubmitResume_theRetryNeverFlipsARunBornAgain(t *testing.T) {
+	g := newWarmPublisherRig(t, true)
+	st := &successorStore{FilesystemRunStore: g.st}
+	g.p.store = st
+	g.fake.answer = func(queue.WarmCommand) (queue.WarmReply, error) {
+		return queue.WarmReply{Outcome: queue.WarmRefused, Error: "busy"}, nil
+	}
+	if err := g.resume(t, runview.ResumeSpec{}); err == nil || len(g.published) != 0 {
+		t.Fatalf("SubmitResume: %v, published %d — the successor took its predecessor's answer", err, len(g.published))
+	}
+	if st.flips != 1 {
+		t.Fatalf("%d flip(s), want the first only", st.flips)
+	}
+}
