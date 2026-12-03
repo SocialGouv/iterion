@@ -873,7 +873,7 @@ func TestSecurityPosture_TheLeaseFencesEveryEffect(t *testing.T) {
 		w.node(id, v, nil)
 	}
 	w.node("merge_triage", v, map[string]any{"classifications": []any{}})
-	other := w.vars(map[string]any{"scratch_dir": t.TempDir()}) // same run id, another worker
+	other := w.vars(map[string]any{"security_alerts_mode": "enforce", "scratch_dir": t.TempDir()}) // same run, another pod
 	w.node("preflight", other, nil)
 	w.node("load_state", other, nil)
 	if out := w.node("lease", other, nil); out["code"] != "LEASE_LOST" {
@@ -935,5 +935,90 @@ func TestSecurityPosture_ChannelsReadBackTheirLimitAndRefuseBadEntries(t *testin
 	body, _ := w.issues[0]["body"].(string)
 	if !strings.Contains(body, "| Trivy | * | fresh |") || !strings.Contains(body, "invalid channel entry") {
 		t.Fatalf("channel table: want the 40-day-old Trivy fresh at a 90-day limit and the bad entry named:\n%s", body)
+	}
+}
+
+// Last round (codex, bounded 2) on #4054.
+
+// B. The dismissals in flight are on the branch before the request leaves:
+// a run that dies after sending, before save_state, leaves a state the next
+// run never sends them again from.
+func TestSecurityPosture_ARunThatDiesAfterSendingIsNeverResent(t *testing.T) {
+	w := newYPWorld(t)
+	w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "tests/a.js")}
+	w.posture(nil, classifyAs(nil))
+	w.run++
+	v := w.vars(map[string]any{"security_alerts_mode": "enforce"})
+	for _, id := range []string{"preflight", "load_state", "lease", "collect", "delta"} {
+		w.node(id, v, nil)
+	}
+	w.node("merge_triage", v, map[string]any{"classifications": []any{}})
+	w.dismissHijack = true
+	w.node("dismiss", v, nil) // sent, answer lost, and the run dies here
+	w.dismissHijack = false
+	seed := t.TempDir() // its lease expires
+	gittest.Run(t, seed, "init", "-q")
+	gittest.Run(t, seed, "fetch", "-q", w.origin, "iterion/state/security-posture")
+	gittest.Run(t, seed, "checkout", "-q", "FETCH_HEAD")
+	gittest.Run(t, seed, "commit", "-q", "--amend", "-m", "Yellow Card: lease dead until 2000-01-01T00:00:00Z")
+	gittest.Run(t, seed, "push", "-q", "--force", w.origin, "HEAD:refs/heads/iterion/state/security-posture")
+	w.posture(map[string]any{"security_alerts_mode": "enforce"}, nil)
+	if len(w.dismissed) != 1 {
+		t.Fatalf("%d dismiss requests, want 1: the dead run's in-flight dismissal was sent again", len(w.dismissed))
+	}
+}
+
+// C. A reopened alert beyond the triage cap stays pending, then is triaged
+// and escalated on a later run; never escalated on a stale classification.
+func TestSecurityPosture_AReopenedAlertBeyondTheCapWaitsItsTurn(t *testing.T) {
+	w := newYPWorld(t)
+	w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "tests/a.js"), ypAlert("code_scanning", 2, "high", "tests/b.js")}
+	w.posture(map[string]any{"security_alerts_mode": "enforce"}, classifyAs(nil))
+	w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "tests/a.js"), ypAlert("code_scanning", 2, "high", "tests/b.js")} // both reopened
+	w.posture(map[string]any{"max_triage_per_run": 1}, classifyAs(nil))
+	if len(w.board) != 1 {
+		t.Fatalf("board after a capped run = %v, want only the triaged reopened alert escalated", w.board)
+	}
+	w.posture(map[string]any{"max_triage_per_run": 1}, classifyAs(nil))
+	if len(w.board) != 2 {
+		t.Fatalf("board after the next run = %v, want the second reopened alert escalated in its turn", w.board)
+	}
+}
+
+// D. A saved proposal without its note is corrupt, refused before the lease.
+func TestSecurityPosture_AProposalWithoutItsNoteIsCorrupt(t *testing.T) {
+	w := newYPWorld(t)
+	seed := t.TempDir()
+	gittest.Run(t, seed, "init", "-q", "-b", "s")
+	st := `{"schema_version":1,"cursor":"","alerts":{},"classifications":{},"proposals":{"code_scanning:1":{"source":"code_scanning","number":1,"reason":"used in tests","expected_severity":"high"}},"dismissed":{},"unconfirmed":{},"escalated":{},"runs":[]}`
+	if err := os.WriteFile(filepath.Join(seed, "state.json"), []byte(st), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Run(t, seed, "add", "state.json")
+	gittest.Run(t, seed, "commit", "-q", "-m", "Yellow Card: state")
+	gittest.Run(t, seed, "push", "-q", w.origin, "HEAD:refs/heads/iterion/state/security-posture")
+	if out := w.posture(nil, nil); out["load_state"]["code"] != "STATE_CORRUPT" || out["lease"] != nil {
+		t.Fatalf("a proposal without its note = %v, want STATE_CORRUPT before the lease", out["load_state"])
+	}
+}
+
+// A. A second worker of the same run overwrites none of the first's handoff
+// files: refused its lease, it leaves the lease holder's work intact.
+func TestSecurityPosture_ASecondWorkerOverwritesNothing(t *testing.T) {
+	w := newYPWorld(t)
+	w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "tests/a.js")}
+	w.run++
+	v := w.vars(map[string]any{"security_alerts_mode": "enforce"})
+	for _, id := range []string{"preflight", "load_state", "lease", "collect"} {
+		w.node(id, v, nil)
+	}
+	d := w.node("delta", v, nil)
+	batch, _ := d["batch"].([]any)
+	w.node("merge_triage", v, map[string]any{"classifications": classifyAs(nil)(batch)})
+	if out := w.node("preflight", v, nil); out["code"] != "WORKER_DUPLICATE" { // a duplicated delivery, same scratch
+		t.Fatalf("the second worker's preflight = %v, want WORKER_DUPLICATE before it writes anything", out)
+	}
+	if out := w.node("dismiss", v, nil); out["sent"] != float64(1) {
+		t.Fatalf("the lease holder's dismiss after a refused second worker = %v, want its proposal sent", out)
 	}
 }

@@ -283,6 +283,17 @@ tool preflight:
         out['state_sha'] = sha
     scratch = os.path.join(scratch_root, run_id)
     os.makedirs(scratch, exist_ok=True)
+    ## The worker marker, taken exclusively before anything is written: a
+    ## second worker of this run in the same directory (a duplicated
+    ## delivery) is refused here and overwrites none of the handoff files.
+    ## Its nonce names this worker on the lease, so a second worker in
+    ## another directory is refused there.
+    try:
+        fd = os.open(os.path.join(scratch, 'worker'), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        finish('WORKER_DUPLICATE', 'another worker of run ' + run_id + ' already started in ' + scratch + ': this one acts on nothing')
+    os.write(fd, os.urandom(6).hex().encode())
+    os.close(fd)
     with open(os.path.join(scratch, 'preflight.json'), 'w', encoding='utf-8') as f:
         json.dump(out | {'ok': True}, f)
     finish('', 'ready')
@@ -336,8 +347,9 @@ tool load_state:
             for i, rec in (state.get(k) or {}).items():
                 if not isinstance(rec, dict) or any(key not in rec for key in keys):
                     finish('STATE_CORRUPT', branch + '@' + sha[:12] + ' state.json ' + k + '[' + repr(i) + '] is not a record with ' + ', '.join(keys or ('fields',)))
-        types = {'alerts': {'source': str, 'number': int, 'fingerprint': str}, 'classifications': {'class': str, 'fingerprint': str},
-                 'proposals': {'source': str, 'number': int, 'reason': str, 'expected_severity': str}}
+        types = {'alerts': {'source': str, 'number': int, 'fingerprint': str},
+                 'classifications': {'class': str, 'fingerprint': str, 'reason': str, 'evidence': str},
+                 'proposals': {'source': str, 'number': int, 'reason': str, 'expected_severity': str, 'note': str}}
         for k, want in types.items():
             for i, rec in state[k].items():
                 for key, typ in want.items():
@@ -393,14 +405,10 @@ tool lease:
 
     sha = pre.get('state_sha', '')
     now = datetime.datetime.now(datetime.timezone.utc)
-    ## The lease names this WORKER: the run id and a nonce kept in the run's
-    ## scratch, so the same process re-entering keeps it, and a second worker
-    ## of the same run (a duplicated delivery) is refused like another run.
-    nonce_path = os.path.join(scratch, 'lease-nonce')
-    if not os.path.exists(nonce_path):
-        with open(nonce_path, 'w', encoding='utf-8') as f:
-            f.write(os.urandom(6).hex())
-    ident = run_id + '.' + open(nonce_path, encoding='utf-8').read().strip()
+    ## The lease names this WORKER (the run id and preflight's worker
+    ## nonce): the same worker re-entering keeps it, and a second worker of
+    ## the same run (a duplicated delivery) is refused like another run.
+    ident = run_id + '.' + open(os.path.join(scratch, 'worker'), encoding='utf-8').read().strip()
     ## A lease is the head commit's subject: 'Yellow Card: lease <run> until
     ## <time>'. Another run's lease that has not expired holds the branch:
     ## this run acts on nothing. One past its time (the run died) is taken
@@ -441,7 +449,7 @@ tool lease:
     if p.returncode != 0:
         finish('LEASE_LOST', 'the state branch moved since preflight, or the push was refused (another run holds it, or the forge token cannot push): ' + p.stderr.strip()[:300])
     with open(os.path.join(scratch, 'lease.json'), 'w', encoding='utf-8') as f:
-        json.dump({'lease_sha': head, 'state_tree': sdir}, f)
+        json.dump({'lease_sha': head, 'state_tree': sdir, 'ident': ident, 'until': until}, f)
     finish('', 'leased at ' + head[:12])
   language: py
   output: step_output
@@ -668,8 +676,11 @@ tool merge_triage:
                                        'fingerprint': alerts[i]['fingerprint'], 'classifier_version': delta['classifier_version'], 'at': now}
     proposals, escalate = {}, {}
     state.setdefault('reopened', {})
+    ## A reopened alert moves out of `dismissed` only once this batch
+    ## triaged it: one beyond the cap stays there, detected again next run.
     for i in delta.get('reopened') or []:
-        state['reopened'][i] = dict(state['dismissed'].pop(i, {}), reopened_seen=now)
+        if i in got:
+            state['reopened'][i] = dict(state['dismissed'].pop(i, {}), reopened_seen=now)
     for i, a in alerts.items():
         c = state['classifications'].get(i)
         if a.get('unverified') or not c or c.get('fingerprint') != a['fingerprint']:
@@ -738,6 +749,53 @@ tool dismiss:
     props = sorted(state['proposals'].items(), key=lambda kv: kv[0])[:25]
     branch = {{vars.state_branch}}
 
+    def commit_state(sdir, message):
+        ## DELIVERY_OWNED_PATHS — the whole pathspec this bot's push may
+        ## carry: its state file, on its own branch (see lease).
+        DELIVERY_OWNED_PATHS = ('state.json',)
+        for p in DELIVERY_OWNED_PATHS:
+            if os.path.exists(os.path.join(sdir, p)):
+                subprocess.run(['git', '-C', sdir, 'add', '--', p], check=True, capture_output=True)
+        prefix = subprocess.run(['git', '-C', sdir, 'rev-parse', '--show-prefix'], capture_output=True, text=True).stdout.strip()
+        owned = [(prefix + q).lstrip('/') for q in DELIVERY_OWNED_PATHS]
+        staged = subprocess.run(['git', '-C', sdir, 'diff', '--cached', '--name-only'], capture_output=True, text=True).stdout.split()
+        outside = [s for s in staged if s not in owned]
+        if outside:
+            raise SystemExit('security-posture: refusing to commit path(s) outside ' + repr(owned) + ': ' + ', '.join(outside))
+        subprocess.run(['git', '-C', sdir, '-c', 'user.name=Yellow Card', '-c', 'user.email=yellow-card@iterion.invalid',
+                        'commit', '-q', '--allow-empty', '-m', message], check=True, capture_output=True)
+        return subprocess.run(['git', '-C', sdir, 'rev-parse', 'HEAD'], capture_output=True, text=True, check=True).stdout.strip()
+
+    sent = {}
+
+    def write_ahead():
+        ## Before the request leaves, its items are unconfirmed ON THE
+        ## BRANCH: a run that dies before save_state leaves a state no later
+        ## run sends them again from. The commit keeps the lease's subject,
+        ## so the branch stays this run's.
+        lease = json.load(open(os.path.join(scratch, 'lease.json'), encoding='utf-8'))
+        for _, p in props:
+            i = str(p['source']) + ':' + str(p['number'])
+            sent[i] = state['proposals'].pop(i)
+            state['unconfirmed'][i] = {'at': now, 'reason': 'in flight: sent, its answer not yet recorded', 'run': run_id, 'in_flight': True}
+        sdir = lease['state_tree']
+        with open(os.path.join(sdir, 'state.json'), 'w', encoding='utf-8') as f:
+            json.dump(state, f, indent=1, sort_keys=True)
+            f.write('\n')
+        head = commit_state(sdir, 'Yellow Card: lease ' + lease['ident'] + ' until ' + lease['until'])
+        p = subprocess.run(['git', 'push', '-q', '--force-with-lease=refs/heads/' + branch + ':' + lease['lease_sha'], 'origin', 'HEAD:refs/heads/' + branch],
+                           cwd=sdir, capture_output=True, text=True, timeout=300)
+        if p.returncode != 0:
+            for i, prop in sent.items():
+                state['unconfirmed'].pop(i, None)
+                state['proposals'][i] = prop
+            sent.clear()
+            return False
+        lease['lease_sha'] = head
+        with open(os.path.join(scratch, 'lease.json'), 'w', encoding='utf-8') as f:
+            json.dump(lease, f)
+        return True
+
     def holds_lease():
         ## The fence before an effect: the branch still is this run's lease.
         lease = json.load(open(os.path.join(scratch, 'lease.json'), encoding='utf-8'))
@@ -749,6 +807,8 @@ tool dismiss:
         out['code'], out['reason'] = 'NO_DISMISS_GRANT', 'security_alerts_mode is enforce but no dismiss endpoint was bound to this run'
     elif not holds_lease():
         out['code'], out['reason'] = 'LEASE_LOST', 'the state branch moved since this run leased it: nothing is sent'
+    elif not write_ahead():
+        out['code'], out['reason'] = 'LEASE_LOST', 'the in-flight record could not be pushed on the lease: nothing is sent'
     else:
         items = [{'source': p['source'], 'number': p['number'], 'reason': p['reason'], 'expected_severity': p['expected_severity'], 'note': p['note']} for _, p in props]
         body = json.dumps({'run_id': run_id, 'repo': pre['repo'], 'dismissals': items}).encode()
@@ -786,19 +846,25 @@ tool dismiss:
         out['sent'] = len(items)
         if ans.get('code') == 'DISMISS_OUTCOME_UNKNOWN' or (ans.get('results') is None and 'code' not in ans):
             ## The request may have reached the server and its answer was
-            ## lost: each item is unconfirmed, never sent again by the bot.
-            for _, p in props:
-                i = str(p['source']) + ':' + str(p['number'])
-                state['proposals'].pop(i, None)
-                state['unconfirmed'][i] = {'at': now, 'reason': 'the dismiss answer was lost: ' + str(ans.get('reason', '')), 'run': run_id}
+            ## lost: the items stay unconfirmed, never sent again by the bot.
+            for i in sent:
+                state['unconfirmed'][i]['reason'] = 'the dismiss answer was lost: ' + str(ans.get('reason', ''))
             out['code'], out['reason'] = 'DISMISS_OUTCOME_UNKNOWN', str(ans.get('reason', 'the server answered no results'))
         elif not isinstance(ans.get('results'), list):
+            ## A typed refusal of the whole request, before any item: the
+            ## items go back to proposals.
+            for i, p in sent.items():
+                state['unconfirmed'].pop(i, None)
+                state['proposals'][i] = p
             out['code'], out['reason'] = str(ans.get('code') or 'NOT_DISMISSED'), str(ans.get('reason') or 'the server dismissed nothing')
         else:
             for r in ans['results']:
                 i = str(r.get('source')) + ':' + str(r.get('number'))
                 results.append({'id': i, 'dismissed': bool(r.get('dismissed')), 'code': r.get('code', ''), 'reason': r.get('reason', '')})
-                p = state['proposals'].pop(i, None)
+                p = sent.get(i)
+                if p is None:
+                    continue
+                state['unconfirmed'].pop(i, None)
                 if r.get('dismissed'):
                     state['dismissed'][i] = {'at': now, 'reason': (p or {}).get('reason', ''), 'run': run_id}
                     out['dismissed'] += 1
