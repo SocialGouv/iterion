@@ -8,9 +8,9 @@
 //
 // What the census does not reach is named, never counted as zero: an item
 // with nothing to count on a backend reports that it does not apply and
-// why, and the queue's dead-letter streams, the fleet registry and the
-// bucket are read by the operator steps of the runbook
-// (docs/agents/ops/migration-runner.md).
+// why, naming the read that counts it. The queue's dead-letter streams, the
+// fleet registry and the bucket are read by the operator steps of the
+// runbook (docs/agents/ops/migration-runner.md).
 package preflight
 
 import (
@@ -32,8 +32,20 @@ func Items() []migrate.CensusItem {
 		orgsAndTeams{},
 		memoryEntries{},
 		scratchBanks{},
+		fleetRegistry{},
 	}
 }
+
+// The operator reads the report names for what the census handle does not
+// reach. Each runs as written: cmd/iterion runs them against a test server
+// and checks the route they reach.
+const (
+	// DLQReadCommand lists the shared dead-letter stream; with --pool
+	// <name>, a dedicated pool's.
+	DLQReadCommand = "iterion remote admin dlq"
+	// FleetReadCommand lists the fleet registry.
+	FleetReadCommand = "iterion remote api GET /api/admin/fleet"
+)
 
 // drains reports whether the cut must drain a run in status s: every
 // status that is not terminal, an unknown one included, and

@@ -16,13 +16,21 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
+	"github.com/SocialGouv/iterion/pkg/assistantmission"
 	"github.com/SocialGouv/iterion/pkg/auth"
+	"github.com/SocialGouv/iterion/pkg/cloudsched"
+	"github.com/SocialGouv/iterion/pkg/connector/intake"
+	"github.com/SocialGouv/iterion/pkg/credpool"
 	"github.com/SocialGouv/iterion/pkg/identity"
 	"github.com/SocialGouv/iterion/pkg/internal/mongotest"
 	"github.com/SocialGouv/iterion/pkg/migrate"
 	"github.com/SocialGouv/iterion/pkg/migrate/epoch"
 	"github.com/SocialGouv/iterion/pkg/migrate/migratetest"
+	"github.com/SocialGouv/iterion/pkg/runwatch"
+	"github.com/SocialGouv/iterion/pkg/secrets"
 	"github.com/SocialGouv/iterion/pkg/store"
+	"github.com/SocialGouv/iterion/pkg/trigger"
+	"github.com/SocialGouv/iterion/pkg/webhooks"
 )
 
 // censusBackend is migrationBackend with the whole-database snapshot the
@@ -124,9 +132,11 @@ var censusFixtureRuns = []censusFixtureRun{
 // seedCensusFixture writes the runs through the store, then the records a
 // v7.x database holds from before what the cut checks: an event and a run
 // counter whose run document is gone, legacy events without a tenant (one
-// naming a run, two naming none),
-// refresh sessions without a lineage, a team without an org and one whose
-// org is gone, and memory spaces and documents, some naming no space.
+// naming a run, two naming none), two finished child runs (one of a live
+// run, one whose parent was deleted), the platform's records pointing at a
+// run (seedRunPointers), refresh sessions without a lineage, a team without
+// an org and one whose org is gone, and memory spaces and documents, some
+// naming no space.
 func seedCensusFixture(t *testing.T, s *Store) {
 	t.Helper()
 	ctx := store.WithIdentity(context.Background(), "team-a", "u1")
@@ -164,6 +174,21 @@ func seedCensusFixture(t *testing.T, s *Store) {
 	if _, err := s.runs.DeleteOne(ctx, bson.M{"_id": "r14-lost"}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.CreateRun(ctx, "r17-gone-parent", "wf", nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ id, parent string }{{"r15-child", "r09-finished"}, {"r16-orphan-child", "r17-gone-parent"}} {
+		if _, err := s.CreateChildRun(ctx, c.id, "wf", c.parent, nil); err != nil {
+			t.Fatalf("create child %s: %v", c.id, err)
+		}
+		if err := s.UpdateRunStatus(ctx, c.id, store.RunStatusFinished, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.DeleteRun(ctx, "r17-gone-parent"); err != nil {
+		t.Fatal(err)
+	}
+	seedRunPointers(t, ctx, s)
 	// Legacy shapes no current writer produces: inserted as they were.
 	for _, legacy := range []bson.M{
 		{"run_id": "r01-running", "seq": int64(99), "type": string(store.EventNodeStarted)},
@@ -232,6 +257,69 @@ func seedCensusFixture(t *testing.T, s *Store) {
 	}
 }
 
+// seedRunPointers writes the platform's records that point at a run, each
+// through its owner's store or in its owner's type and collection: one
+// pointing at a live run (r01-running), one at a run whose document is gone
+// (r14-lost, or the deleted r17-gone-parent), and records that leave the
+// pointer blank, which point at no run.
+func seedRunPointers(t *testing.T, ctx context.Context, s *Store) {
+	t.Helper()
+	db := s.DB()
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	runSecrets := secrets.NewMongoRunSecretsStore(db)
+	leases := credpool.NewMongoLeaseStore(db)
+	deliveries := webhooks.NewMongoStores(db).Deliveries
+	for _, p := range []struct{ id, run string }{{"live", "r01-running"}, {"gone", "r14-lost"}} {
+		if err := runSecrets.Put(ctx, secrets.RunSecretsRecord{ID: "sec-" + p.id, TenantID: "team-a", RunID: p.run}); err != nil {
+			t.Fatal(err)
+		}
+		if err := leases.Put(ctx, credpool.Lease{ID: "lease-" + p.id, RunID: p.run}); err != nil {
+			t.Fatal(err)
+		}
+		if err := deliveries.Insert(ctx, webhooks.Delivery{ID: "delivery-" + p.id, RunID: p.run}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := deliveries.Insert(ctx, webhooks.Delivery{ID: "delivery-none"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, pair := range []intake.Pair{{ID: "pair-gone", TenantID: "team-a", RunID: "r17-gone-parent"}, {ID: "pair-none", TenantID: "team-a"}} {
+		if _, err := db.Collection("connector_pairs").InsertOne(ctx, pair); err != nil {
+			t.Fatal(err)
+		}
+	}
+	watches := runwatch.NewMongoStore(db)
+	if err := watches.CreateWatch(ctx, runwatch.Watch{ID: "w1", TenantID: "team-a", TargetRunID: "r01-running", AssistantRunID: "r14-lost"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, ep := range []runwatch.Episode{
+		{ID: "e1", WatchID: "w1", TenantID: "team-a", TargetRunID: "r01-running", ObservedRunID: "r14-lost", AssistantRunID: "r01-running"},
+		{ID: "e2", WatchID: "w1", TenantID: "team-a", TargetRunID: "r14-lost", AssistantRunID: "r01-running", PausedRunID: "r03-human"},
+	} {
+		if created, err := watches.CreateEpisode(ctx, ep); err != nil || !created {
+			t.Fatalf("create episode %s: created %v, %v", ep.ID, created, err)
+		}
+	}
+	if _, created, err := assistantmission.NewMongoStore(db).CreateOrGet(ctx, assistantmission.Mission{
+		ID: "m1", TenantID: "team-a", OperatorID: "u1", InvocationKey: "inv-1", TargetRunID: "r14-lost", AssistantRunID: "r01-running",
+	}); err != nil || !created {
+		t.Fatalf("create mission: created %v, %v", created, err)
+	}
+	for _, sub := range []trigger.Subscription{{ID: "sub-live", LastRunID: "r01-running"}, {ID: "sub-gone", LastRunID: "r14-lost"}, {ID: "sub-none"}} {
+		if _, err := db.Collection(trigger.SubscriptionsCollectionName).InsertOne(ctx, sub); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, sb := range []cloudsched.ScheduledBot{{ID: "sched-gone", LastRunID: "r14-lost"}, {ID: "sched-none"}} {
+		if _, err := db.Collection(cloudsched.Collection).InsertOne(ctx, sb); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.RecordRetryFailure(ctx, "circuit-a", "r14-lost", now, 3, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func censusOfMongo(t *testing.T, s *Store) migrate.CensusReport {
 	t.Helper()
 	h, err := migrate.ForMongo(s.DB())
@@ -294,7 +382,7 @@ func TestPreflightCensus_CountsTheFixtureExactly(t *testing.T) {
 		map[string]int64{"status:running": 1, "status:failed_resumable": 1},
 		"r01-running", "r06-resumable")
 	assertCensusItem(t, rep, "dlq-parked-runs", 1, map[string]int64{"status:failed_resumable": 1}, "r07-resumable")
-	refs := map[string]int64{"dangling-runs": 1}
+	refs := map[string]int64{"dangling-runs": 2}
 	for _, c := range []string{colEvents, colInteractions, colUserMessages, colRunGitMeta, colRunPlans, colRunNotes,
 		colRunTurns, colRunLogs, colRunTags, colRouteDecisions, colIncarnationEvents, colIncarnationLogs,
 		colIncarnationPlans, colIncarnationNotes, colIncarnationUserMessages, colRunSeq, colCredSlots} {
@@ -302,7 +390,28 @@ func TestPreflightCensus_CountsTheFixtureExactly(t *testing.T) {
 	}
 	refs[colEvents], refs[colEvents+":dangling"] = 6, 4
 	refs[colRunSeq], refs[colRunSeq+":dangling"] = 2, 1
-	assertCensusItem(t, rep, "run-references", 5, refs)
+	// The platform's pointers: total and dangling per collection.field.
+	for label, n := range map[string][2]int64{
+		"runs.parent_run_id":                                 {2, 1},
+		secrets.RunSecretsCollectionName + ".run_id":         {2, 1},
+		"cred_leases.run_id":                                 {2, 1},
+		"webhook_deliveries.run_id":                          {2, 1},
+		"connector_pairs.run_id":                             {1, 1},
+		"assistant_run_watches.target_run_id":                {1, 0},
+		"assistant_run_watches.assistant_run_id":             {1, 1},
+		"assistant_run_watch_episodes.target_run_id":         {2, 1},
+		"assistant_run_watch_episodes.observed_run_id":       {1, 1},
+		"assistant_run_watch_episodes.assistant_run_id":      {2, 0},
+		"assistant_run_watch_episodes.paused_run_id":         {1, 0},
+		"assistant_missions.target_run_id":                   {1, 1},
+		"assistant_missions.assistant_run_id":                {1, 0},
+		trigger.SubscriptionsCollectionName + ".last_run_id": {2, 1},
+		cloudsched.Collection + ".last_run_id":               {1, 1},
+		colRetryCircuits + ".last_failure_run_id":            {1, 1},
+	} {
+		refs[label], refs[label+":dangling"] = n[0], n[1]
+	}
+	assertCensusItem(t, rep, "run-references", 17, refs)
 	untenanted := map[string]int64{}
 	for _, c := range []string{colRuns, colEvents, colInteractions, colUserMessages, colRunGitMeta, colRunPlans, colRunNotes,
 		colRunTurns, colRunLogs, colRunTags, colRouteDecisions, colIncarnationEvents, colIncarnationLogs,
@@ -321,8 +430,10 @@ func TestPreflightCensus_CountsTheFixtureExactly(t *testing.T) {
 		"docs:bot": 2, "docs:global": 1, "docs:no-space": 3,
 		"bytes:bot": 15, "bytes:global": 3, "bytes:no-space": 6,
 	})
-	if it := censusItemOf(t, rep, "scratch-banks"); it.Applies || it.Reason == "" {
-		t.Errorf("scratch-banks on Mongo: %+v, want not applicable with its reason", it)
+	for _, id := range []string{"scratch-banks", "fleet-registry"} {
+		if it := censusItemOf(t, rep, id); it.Applies || it.Reason == "" {
+			t.Errorf("%s on Mongo: %+v, want not applicable with its reason", id, it)
+		}
 	}
 }
 

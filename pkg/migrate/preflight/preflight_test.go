@@ -37,8 +37,9 @@ var gatingInputs = map[string]any{store.ForgePublishTokenVar: "grant", "pr_url":
 // censusFixture is the store every census test seeds: one or more runs in
 // every status, two gating runs among those to drain and two that do not
 // count (a finished one, and one with a grant but no pull request), one
-// DLQ-parked run, three scratch banks, a deleted run and a run directory
-// that lost its run document.
+// DLQ-parked run, three scratch banks, a deleted run, a run directory that
+// lost its run document, and two finished child runs: one of a live run,
+// one whose parent was deleted.
 var censusFixture = []fixtureRun{
 	{id: "r01-running", status: store.RunStatusRunning, inputs: gatingInputs, bank: bankPlain},
 	{id: "r02-running", status: store.RunStatusRunning, inputs: map[string]any{store.ForgePublishTokenVar: "grant"}},
@@ -97,6 +98,20 @@ func seedFSFixture(t *testing.T) string {
 		t.Fatal(err)
 	}
 	if err := s.DeleteRun(ctx, "r12-deleted"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateRun(ctx, "r17-gone-parent", "wf", nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ id, parent string }{{"r15-child", "r09-finished"}, {"r16-orphan-child", "r17-gone-parent"}} {
+		if _, err := s.CreateChildRun(ctx, c.id, "wf", c.parent, nil); err != nil {
+			t.Fatalf("create child %s: %v", c.id, err)
+		}
+		if err := s.UpdateRunStatus(ctx, c.id, store.RunStatusFinished, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.DeleteRun(ctx, "r17-gone-parent"); err != nil {
 		t.Fatal(err)
 	}
 	orphan := filepath.Join(root, store.FSRunsDir, "r13-orphan")
@@ -166,12 +181,14 @@ func TestTheFSCensusCountsTheFixtureExactly(t *testing.T) {
 		map[string]int64{"status:running": 1, "status:failed_resumable": 1},
 		"r01-running", "r06-resumable")
 	assertItem(t, rep, "dlq-parked-runs", 1, map[string]int64{"status:failed_resumable": 1}, "r07-resumable")
-	assertItem(t, rep, "run-references", 1,
-		map[string]int64{"run-dirs": 12, "run-dirs:deleted": 1, "run-dirs:no-document": 1}, "r13-orphan")
+	assertItem(t, rep, "run-references", 2, map[string]int64{
+		"run-dirs": 14, "run-dirs:deleted": 2, "run-dirs:no-document": 1,
+		"runs.parent_run_id": 2, "runs.parent_run_id:dangling": 1,
+	}, "r13-orphan")
 	assertItem(t, rep, "scratch-banks", 3,
 		map[string]int64{"not-gzip": 1, "status:running": 1, "status:paused_waiting_human": 1, "status:failed_resumable": 1},
 		"r01-running", "r03-human", "r06-resumable")
-	for _, id := range []string{"untenanted-documents", "pre-lineage-sessions", "orgs", "memory-entries"} {
+	for _, id := range []string{"untenanted-documents", "pre-lineage-sessions", "orgs", "memory-entries", "fleet-registry"} {
 		if it := itemOf(t, rep, id); it.Applies || it.Reason == "" || it.Count != 0 {
 			t.Errorf("%s on a filesystem store: %+v, want not applicable with its reason", id, it)
 		}

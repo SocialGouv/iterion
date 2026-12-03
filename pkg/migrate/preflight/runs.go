@@ -49,6 +49,10 @@ type runRow struct {
 	id          string
 	status      store.RunStatus
 	failureCode store.FailureCode
+	// parentRunID is the run that launched this one, empty on a root run.
+	// Filesystem only: the cloud census groups the runs collection by it
+	// server-side (runReferences).
+	parentRunID string
 	// inputsRead is false when the launch inputs are not a plain object —
 	// an exact-format record, whose frame the census does not decode — so
 	// gating says nothing about the run.
@@ -150,6 +154,7 @@ type fsRunDoc struct {
 	ID          string            `json:"id"`
 	Status      store.RunStatus   `json:"status"`
 	FailureCode store.FailureCode `json:"failure_code"`
+	ParentRunID string            `json:"parent_run_id"`
 	Inputs      json.RawMessage   `json:"inputs"`
 }
 
@@ -165,7 +170,7 @@ func decodeFSRun(ctx context.Context, dir string, raw []byte) (runRow, error) {
 	if doc.ID != dir {
 		return runRow{}, fmt.Errorf("run %s: its run document names run %q", dir, doc.ID)
 	}
-	row := runRow{id: dir, status: doc.Status, failureCode: doc.FailureCode,
+	row := runRow{id: dir, status: doc.Status, failureCode: doc.FailureCode, parentRunID: doc.ParentRunID,
 		incarnation: header.Protocol == store.IncarnationRunData}
 	inputs := bytes.TrimSpace(doc.Inputs)
 	switch {
@@ -378,6 +383,6 @@ func (i dlqParkedRuns) Census(ctx context.Context, src migrate.Source) (migrate.
 		return migrate.ItemCensus{}, err
 	}
 	c := t.census()
-	c.Notes = append(c.Notes, "the dead-letter streams themselves are not read here: list them with `iterion remote admin dlq list`, once per pool with --pool")
+	c.Notes = append(c.Notes, "the dead-letter streams themselves are not read here: list the shared one with `"+DLQReadCommand+"`, and each dedicated pool's with `"+DLQReadCommand+" --pool <name>`")
 	return c, nil
 }

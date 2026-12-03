@@ -155,12 +155,13 @@ what it counts changes.
 | `human-queue` | `paused_waiting_human` + `failed_resumable` (plan A5) |
 | `forge-gated-runs` | runs to drain holding a forge publish grant on a pull request |
 | `dlq-parked-runs` | runs whose failure code is `DLQ_PARKED` |
-| `run-references` | run-store records naming no live run (FS: run dirs without `run.json`) |
+| `run-references` | records naming no live run: run-store tables, child runs' `parent_run_id`, the platform's pointers (`collection.field`); FS: run dirs without `run.json`, parent links |
 | `untenanted-documents` | run-store documents without `tenant_id` (Mongo) |
 | `pre-lineage-sessions` | refresh sessions without a lineage (Mongo) |
 | `orgs` | teams with no org, or a gone one; orgs by status (Mongo) |
 | `memory-entries` | memory documents by space visibility (Mongo) |
 | `scratch-banks` | gzip'd scratch banks of parked runs (FS; the cloud keeps them in the bucket) |
+| `fleet-registry` | the nodes: NATS, out of the handle's reach, so `applies: false` naming the read |
 
 ### Runbook: at T-weeks, T-7, T-1 and in the window
 
@@ -181,10 +182,11 @@ the R1 restored dump first, since it reads every run-keyed collection.
    `iterion migrate epoch --census --json > census-<date>.json`. Compare
    fingerprints across runs: equal means nothing the items read moved.
 5. **What the census does not reach.** The dead-letter streams:
-   `iterion remote admin dlq list`, and `--pool <name>` per pool, to match
-   `dlq-parked-runs` and export; the fleet registry:
+   `iterion remote admin dlq`, and `--pool <name>` per dedicated pool, to
+   match `dlq-parked-runs` and export; the fleet registry:
    `iterion remote api GET /api/admin/fleet`, empty during `--apply`; the
-   cloud's scratch banks, from the bucket copy.
+   cloud's scratch banks, from the bucket copy. A test runs each named
+   command (`TestMigrateEpochCensusOperatorReadsRunAsWritten`).
 6. **Gate.** `human-queue` at 0, its runs answered, exported or exempted by
    name on the v8 migration page; `forge-gated-runs` at 0; the DLQ exported.
    Every other count is carried by a step or named as a loss.

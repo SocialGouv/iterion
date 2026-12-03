@@ -14,14 +14,36 @@ import (
 	"github.com/SocialGouv/iterion/pkg/migrate"
 )
 
-// runReferences counts the records of the run store that name a run no
-// live run document holds.
+// The records outside the run store that name a run; every name is the one
+// its owning package writes.
+const (
+	colRunSecrets           = "run_secrets"                  // pkg/secrets
+	colCredLeases           = "cred_leases"                  // pkg/credpool
+	colWebhookDeliveries    = "webhook_deliveries"           // pkg/webhooks
+	colConnectorPairs       = "connector_pairs"              // pkg/connector/intake
+	colRunWatches           = "assistant_run_watches"        // pkg/runwatch
+	colRunWatchEpisodes     = "assistant_run_watch_episodes" // pkg/runwatch
+	colAssistantMissions    = "assistant_missions"           // pkg/assistantmission
+	colTriggerSubscriptions = "trigger_subscriptions"        // pkg/trigger
+	colScheduledBots        = "scheduled_bots"               // pkg/cloudsched
+	colRetryCircuits        = "retry_circuits"               // pkg/store/mongo
+)
+
+// runParentField is the run document's link to the run that launched it.
+const runParentField = "parent_run_id"
+
+// runParentLabel is the breakdown key of the child runs' parent links.
+const runParentLabel = colRuns + "." + runParentField
+
+// runReferences counts the records that name a run no live run document
+// holds: the run store's own records, the child runs' parent links, and the
+// records of the platform that point at a run.
 type runReferences struct{}
 
 func (runReferences) ID() string   { return "run-references" }
 func (runReferences) Version() int { return 1 }
 func (runReferences) Summary() string {
-	return "records of the run store that name a run, and the dangling ones: no live run document holds their run"
+	return "records that name a run — the run store's own, child runs' parent links, the platform's pointers to a run — and the dangling ones: no live run document holds their run"
 }
 
 func (i runReferences) Census(ctx context.Context, src migrate.Source) (migrate.ItemCensus, error) {
@@ -34,14 +56,30 @@ func (i runReferences) Census(ctx context.Context, src migrate.Source) (migrate.
 	return migrate.ItemCensus{}, fmt.Errorf("unknown store backend %q", src.Backend)
 }
 
-// fs counts the run directories: on a filesystem store every record of a
-// run lives in its directory, so a directory without a run document, and
-// without the tombstone of a deleted run, is records naming a run that is
-// not there.
+// fs counts the run directories and the parent links: on a filesystem store
+// every record of a run lives in its directory, so a directory without a
+// run document, and without the tombstone of a deleted run, is records
+// naming a run that is not there; a live run whose parent is no live run is
+// a child that outlived its parent.
 func (i runReferences) fs(ctx context.Context, src migrate.Source) (migrate.ItemCensus, error) {
-	fp := migrate.NewFingerprint(i.ID())
-	c := migrate.ItemCensus{Applies: true, Breakdown: map[string]int64{"run-dirs": 0, "run-dirs:deleted": 0, "run-dirs:no-document": 0}}
+	var dirs []fsRunDir
+	live := map[string]bool{}
 	err := walkFSRuns(ctx, src.FS, func(d fsRunDir) error {
+		dirs = append(dirs, d)
+		if !d.deleted && d.doc != nil {
+			live[d.id] = true
+		}
+		return nil
+	})
+	if err != nil {
+		return migrate.ItemCensus{}, err
+	}
+	fp := migrate.NewFingerprint(i.ID())
+	c := migrate.ItemCensus{Applies: true, Breakdown: map[string]int64{
+		"run-dirs": 0, "run-dirs:deleted": 0, "run-dirs:no-document": 0,
+		runParentLabel: 0, runParentLabel + ":dangling": 0,
+	}}
+	for _, d := range dirs {
 		switch {
 		case d.deleted:
 			fp.Add(d.id, "deleted")
@@ -55,50 +93,104 @@ func (i runReferences) fs(ctx context.Context, src migrate.Source) (migrate.Item
 		default:
 			fp.Add(d.id, "document")
 			c.Breakdown["run-dirs"]++
+			parent := d.doc.parentRunID
+			if parent == "" {
+				continue
+			}
+			state := "live"
+			c.Breakdown[runParentLabel]++
+			if !live[parent] {
+				state = "dangling"
+				c.Breakdown[runParentLabel+":dangling"]++
+				c.Count++
+			}
+			fp.Add(d.id, runParentField, parent, state)
 		}
-		return nil
-	})
-	if err != nil {
-		return migrate.ItemCensus{}, err
 	}
 	c.Fingerprint = fp.Sum()
 	return c, nil
 }
 
-// runRefSource is one collection whose records name a run, and the
-// expression that reads the run id off a record.
+// runRefSource is one field of one collection whose records name a run.
 type runRefSource struct {
 	coll *migrate.ReadCollection
+	// label is the source's breakdown key: the collection's name for a
+	// record of the run store, collection.field for a pointer.
+	label string
+	// match narrows the records read; nil reads every record.
+	match bson.D
 	// key is the group key: the record's run id.
 	key any
 	// unwind names the array the run ids live in, when they do.
 	unwind string
 }
 
-// runRefSources are the run store's records that name a run: the side
-// tables a run delete sweeps by run id, its inbox and stream collections,
-// its sequence counter (a compound _id, or the legacy plain run id) and
-// the credential-slot holders.
+// runStoreRecords is a run-store collection whose every record belongs to
+// the run its run_id names: a record without one belongs to no run, and is
+// counted dangling.
+func runStoreRecords(c *migrate.ReadCollection) runRefSource {
+	return runRefSource{coll: c, label: c.Name(), key: "$run_id"}
+}
+
+// runPointer is a field a record of c sets to the run it points at and may
+// leave blank: a blank field points at no run, and the record is not read.
+func runPointer(c *migrate.ReadCollection, field string) runRefSource {
+	return runRefSource{
+		coll:  c,
+		label: c.Name() + "." + field,
+		match: bson.D{{Key: field, Value: present()}},
+		key:   "$" + field,
+	}
+}
+
+// runRefSources are the records that name a run: the side tables a run
+// delete sweeps by run id, its inbox and stream collections, its sequence
+// counter (a compound _id, or the legacy plain run id) and the
+// credential-slot holders; the live child runs' parent links; and the
+// platform's records pointing at a run — sealed run secrets, pool leases,
+// webhook deliveries, connector pairs, the assistant's watches, episodes and
+// missions, the last run of a trigger subscription and of a schedule, the
+// run that last tripped a retry circuit.
 func runRefSources(db *migrate.ReadDB) []runRefSource {
-	byRunID := func(c *migrate.ReadCollection) runRefSource { return runRefSource{coll: c, key: "$run_id"} }
 	return []runRefSource{
-		byRunID(db.Collection(colEvents)),
-		byRunID(db.Collection(colInteractions)),
-		byRunID(db.Collection(colUserMessages)),
-		byRunID(db.Collection(colRunGitMeta)),
-		byRunID(db.Collection(colRunPlans)),
-		byRunID(db.Collection(colRunNotes)),
-		byRunID(db.Collection(colRunTurns)),
-		byRunID(db.Collection(colRunLogs)),
-		byRunID(db.Collection(colRunTags)),
-		byRunID(db.Collection(colRouteDecisions)),
-		byRunID(db.Collection(colRunDataEvents)),
-		byRunID(db.Collection(colRunDataLogs)),
-		byRunID(db.Collection(colRunDataPlans)),
-		byRunID(db.Collection(colRunDataNotes)),
-		byRunID(db.Collection(colRunDataUserMessages)),
-		{coll: db.Collection(colRunSeq), key: bson.D{{Key: "$ifNull", Value: bson.A{"$_id.run_id", "$_id"}}}},
-		{coll: db.Collection(colCredSlots), key: "$holders.run_id", unwind: "$holders"},
+		runStoreRecords(db.Collection(colEvents)),
+		runStoreRecords(db.Collection(colInteractions)),
+		runStoreRecords(db.Collection(colUserMessages)),
+		runStoreRecords(db.Collection(colRunGitMeta)),
+		runStoreRecords(db.Collection(colRunPlans)),
+		runStoreRecords(db.Collection(colRunNotes)),
+		runStoreRecords(db.Collection(colRunTurns)),
+		runStoreRecords(db.Collection(colRunLogs)),
+		runStoreRecords(db.Collection(colRunTags)),
+		runStoreRecords(db.Collection(colRouteDecisions)),
+		runStoreRecords(db.Collection(colRunDataEvents)),
+		runStoreRecords(db.Collection(colRunDataLogs)),
+		runStoreRecords(db.Collection(colRunDataPlans)),
+		runStoreRecords(db.Collection(colRunDataNotes)),
+		runStoreRecords(db.Collection(colRunDataUserMessages)),
+		{coll: db.Collection(colRunSeq), label: colRunSeq, key: bson.D{{Key: "$ifNull", Value: bson.A{"$_id.run_id", "$_id"}}}},
+		{coll: db.Collection(colCredSlots), label: colCredSlots, key: "$holders.run_id", unwind: "$holders"},
+		{
+			coll:  db.Collection(colRuns),
+			label: runParentLabel,
+			match: bson.D{{Key: "deleted_at", Value: bson.D{{Key: "$exists", Value: false}}}, {Key: runParentField, Value: present()}},
+			key:   "$" + runParentField,
+		},
+		runPointer(db.Collection(colRunSecrets), "run_id"),
+		runPointer(db.Collection(colCredLeases), "run_id"),
+		runPointer(db.Collection(colWebhookDeliveries), "run_id"),
+		runPointer(db.Collection(colConnectorPairs), "run_id"),
+		runPointer(db.Collection(colRunWatches), "target_run_id"),
+		runPointer(db.Collection(colRunWatches), "assistant_run_id"),
+		runPointer(db.Collection(colRunWatchEpisodes), "target_run_id"),
+		runPointer(db.Collection(colRunWatchEpisodes), "observed_run_id"),
+		runPointer(db.Collection(colRunWatchEpisodes), "assistant_run_id"),
+		runPointer(db.Collection(colRunWatchEpisodes), "paused_run_id"),
+		runPointer(db.Collection(colAssistantMissions), "target_run_id"),
+		runPointer(db.Collection(colAssistantMissions), "assistant_run_id"),
+		runPointer(db.Collection(colTriggerSubscriptions), "last_run_id"),
+		runPointer(db.Collection(colScheduledBots), "last_run_id"),
+		runPointer(db.Collection(colRetryCircuits), "last_failure_run_id"),
 	}
 }
 
@@ -119,8 +211,10 @@ func (i runReferences) mongo(ctx context.Context, db *migrate.ReadDB) (migrate.I
 	c := migrate.ItemCensus{Applies: true, Breakdown: map[string]int64{}}
 	danglingRuns := map[string]bool{}
 	for _, s := range runRefSources(db) {
-		name := s.coll.Name()
 		var pipeline mongo.Pipeline
+		if len(s.match) > 0 {
+			pipeline = append(pipeline, bson.D{{Key: "$match", Value: s.match}})
+		}
 		if s.unwind != "" {
 			pipeline = append(pipeline, bson.D{{Key: "$unwind", Value: s.unwind}})
 		}
@@ -130,11 +224,11 @@ func (i runReferences) mongo(ctx context.Context, db *migrate.ReadDB) (migrate.I
 		}}})
 		cur, err := s.coll.Aggregate(ctx, pipeline, options.Aggregate().SetAllowDiskUse(true))
 		if err != nil {
-			return migrate.ItemCensus{}, fmt.Errorf("read %s: %w", name, err)
+			return migrate.ItemCensus{}, fmt.Errorf("read %s: %w", s.label, err)
 		}
 		var groups []runRefGroup
 		if err := cur.All(ctx, &groups); err != nil {
-			return migrate.ItemCensus{}, fmt.Errorf("read %s: %w", name, err)
+			return migrate.ItemCensus{}, fmt.Errorf("read %s: %w", s.label, err)
 		}
 		var total, dangling int64
 		for _, r := range foldRunRefs(groups, live) {
@@ -147,10 +241,10 @@ func (i runReferences) mongo(ctx context.Context, db *migrate.ReadDB) (migrate.I
 					danglingRuns[r.runID] = true
 				}
 			}
-			fp.Add(name, r.runID, strconv.FormatInt(r.n, 10), state)
+			fp.Add(s.label, r.runID, strconv.FormatInt(r.n, 10), state)
 		}
-		c.Breakdown[name] = total
-		c.Breakdown[name+":dangling"] = dangling
+		c.Breakdown[s.label] = total
+		c.Breakdown[s.label+":dangling"] = dangling
 		c.Count += dangling
 	}
 	// dangling-runs counts the run ids no live document holds; records

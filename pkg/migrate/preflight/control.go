@@ -53,6 +53,12 @@ func blank() bson.D {
 	return bson.D{{Key: "$in", Value: bson.A{nil, ""}}}
 }
 
+// present matches a field that is set: neither absent, null nor the empty
+// string.
+func present() bson.D {
+	return bson.D{{Key: "$nin", Value: bson.A{nil, ""}}}
+}
+
 // preLineageSessions counts the refresh sessions written before lineages
 // were recorded: each is its own root, and nothing links it to the
 // successor its rotation wrote.
