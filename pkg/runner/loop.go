@@ -2740,12 +2740,12 @@ func (r *Runner) executeRun(ctx context.Context, msg *queue.RunMessage, usageOut
 		return r.refuseUnpreparedInvocation(ctx, msg, err)
 	}
 	ctx = invocation.Context
-	// Honour the publisher's per-run wall-clock budget. Without this,
-	// queue.RunMessage.TimeoutSec — wired from `iterion run --timeout`
-	// and the studio Launch modal — has no effect in cloud mode: the
-	// runner ignores the field and the engine inherits an undeadlined
-	// ctx. The DSL budget (max_duration) is still enforced inside the
-	// engine; this guard catches the operator-level deadline.
+	// Honour a per-run wall-clock budget the message carries
+	// (queue.RunMessage.TimeoutSec). No producer sets it today: the
+	// field is the runner's side of an operator-level deadline, and a
+	// delivery that carries one parks a human-gate pause at once rather
+	// than hold it warm (warmWindow). The DSL budget (max_duration) is
+	// enforced inside the engine either way.
 	if msg.TimeoutSec > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(msg.TimeoutSec)*time.Second)
