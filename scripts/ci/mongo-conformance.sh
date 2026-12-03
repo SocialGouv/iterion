@@ -19,11 +19,13 @@
 # Exit codes: 0 every invocation green · 1 at least one red (named, with its
 # log) · 2 a precondition refused, and the list is longer than it looks — each
 # path a machine that cannot judge rather than a tree that is broken, and all
-# of them greppable (`grep -cE '^[[:space:]]+exit 2'` — nine, where a plain
-# `grep -c 'exit 2'` counts ten by matching this sentence): yq missing, yq
+# of them greppable (`grep -cE '^[[:space:]]+exit 2'` — twelve, where a plain
+# `grep -c 'exit 2'` counts fourteen by matching this sentence): yq missing, yq
 # unable to read the job, the job's
 # shape not recognised, timeout(1) missing, docker missing, its daemon not
-# answering, the container refusing to start, mongod accepting no connection
+# answering, no free port from the kernel or a pinned port that is not a
+# number, the container refusing to start (its port or a pinned name already
+# taken), mongod accepting no connection
 # on the published port, the replica set never elected, the port unreachable
 # from this process, and the member not finishing its own plan.
 # A refusal is NOT a verdict.
@@ -34,8 +36,16 @@ say() { printf '%s\n' "$*" >&2; }
 cd "$(git rev-parse --show-toplevel)"
 
 WORKFLOW=.github/workflows/tests.yml
-CONTAINER=iterion-mongo-conf-local
-PORT=27018
+# The container and its port belong to THIS run. Several sessions share one
+# machine, and a fixed name and port meant the second run's start removed the
+# first run's replica set mid-suite: no verdict, or a red that read as a store
+# regression. The name carries the pid and a random suffix; the port is asked
+# of the kernel below. Both are overridable for whoever needs a fixed one:
+# ITERION_MONGO_CONF_CONTAINER and ITERION_MONGO_CONF_PORT. CI does not run
+# this member — its job starts its own `mongo-rs` container on 27017 — so no
+# CI step relies on either default.
+CONTAINER=${ITERION_MONGO_CONF_CONTAINER:-iterion-mongo-conf-$$-$(od -An -N4 -tx4 /dev/urandom | tr -d ' \n')}
+PORT=${ITERION_MONGO_CONF_PORT:-}
 EVIDENCE=${ITERION_CI_GATE_EVIDENCE:-$(mktemp -d)}
 mkdir -p "$EVIDENCE"
 
@@ -145,13 +155,50 @@ timeout 20 docker info > /dev/null 2>&1 || {
 # ---------------------------------------------------------------------------
 # Both, because a second `trap … EXIT` REPLACES the first: the earlier one
 # removed $YQERR, and installing this one alone would leak it.
+#
+# The trap removes ONLY a container this run created, judged by a LABEL the
+# start stamps with this run's own token and read back at removal — never by
+# the name alone. A name is not ownership: a pinned name already in use is
+# someone else's replica set, and a start that refused on it must leave that
+# set alone; a start that half-failed under this run's name carries the token
+# and is removed. No pre-start `docker rm` either — that line removed a
+# sibling run's set.
+RUN_TOKEN="$$-$(od -An -N8 -tx8 /dev/urandom | tr -d ' \n')"
+OWNER_LABEL=io.iterion.mongo-conformance.run
 cleanup() {
-	docker rm -f "$CONTAINER" > /dev/null 2>&1 || true
+	if [ "$(docker inspect -f "{{index .Config.Labels \"$OWNER_LABEL\"}}" "$CONTAINER" 2> /dev/null)" = "$RUN_TOKEN" ]; then
+		docker rm -f "$CONTAINER" > /dev/null 2>&1 || true
+	fi
 	rm -f "$YQERR"
 }
 trap cleanup EXIT
 
-cleanup
+# A free port, asked of the kernel: bind port 0 on the loopback the suites
+# connect to, read what it gave, release it. A port taken between the release
+# and docker's bind makes the start refuse below — a refusal, never a red.
+if [ -z "$PORT" ]; then
+	PORT=$(python3 -I -c "
+import socket
+s = socket.socket()
+s.bind(('127.0.0.1', 0))
+print(s.getsockname()[1])
+s.close()
+" 2> "$EVIDENCE/port-alloc.err") || PORT=""
+	[ -n "$PORT" ] || {
+		say "mongo-conformance: the kernel gave no free port (python3 missing, or no loopback):"
+		say "  $(cat "$EVIDENCE/port-alloc.err")"
+		say "Pin one with ITERION_MONGO_CONF_PORT. Refusing is not a verdict."
+		exit 2
+	}
+fi
+case "$PORT" in
+'' | *[!0-9]*)
+	say "mongo-conformance: port '$PORT' is not a number (ITERION_MONGO_CONF_PORT?). Refusing is not a verdict."
+	exit 2
+	;;
+esac
+say "mongo-conformance: container $CONTAINER on 127.0.0.1:$PORT"
+
 # mongod listens on the PUBLISHED port inside the container too, so the member
 # it advertises resolves to itself. `-p 27018:27017` with a member advertised
 # as localhost:27018 never initiates. And --ulimit nofile is not optional: the
@@ -160,13 +207,14 @@ cleanup
 # which the tests then report as "connection refused". enableTestCommands is
 # the job's own flag: the store suites inject faults through configureFailPoint.
 # Guarded rather than left to `set -e`: an image this host cannot pull (no
-# network) or a port already taken is a machine that cannot judge, not a red
-# tree.
-docker run --rm -d --name "$CONTAINER" --ulimit nofile=131072:131072 \
+# network), a port or a pinned name already taken is a machine that cannot
+# judge, not a red tree.
+docker run --rm -d --name "$CONTAINER" --label "$OWNER_LABEL=$RUN_TOKEN" --ulimit nofile=131072:131072 \
 	-p "127.0.0.1:$PORT:$PORT" mongo:8.0 \
 	--replSet rs0 --bind_ip_all --port "$PORT" --setParameter enableTestCommands=1 > /dev/null || {
 	say "mongo-conformance: the mongo:8.0 container would not start (an image this host cannot"
-	say "pull, or port $PORT already taken). Refusing is not a verdict."
+	say "pull, port $PORT already taken, or the name $CONTAINER already in use). Refusing is not"
+	say "a verdict."
 	exit 2
 }
 
