@@ -96,7 +96,16 @@ func (p *Publisher) previewCredentials(ctx context.Context, spec runview.Credent
 			Warnings: []string{"Observation only: no secret was opened, no provider was probed, and no capacity was reserved. Selected slots assume successful materialization and admission; model routing decides which slot is spent. Alternatives show current metadata, not a guaranteed future grant.", "Runner environment credentials and required workflow secrets are outside this preview."}},
 		api: map[secrets.Provider]int{}, pinnedAPI: map[secrets.Provider]int{}, oauth: map[string]int{}, skippedAPI: map[secrets.Provider][]int{}, skippedOAuth: map[string][]int{}, accountGroups: map[string]string{}, floorHeld: map[int]bool{}, busy: busyProviders{},
 	}
-	x.orgID = p.orgIDForTeam(ctx, spec.Context.TeamID)
+	// The team's org, through the launch's own fresh reader: the org tier,
+	// the org-scoped pools and the platform audience are judged on the org
+	// the launch stamps, never on a cached answer that names the org the
+	// team left. A failed read refuses the live launch; here the org-scoped
+	// fills are skipped, so the verdict is conditional.
+	orgID, oerr := p.spendOrgIDForTeam(ctx, spec.Context.TeamID)
+	if oerr != nil {
+		x.conditional("The team's org could not be read; the live launch refuses on this error, and the org tier and org-scoped pools are not consulted here: selection is conditional.")
+	}
+	x.orgID = orgID
 	// The same canonicalisation the live walk applies, or the preview would
 	// answer for a spelling the launch never uses.
 	previewBotID := botregistry.NormalizeName(spec.Context.BotID)
@@ -1148,7 +1157,7 @@ func (x *credentialPreview) windows(ctx context.Context, c *runview.CredentialPr
 	}
 	// refusedUntil's order: the credential's own evidence first, then the
 	// reservation that holds the whole window back from this bot.
-	until, why, held := x.p.evaluateCredentialWindows(ctx, readings, x.out.ObservedAt, botID)
+	until, why, held, _ := x.p.evaluateCredentialWindows(ctx, readings, x.out.ObservedAt, botID)
 	if until.IsZero() {
 		until, why = x.p.heldOutUntil(ctx, botID, x.out.ObservedAt)
 		held = !until.IsZero()

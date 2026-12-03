@@ -3,12 +3,14 @@ package cloudpublisher
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 	"github.com/SocialGouv/iterion/pkg/identity"
 	"github.com/SocialGouv/iterion/pkg/queue"
 	"github.com/SocialGouv/iterion/pkg/runview"
+	"github.com/SocialGouv/iterion/pkg/secrets"
 	"github.com/SocialGouv/iterion/pkg/store"
 )
 
@@ -28,12 +30,19 @@ type fakeTeamResolver struct {
 	err        error
 	orgErr     error
 	calls      int
+	// failFrom makes GetTeam fail with failErr from its failFrom-th call
+	// on (1-based; 0 never), so a test can fail one read of a sequence.
+	failFrom int
+	failErr  error
 }
 
 func (f *fakeTeamResolver) GetTeam(_ context.Context, id string) (identity.Team, error) {
 	f.calls++
 	if f.err != nil {
 		return identity.Team{}, f.err
+	}
+	if f.failFrom > 0 && f.calls >= f.failFrom {
+		return identity.Team{}, f.failErr
 	}
 	orgID, ok := f.orgs[id]
 	if !ok {
@@ -246,27 +255,93 @@ func TestSubmitResumeStampsOrgIDFromPriorTenant(t *testing.T) {
 	}
 }
 
-func TestOrgIDForTeamFallbacks(t *testing.T) {
-	// nil resolver (local mode) → "".
-	p := &Publisher{}
-	if got := p.orgIDForTeam(context.Background(), "team"); got != "" {
-		t.Fatalf("nil resolver orgID = %q, want empty", got)
+// The platform-tier answer the model catalog reads and the credential
+// preview judge the team's org as the launch stamps it, read fresh: a team
+// moved to another org is judged on its new org at the very next call, never
+// on the org it left (#4009).
+func TestPlatformTierConsulted_JudgesTheTeamsCurrentOrg(t *testing.T) {
+	ids := &fakeTeamResolver{orgs: map[string]string{"team-x": "org-in"}}
+	p := &Publisher{identity: ids, platformAudience: audienceResolver(enforcedPlatformAudience(), nil), logger: testLogger()}
+	ctx := context.Background()
+	if got, err := p.PlatformTierConsulted(ctx, "team-x"); err != nil || !got {
+		t.Fatalf("team in org-in: PlatformTierConsulted = %v, %v; want consulted through its org", got, err)
 	}
-	// Resolver error → "" and NOT cached (a later call retries).
-	failing := &fakeTeamResolver{err: errors.New("mongo blip")}
-	p = &Publisher{identity: failing}
-	if got := p.orgIDForTeam(context.Background(), "team"); got != "" {
-		t.Fatalf("error orgID = %q, want empty", got)
+	ids.orgs["team-x"] = "org-out"
+	if got, err := p.PlatformTierConsulted(ctx, "team-x"); err != nil || got {
+		t.Fatalf("team moved to org-out: PlatformTierConsulted = %v, %v; want not consulted — the answer judged the org the team left", got, err)
 	}
-	failing.err = nil
-	failing.orgs = map[string]string{"team": "org-9"}
-	if got := p.orgIDForTeam(context.Background(), "team"); got != "org-9" {
-		t.Fatalf("post-recovery orgID = %q, want org-9 (error must not be cached)", got)
+}
+
+// A failed org read is an error, never an answer: read as "no org", it
+// would judge the team outside an org-admitted audience while the launch
+// refuses on that very read.
+func TestPlatformTierConsulted_AFailedOrgReadIsAnError(t *testing.T) {
+	// The pool and policy reads answer; every read after them fails.
+	ids := &fakeTeamResolver{orgs: map[string]string{"team-org": "org-in"}, failFrom: 3, failErr: errors.New("mongo: connection reset")}
+	p := &Publisher{identity: ids, platformAudience: audienceResolver(enforcedPlatformAudience(), nil), logger: testLogger()}
+	got, err := p.PlatformTierConsulted(context.Background(), "team-org")
+	if err == nil {
+		t.Fatalf("PlatformTierConsulted = %v, nil after %d team reads — the failed org read was turned into an answer", got, ids.calls)
 	}
-	// Org-less team (pre-backfill) → "" (runner charges the tenant key,
-	// matching the gate's own fallback).
-	p = &Publisher{identity: &fakeTeamResolver{orgs: map[string]string{"solo": ""}}}
-	if got := p.orgIDForTeam(context.Background(), "solo"); got != "" {
-		t.Fatalf("org-less orgID = %q, want empty", got)
+	if got {
+		t.Errorf("PlatformTierConsulted answered consulted alongside its error")
+	}
+}
+
+// The credential preview reads the team's org fresh too: after a move, the
+// org tier it shows is the new org's, never the old one's.
+func TestCredentialPreview_JudgesTheTeamsCurrentOrg(t *testing.T) {
+	p, _ := llmFallbackPublisher(t, nil)
+	seedKeyFP(t, p.apiKeys, p.sealer, secrets.OrgTierTenantID("org-1"), secrets.ProviderAnthropic, "sk-ant-org1", "fp-ant-org1")
+	// Both orgs admit team1, so only the org read decides which org's key
+	// the preview can show.
+	ids := &fakeTeamResolver{orgs: map[string]string{"team1": "org-1"}, orgDocs: map[string]identity.Org{
+		"org-1": {ID: "org-1", CredentialAudience: identity.CredentialAudience{Teams: []string{"team1"}}},
+		"org-2": {ID: "org-2", CredentialAudience: identity.CredentialAudience{Teams: []string{"team1"}}},
+	}}
+	p.identity = ids
+	wf := compileTestSource(t, anthropicPinnedBot)
+	hasOrg1 := func(v runview.CredentialPreview) bool {
+		for _, c := range v.Candidates {
+			if c.Tier == "org" {
+				return true
+			}
+		}
+		return false
+	}
+	v, err := p.PreviewCredentials(context.Background(), previewSpec("team1", "owner1"), wf)
+	if err != nil {
+		t.Fatalf("PreviewCredentials: %v", err)
+	}
+	if !hasOrg1(v) {
+		t.Fatalf("team in org-1: no org-tier candidate — the fixture does not reach the org tier: %+v", v.Candidates)
+	}
+	ids.orgs["team1"] = "org-2"
+	v, err = p.PreviewCredentials(context.Background(), previewSpec("team1", "owner1"), wf)
+	if err != nil {
+		t.Fatalf("PreviewCredentials after the move: %v", err)
+	}
+	if hasOrg1(v) {
+		t.Fatalf("team moved to org-2 (no key): the preview still shows org-1's key — it judged the org the team left")
+	}
+}
+
+// A failed org read is reported, and the verdict is conditional: the org
+// tier and the org-scoped pools were not consulted, so a refusal stated on
+// the tiers that answered is not the launch's decision.
+func TestCredentialPreview_AFailedOrgReadMakesTheVerdictConditional(t *testing.T) {
+	p, _ := llmFallbackPublisher(t, nil)
+	p.identity = &fakeTeamResolver{err: errors.New("mongo: connection reset")}
+	spec := previewSpec("team1", "owner1")
+	wf := compileTestSource(t, anthropicPinnedBot)
+	out, verdict, err := p.previewCredentials(context.Background(), spec, wf, launchPreviewProgram(spec, wf))
+	if err != nil {
+		t.Fatalf("previewCredentials: %v", err)
+	}
+	if !strings.Contains(strings.Join(out.Warnings, "\n"), "team's org could not be read") {
+		t.Errorf("no warning names the failed org read: %v", out.Warnings)
+	}
+	if !verdict.conditional {
+		t.Errorf("verdict is definitive although the org tier was never read")
 	}
 }

@@ -498,6 +498,10 @@ type Static Policy
 // static policy and a runtime-mutable one are interchangeable at the seam.
 func (s Static) Get(context.Context) *Policy { p := Policy(s); return &p }
 
+// Resolve is Get with the platformcfg.Resolver's read report: a static
+// policy is always known.
+func (s Static) Resolve(ctx context.Context) (*Policy, bool) { return s.Get(ctx), true }
+
 // Bots lists every reserved bot id, sorted — for the operator views, which
 // must not reorder between two reads.
 func (p Policy) Bots() []string {
@@ -512,8 +516,8 @@ func (p Policy) Bots() []string {
 // ResolverWarn prefixes a settings resolver's warnings with the family they
 // are about: the resolver's own line ("settings read failed — serving
 // last-known values") names no family, and while the policy is unread the
-// launch gate counts budget_floor_read, whose alert points the operator at
-// this line. A nil warn stays nil.
+// launch gate and the credential walk count budget_floor_read, whose alert
+// points the operator at this line. A nil warn stays nil.
 func ResolverWarn(warn func(string, ...any)) func(string, ...any) {
 	if warn == nil {
 		return nil
