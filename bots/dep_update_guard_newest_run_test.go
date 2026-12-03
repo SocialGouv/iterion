@@ -102,8 +102,9 @@ for pages in json.load(open(sys.argv[1])):
             raise ValueError("the GraphQL read answered errors")
         more = i + 1 < len(pages) or bool(p.get("more"))
         info = {"hasNextPage": more, "endCursor": "c%d" % (i + 1) if more else None}
+        total = sum(len(q["nodes"]) for q in pages)
         return {"repository": {"pullRequest": {"commits": {"nodes": [{"commit": {"oid": p.get("oid") or OID,
-            "statusCheckRollup": {"contexts": {"pageInfo": info, "nodes": p["nodes"]}}}}]}}}}
+            "statusCheckRollup": {"contexts": {"totalCount": total, "pageInfo": info, "nodes": p["nodes"]}}}}]}}}}
     try:
         out.append(json.dumps(check_rollup(gql, "SocialGouv", "iterion", 3803, PIN)))
     except Exception as e:
@@ -538,7 +539,7 @@ func TestDepUpdateGuardRollupAsksOnlyWhatTheRunTokenReads(t *testing.T) {
 	// app id under Checks read).
 	allowed := map[string]bool{}
 	for _, w := range strings.Fields("query owner name number after String Int repository pullRequest commits last nodes " +
-		"commit oid statusCheckRollup contexts first pageInfo hasNextPage endCursor __typename on " +
+		"commit oid statusCheckRollup contexts first totalCount pageInfo hasNextPage endCursor __typename on " +
 		"StatusContext context state isRequired pullRequestNumber " +
 		"CheckRun status conclusion databaseId checkSuite app") {
 		allowed[w] = true
