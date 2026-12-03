@@ -768,3 +768,28 @@ func TestSubmitResume_theRetryNeverFlipsARunBornAgain(t *testing.T) {
 		t.Fatalf("%d flip(s), want the first only", st.flips)
 	}
 }
+
+// A resume the platform scheduled once capacity came back publishes its
+// cause, a capacity retry; any other resume leaves the cause to the prior
+// status and the claim (ADR-184).
+func TestSubmitResume_aScheduledRetryPublishesItsCause(t *testing.T) {
+	for _, c := range []struct {
+		automatic bool
+		want      store.AttemptCauseKind
+	}{{true, store.AttemptCapacityRetry}, {false, ""}} {
+		g := newWarmPublisherRig(t, false)
+		// A capacity park leaves the run failed_resumable; the retry carries no answer.
+		if err := g.st.UpdateRunStatus(g.ctx, g.runID, store.RunStatusFailedResumable, "usage window"); err != nil {
+			t.Fatal(err)
+		}
+		if err := g.resume(t, runview.ResumeSpec{Automatic: c.automatic, Answers: map[string]any{}}); err != nil {
+			t.Fatalf("automatic=%v: SubmitResume: %v", c.automatic, err)
+		}
+		if len(g.published) != 1 || g.published[0].Resume == nil {
+			t.Fatalf("automatic=%v: published %+v", c.automatic, g.published)
+		}
+		if got := g.published[0].Resume.Cause; got != c.want {
+			t.Fatalf("automatic=%v: published cause %q, want %q", c.automatic, got, c.want)
+		}
+	}
+}

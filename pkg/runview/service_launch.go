@@ -1555,6 +1555,7 @@ func (s *Service) Resume(parent context.Context, spec ResumeSpec) (*LaunchResult
 		// the dock drives one resume per message.
 		launchExtras{
 			acceptScratchLoss: spec.AcceptScratchLoss,
+			automatic:         spec.Automatic,
 			onResumeAdmitted:  claim.admit,
 			onResumeClaimed:   claim.claim,
 			onOutcome:         claim.end,
@@ -2055,6 +2056,9 @@ func (s *Service) spawnRun(
 	if ex.acceptScratchLoss {
 		opts = append(opts, runtime.WithAcceptScratchLoss(true))
 	}
+	if ex.automatic {
+		opts = append(opts, runtime.WithResumeCause(store.AttemptCapacityRetry))
+	}
 	// A checked resume's engine checks the run it loads against the origin
 	// its surface admitted: the run lock does not hold a successor off, so
 	// one recreated after the check under it is refused by the engine,
@@ -2323,6 +2327,9 @@ type launchExtras struct {
 	// acceptScratchLoss is a resume's consent to go on although the run's
 	// scratch does not travel (ResumeSpec.AcceptScratchLoss).
 	acceptScratchLoss bool
+	// automatic is a resume the platform scheduled once capacity came back:
+	// its attempt is a capacity retry (ADR-184).
+	automatic bool
 	// expectOrigin is a checked resume's admitted origin
 	// (ResumeSpec.ExpectOrigin): the write spawnRun makes before the
 	// execution starts is bound to it, and the engine checks the run it

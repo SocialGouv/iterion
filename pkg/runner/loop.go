@@ -506,7 +506,7 @@ func dispositionForStatus(msg *queue.RunMessage, run *store.Run) preconditionOut
 		}
 	}
 	if admission.AsResume {
-		msg.Resume = &queue.ResumeSpec{}
+		msg.Resume = &queue.ResumeSpec{Cause: redeliveredLaunchCause(run)}
 		if run.Status.IsQueued() {
 			// Evidence, when identity is unavailable (a publication with no
 			// usable published_at) or the message is the current attempt's:
@@ -933,7 +933,7 @@ func (r *Runner) adoptRunningUnderLock(ctx context.Context, msg *queue.RunMessag
 		return dispositionForStatus(msg, moved)
 	}
 	if msg.Resume == nil {
-		msg.Resume = &queue.ResumeSpec{}
+		msg.Resume = &queue.ResumeSpec{Cause: store.AttemptRecovered}
 	}
 	return preconditionOutcome{
 		proceed: true,
@@ -3364,6 +3364,9 @@ func (r *Runner) executeRun(ctx context.Context, msg *queue.RunMessage, usageOut
 	if msg.Resume != nil && msg.Resume.AcceptScratchLoss {
 		deliveryResumeOpts = append(deliveryResumeOpts, runtime.WithAcceptScratchLoss(true))
 	}
+	if kind := deliveryResumeCause(msg.Resume); kind != "" {
+		deliveryResumeOpts = append(deliveryResumeOpts, runtime.WithResumeCause(kind))
+	}
 	if msg.Resume != nil {
 		if quota := msg.Resume.CodemodeQuota; quota != nil {
 			deliveryResumeOpts = append(deliveryResumeOpts, runtime.WithOnResumeClaimed(func() { r.recordRunnerBuild(ctx, msg, nil) }))
@@ -4373,4 +4376,40 @@ func (r *Runner) stoppedAttemptOutcome(ctx context.Context, msg *queue.RunMessag
 // dropped or re-offered is confirmRebirth's verdict (rebirthOutcome).
 func stoppedAttempt(err error) bool {
 	return store.IsValueFormatRefusal(err) || identityRefused(err) || errors.Is(err, runtime.ErrResumeSuperseded) || errors.Is(err, runtime.ErrAdmissionStopped)
+}
+
+// deliveryResumeCause is why this delivery resumes its run (ADR-184): the
+// cause its trigger named, else the status the publisher's claim moved the
+// run from — a run queued from an operator's pause or cancel is an operator
+// resume, one queued from a failure a resume after failure. Empty leaves it
+// to the claim path (an answer names its gate there).
+func deliveryResumeCause(spec *queue.ResumeSpec) store.AttemptCauseKind {
+	if spec == nil {
+		return ""
+	}
+	if spec.Cause != "" {
+		return spec.Cause
+	}
+	switch spec.PriorStatus {
+	case store.RunStatusPausedOperator, store.RunStatusCancelled:
+		return store.AttemptOperatorResume
+	case store.RunStatusFailedResumable:
+		return store.AttemptResumedAfterFailure
+	}
+	return ""
+}
+
+// redeliveredLaunchCause is why a launch delivery that reached a run with
+// resumable state resumes it (ADR-184): a run a capacity park left waiting
+// (a usage window, a credential slot, a rate limit, sandbox capacity) is a
+// capacity retry; any other is a recovery — the runner that executed it
+// was lost.
+func redeliveredLaunchCause(run *store.Run) store.AttemptCauseKind {
+	if run != nil {
+		switch run.FailureCode {
+		case store.FailureUsageLimitBlocked, store.FailureCredSlotWait, store.FailureRateLimited, store.FailureSandboxCapacity:
+			return store.AttemptCapacityRetry
+		}
+	}
+	return store.AttemptRecovered
 }
