@@ -301,8 +301,27 @@ func mayDefineFinder(src []byte) bool {
 		bytes.Contains(src, []byte(".Caller(")) || bytes.Contains(src, []byte("Getwd")) || mayClimb(src)
 }
 
+// mayClimb decides whether a file is parsed at all: it holds a literal that
+// climbs, quoted or raw, possibly behind a "./" prefix. It stays this narrow
+// so that "..." (variadics, ellipses) does not parse every file.
 func mayClimb(src []byte) bool {
-	return bytes.Contains(src, []byte(`".."`)) || bytes.Contains(src, []byte(`"../`))
+	for _, q := range []string{`"`, "`"} {
+		for _, climb := range []string{".." + q, "../", "./.."} {
+			if bytes.Contains(src, []byte(q+climb)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// trimDotSlash drops the "./" prefixes of a relative path: "./../x" climbs
+// as "../x" does.
+func trimDotSlash(p string) string {
+	for strings.HasPrefix(p, "./") {
+		p = p[2:]
+	}
+	return p
 }
 
 func mayRead(src []byte, finderNames map[string]bool) bool {
@@ -488,8 +507,10 @@ func relativeReads(root string, f *scanFile) []evidence {
 			// concatenated onto it (`os.ReadDir("../")`, `"../" + name`).
 			// That is the lighter error: the guard blocks every pull
 			// request, a missed read only narrows an advisory selection.
-			if s, ok := stringLit(n); ok && strings.HasPrefix(s, "../") && path.Clean(s) != ".." && !strings.ContainsAny(s, " \t\n") {
-				add(n, s)
+			if s, ok := stringLit(n); ok {
+				if s = trimDotSlash(s); strings.HasPrefix(s, "../") && path.Clean(s) != ".." && !strings.ContainsAny(s, " \t\n") {
+					add(n, s)
+				}
 			}
 		}
 		return true

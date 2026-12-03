@@ -216,6 +216,36 @@ func TestA(t *testing.T) {
 	}
 }
 
+// A climb written as a raw string, or behind a "./" prefix, is a read like
+// its quoted twin (#3891). Each file below holds no double-quoted climb, so
+// the prefilter alone decides whether it is parsed at all.
+func TestARawOrDotSlashClimbIsARead(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"go.mod":    "module example.com/m\n",
+		"docs/x.md": "x",
+		"docs/y.md": "y",
+		"docs/z.md": "z",
+		"pkg/raw/a_test.go": "package raw\nimport (\"os\"; \"testing\")\n" +
+			"func TestA(t *testing.T) { _, _ = os.ReadFile(`../../docs/x.md`) }\n",
+		"pkg/dot/b_test.go": "package dot\nimport (\"os\"; \"testing\")\n" +
+			"func TestB(t *testing.T) { _, _ = os.ReadFile(\"./../../docs/y.md\") }\n",
+		"pkg/rawjoin/c_test.go": "package rawjoin\nimport (\"os\"; \"path/filepath\"; \"testing\")\n" +
+			"func TestC(t *testing.T) { _, _ = os.ReadFile(filepath.Join(`..`, `..`, \"docs\", \"z.md\")) }\n",
+	})
+	ev, err := scanTree(root, "example.com/m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range ev {
+		got = append(got, e.Pkg+": "+e.Kind+" "+e.Path)
+	}
+	slices.Sort(got)
+	if want := []string{"pkg/dot: relative docs/y.md", "pkg/raw: relative docs/x.md", "pkg/rawjoin: relative docs/z.md"}; !slices.Equal(got, want) {
+		t.Fatalf("scan = %q, want %q", got, want)
+	}
+}
+
 func TestUndeclaredJudgesFilesDirectoriesAndRoots(t *testing.T) {
 	ev := scanFixture(t)
 	tracked := []string{"bots/one/main.bot", "bots/one/manifest.yaml", "docs/adr/1.md", "docs/x.md", "docs/y.md", "docs/z.md", "examples/a.bot", "examples/sub/b.bot", "go.mod"}
