@@ -308,6 +308,9 @@ func TestEveryActingPromptSaysWhatMakesItOne(t *testing.T) {
 func TestEveryCatalogueLLMNodeIsOutOfTheClassOnlyWhereNamed(t *testing.T) {
 	bounded := map[string]string{
 		"evolve/reviewer_alternate": "backend claw with `tools: []`: on claw the list IS the node's ToolDefs, so an empty one resolves to zero tools",
+		// It carries the paragraph anyway: its batch is alert text a third
+		// party wrote, and the route's bound is no reason to drop it.
+		"security-posture/triage": "backend claw with a read-only `tools:` list (read_file, glob, grep): on claw the list IS the node's ToolDefs, so it holds no write or exec tool",
 		// The examples, all five on claw, where the declaration IS the bound.
 		// The runtime's own appends resolve outside the IR and none of them
 		// is read here, so an example that turns `auto_memory:` on — which

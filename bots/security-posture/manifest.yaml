@@ -1,0 +1,82 @@
+name: security-posture
+display_name: Yellow Card
+icon: 🟨
+version: 0.1.0
+## 0.1.0 — first ship (ADR-177, #3770 P1a): the posture half. It reads the
+## repository's code-scanning and Dependabot alerts through the server,
+## triages what changed with one LLM pass, proposes or makes factual
+## dismissals, escalates product decisions to the board and keeps a pinned
+## posture issue. Remediation pull requests (P1b) come in a later version.
+description: |
+  Keeps a repository's security posture in view, every week. It reads the
+  open code-scanning and Dependabot alerts of the default branch, and the
+  alerts that left since its last run, through the iterion server: the run
+  never holds a credential that reads or changes alerts. It compares them
+  with what it saw last week and triages ONLY what changed, in one LLM
+  pass over a bounded batch (most severe first). An unchanged week costs no
+  LLM call.
+
+  What it does with a classification:
+  - a test fixture or a false positive becomes a dismissal with a factual
+    reason (`false positive`, `used in tests`, `inaccurate`, `not_used`):
+    proposed in `dry_run`, made by the server in `enforce`. A critical or
+    unrated alert is never dismissed;
+  - a deprecated component, a real alert that needs a decision, or an alert
+    it cannot classify becomes a board issue for a person;
+  - the whole picture goes to one pinned posture issue: counts by tool and
+    severity, the scanners that went quiet, and this run's decisions.
+
+  Its memory is a state branch of the repository (`iterion/state/security-posture`),
+  leased at the start of a run so two runs never interleave.
+when_to_use: |
+  Enable on a GitHub repository whose code scanning or Dependabot alerts
+  pile up unread. It needs a GitHub App connection whose App holds "Code
+  scanning alerts" and "Dependabot alerts" (read for `dry_run`, read and
+  write for `enforce`), approved by the organization
+  (docs/forge-security-alerts.md). It starts in `dry_run`: it proposes
+  dismissals in its report and makes none. A team admin switches the
+  schedule row to `enforce` (`security_alerts_mode`), never the manifest.
+  Declare the scanners you expect (`expected_channels`) so a scanner that
+  stops reporting is noticed.
+author: SocialGouv (devthejo) — bots/security-posture/main.bot
+category: harden
+tags: [security, scheduled, board, triage]
+schema_version: 1
+
+forge:
+  secret: forge_token
+  token_scopes:
+    repository: write      # push the state branch (iterion/state/security-posture)
+    issues: write          # the pinned posture issue
+    security_alerts: write # mint the read and dismiss capabilities on the run's grant
+  rationale: |
+    Yellow Card reads the repository's security alerts and dismisses the
+    ones that are factually wrong (a test fixture, a false positive) through
+    the iterion server: the security_alerts scope mints the read and dismiss
+    capabilities into the run's publish grant, and the server makes each
+    call with a GitHub App token minted for it alone (security_events or
+    vulnerability_alerts, this repository only). The run never holds an
+    alert permission. A dismissal happens only when the schedule row that
+    launched the run says security_alerts_mode=enforce, and never for a
+    critical or unrated alert. repository: write pushes the bot's own state
+    branch, never the default branch; issues: write keeps one pinned posture
+    issue. Only a repo-bound schedule's tick mints the capabilities;
+    forge_publish_mutations other than "true" disarms the dismissal.
+
+invocations:
+  ## Weekly, Monday morning. The schedule row's vars carry the operator's
+  ## choices: expected_channels (the scanners this repository must hear
+  ## from), and, set by a team admin, security_alerts_mode=enforce.
+  - kind: schedule
+    mode: direct
+    schedule: { suggested_cron: "17 6 * * 1" }
+
+launch:
+  primary: [expected_channels, max_triage_per_run]
+  hidden: [forge_publish_token, forge_security_alerts_url, forge_dismiss_alerts_url, repo]
+
+## The security-alert endpoints (forge_security_alerts_url,
+## forge_dismiss_alerts_url) and the security_alerts scope ship in v7.46.0:
+## a build below it refuses the scope at its strict manifest decode.
+requires:
+  iterion: ">= 7.46.0"

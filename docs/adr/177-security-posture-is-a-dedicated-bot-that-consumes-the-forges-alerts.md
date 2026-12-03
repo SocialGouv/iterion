@@ -1,6 +1,6 @@
 # ADR-177 — Security posture is a dedicated bot that consumes the forge's alerts; Vetty keeps the per-PR lane
 
-- **Status**: Accepted — the operator chose the direction on 2026-11-26 and accepted the record on 2026-12-01, settling its first version: remediation pull requests from day one. The bot itself is not built yet ([#3770](https://github.com/SocialGouv/iterion/issues/3770)).
+- **Status**: Accepted — the operator chose the direction on 2026-11-26 and accepted the record on 2026-12-01, settling its first version: remediation pull requests from day one. Its server surface shipped in v7.46.0 and v7.47.0, and the bot's posture half in `security-posture` 0.1.0; remediation pull requests follow ([#3770](https://github.com/SocialGouv/iterion/issues/3770), see As built).
 - **Date**: 2026-11-26
 - **Deciders**: jo (the decision), Claude (the measurements and the study)
 - **Relates to**: [ADR-124](124-gating-bot-merge-gestures.md) (gating bots and their merge gestures) · [ADR-169](169-a-run-reads-no-environment-and-the-catalogue-names-roles-not-vendors.md) (routing is a database override, never an environment variable)
@@ -102,3 +102,36 @@ The operator settled the record's open questions on 2026-12-01:
   token. Adding them — the App permissions, the token that carries them to
   a scheduled run, a `token_scopes` key — is the build's first step, and
   each installation's organization admins accept the new permissions.
+
+## As built (2026-12-03)
+
+The build kept the decision and changed some of its letter. The plan's adversarial review
+(25 findings, all adopted) and the operator's choices of 2026-12-01 and 2026-12-02 are why.
+
+- **No alert credential in the run.** The write scopes above are not minted into the pod. The
+  server reads and dismisses through two operations of the publish surface,
+  `/api/v1/forge/security-alerts` and `/api/v1/forge/dismiss-alerts`
+  ([forge-security-alerts.md](../forge-security-alerts.md)). Each call uses a GitHub App token
+  minted for it alone and narrowed to the repository and one permission. The run's grant carries
+  the capability, from the manifest's `security_alerts` scope, on a repo-bound schedule's tick
+  only.
+- **The `enforce` pin is the schedule row's.** `security_alerts_mode` and
+  `security_alerts_max_dismissals` are reserved names: no manifest may default them, and the
+  server re-reads the row that launched the run at every call.
+- **Server-side policy:**
+  - factual reasons only (`false positive`, `used in tests`, `inaccurate`, `not_used`);
+  - **no critical alert is ever dismissed**, and an unrated one counts as critical (the
+    operator's decision of 2026-12-02);
+  - the alert is re-read before each dismissal, and must still be the severity the bot judged.
+- **Vetty is launched explicitly.** A schedule run asks the server to launch the reviewing bot
+  on a pull request it opened (`/api/v1/forge/launch-review`,
+  [forge-review-launch.md](../forge-review-launch.md)). Vetty's author allowlist and the guard
+  that ignores the App's own events stay as they are.
+- **The backlog is bounded per run.** The first run gets no budget override; each run triages at
+  most `max_triage_per_run` alerts, most severe first, and the rest waits.
+- **Schedule only in the first version.** The persona answers to no command yet.
+- **Two steps for the bot:**
+  - `security-posture` 0.1.0 is the posture half: triage, dismissals, escalations, the posture
+    issue and the leased state branch;
+  - the remediation pull requests come next (#3998).
+

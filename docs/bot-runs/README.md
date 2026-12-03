@@ -80,6 +80,7 @@ first bilan for a bot lands.
 | Copi | `copilot` | conversational iterion assistant (read-only; optional cross-review) | [copilot.md](copilot.md) |
 | Acci | `rgaa-audit` | RGAA / WCAG audit on the pinned ultra11y engine (read-only: the engine finds and gates, agents only adjudicate) | [rgaa-audit.md](rgaa-audit.md) |
 | Vigie | `feed-watch` | feed watch + LLM digest to chat (Huginn-style veille) | [feed-watch.md](feed-watch.md) |
+| Yellow Card | `security-posture` | a repository's security posture, weekly: alerts read through the server, the changes triaged, factual dismissals proposed or made, decisions escalated | [security-posture.md](security-posture.md) |
 | Senti | `vuln-watch` | inventory-scoped vulnerability sentinel (KEV/EPSS-driven, zero LLM) | [vuln-watch.md](vuln-watch.md) |
 | White Elephant | `adr-rechallenge` | human-gated ADR re-challenge | [adr-rechallenge.md](adr-rechallenge.md) |
 | Fini | `feature-gap-fill` | gap-driven feature completion loop | [feature-gap-fill.md](feature-gap-fill.md) |

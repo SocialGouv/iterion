@@ -140,6 +140,7 @@ dispatcher routes on it), never the persona.
 | Depsy | `sec-audit-deps` | verify |
 | Seki | `sec-audit-source` | verify |
 | Renovacy | `secured-renovacy` | harden |
+| Yellow Card | `security-posture` | harden |
 | Shieldy | `supply-shield` | verify |
 | Code Red | `supply-shield-cve` | verify |
 | Testy | `test-coverage` | harden |
@@ -842,6 +843,43 @@ in-stride commits until the diff is clean and the tree is green.
 - **Tags**: deps, upgrade, ships-code
 - **Vars**: `bundle_skills_dir` (string), `fix_loop_default` (int), `fix_loop_major` (int), `major_policy` (string), `max_families_per_run` (int), `max_packages_per_run` (int), `max_review_passes` (int), `override_install_cmd` (string), `override_upgrade_cmd` (string), `scope` (string), `scratch_dir` (string), `update_scope` (string), `user_prompt` (string), `workspace_dir` (string)
 - **Path**: `bots/secured-renovacy/main.bot`
+
+### `security-posture` — Yellow Card
+
+Keeps a repository's security posture in view, every week. It reads the
+open code-scanning and Dependabot alerts of the default branch, and the
+alerts that left since its last run, through the iterion server: the run
+never holds a credential that reads or changes alerts. It compares them
+with what it saw last week and triages ONLY what changed, in one LLM
+pass over a bounded batch (most severe first). An unchanged week costs no
+LLM call.
+
+What it does with a classification:
+- a test fixture or a false positive becomes a dismissal with a factual
+  reason (`false positive`, `used in tests`, `inaccurate`, `not_used`):
+  proposed in `dry_run`, made by the server in `enforce`. A critical or
+  unrated alert is never dismissed;
+- a deprecated component, a real alert that needs a decision, or an alert
+  it cannot classify becomes a board issue for a person;
+- the whole picture goes to one pinned posture issue: counts by tool and
+  severity, the scanners that went quiet, and this run's decisions.
+
+Its memory is a state branch of the repository (`iterion/state/security-posture`),
+leased at the start of a run so two runs never interleave.
+
+- **Use when**:
+  Enable on a GitHub repository whose code scanning or Dependabot alerts
+  pile up unread. It needs a GitHub App connection whose App holds "Code
+  scanning alerts" and "Dependabot alerts" (read for `dry_run`, read and
+  write for `enforce`), approved by the organization
+  (docs/forge-security-alerts.md). It starts in `dry_run`: it proposes
+  dismissals in its report and makes none. A team admin switches the
+  schedule row to `enforce` (`security_alerts_mode`), never the manifest.
+  Declare the scanners you expect (`expected_channels`) so a scanner that
+  stops reporting is noticed.
+- **Tags**: security, scheduled, board, triage
+- **Vars**: `board_label` (string), `expected_channels` (json), `experimental_enforce` (bool), `forge_dismiss_alerts_url` (string), `forge_publish_token` (string), `forge_security_alerts_url` (string), `github_api_url` (string), `max_triage_per_run` (int), `repo` (string), `report_issue_title` (string), `scratch_dir` (string), `security_alerts_mode` (string), `stale_after_days` (int), `state_branch` (string)
+- **Path**: `bots/security-posture/main.bot`
 
 ### `test-coverage` — Testy
 
