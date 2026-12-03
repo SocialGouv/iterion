@@ -1,0 +1,6 @@
+# The reasoned allowlist of scripts/ci/deadcode: package-pattern<TAB>reason.
+# A pattern is an import path, or an import path ending in /... for its tree.
+# Every entry must still excuse a reported function: a stale entry fails the gate.
+github.com/SocialGouv/iterion/cmd/iterion-desktop	the desktop app is built with the `desktop` tag, which the analysis does not set: its untagged helpers (config, cloud client, path fix) are called from desktop-tagged files the analyser never loads
+github.com/SocialGouv/iterion/pkg/backend/delegate/claudesdk/...	the vendored Claude SDK port keeps its upstream surface until v8 L9 retires the subtree
+github.com/SocialGouv/iterion/pkg/backend/delegate/pisdk/...	the pi SDK port keeps its upstream surface until v8 L3 retires the subtree

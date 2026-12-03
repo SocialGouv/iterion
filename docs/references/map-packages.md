@@ -355,6 +355,7 @@ One row per package of this module, excluding vendored and generated trees. The 
 | `pkg/workspacetrack` | versions a run's workspace: it captures what the files look like at a point in execution and can put them back. | `Tracker` |
 | `pkg/worktreepool` | the safety classifier for the per-run git worktrees iterion parks under `<store>/worktrees/`. | — |
 | `scripts/ci/affected` | Command affected selects the tests a diff can reach: the Go packages whose test binaries link a changed package, read a changed file, or own it, and… | — |
+| `scripts/ci/deadcode` | Command deadcode is the repository's dead-code gate (`task deadcode`, a member of `task check`). | — |
 | `scripts/ci/inpodbench` | Command inpodbench reports what a codemode child actually confines itself to under the posture it is GIVEN, whether that confinement REFUSES, and… | — |
 | `scripts/ci/mainwatch` | Command mainwatch keeps main from staying red (#3692). | `Git`, `GitHub` |
 | `scripts/ci/readerchange` | Command readerchange is the witness of a reader change confined to the files a pull request edits (#3979). | — |
