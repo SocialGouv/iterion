@@ -3,6 +3,7 @@
 - **Status**: Accepted — the decisions are taken: the operator decided on 2026-11-03 that the shape stands as written and that a reservation's identity is tier-qualified (decision 11); amended on 2026-11-24 (status note below). Nothing of the decision is built; #950 is closed, and the open units are tracked as #2971, #2973, #2974, #2975 and #2980.
 Date: 2026-11-03
 Issue: SocialGouv/iterion#950
+- **Amended by**: [ADR-161](161-one-resolver-decides-the-credential-a-call-spends.md)
 
 > **Status note — 2026-11-26.** On 2026-11-24 the operator amended this record
 > ([decision on #2968](https://github.com/SocialGouv/iterion/issues/2968#issuecomment-7130591147)):

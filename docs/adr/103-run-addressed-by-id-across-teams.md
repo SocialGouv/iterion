@@ -2,6 +2,8 @@
 
 - **Status**: Accepted (2026-09-25, the cloud control-plane epic #1407; the operator's arbitrations of 2026-09-25 recorded on the epic)
 **Relates to:** [048-org-team-hierarchy.md](048-org-team-hierarchy.md) (the active-team stamp this amends), [078-config-editor-role-sso-team-scoped-access.md](078-config-editor-role-sso-team-scoped-access.md) (the config_editor capability stays out of the run console), the run-by-id tickets under #1407 (#1847 the role ladder, #1848 the by-id status contract, #1849 the same rule for other id-addressed resources)
+- **Amended by**: [ADR-141](141-board-issues-join-the-by-id-class.md)
+- **Amends**: [ADR-048](048-org-team-hierarchy.md) — the active-team stamp
 
 ## Context
 

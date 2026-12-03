@@ -1,6 +1,6 @@
 # ADR-136 — A bot-source write carries what a whole read issued: stored bytes are replaced only from bytes the reader read whole
 
-- **Status**: Proposed (2026-10-23; lands with PR #2712 and is reviewed there. The operator absorbed #2678 into #1690 on 2026-10-22 after the round-7 review proved the write-guard class could not converge)
+- **Status**: Accepted (2026-10-23; landed with PR #2712 and was reviewed there. The operator absorbed #2678 into #1690 on 2026-10-22 after the round-7 review proved the write-guard class could not converge)
 - **Date**: 2026-10-23
 - **Deciders**: jo (absorb #2678; the raw-edit boundary), Claude (design, the 10-round adversarial loop)
 - **Serves**: [#1690](https://github.com/SocialGouv/iterion/issues/1690), [#2678](https://github.com/SocialGouv/iterion/issues/2678); #2689 names the writers this door deliberately does not serve

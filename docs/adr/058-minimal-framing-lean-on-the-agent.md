@@ -5,6 +5,7 @@
 lesson those three iterations kept re-learning the hard way: for a code-writing
 campaign bot, **the deficit is framing, not capability**. Piloted by rewriting
 `whole_improve_loop` v1 (axis-sweep, ~16 nodes) → v2 (campaign, 8 nodes).
+- **Amends**: [ADR-011](011-whole-improve-loop-context-chunking.md), [ADR-055](055-unit-convergent-adaptive-improve-loop.md) and [ADR-057](057-axis-driven-work-list-sweep.md) — the improve-loop lineage, for the improve loops
 
 ## Context
 

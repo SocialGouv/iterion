@@ -396,6 +396,24 @@ func TestAnUnreadableADRHeaderFailsTheMap(t *testing.T) {
 			want:  "but docs/adr/001-a.md has no `- **Amended by**: [ADR-NNN](002-b.md)` line",
 		},
 		{
+			name:  "an amended record whose amender does not name it back",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n- **Amended by**: [ADR-001](001-a.md)\n" + adrSection},
+			file:  "docs/adr/002-b.md:4",
+			want:  "Amended by 001-a.md, but docs/adr/001-a.md has no `- **Amends**: [ADR-NNN](002-b.md)` line",
+		},
+		{
+			name:  "a superseding record whose predecessor does not name it back",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n- **Supersedes**: [ADR-001](001-a.md)\n" + adrSection},
+			file:  "docs/adr/002-b.md:4",
+			want:  "Supersedes 001-a.md, but docs/adr/001-a.md has no `- **Superseded by**: [ADR-NNN](002-b.md)` line",
+		},
+		{
+			name:  "a superseded record whose successor does not name it back",
+			pages: map[string]string{"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Superseded\n- **Superseded by**: [ADR-001](001-a.md)\n" + adrSection},
+			file:  "docs/adr/002-b.md:4",
+			want:  "Superseded by 001-a.md, but docs/adr/001-a.md has no `- **Supersedes**: [ADR-NNN](002-b.md)` line",
+		},
+		{
 			name: "the second target of a line, joined by a comma, does not name back",
 			pages: map[string]string{
 				"docs/adr/002-b.md": "# ADR-002\n\n- **Status**: Accepted\n- **Amends**: [ADR-003](003-c.md), [ADR-004](004-d.md)\n" + adrSection,

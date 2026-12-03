@@ -2,6 +2,7 @@
 
 - **Status**: Accepted (implemented — P0→P2)
 Date: 2026-06-27 (implemented 2026-06-28)
+- **Amended by**: [ADR-103](103-run-addressed-by-id-across-teams.md)
 - **Amended by**: [ADR-175](175-the-org-is-the-envelope-of-budget-and-capacity.md)
 
 ## Context
