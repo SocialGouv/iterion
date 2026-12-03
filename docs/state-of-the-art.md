@@ -50,8 +50,8 @@ matrix. Changes to a verdict require an explicit golden diff.
 
 | backend | mark | proven by | not proven |
 |---|---|---|---|
-| `claude_code` | 🟢 | the default implementation harness — every catalog bot has run on it in production | — |
-| `claw` | 🟢 | in-process twin; claw + GPT-5.6-sol proven end to end with positive **and** negative controls (#1203); anthropic + openai validated | bedrock / vertex / foundry ship but are **untested** |
+| `claude_code` | 🟢 | every catalog bot has run on it in production; a frozen bridge until v9 (ADR-178) | — |
+| `claw` | 🟢 | the only harness (ADR-178); claw + GPT-5.6-sol proven end to end with positive **and** negative controls (#1203); anthropic + openai validated | bedrock / vertex / foundry ship but are **untested** |
 | `codex` | 🟠 | used in real reviews | never run against the full feature matrix |
 | `pi` | 🟠 | rpc mode, permission gate + `ask_user` + board caps via an embedded extension | the extension loads on the **rpc transport only**; `print` mode refuses gated nodes. No matrix proof |
 | `kimi` | 🟠 | generic CLI-agent protocol | permission gate is **`deny` only** (C176 refuses `ask`); needs `sandbox: none`; session resume/fork **not wired**. No matrix proof |
@@ -59,22 +59,26 @@ matrix. Changes to a verdict require an explicit golden diff.
 | `opencode` | 🟠 | generic CLI-agent protocol, multi-provider, provider-computed cost, reasoning-effort dial | **no permission gate at all** — neither `ask` nor `deny`, so C176 refuses a gated node; C267 refuses `interaction: async`; resume/fork wired and proven against the real CLI (scripted local model) but `session: persist` and MCP forwarding **not wired**; a workspace carrying `.opencode/plugin[s]/` is refused without `ITERION_OPENCODE_TRUST_PROJECT=1`. No matrix proof |
 
 **The honest statement: `claude_code` and `claw` are battle-tested; the other
-five are *supported*.** They compile, they run, they have detection rules and
-documentation — but none has been exercised against the whole iterion feature
-set. **Structured output** (`schema:` + `output:`) is the first thing to
+five are *supported*, and deprecated.** They compile, they run, they have
+detection rules and documentation — but none has been exercised against the
+whole iterion feature set, and none will be: they retire in v8. **Structured output** (`schema:` + `output:`) is the first thing to
 prove, because most of the catalogue depends on it, and it is not settled even
 on the proven path.
 
-The parity doctrine is settled and pre-arbitrated for `claw` ↔ `claude_code`
-([philosophy.md](philosophy.md#backend-parity--claw--claude_code-pre-arbitrated)):
-a capability wired for one is wired — or **typed-refused** — for the other. It
-says nothing yet about the five CLI-agent backends, and closing that silence
-is the work tracked in the Backends epic.
+The doctrine is settled and pre-arbitrated
+([philosophy.md](philosophy.md#backend-doctrine--claw-is-the-only-harness-pre-arbitrated),
+[ADR-178](adr/178-claw-is-the-only-harness.md)): `claw` is the only harness.
+`claude_code` is a frozen bridge — a capability claw gains is wired there only
+where it already was, and **typed-refused** otherwise — until it retires in
+v9; the five CLI-agent backends retire in v8 with a typed refusal. A battle
+mark on a delegate is evidence about the bridge, not a reason to stay on it.
 
-> **Adding a backend is a class, not a file.** The seam is
-> `delegate.CLIAgentBackend` + `CLIAgentProtocol`
-> ([ADR-065](adr/065-dedicated-cli-agent-backend.md)), one file per protocol
-> value. But a backend is a *role on a shared entity*: it must be honoured at
+> **A backend is a class, not a file.** No backend is added any more: the
+> CLI-agent seam (`delegate.CLIAgentBackend` + `CLIAgentProtocol`,
+> [ADR-065](adr/065-dedicated-cli-agent-backend.md)) retires with the five in
+> v8, and a future harness comes back through `delegate.Backend` and its own
+> record. What the seam taught stays true of every retirement too: a backend
+> is a *role on a shared entity*, and it must be honoured at
 > every site that selects, accepts or describes one — measured on `kimi`, that
 > is **~30 non-test files** across the seam, validation, execution,
 > accounting, runtime, transport, CLI, studio and docs. A backend honoured on

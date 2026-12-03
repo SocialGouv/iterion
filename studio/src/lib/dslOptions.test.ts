@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import { iterDslEnumValuesByProperty } from "./iterDsl.generated";
 import {
   AWAIT_OPTIONS,
+  BACKEND_HELP,
+  BACKEND_OPTIONS,
+  BACKEND_UNSET_LABEL,
+  DEPRECATED_BACKENDS,
   HUMAN_INTERACTION_OPTIONS,
   INTERACTION_OPTIONS,
   REASONING_EFFORT_OPTIONS,
@@ -101,5 +105,48 @@ describe("dslOptions curated labels", () => {
         expect(option.label.trim(), `label of ${JSON.stringify(option.value)}`).not.toBe("");
       }
     }
+  });
+});
+
+// The backend select states ADR-178: claw is the only harness, claude_code a
+// frozen bridge, the five other CLI delegates deprecated. An unset backend is
+// resolved by the host that runs the node — detection still prefers
+// claude_code where Claude Code OAuth is present — so its label names no
+// backend (plan decision T4-b).
+describe("dslOptions backend labels", () => {
+  const label = (value: string) => BACKEND_OPTIONS.find((o) => o.value === value)?.label;
+
+  it("offers the seven registered backends behind the unset sentinel", () => {
+    expect(values(BACKEND_OPTIONS)).toEqual([
+      "",
+      "claw",
+      "claude_code",
+      "pi",
+      "kimi",
+      "grok",
+      "codex",
+      "opencode",
+    ]);
+  });
+
+  it("labels an unset backend as the host's call, never as claw", () => {
+    expect(label("")).toBe(BACKEND_UNSET_LABEL);
+    expect(BACKEND_UNSET_LABEL).toContain("depends on the host");
+    expect(BACKEND_UNSET_LABEL).not.toMatch(/claw|claude/);
+  });
+
+  it("marks claw plain, claude_code frozen and the five CLI delegates deprecated", () => {
+    expect(label("claw")).toBe("claw");
+    expect(label("claude_code")).toBe("claude_code (frozen bridge)");
+    expect([...DEPRECATED_BACKENDS].sort()).toEqual(["codex", "grok", "kimi", "opencode", "pi"]);
+    for (const name of DEPRECATED_BACKENDS) {
+      expect(label(name), name).toBe(`${name} (deprecated)`);
+    }
+  });
+
+  it("help text names claw the only harness and no longer promises claw for an unset backend", () => {
+    expect(BACKEND_HELP).toContain("claw is the only harness");
+    expect(BACKEND_HELP).not.toContain("claw if not set");
+    expect(BACKEND_HELP).toContain("the workflow default, then ITERION_DEFAULT_BACKEND, then credential detection");
   });
 });

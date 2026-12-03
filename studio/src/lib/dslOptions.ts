@@ -46,19 +46,24 @@ const orderedFrom = (
 // No registry enum counterpart: `backend` is a String property
 // (pkg/dsl/spec/spec.go pBackend) — a {{vars.x}} reference or ${VAR:-default}
 // resolves at run time, so the accepted words live only in the doc string.
+// The labels state ADR-178: claw is the only harness, claude_code a frozen
+// bridge, the five other CLI delegates deprecated. An unset backend is
+// resolved by the host that runs the node (the workflow default, then
+// credential detection, which still prefers claude_code where Claude Code
+// OAuth is present), so its label names no backend.
+export const BACKEND_UNSET_LABEL = "(unset · depends on the host)";
+
+export const DEPRECATED_BACKENDS: readonly string[] = ["pi", "kimi", "grok", "codex", "opencode"];
+
 export const BACKEND_OPTIONS: SelectOption[] = [
-  { value: "", label: "(unset · resolves to claw)" },
+  { value: "", label: BACKEND_UNSET_LABEL },
   { value: "claw", label: "claw" },
-  { value: "claude_code", label: "claude_code" },
-  { value: "pi", label: "pi" },
-  { value: "kimi", label: "kimi" },
-  { value: "grok", label: "grok" },
-  { value: "codex", label: "codex" },
-  { value: "opencode", label: "opencode" },
+  { value: "claude_code", label: "claude_code (frozen bridge)" },
+  ...DEPRECATED_BACKENDS.map((value) => ({ value, label: `${value} (deprecated)` })),
 ];
 
 export const BACKEND_HELP =
-  "Execution backend. Empty resolves to the workflow default (claw if not set). claw runs in-process; every other value shells out to that agent CLI. Pick pi/kimi/grok/opencode to reach a model claude_code cannot. pi supports iterion's permission gate, ask_user, board capabilities and mcp_server blocks through an embedded extension; kimi, grok and opencode run their own tool set, so those blocks do not apply to them. opencode cannot enforce the permission gate at all, so a gated node routed to it is refused at compile time.";
+  "Execution backend. claw is the only harness: it runs in-process, and its tools list is its whole tool surface. Empty depends on the host: the workflow default, then ITERION_DEFAULT_BACKEND, then credential detection, which still prefers claude_code where Claude Code OAuth is present — set claw to choose the harness. claude_code is a frozen bridge until v9: it keeps serving the Claude subscription and gains nothing new. pi, kimi, grok, codex and opencode are deprecated and retire in v8 with a typed refusal; until then they run their own tool set, and opencode cannot enforce the permission gate at all, so a gated node routed to it is refused at compile time.";
 
 // "No await" is the ABSENT property, not a value — the registry enum knows
 // only wait_all and best_effort, so the forms pass allowEmpty for the

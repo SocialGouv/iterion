@@ -431,13 +431,13 @@ plugin contribution surfaces:
 
 The principle: where claude_code has a native surface and claw does not (or they
 diverge), the gap is closed in **`pkg/claw`** (claw's source, maintained in this
-tree) so a plugin behaves identically on either backend, rather than papered
-over with a claude_code-only adapter — **unless iterion is the capability's
+tree) so a plugin behaves on claw as it does under Claude Code, rather than
+papered over with a claude_code-only adapter — **unless iterion is the capability's
 only real consumer**: the named-subagent resolver lives iterion-side
 (`pkg/backend/model/workspace_agents.go`, ARB-83), because iterion's
 `SubagentRunner` executes every spawn a workflow drives and claw's own loop
 serves none of them. Adaptation bridges are acceptable as an
-interim only when native parity is impractical.
+interim only when closing the gap in claw is impractical.
 
 The `commands`, `agents`, and `hooks` manifest kinds are shipped today and all
 three reach claw as well as claude_code (see the rows above); on claw the

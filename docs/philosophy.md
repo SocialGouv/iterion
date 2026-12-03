@@ -311,7 +311,9 @@ So, concretely:
 - ❌ Don't ship a view that needs the engine to know a specific bot — thread it
   through the generic seams (pillar 2).
 
-## Backend parity — claw ↔ claude_code *(pre-arbitrated)*
+<a id="backend-parity--claw--claude_code-pre-arbitrated"></a>
+
+## Backend doctrine — claw is the only harness *(pre-arbitrated)*
 
 `claw` (the claw runtime, folded into `pkg/claw`) is the **only harness**
 iterion builds on ([ADR-178](adr/178-claw-is-the-only-harness.md), the

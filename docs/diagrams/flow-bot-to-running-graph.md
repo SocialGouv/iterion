@@ -118,7 +118,7 @@ flowchart TD
 | engine | selects the next edge and declines a loop that is not earning its crossing | `Engine.selectEdgeRS`, `evaluateEdgesWithLoopsRS`, `Engine.loopStalled`, `resolveLoopMaxBase` |
 | engine | writes the terminal status | `publishRunFinished`, `failRunDeliberate`, `failRunErrWithCheckpoint`, `handleContextDoneWithCheckpoint` |
 
-**The backend name** resolves in this order, first non-empty winning: the launch override, the node's `backend:`, the workflow's `default_backend:`, `ITERION_DEFAULT_BACKEND`, `detect.Resolve` over the host's credentials, then `claw`. Seven backends are registered: `claw` in process, `claude_code` and `codex` with their own backends, and `kimi`, `grok`, `pi` and `opencode` over the shared `CLIAgentBackend` seam (`pi` adds an RPC variant beside its print one). Only `claude_code` and `claw` are in `DefaultPreferenceOrder`; the other five are explicit opt-ins.
+**The backend name** resolves in this order, first non-empty winning: the launch override, the node's `backend:`, the workflow's `default_backend:`, `ITERION_DEFAULT_BACKEND`, `detect.Resolve` over the host's credentials, then `claw`. Seven backends are registered: `claw` in process, `claude_code` and `codex` with their own backends, and `kimi`, `grok`, `pi` and `opencode` over the shared `CLIAgentBackend` seam (`pi` adds an RPC variant beside its print one). Only `claude_code` and `claw` are in `DefaultPreferenceOrder`; the other five are explicit opt-ins. `claw` is the only harness, `claude_code` a frozen bridge and the five others deprecated ([ADR-178](../adr/178-claw-is-the-only-harness.md)): the registrations stand until each retirement ships.
 
 ## Finalising the worktree
 

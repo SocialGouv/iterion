@@ -76,8 +76,8 @@ packages:
     reads: [".release-it.mjs"]
     why: "tests read paths named literally in corpusreading_test.go"
   internal/docsguard:
-    reads: ["docs/**", "pkg/**/*.go", "internal/**/*.go", "cmd/**/*.go", "studio/src/views/teams/TeamPage.tsx", "studio/src/views/integrations/IntegrationsPage.tsx", "studio/src/views/addToRepo/useRepoEnablePlan.ts", "bots/review-pr/**", "examples/review-merge-gate.bot", "README.md"]
-    why: "walks docs/, docs/adr and docs/diagrams, the Go sources of pkg/internal/cmd, the forge-enable studio views, and every target docs/references/dsl-authoring-probe.md names; plus paths named literally in adr_numbers_test.go"
+    reads: ["docs/**", "pkg/**/*.go", "internal/**/*.go", "cmd/**/*.go", "studio/src/views/teams/TeamPage.tsx", "studio/src/views/integrations/IntegrationsPage.tsx", "studio/src/views/addToRepo/useRepoEnablePlan.ts", "bots/review-pr/**", "examples/review-merge-gate.bot", "README.md", "AGENTS.md", "CLAUDE.md", "SKILL.md", "skills/**"]
+    why: "walks docs/, docs/adr and docs/diagrams, the Go sources of pkg/internal/cmd, the forge-enable studio views, and every target docs/references/dsl-authoring-probe.md names; the claw-only guards read AGENTS.md and docs/philosophy.md, and the retired-harness tripwire walks docs/ and skills/ and reads README.md, AGENTS.md, CLAUDE.md and SKILL.md; plus paths named literally in adr_numbers_test.go"
   internal/envtrust:
     reads: ["**/*.go", "cmd/**", "internal/**", "pkg/**"]
     why: "lookpath_class sweeps every .go file through sweepwalk.GoFiles; routing_completeness and execution_round8 read pkg/internal/cmd and named vendored sources; plus paths named literally in routing_completeness_test.go"

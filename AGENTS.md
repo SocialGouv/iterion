@@ -78,7 +78,7 @@ interactive sessions).
 5. **Views are additive** — read models over execution and git, never a
    second source of truth.
 
-**Backend parity:** `claw` is the only harness; `claude_code` is a frozen
+**One harness:** `claw` is the only harness; `claude_code` is a frozen
 bridge until v9: nothing new is wired for it, a capability it lacks is
 typed-refused ([ADR-178](docs/adr/178-claw-is-the-only-harness.md)).
 

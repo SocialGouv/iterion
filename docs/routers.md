@@ -32,7 +32,7 @@ LLM routers accept additional properties:
 ```iter fragment
 router fix_router:
   mode: llm
-  model: "anthropic/claude-sonnet-4-6"   # or backend: "claude_code"
+  model: "anthropic/claude-sonnet-4-6"   # backend: "claw" pins the harness
   provider: "anthropic"                  # optional credential route/fallback chain
   system: routing_prompt                  # optional prompt ref
   user: user_prompt                       # optional prompt ref
@@ -235,7 +235,8 @@ dsl: 2
 
 router fix_router:
   mode: llm
-  backend: "claude_code"
+  backend: "claw"
+  model: "anthropic/claude-sonnet-4-6"
   system: routing_prompt
   multi: true
 

@@ -19,7 +19,7 @@ September 11, 2026 · Capabilities, use cases and limitations of the reviewed ve
 
 > **Status key.** ✅ Documented in the reviewed version. 🟡 Available with a material restriction on backend, deployment, scope or activation. 🧩 A method supplied as a bot using engine capabilities. Deferred work is listed separately and excluded from the total.
 >
-> **Evidence.** Documentation review and targeted code inspection: 139 criteria at commit `bbc1ddc7844b81582b6dfc4d0b7f381680bb284b`, plus connector criterion X09 at `603d2a1e3314252dd2995e3bfaa4a7394e13093b`; no execution tests were performed for this inventory. A checkmark does not imply parity across backends, managed availability or certified reliability. The project describes itself as experimental. [current-state]
+> **Evidence.** Documentation review and targeted code inspection: 139 criteria at commit `bbc1ddc7844b81582b6dfc4d0b7f381680bb284b`, plus connector criterion X09 at `603d2a1e3314252dd2995e3bfaa4a7394e13093b` and the backend wording of B01, B06 and B11 at `20e4d6bfb4e8e24e958ec594ae5a1103f08ff7b7`; no execution tests were performed for this inventory. A checkmark does not imply parity across backends, managed availability or certified reliability. The project describes itself as experimental. [current-state]
 
 ## ⭐ Capabilities to explore
 
@@ -97,17 +97,17 @@ These categories help you assess fit. Their presence in Iterion does not establi
 
 | ID | Feature | Status | Usage and scope |
 |---|---|:---:|---|
-| <a id="b01"></a>B01 | **Six execution backends** | 🟡 | `claw`, `claude_code`, `pi`, `codex`, `kimi`, `grok`, with different capabilities and support levels. [backends] [delegation] |
+| <a id="b01"></a>B01 | **One harness, with legacy CLI bridges** | 🟡 | `claw` is the only harness; `claude_code` is a frozen subscription bridge until v9, and `pi`, `codex`, `kimi`, `grok` and `opencode` are deprecated and retire in v8. Each runs until its retirement ships, with different capabilities and support levels. [claw-only] |
 | <a id="b02"></a>B02 | **Model and backend selection per node** | ✅ | Mix executors in one workflow, select the model independently of the backend and apply launch overrides. [backends] |
 | <a id="b03"></a>B03 | **Provider or credential fallback** | 🟡 | Configurable fallback chains when the initial access is unsuitable; changes should remain observable. [backends] |
 | <a id="b04"></a>B04 | **Cross-backend fallback and skip routes** | 🟡 | Declare a fallback executor or a workflow-defined `skip` route; prerequisites are validated. Codex is excluded from the first cross-backend fallback version. [backends] |
-| <a id="b05"></a>B05 | **Fresh, inherited or forked sessions** | 🟡 | Choose conversational continuity between steps; session resume and fork are not wired for Kimi/Grok. [dsl] [delegation] |
-| <a id="b06"></a>B06 | **Persistent sessions on node re-entry** | 🟡 | `session: persist` reuses a node's conversation in a loop; supported on Claude Code, pi and Codex along the main workflow path. [session-persist] |
+| <a id="b05"></a>B05 | **Fresh, inherited or forked sessions** | 🟡 | Choose conversational continuity between steps; resume and fork by session id are wired on the claude_code bridge and inert on claw (a claw node keeps its own conversation with session: persist); they are not wired for Kimi/Grok. [dsl] [delegation] |
+| <a id="b06"></a>B06 | **Persistent sessions on node re-entry** | 🟡 | `session: persist` reuses a node's conversation in a loop; supported on claw, Claude Code, pi and Codex along the main workflow path. [session-persist] [persist-code] |
 | <a id="b07"></a>B07 | **Artifact-only handoff** | ✅ | `artifacts_only` passes the useful result without carrying the previous step's conversation history. [dsl] |
 | <a id="b08"></a>B08 | **Context compaction** | 🟡 | Configurable threshold and retention of recent exchanges; depends on the executor and can support error recovery. [dsl] [run-recovery] |
 | <a id="b09"></a>B09 | **Behavior dials** | ✅ | Qualitative or numeric prompt settings for depth, caution, style and more. They guide the model without enforcing permissions or guaranteeing quality. [cursors] |
 | <a id="b10"></a>B10 | **Reasoning effort settings** | 🟡 | Choose `reasoning_effort` per node or through input data; levels adapt to model and backend support, independently of behavior dials. [ultracode] [effort-code] |
-| <a id="b11"></a>B11 | **Sub-agents and workflows created within a node** | 🟡 | `ultracode` enables dynamic orchestration on claw and Claude Code depending on model, harness and tools; separate from declared fan-out and sub-bots. Pi does not provide this capability. [ultracode] [subagents-code] [pi-code] |
+| <a id="b11"></a>B11 | **Sub-agents and workflows created within a node** | 🟡 | `ultracode` enables dynamic orchestration on claw (and on the Claude Code bridge) depending on model and tools; separate from declared fan-out and sub-bots. Pi, deprecated, does not provide this capability. [ultracode] [subagents-code] [pi-code] |
 
 </div>
 
@@ -629,6 +629,7 @@ The short references above resolve to the following documents and files.
 [browser-pane]: https://github.com/SocialGouv/iterion/blob/bbc1ddc7844b81582b6dfc4d0b7f381680bb284b/docs/browser-pane.md
 [bundles]: https://github.com/SocialGouv/iterion/blob/bbc1ddc7844b81582b6dfc4d0b7f381680bb284b/docs/bundles.md
 [byok]: https://github.com/SocialGouv/iterion/blob/bbc1ddc7844b81582b6dfc4d0b7f381680bb284b/docs/byok.md
+[claw-only]: https://github.com/SocialGouv/iterion/blob/20e4d6bfb4e8e24e958ec594ae5a1103f08ff7b7/docs/adr/178-claw-is-the-only-harness.md
 [cli-reference]: https://github.com/SocialGouv/iterion/blob/bbc1ddc7844b81582b6dfc4d0b7f381680bb284b/docs/cli-reference.md
 [cloud-architecture]: https://github.com/SocialGouv/iterion/blob/bbc1ddc7844b81582b6dfc4d0b7f381680bb284b/docs/cloud-architecture.md
 [cloud-git]: https://github.com/SocialGouv/iterion/blob/bbc1ddc7844b81582b6dfc4d0b7f381680bb284b/docs/adr/068-persist-run-diff-content-for-cloud-panels.md
@@ -673,6 +674,7 @@ The short references above resolve to the following documents and files.
 [outcome-router]: https://github.com/SocialGouv/iterion/blob/bbc1ddc7844b81582b6dfc4d0b7f381680bb284b/docs/outcome-router.md
 [pause-code]: https://github.com/SocialGouv/iterion/blob/bbc1ddc7844b81582b6dfc4d0b7f381680bb284b/pkg/runview/service_control.go
 [permissions]: https://github.com/SocialGouv/iterion/blob/bbc1ddc7844b81582b6dfc4d0b7f381680bb284b/docs/permissions.md
+[persist-code]: https://github.com/SocialGouv/iterion/blob/20e4d6bfb4e8e24e958ec594ae5a1103f08ff7b7/pkg/backend/model/executor_persist.go
 [persisted-formats]: https://github.com/SocialGouv/iterion/blob/bbc1ddc7844b81582b6dfc4d0b7f381680bb284b/docs/persisted-formats.md
 [pi-code]: https://github.com/SocialGouv/iterion/blob/bbc1ddc7844b81582b6dfc4d0b7f381680bb284b/pkg/backend/delegate/pi.go
 [plugin-code]: https://github.com/SocialGouv/iterion/blob/bbc1ddc7844b81582b6dfc4d0b7f381680bb284b/pkg/plugin/manifest.go

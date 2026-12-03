@@ -314,15 +314,17 @@ workflow gated:
 
 ## 7. Delegation (coding-agent CLIs)
 
-Pin `backend` to run the node through an external coding-agent CLI instead of
-leaving executor selection to credential detection. `claude_code`, `codex`,
-`pi`, `kimi`, `grok`, and `opencode` are supported delegates; all but `claude_code` are
-explicit opt-ins. A separate `model:` pin is optional and does not select the
-backend.
+An implementer runs on `claw`, the only harness
+([ADR-178](../adr/178-claw-is-the-only-harness.md)): pin `backend: "claw"`
+rather than leaving executor selection to credential detection, which still
+prefers the `claude_code` bridge where its OAuth is present. The node's
+`tools:` list is its whole tool surface. A separate `model:` pin does not
+select the backend.
 
 ```iter fragment
 agent implementer:
-  backend: "claude_code"
+  backend: "claw"
+  model: "anthropic/claude-sonnet-4-6"
   input: task_input
   output: task_output
   system: impl_system
@@ -333,12 +335,12 @@ agent implementer:
 ```
 
 **Key points:**
-- `backend: "claude_code"`, `codex`, `pi`, `kimi`, `grok`, and `opencode` select supported coding-agent CLIs with different capability boundaries. For an in-process review, set both `backend: "claw"` and a model such as `model: "openai/gpt-5.4-mini"`.
+- Delegation to an external coding-agent CLI is a legacy bridge: `claude_code` is frozen until v9, and `codex`, `pi`, `kimi`, `grok` and `opencode` are deprecated and retire in v8. A node still on one moves to `claw` through `fallbacks:` or a per-node override.
 - Delegation supports `interaction` (forwarding human input to the subprocess)
 - `readonly: true` marks the node as non-mutating for workspace safety
 - Multiple mutating delegates cannot run in parallel (workspace safety constraint)
 - A `tools:` list uses the snake_case built-in names; it constrains `claw`
-  and is inert on CLI backends, which keep their full native toolset
+  and is inert on the CLI bridges, which keep their full native toolset
 
 ---
 
@@ -380,9 +382,11 @@ judge verify:
   output: verify_output
 
 agent fixer:
-  backend: "claude_code"
+  backend: "claw"
+  model: "${MODEL:-anthropic/claude-sonnet-4-6}"
   input: fix_input
   output: fix_output
+  tools: [read_file, file_edit, write_file, bash, glob, grep]
 
 workflow ci_fix:
   entry: fixer
@@ -416,11 +420,28 @@ workflow ci_fix:
 
 Fork a session to let multiple readonly agents extract information without consuming the parent session.
 
+This pattern runs on the `claude_code` bridge, frozen until v9
+([ADR-178](../adr/178-claw-is-the-only-harness.md)): cross-node
+`session: fork` is a claw gap. A claw node returns no `_session_id` (only
+`session: persist` keeps a claw conversation), so a forked claw node runs a
+fresh session and logs that it did. On claw, hand the readers what they need
+through the worker's output instead.
+
 ```iter
 dsl: 2
 
+prompt work_user:
+  Implement the change described in TASK.md.
+
+prompt summary_user:
+  Summarize the change you just made in three bullets.
+
+prompt commit_user:
+  Propose a conventional commit message for the change you just made.
+
 agent worker:
   backend: "claude_code"
+  user: work_user
   session: fresh
   tools: [read_file, file_edit, write_file, bash]
 
@@ -429,12 +450,14 @@ router extract_router:
 
 agent summarizer:
   backend: "claude_code"
+  user: summary_user
   session: fork
   readonly: true
   tools: [read_file, glob, grep]
 
 agent commit_namer:
   backend: "claude_code"
+  user: commit_user
   session: fork
   readonly: true
   tools: [read_file, bash]
@@ -444,10 +467,12 @@ workflow fork_extract:
 
   worker -> extract_router
   extract_router -> summarizer with {
-    _session_id: "{{outputs.worker._session_id}}"
+    _session_id: "{{outputs.worker._session_id}}",
+    _session_fingerprint: "{{outputs.worker._session_fingerprint}}",
   }
   extract_router -> commit_namer with {
-    _session_id: "{{outputs.worker._session_id}}"
+    _session_id: "{{outputs.worker._session_id}}",
+    _session_fingerprint: "{{outputs.worker._session_fingerprint}}",
   }
 
   summarizer -> done
@@ -458,6 +483,10 @@ workflow fork_extract:
 - `session: fork` creates a non-consuming fork of the parent session
 - `readonly: true` allows multiple agents to read in parallel without workspace safety conflicts
 - `_session_id` is passed via `with` to specify which session to fork from
+- `_session_fingerprint` travels beside it: the bridge forks only a session whose
+  provider it can match, and starts the reader fresh (with a warning) when the
+  parent's fingerprint is missing
+- every node carries a `user:` prompt — the bridge refuses an empty one
 
 ---
 

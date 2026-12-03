@@ -109,9 +109,10 @@ Use one of the six session modes:
 fresh | inherit | inherit_if_available | fork | artifacts_only | persist
 ```
 
-`persist` resumes this node's own last CLI session on re-entry (packed
-StateRef, ADR-089). It is not inherit-from-parent. Trunk-only (C243).
-Supported backends: `claude_code`, `pi`, `codex`.
+`persist` resumes this node's own last conversation on re-entry (ADR-089):
+on `claw` a compacted message envelope in the run's store, on a CLI bridge
+its packed session. It is not inherit-from-parent. Trunk-only (C243).
+Supported backends: `claw`, `claude_code`, `codex`, `pi`.
 
 Use one of the six interaction values:
 

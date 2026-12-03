@@ -160,10 +160,12 @@ See [resume.md](resume.md), [human-in-the-loop.md](human-in-the-loop.md), and
 [`pkg/backend/model`](../pkg/backend/model/) supplies the production executor.
 It resolves launch overrides and node/workflow defaults, then dispatches to:
 
-- `claw`, the in-process multi-provider client with native Iterion tools;
-- `claude_code`, the recommended external CLI agent for implementation work;
-- the generic CLI-agent seam used by Kimi Code, Grok Build, OpenCode and `pi`;
-- the Codex CLI delegate through the pinned Agent SDK.
+- `claw`, the in-process multi-provider client with native Iterion tools —
+  the only harness ([ADR-178](adr/178-claw-is-the-only-harness.md));
+- the legacy CLI bridge, until each retirement ships: `claude_code`, frozen
+  until v9; the generic CLI-agent seam used by Kimi Code, Grok Build,
+  OpenCode and `pi`, and the Codex CLI delegate through the pinned Agent SDK,
+  deprecated and retiring in v8.
 
 MCP servers, board capabilities, tool policies, permission checks, secret
 resolution, command-output rewriters, and cost hooks are assembled around the

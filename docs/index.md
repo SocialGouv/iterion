@@ -33,7 +33,7 @@ features:
     linkText: Learn the DSL
   - icon: 🤝
     title: Multi-agent, multi-model
-    details: Mix providers and backends per node — a plan from one model reviewed by another. Claude Code, in-process claw, `pi`, Kimi, and Grok, with credential auto-detection.
+    details: Mix providers and models per node — a plan from one model reviewed by another — on claw, the in-process harness, with credential auto-detection.
     link: /backends
     linkText: Backends & routing
   - icon: 🛡️
@@ -71,10 +71,20 @@ features:
 ## ✨ See it
 
 A `.bot` is a readable graph. Here's a plan → implement → review loop that keeps
-fixing until a judge approves — declarative, versioned, re-runnable:
+fixing until a judge approves, three rounds at most — declarative, versioned,
+re-runnable:
 
 ```iter
 dsl: 2
+
+vars:
+  request: string
+
+schema work:
+  text: string
+
+schema feedback:
+  notes: string
 
 schema verdict:
   approved: bool
@@ -83,31 +93,57 @@ schema verdict:
 prompt plan_system:
   Turn the request into a concrete plan: files, steps, constraints.
 
+prompt plan_user:
+  {{vars.request}}
+
 prompt implement_system:
-  Implement the plan, then run the tests.
+  Implement the plan, then run the tests. Address the review notes, if any.
+
+prompt implement_user:
+  Plan: {{outputs.plan.text}}
+  Review notes: {{input.notes}}
 
 prompt review_system:
   Approve only if the change is complete and the tests pass.
 
+prompt review_user:
+  Request: {{vars.request}}
+  Plan: {{outputs.plan.text}}
+  Report: {{outputs.implement.text}}
+
 agent plan:
   model: "anthropic/claude-sonnet-4-6"
+  output: work
   system: plan_system
+  user: plan_user
 
 agent implement:
-  backend: "claude_code"
+  backend: "claw"
+  model: "anthropic/claude-sonnet-4-6"
+  input: feedback
+  output: work
   system: implement_system
+  user: implement_user
+  tools: [read_file, file_edit, write_file, bash, glob, grep]
 
 judge review:
   model: "anthropic/claude-sonnet-4-6"
   output: verdict
   system: review_system
+  user: review_user
+  tools: [read_file, glob, grep]
 
 workflow ship_it:
   entry: plan
-  plan -> implement
+  plan -> implement with {
+    notes: "none yet"
+  }
   implement -> review
-  review -> implement when not approved as fix(3)
+  review -> implement when not approved as fix(3) with {
+    notes: "{{outputs.review.notes}}"
+  }
   review -> done when approved
+  review -> fail
 ```
 
 … which compiles to this graph and runs it — in parallel where it can, with
@@ -118,6 +154,7 @@ flowchart LR
   P(["📝 plan"]) --> I["🤖 implement"] --> R{"⚖️ review"}
   R -->|"✅ approved"| D(["🏁 done"])
   R -->|"🔁 fix · max 3"| I
+  R -->|"❌ still rejected"| F(["⛔ fail"])
 ```
 
 Design it on the canvas or edit the source — both stay in sync in the

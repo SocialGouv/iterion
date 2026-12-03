@@ -80,7 +80,7 @@ Violations:
 1. A `skills/<topic>.md` (or `skills/lang-<id>.md`) holds the
    stack-specific knowledge — how to detect the stack, which
    scanners/commands to run, how to read the results.
-2. An adaptive agent node (claude_code or claw, agentic base restored —
+2. An adaptive agent node (claw, agentic base restored —
    see "System-prompt composition" in
    [fallbacks-and-parity.md](../backends/fallbacks-and-parity.md)) reads the matching skill and
    runs the right commands for the repo in front of it.

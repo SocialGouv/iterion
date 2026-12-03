@@ -1,23 +1,31 @@
 # 🤝 Backends and credential auto-detection
 
-A backend is the executor iterion routes a node to — either the in-process
-provider client and Iterion-native tool loop, or a coding-agent CLI with its
-own tool loop — and one workflow can mix them per node. `model:` is an
-independent wire-model pin, not a request for a particular backend. Iterion
-ships seven: `claw` (in-process LLM SDK),
-`claude_code` (Claude Code CLI), `pi` (pi coding agent), `kimi` (Kimi Code
-CLI), `grok` (Grok Build CLI), `opencode` (OpenCode CLI) and `codex` (Codex
-CLI). It auto-detects whatever credentials you already have signed in: the
-default preference order is `claude_code` then `claw`; the other five require
-an explicit opt-in. This page documents the resolution chain, credentials,
-support boundaries, and overrides.
+A backend is the executor iterion routes a node to. **`claw` is the only
+harness** ([ADR-178](adr/178-claw-is-the-only-harness.md)): the in-process
+provider client and Iterion-native tool loop every new capability lands on.
+The other six registered backends drive another vendor's coding-agent CLI with
+its own tool loop, and they are a **legacy bridge**, not a choice of peers:
+`claude_code` (Claude Code CLI) is a **frozen bridge** that keeps serving the
+Claude subscription until it retires in v9, and `codex`, `pi`, `kimi`, `grok`
+and `opencode` are **deprecated** — their retirement in the v8 pruning release
+is decided, with a typed refusal that names the remedy. Until a retirement
+ships, the backend still runs; the record's
+[decided-and-executed table](adr/178-claw-is-the-only-harness.md#decided-and-executed)
+says which. `model:` is an independent wire-model pin, not a request for a
+particular backend. A node that names no backend is resolved from the
+credentials the host has signed in, and today's default preference order is
+still `claude_code` then `claw` (an unset backend resolves to claw only in the
+v9 train, with the consent of
+[#3461](https://github.com/SocialGouv/iterion/issues/3461)); write
+`backend: claw` to choose the harness. This page documents the resolution
+chain, credentials, support boundaries, and overrides.
 
 ```mermaid
 flowchart LR
   MODEL["model: (optional wire-model pin)"] -.-> NODE{"🧠 Workflow node"}
   NODE --> RESOLVE{"backend: pin / workflow / env / credential detection"}
-  RESOLVE -->|"claw"| DIRECT(["⚡ In-process provider client<br/>+ Iterion-native tools"])
-  RESOLVE -->|"claude_code · codex · pi · kimi · grok · opencode"| CLI[["🛠️ Delegated coding-agent CLI<br/>+ its own tool loop"]]
+  RESOLVE -->|"claw, the only harness"| DIRECT(["⚡ In-process provider client<br/>+ Iterion-native tools"])
+  RESOLVE -.->|"legacy bridge: claude_code (frozen) · codex · pi · kimi · grok · opencode (deprecated)"| CLI[["🛠️ Delegated coding-agent CLI<br/>+ its own tool loop"]]
 ```
 
 > **Cloud BYOK.** The auto-detection below is the *host/env* path. In
@@ -35,31 +43,34 @@ into a 🟢, live in [state-of-the-art.md](state-of-the-art.md#backends--only-tw
 
 | Backend | Proven | Status | Selection |
 |---|---|---|---|
-| `claw` | 🟢 | Recommended in-process backend for direct provider calls and native Iterion tools. anthropic + openai validated; bedrock/vertex/foundry ship but are **untested**. | Automatic or explicit. |
-| `claude_code` | 🟢 | Recommended CLI-agent backend for implementation work and Claude subscription/OAuth use. | Automatic when Claude Code OAuth is detected, or explicit. |
-| `pi` | 🟠 | Supported, with iterion's permission gate. Reaches ~36 providers and reports a provider-computed cost. Runs a long-lived `--mode rpc` session by default — tool events, native steering, authoritative accounting, pre-flight handshake (`ITERION_PI_MODE=print` rolls back). Permission gate, ask_user, board capabilities and workflow-declared MCP servers (all three transports — streamable http, legacy sse, stdio) work via an embedded extension, which loads on the **rpc transport only**: a node declaring `permission:` is refused under `ITERION_PI_MODE=print` rather than run ungated. | Explicit only. |
-| `kimi` | 🟠 | Supported through the generic CLI-agent protocol, with iterion's permission gate in **`deny` only** — an external `PreToolUse` hook can hard-block a call but cannot pause the run for `ask`, so `ask` is refused at compile time (C176). A gated node needs an unsandboxed run — `sandbox: none` on the workflow, or `--sandbox none` (C136 warns) — and session resume/fork is not wired. | Explicit only. |
-| `grok` | 🟠 | Same generic CLI-agent protocol, and the same **`deny`-only** gate, `sandbox: none` requirement and unwired session resume/fork. | Explicit only. |
-| `opencode` | 🟠 | Supported through the generic CLI-agent protocol (`opencode run --format json [-m provider/model[#variant]]`, prompt on stdin). Multi-provider, reports a provider-computed cost, and carries a reasoning-effort dial. **Cannot enforce iterion's permission gate at all** — neither `ask` nor `deny` — so a gated node is refused at compile time (C176) and typed (`CAPABILITY_UNSUPPORTED`) at dispatch; `interaction: async` is refused by C267 and a synchronous `interaction:` warned as inert (C271); session resume/fork is wired (`--session <id>` / `--fork=true`) but `session: persist` and MCP forwarding are not; and a workspace carrying `.opencode/plugin[s]/` is **refused** unless `ITERION_OPENCODE_TRUST_PROJECT=1`. | Explicit only. |
-| `codex` | 🟠 | Supported Codex CLI backend. Uses Codex's native tool loop and sandbox; see its capability boundaries below. | Per-node/workflow opt-in, or explicit addition to `ITERION_BACKEND_PREFERENCE`. |
+| `claw` | 🟢 | **The only harness** (ADR-178): direct provider calls and native Iterion tools; every new capability lands here. anthropic + openai validated; bedrock/vertex/foundry ship but are **untested**. | Explicit (`backend: claw`), or automatic when detection picks it. |
+| `claude_code` | 🟢 | **Frozen bridge** until v9 (ADR-178): keeps serving the Claude subscription it is declared for, gains no capability and no knob; a capability it lacks is refused with a typed diagnostic. | Automatic when Claude Code OAuth is detected, or explicit. |
+| `pi` | 🟠 | **Deprecated** — retires in v8 (ADR-178). Supported, with iterion's permission gate. Reaches ~36 providers and reports a provider-computed cost. Runs a long-lived `--mode rpc` session by default — tool events, native steering, authoritative accounting, pre-flight handshake (`ITERION_PI_MODE=print` rolls back). Permission gate, ask_user, board capabilities and workflow-declared MCP servers (all three transports — streamable http, legacy sse, stdio) work via an embedded extension, which loads on the **rpc transport only**: a node declaring `permission:` is refused under `ITERION_PI_MODE=print` rather than run ungated. | Explicit only. |
+| `kimi` | 🟠 | **Deprecated** — retires in v8 (ADR-178). Supported through the generic CLI-agent protocol, with iterion's permission gate in **`deny` only** — an external `PreToolUse` hook can hard-block a call but cannot pause the run for `ask`, so `ask` is refused at compile time (C176). A gated node needs an unsandboxed run — `sandbox: none` on the workflow, or `--sandbox none` (C136 warns) — and session resume/fork is not wired. | Explicit only. |
+| `grok` | 🟠 | **Deprecated** — retires in v8 (ADR-178). Same generic CLI-agent protocol, and the same **`deny`-only** gate, `sandbox: none` requirement and unwired session resume/fork. | Explicit only. |
+| `opencode` | 🟠 | **Deprecated** — retires in v8 (ADR-178). Supported through the generic CLI-agent protocol (`opencode run --format json [-m provider/model[#variant]]`, prompt on stdin). Multi-provider, reports a provider-computed cost, and carries a reasoning-effort dial. **Cannot enforce iterion's permission gate at all** — neither `ask` nor `deny` — so a gated node is refused at compile time (C176) and typed (`CAPABILITY_UNSUPPORTED`) at dispatch; `interaction: async` is refused by C267 and a synchronous `interaction:` warned as inert (C271); session resume/fork is wired (`--session <id>` / `--fork=true`) but `session: persist` and MCP forwarding are not; and a workspace carrying `.opencode/plugin[s]/` is **refused** unless `ITERION_OPENCODE_TRUST_PROJECT=1`. | Explicit only. |
+| `codex` | 🟠 | **Deprecated** — retires in v8 (ADR-178); the ChatGPT subscription stays reachable on claw through `chatgpt_forfait`. Codex CLI backend. Uses Codex's native tool loop and sandbox; see its capability boundaries below. | Per-node/workflow opt-in, or explicit addition to `ITERION_BACKEND_PREFERENCE`. |
 
-### Parity doctrine: `claw` ↔ `claude_code`
+### Doctrine: `claw` is the only harness
 
-These two are not alternatives at different tiers — they are meant to be
-**feature-paritary and interchangeable on the same node**. `claude_code` is
-the more stable, mature harness today; `claw` is the in-process twin that
-reaches every provider the registry knows (including providers the CLI
-cannot speak to). The settled rules:
+`claw` is the harness iterion builds on, and the CLI delegates are a bridge
+off which nodes move — not a second tier to pick from
+([ADR-178](adr/178-claw-is-the-only-harness.md),
+[philosophy.md](philosophy.md#backend-doctrine--claw-is-the-only-harness-pre-arbitrated)).
+The settled rules:
 
 - A claw gap, error or limitation found in real use is a **claw-code-go
   backlog item, not a disqualification**: fix the harness first, then
   re-judge the model that ran on it.
 - Engine capabilities (credentials, fingerprints/meters, permission gate,
-  session resume, events) must land on **both** backends — or refuse with
-  a typed diagnostic on the one that cannot honour them yet.
-- Run-level `fallback` and per-node overrides are the switching mechanism;
-  every production switch doubles as a parity measurement, so switches
-  stay observable (events carry the backend and the served model).
+  session resume, events) land on **claw**. `claude_code` keeps what it
+  already had and gains nothing: a capability it lacks is **refused there
+  with a typed diagnostic**, never left to work silently on one backend
+  only. A gap met on `claude_code` is answered by moving the node to claw.
+- Run-level `fallback`, `fallbacks:` routes and per-node overrides are how a
+  node moves off a retiring backend; every production switch measures what
+  the move costs, so switches stay observable (events carry the backend and
+  the served model).
 
 #### PDFs on `read_file` (claw)
 
@@ -71,8 +82,8 @@ extraction runs under a DOCUMENT-WIDE inflation budget equal to the
 read ceiling (64 MiB): zlib holds ~1000:1, so a compressed bomb — or
 many small streams summing to one — fails the read with an explicit
 `ErrBudgetExceeded` instead of allocating. claude_code reads PDFs
-natively; this is the same capability wired on claw (the parity
-doctrine above). The run's scratch is a READ root of claw's
+natively; this is the same capability wired on claw, the harness
+(the doctrine above). The run's scratch is a READ root of claw's
 `read_file`/`glob`/`grep`/`read_image` beside the workspace
 (#2650 — a bot's agents must read the briefs the run itself wrote
 there, as claude_code's unbounded `Read` does); other attachment paths
@@ -168,9 +179,11 @@ from a plausible one (#1417). The cells:
   this backend with a warning: the run goes through, degraded (e.g. a
   sync `interaction:` whose pause can never fire), and the author sees
   it before launch.
-- **unwired (gap)** — no code path **and** no diagnostic guards it: the
-  parity rule above ("wired — or typed-refused — for the other") is not
-  yet honoured. Each one is a gap a session can pick up.
+- **unwired (gap)** — no code path **and** no diagnostic guards it. On
+  `claw` it is a gap to close. On the frozen `claude_code` bridge a gap may
+  move only toward a typed refusal, never to a new wiring; on the five
+  deprecated backends it stays as it is until the backend retires. Either
+  way, a node that needs the capability moves to `claw`.
 - **unwired (no image)** — a variant of the gap above: the code path is
   there, but no image iterion publishes ships the CLI, so the capability
   cannot be reached from a sandboxed run at all. The gap is the image's
@@ -392,8 +405,11 @@ The citations, per cell that is not self-evident from the table:
   `TestLive_Feat_Cursors` asserts the reviewer's output against its
   schema (`task test:live`). Permission `ask`:
   `TestLive_Feat_Permission_Ask`, the run lands `paused_waiting_human`
-  (`task test:live:feat:permission-ask`). Fork:
-  `TestLive_Feat_Fork` (`task test:live:feat:fork`). Tool events:
+  (`task test:live:feat:permission-ask`). Run fork — a RUN fork, not a
+  session fork: `TestLive_Feat_Fork` forks a finished claw run at a
+  node/turn through `runview.Service.Fork` (what `iterion fork` drives) and
+  asserts a distinct, resumable child run (`task test:live:feat:fork`).
+  Tool events:
   `TestLive_ClawToolCoverage` (`task test:live:coverage`). Cost: the
   metered figure crosses a $0.0001 cap and fires `budget_exceeded`
   (`TestLive_Feat_Budget`, `task test:live:feat:budget`) — the budget
@@ -406,9 +422,15 @@ The citations, per cell that is not self-evident from the table:
   must-dispatch list — a run where the tool never fires, or never
   succeeds, fails — and asserts the human's answer round-trips through
   the model into the node's output schema (`task test:live:coverage`).
-  Claw's session *resume*
-  (conversation rehydration) is wired but not live-asserted; only the
-  fork half of its cell is proven.
+  Claw's session column speaks of runs, not sessions: `proven (fork)` is
+  that run fork and nothing more, and `unknown (resume)` is a resumed run's
+  conversation rehydration, wired but not live-asserted. Resume and fork
+  by session id are **inert** on claw (the registry's `session-id-resume`
+  cell): a claw node returns no `_session_id`, so a `session: inherit` or
+  `session: fork` node downstream runs a fresh session and logs that it
+  did. A claw node keeps its own conversation across visits with
+  `session: persist`; a reader that needs what an upstream claw node
+  learned gets it through that node's output.
 - **claude_code.** Two cells are proven. Session resume:
   `TestLive_Lite_SessionInheritValidation`
   (`task test:live:session-inherit`) requires `fix._session_id ==
@@ -501,11 +523,17 @@ The citations, per cell that is not self-evident from the table:
   `interaction: async` (`ask_user_async`) is refused outright for
   codex/kimi/grok/opencode (C267).
 
-The open parity gaps, in one list: codex/kimi/grok/opencode MCP
-servers; kimi/grok session resume/fork (silent, unguarded); opencode's
-`session: persist` (no packer for its SQLite session store); pi's print-mode
-runtime refusals without diagnostic codes; and every `unknown` cell,
-which is one live e2e away from proven.
+The unwired cells, in one list — all on the five deprecated backends, where
+they stay as they are until the backend retires, and a node that needs one
+moves to `claw`: codex/kimi/grok/opencode MCP servers; kimi/grok session
+resume/fork (silent, unguarded); opencode's `session: persist` (no packer
+for its SQLite session store); pi's print-mode runtime refusals without
+diagnostic codes. A gap found on the frozen `claude_code` bridge moves only
+to a typed refusal ([ADR-178](adr/178-claw-is-the-only-harness.md)).
+
+The `unknown` cells are another list: wired, not unwired, and each one live
+e2e away from proven. On `claw` that e2e is worth paying; on a bridge or a
+deprecated backend an unknown is not a reason to stay there.
 
 ## Ambient context (ADR-119) — what a node inherits besides its prompt
 
@@ -786,6 +814,15 @@ Code OAuth file — that path uses the user's "forfait" subscription
 instead of metered API calls. Without OAuth, `claw` is preferred:
 same auth (ANTHROPIC_API_KEY) but in-process and faster.
 
+This order is today's resolution, not a recommendation: `claw` is the only
+harness and `claude_code` a frozen bridge
+([ADR-178](adr/178-claw-is-the-only-harness.md)), and the order keeps
+preferring the bridge only until an unset backend resolves to claw — in the
+v9 train, with the consent of
+[#3461](https://github.com/SocialGouv/iterion/issues/3461), because the move
+changes what a subscription run costs. Write `backend: claw` (or
+`ITERION_BACKEND_PREFERENCE=claw`) to choose the harness now.
+
 > 💳 **On `claw` (and `pi`), the Claude Code subscription bills to *extra
 > usage*, not to your plan.** `claw` authenticates with the subscription OAuth
 > token (set `ANTHROPIC_AUTH_TOKEN` to the `claudeAiOauth.accessToken`
@@ -816,8 +853,8 @@ Set `ITERION_BACKEND_PREFERENCE` to a comma-separated list:
 # Prefer claw even when Claude Code OAuth is present
 export ITERION_BACKEND_PREFERENCE='claw,claude_code'
 
-# Only use codex (must be explicitly listed)
-export ITERION_BACKEND_PREFERENCE='codex'
+# Only ever auto-select the harness, never a CLI delegate
+export ITERION_BACKEND_PREFERENCE='claw'
 ```
 
 Backends omitted from the list are never auto-selected, even if
@@ -1606,7 +1643,7 @@ its `backend:` or `provider:`. A node whose backend resolves to claw (named,
 or picked by auto-detection) and that carries no vendor `provider:` hint
 runs the gateway on claw. Any other — pinned to a CLI backend by its own
 `backend:` or the workflow's `default_backend:`, or carrying a vendor hint —
-is refused the gateway model (the parity rule above) and walks to its own
+is refused the gateway model (the doctrine above) and walks to its own
 fallbacks: the gateway never serves it. A cell pinning `backend: claw` as
 well moves a node whose only obstacle is its CLI backend, and claw keeps
 only the tools the node declares. A node with both a CLI backend and a
@@ -2534,6 +2571,12 @@ actually make calls.
 
 ### `claude_code`
 
+> 🧱 **Legacy bridge.** `claude_code` is a frozen bridge until v9: it keeps
+> serving the Claude subscription, gains no capability and no knob, and a
+> capability it lacks is refused with a typed diagnostic. See [the doctrine](#doctrine-claw-is-the-only-harness) and
+> [ADR-178](adr/178-claw-is-the-only-harness.md); a new capability lands on
+> [`claw`](#claw), and the remedy for a gap here is moving the node there.
+
 | Credential | Source |
 |---|---|
 | OAuth (forfait) | **macOS:** the `Claude Code-credentials` item in the Keychain (where Claude Code 2.x stores it by default — no file is written). **Linux/WSL:** `$CLAUDE_CONFIG_DIR/.credentials.json` (default `~/.claude/.credentials.json`; non-hidden `credentials.json` also accepted) |
@@ -3067,7 +3110,7 @@ stay out of a child's set — no grandchildren, and no server reached on the
 model's word. An embedding that wires no runner still earns the typed
 refusal `backend "claw" cannot serve the agent tool (subagents)`, naming
 this backend's native `Agent` tool (legacy name `Task`) as the way out;
-that is the typed-refused half of the parity rule, and no compile-time
+that is a typed refusal, as the doctrine asks, and no compile-time
 diagnostic predicts it, since the compiler cannot know which host will
 build the registry.
 
@@ -3089,6 +3132,12 @@ narrowing the child, and the resolution reported in the tool result, while a
 (`e2e/testdata/live/ledger.json`).
 
 ### `codex`
+
+> 🧱 **Legacy bridge.** `codex` is deprecated: it retires in the v8 pruning
+> release, refused with a typed diagnostic. The ChatGPT subscription stays
+> reachable on claw through `chatgpt_forfait` (OAuth kind `codex`). See [the doctrine](#doctrine-claw-is-the-only-harness) and
+> [ADR-178](adr/178-claw-is-the-only-harness.md); a new capability lands on
+> [`claw`](#claw), and the remedy for a gap here is moving the node there.
 
 The Codex backend delegates to the installed Codex CLI through the pinned Agent
 SDK and uses the CLI's own authentication and native tool loop.
@@ -3178,7 +3227,7 @@ Other backends ignore `full_access` (they do not impose the codex sandbox).
 > **Outer-sandbox limitation:** the pinned Codex Agent SDK cannot yet route its
 > subprocess through Iterion's Docker/Kubernetes command builder. Iterion fails
 > such a node explicitly instead of silently launching the CLI on the host. Set
-> `sandbox: none` to rely on Codex's own sandbox, or use `claude_code`/`claw`
+> `sandbox: none` to rely on Codex's own sandbox, or route the node to `claw`
 > when the outer container boundary is required.
 
 #### Image inputs (`images:`)
@@ -3462,6 +3511,12 @@ pragmatic — if OpenAI changes the terms or tightens enforcement, set
 
 ## Third-party agent CLIs (`pi`, `kimi`, `grok`, `opencode`, and the CLI-agent seam)
 
+> 🧱 **Legacy bridge.** `pi`, `kimi`, `grok` and `opencode` are deprecated:
+> they retire in the v8 pruning release, refused with a typed diagnostic, and
+> the generic CLI-agent seam retires with them. See [the doctrine](#doctrine-claw-is-the-only-harness) and
+> [ADR-178](adr/178-claw-is-the-only-harness.md); a new capability lands on
+> [`claw`](#claw), and the remedy for a gap here is moving the node there.
+
 Some agent CLIs have an argument protocol **disjoint from claude-code's**
 Session mode (`--print`, prompt on stdin, `--append-system-prompt`, …), so
 neither `backend: claude_code` nor the per-node `command:` override (which
@@ -3471,8 +3526,9 @@ iterion ships dedicated backends for these as instances of a generic
 [ADR-065](adr/065-dedicated-cli-agent-backend.md)): build the target CLI's
 *own* argv, run with a wall-clock timeout (inside the run's sandbox when
 active), parse stdout into a structured result, retry on no-output /
-network transient. Adding another such CLI is a new protocol *value*, not
-new plumbing.
+network transient. No CLI is added through this seam any more: ADR-178
+retires it in v8 with the four backends it serves, and a future harness comes back
+through `delegate.Backend` and its own record.
 
 ### `pi` (pi coding agent)
 
@@ -3627,7 +3683,10 @@ workflow that depends on those tools.**
   `a -> b` edge does not forward it, so the node silently runs fresh and the
   agent "forgets" the previous conversation. iterion now warns; the fix is
   `a -> b with { _session_id: "{{outputs.a._session_id}}" }`. This is not
-  pi-specific: it applies to every backend.
+  pi-specific: it applies to every backend that resumes by session id. On
+  `claw` that resume is inert — a claw node returns no `_session_id`, so the
+  node runs fresh with the same warning; `session: persist` is how a claw
+  node keeps its conversation.
 
 #### 💳 Subscription credentials bill to *extra usage*
 
@@ -4090,27 +4149,34 @@ The detection result is cached server-side for 30 seconds. Click
 
 ## Workflow-level pinning
 
-To pin a backend across an entire workflow (e.g. force `claude_code`
-even when OAuth is missing, expecting CI to inject it later):
+To pin a backend across an entire workflow (e.g. force `claw` even on a
+host where Claude Code OAuth is present, so detection never picks the
+bridge):
 
 ```iter
 dsl: 2
 
 workflow review:
   entry: reviewer
-  default_backend: "claude_code"   # every node without its own backend: uses it
+  default_backend: "claw"          # every node without its own backend: uses it
   reviewer -> done
 
+prompt review_prompt:
+  Review the working tree and list what would break.
+
 agent reviewer:
-  # inherits backend: claude_code
+  # inherits backend: claw
   model: "anthropic/claude-sonnet-4-6"
+  user: review_prompt
+  tools: [read_file, glob, grep]
 ```
 
-Per-node overrides take precedence:
+Per-node overrides take precedence — for instance a node that stays on the
+subscription bridge until it migrates:
 
 ```iter fragment
 agent reviewer:
-  backend: "claw"
+  backend: "claude_code"
   model: "anthropic/claude-haiku-4-5-20251001"
 ```
 

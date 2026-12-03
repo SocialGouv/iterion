@@ -21,9 +21,9 @@ import (
 //
 // A paragraph is read with its line breaks joined, so a sentence wrapped over
 // two lines is still the sentence it is. A claim in a paragraph that names
-// none of the subjects is out of reach, and so are the other teaching pages
-// (docs/backends.md and its siblings): their sweep is plan unit L0-03, with
-// its own guard.
+// none of the subjects is out of reach. The other teaching pages
+// (docs/backends.md and its siblings) are held by the phrase tripwire of
+// retired_harness_prose_test.go.
 var clawOnlyInterchangeableClaim = regexp.MustCompile(`(?i)\b(?:interchangeab\w*|feature[- ]parit\w*|swappab\w*)`)
 
 // clawOnlySubject is what a paragraph must name for its claim to be about the

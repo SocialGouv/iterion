@@ -49,7 +49,8 @@ pre-arbitrated and shipped:
 
 The shared thesis — *quality comes from the process, not the model* — is
 iterion's product thesis ([philosophy.md](../philosophy.md)): a
-deterministic orchestration engine over interchangeable backends.
+deterministic orchestration engine over interchangeable models, on one
+harness, claw.
 
 ## The imported delta
 

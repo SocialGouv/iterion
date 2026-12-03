@@ -120,10 +120,12 @@ builds its task WITHOUT their tools and the run record carries one
 `refused: true`) — nothing is broken, and a bot whose judgement depends on
 those tools is quietly weaker than the same bot on the operator's host.
 
-Three ways out, in order of preference: route the node to `claude_code` or
-pi, which start the servers inside the container; declare the node's
-`fallbacks:` so the typed refusal walks to such a route; or run that bot with
-`--sandbox none` and say so in the bilan. A node that NAMES one of their
+The fix is on claw, the only harness: starting those servers inside the
+container is [#3491](https://github.com/SocialGouv/iterion/issues/3491). Until
+it lands, run that bot with `--sandbox none` and say so in the bilan. Routing
+the node to a CLI bridge that starts the servers in the container
+(`claude_code`, frozen; pi, deprecated) — directly or through `fallbacks:` —
+is a stopgap that moves the node the wrong way, not a remedy. A node that NAMES one of their
 tools (`tools: [mcp.engine.…]`) is refused at execution rather than degraded,
 so the run fails loudly instead of thinking less — prefer that over hoping.
 Origins and the full table: [sandbox.md § MCP servers under a

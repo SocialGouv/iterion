@@ -97,11 +97,12 @@ extra configuration.
 
 ```iter fragment
 agent implementer:
-  backend: "claude_code"
+  backend: "claw"
   model: "anthropic/claude-opus-4-8"
   reasoning_effort: ultracode
   system: build_system
   user: build_task
+  tools: [read_file, file_edit, write_file, bash, glob, grep]   ## non-empty: `agent` joins it
 ```
 
 Ultracode fits **implementer/agent nodes** that benefit from spawning helpers

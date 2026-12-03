@@ -43,7 +43,7 @@ guards both. See
 [ADR-091](../../adr/091-fallback-skip-route-and-plan-peer-review.md) +
 [docs/backends.md](../../backends.md).
 
-**Auto-detection.** When neither the node (`backend:`) nor the workflow (`default_backend:`) names a backend, and `ITERION_DEFAULT_BACKEND` is unset, the resolver in [pkg/backend/model/executor_resolve.go:resolveBackendName](../../../pkg/backend/model/executor_resolve.go) probes the host for credentials (Claude Code OAuth, ANTHROPIC_API_KEY, OPENAI_API_KEY, AWS, GCP) and picks the first match in `ITERION_BACKEND_PREFERENCE` (default `claude_code,claw`; other CLI backends, including codex, are explicit opt-ins). When `model:` is also empty and the resolved backend is `claw`, the runtime substitutes a sensible model spec for the first available provider. The studio surfaces the live detection on the Run button and disables Run when no credential is found. See [docs/backends.md](../../backends.md).
+**Auto-detection.** When neither the node (`backend:`) nor the workflow (`default_backend:`) names a backend, and `ITERION_DEFAULT_BACKEND` is unset, the resolver in [pkg/backend/model/executor_resolve.go:resolveBackendName](../../../pkg/backend/model/executor_resolve.go) probes the host for credentials (Claude Code OAuth, ANTHROPIC_API_KEY, OPENAI_API_KEY, AWS, GCP) and picks the first match in `ITERION_BACKEND_PREFERENCE` (default `claude_code,claw`; other CLI backends, including codex, are explicit opt-ins). That default is today's resolution, not a recommendation: `claw` is the only harness and `claude_code` a frozen bridge ([ADR-178](../../adr/178-claw-is-the-only-harness.md)); an unset backend resolves to claw only in the v9 train (#3461), so `backend: claw` is how a node chooses the harness now. When `model:` is also empty and the resolved backend is `claw`, the runtime substitutes a sensible model spec for the first available provider. The studio surfaces the live detection on the Run button and disables Run when no credential is found. See [docs/backends.md](../../backends.md).
 
 **System-prompt composition (adaptivity parity).** A node's `system:`
 prompt is the *task*, never the whole operating posture. How it composes
@@ -95,8 +95,8 @@ Code:
   ([#1940](https://github.com/SocialGouv/iterion/issues/1940),
   [backends.md](../../backends.md#claw)). An embedding that wires none
   earns the typed refusal, never claw's `{"status": "running"}` stub:
-  the parity rule's other half, a capability wired for one backend
-  wired or typed-refused for the other, never simulated. The list
+  the rule ADR-178 keeps, a capability served or typed-refused, never
+  simulated. The list
   behind the compile-time warning (C159) sits beside the catalog
   ([refused.go](../../../pkg/backend/toolcatalog/refused.go)) and holds
   the `cron_*`, `team_*` and `lsp` names: registered, every call
