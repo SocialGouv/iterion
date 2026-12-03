@@ -90,7 +90,7 @@ func TestGateRelaunchClaims(t *testing.T) {
 			t.Fatal(err)
 		}
 		s.forgeIntegrations = ints
-		if err := s.webhookConfigs.Create(ctx, webhooks.Config{ID: "w1", TenantID: team, BotIDs: []string{botID}}); err != nil {
+		if err := s.webhookConfigs.Create(ctx, webhooks.Config{ID: "w1", TenantID: team, Enabled: true, BotIDs: []string{botID}}); err != nil {
 			t.Fatal(err)
 		}
 		gc := &listingGateClient{fakeGateClient: fakeGateClient{headSHA: head}}
@@ -822,7 +822,7 @@ func TestDeferralAndRelaunchInteractions(t *testing.T) {
 			t.Fatal(err)
 		}
 		s.forgeIntegrations = ints
-		if err := s.webhookConfigs.Create(ctx, webhooks.Config{ID: "w1", TenantID: team, BotIDs: []string{botID}}); err != nil {
+		if err := s.webhookConfigs.Create(ctx, webhooks.Config{ID: "w1", TenantID: team, Enabled: true, BotIDs: []string{botID}}); err != nil {
 			t.Fatal(err)
 		}
 		gc := &flakyGateClient{listingGateClient: &listingGateClient{fakeGateClient: fakeGateClient{headSHA: head}}}

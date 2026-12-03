@@ -253,6 +253,12 @@ func (s *Server) relaunchDeadGateRun(ctx context.Context, d deadGateRun) {
 	if err != nil || !cfg.AllowsBot(botID) {
 		return
 	}
+	// Ingress's own liveness verdict: a disabled webhook, or one whose
+	// provisioning epoch was retired, relaunches nothing.
+	if status, why := s.webhookLiveness(ctx, cfg); status != 0 {
+		s.logWarn("gate relaunch: %s's webhook %s does not launch (%s) — not relaunching", d.repo, cfg.ID, why)
+		return
+	}
 	// The hold label is the operator's per-PR pause on ALL automation. Fails
 	// CLOSED, like the auto-fix lane and unlike the best-effort veto on human
 	// commands: an unattended launch skipped on a briefly unreachable forge is

@@ -334,6 +334,13 @@ func (s *Server) autofixForRunID(ctx context.Context, runID, via string) error {
 	if !cfg.AllowsBot(fixer) {
 		return nil
 	}
+	// Ingress's own liveness verdict: a disabled webhook, or one whose
+	// provisioning epoch was retired, launches nothing through this lane
+	// either.
+	if status, why := s.webhookLiveness(ctx, cfg); status != 0 {
+		s.logWarn("gate auto-fix: %s's webhook %s does not launch (%s) — not launching", repo, cfg.ID, why)
+		return nil
+	}
 	// The hold label is the operator's per-PR pause on ALL automation, and it is
 	// the only brake on this lane — every other automatic launch also has a
 	// human trigger. Read LIVE: the run that triggered us may predate the label.

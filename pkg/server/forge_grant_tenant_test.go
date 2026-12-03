@@ -209,7 +209,7 @@ func TestForgeGrant_ForeignTenantRefusedByTheAutofixLane(t *testing.T) {
 		}
 		s.forgeIntegrations = ints
 		if err := s.webhookConfigs.Create(context.Background(), webhooks.Config{
-			ID: "w1", TenantID: team, BotIDs: []string{"fixer-bot"},
+			ID: "w1", TenantID: team, Enabled: true, BotIDs: []string{"fixer-bot"},
 		}); err != nil {
 			t.Fatal(err)
 		}

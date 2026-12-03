@@ -1640,12 +1640,22 @@ middleware before the provider handler runs
 | Resolve `Config` by URL id | not found / provider mismatch | 401 `invalid webhook` |
 | Verify token (token-mode only) | bad token | 401 `invalid webhook token` |
 | Config not disabled | `enabled=false` | 410 `webhook disabled` |
+| Provisioning epoch live (a provisioned config) | the integration names another webhook, or is gone | 410 `webhook epoch retired or pending` |
+| The same epoch read | the integration store fails | 503 `webhook activation unavailable` |
 | Per-webhook token-bucket rate (default `rate=1.0, burst=10`) | bucket empty | 429 with `Retry-After` |
 | Per-team monthly call quota (**10 000**, a constant with no override, counted under the team's `org\|<team id>` key; `monthly_call_limit` adds a tighter per-webhook cap) | quota exhausted | 429 `monthly call quota exceeded` |
 | The same quota read | the counter is unreadable | 500 `quota check failed` |
 | Org status `active`, from one team lookup | suspended / read-only | 403 `org suspended` |
 | The same team lookup | the team no longer exists | 403 `tenant no longer exists` |
 | The same team lookup | the identity store fails — fail-closed | 503 `tenant lookup unavailable` |
+
+The liveness rows (disabled, epoch) are `webhookLiveness`, and every path
+that launches through the config after ingress asks it again at launch
+time: the debounce sweep of a parked synchronize, the delivery retry, the
+gate's auto-fix and relaunch, and the review launch
+([forge-review-launch.md](forge-review-launch.md)). A 410 ends the launch
+(the parked row is dropped, the retry is exhausted, the gate lanes launch
+nothing). A 503 is transient: the parked row and the retry stay due.
 
 Then the provider handler verifies the body (HMAC for github/forgejo,
 optional HMAC for generic), parses, applies the event/project/bot

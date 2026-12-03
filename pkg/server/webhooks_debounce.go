@@ -328,11 +328,20 @@ func (s *Server) fireDeferredWebhookLaunch(ctx context.Context, d webhooks.Defer
 	// as definitive. Both drop the row: the forge was ACKed minutes ago,
 	// so there is no retry to preserve, and "the operator said no" is a
 	// terminal answer, not a transient one.
-	if !cfg.Enabled || !cfg.ReviewOnSync {
-		why := "webhook disabled during the quiet window"
-		if cfg.Enabled {
-			why = "review_on_sync cleared during the quiet window"
+	// Liveness is ingress's own verdict (webhookLiveness): a disabled webhook,
+	// and one whose provisioning epoch was retired or is pending, launch
+	// nothing. An activation store that cannot answer is transient: the row
+	// stays for the next sweep.
+	status, why := s.webhookLiveness(ctx, cfg)
+	if status >= http.StatusInternalServerError {
+		s.warnf("webhook debounce sweeper: webhook %s liveness unreadable (%s) — will retry parked launch for %s", d.WebhookID, why, d.SubjectID)
+		return
+	}
+	if status != 0 || !cfg.ReviewOnSync {
+		if status == 0 {
+			why = "review_on_sync cleared"
 		}
+		why += " during the quiet window"
 		s.warnf("webhook debounce sweeper: dropping parked launch for %s %s — %s", d.ProjectPath, d.SubjectID, why)
 		s.recordTerminalWebhookDelivery(ctx, cfg, meta, webhooks.StatusFiltered, d.PayloadHash, d.SourceIP,
 			"parked review dropped: "+why)

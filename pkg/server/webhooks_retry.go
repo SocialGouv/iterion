@@ -458,6 +458,15 @@ func (s *Server) prepareWebhookRetry(ctx context.Context, d webhooks.Delivery) (
 		}
 		return s.failWebhookRetry(ctx, d, "webhook_retry_disabled", true), nil
 	}
+	// The rest of ingress's liveness verdict: a retired or pending
+	// provisioning epoch launches nothing (terminal, like a disabled webhook);
+	// an activation store that cannot answer leaves the retry due.
+	if status, why := s.webhookLiveness(ctx, cfg); status != 0 {
+		if status >= http.StatusInternalServerError {
+			return s.failWebhookRetry(ctx, d, "webhook_retry_liveness_unavailable: "+why, false), nil
+		}
+		return s.failWebhookRetry(ctx, d, "webhook_retry_not_live: "+why, true), nil
+	}
 	if webhookProvenanceRefusal(cfg, d.RetryTarget.Trust, d.RetryTarget.ExpectedSHA) != "" {
 		return s.failWebhookRetry(ctx, d, "webhook_retry_provenance_refused", true), nil
 	}
