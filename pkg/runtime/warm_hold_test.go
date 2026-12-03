@@ -490,3 +490,39 @@ func TestWarmPause_aPauseWithNoReportedSeqParksAtOnce(t *testing.T) {
 		t.Fatalf("%d pod(s), %d shutdown(s), want the pause parked", pods, shutdowns)
 	}
 }
+
+// A review gate waits again after each reply. Its resume ends on that pause
+// with ErrRunPaused, as every resume does, so a warm continuation's next turn
+// is held again: one pod across the turns, no attempt opened.
+func TestWarmPause_aReviewGateRepliedWarmStaysWarm(t *testing.T) {
+	f := newWarmFixture(t)
+	ctx := context.Background()
+	const runID = "run-warm-review"
+	wf := minimalReviewWorkflow()
+	wf.Sandbox = &ir.SandboxSpec{Mode: "inline", Image: "example.invalid/iterion-sandbox:test", HostState: "none"}
+	holder := &recordingHolder{take: true}
+	if err := f.engine(wf, WithWarmHolder(holder)).Run(ctx, runID, nil); !errors.Is(err, ErrRunPaused) {
+		t.Fatalf("Run: %v, want ErrRunPaused at the review gate", err)
+	}
+	first := holder.last(t)
+	r := mustLoadRun(t, f.s, runID)
+	reply := map[string]any{reviewActionKey: reviewActionReply, reviewReplyKey: "one more look"}
+	err := f.engine(wf, WithWarmHolder(holder), WithAdoptedSandbox(first), WithInPlaceResume(InPlaceResume{ExpectedCASVersion: r.CASVersion})).Resume(ctx, runID, reply)
+	if !errors.Is(err, ErrRunPaused) {
+		t.Fatalf("warm reply: %v, want ErrRunPaused — the gate waits again", err)
+	}
+	second := holder.last(t)
+	if second == first || second.InteractionID() != first.InteractionID() || second.active != first.active {
+		t.Fatalf("second hold %+v, want the gate's next turn, held in the same sandbox", second)
+	}
+	if second.PauseSeq() <= first.PauseSeq() {
+		t.Fatalf("second hold names run_paused seq %d, not past the first's %d", second.PauseSeq(), first.PauseSeq())
+	}
+	if pods, shutdowns := f.d.counts(); pods != 1 || shutdowns != 0 {
+		t.Fatalf("%d pod(s), %d shutdown(s), want one pod still up", pods, shutdowns)
+	}
+	resumed := eventsOf(t, f.s, runID, store.EventRunResumed)
+	if len(resumed) != 1 || resumed[0].Data[ResumeInPlaceKey] != true || resumed[0].Data["attempt"] != nil {
+		t.Fatalf("run_resumed %v, want one in place, no attempt", dataOf(resumed))
+	}
+}

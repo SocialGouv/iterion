@@ -1244,7 +1244,9 @@ being parked at once:
   `held_ms` is the wait alone; the run document's `warm_hold` records it (since, until, node,
   runner, pool) while it is live.
 
-Only a pause the run reached at a `human` node stays warm. An agent's
+Only a pause the run reached at a `human` node stays warm, a review gate's
+every turn included: a reply that leaves the gate waiting again ends its resume
+on that pause, and the next turn is held in the same sandbox. An agent's
 `ask_user`, a tool approval, a recovery pause and a delegate handoff park at
 once.
 
