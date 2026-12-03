@@ -486,6 +486,7 @@ export default function HumanPromptForm({
           instructionsText={instructions ?? shownPrompt}
         />
       )}
+      {!deferSubmission && <ResumeEffect />}
       {staleHash && (
         <div className="text-caption text-warning-fg" role="status">
           The workflow source changed since this run started. Submit will still
@@ -696,4 +697,18 @@ function quickActionTitle(qa: "skip" | "idk" | "later"): string {
     case "later":
       return "Ask the bot to come back to this question later.";
   }
+}
+
+// ResumeEffect says what submitting does (ADR-184): a run held warm
+// (ADR-183) continues in place, in the sandbox its pause kept; any other
+// paused run resumes in a new sandbox, after a restart of about a minute.
+export function ResumeEffect() {
+  const held = useRunStore((s) => s.snapshot?.run.warm_hold);
+  return (
+    <p className="text-micro text-fg-subtle" data-testid="resume-effect">
+      {held
+        ? "Submitting continues the run in place, in the sandbox its pause kept."
+        : "Submitting resumes the run in a new sandbox, after a restart of about a minute."}
+    </p>
+  );
 }
