@@ -534,7 +534,9 @@ pkg/store/storetest/usage_observation_prototype.go	RunUsageObservationPrototype	
 pkg/store/storetest/usage_origin_conformance.go	RunUsageOriginConformance	LoadRun	2	test: test support; a suite reads back the fixture it wrote
 pkg/store/storetest/usage_projection_v2.go	RunUsageProjectionV2	LoadRun	2	test: test support; a suite reads back the fixture it wrote
 pkg/store/storetest/usage_projection_v2.go	RunUsageProjectionV2Upgrade	LoadRun	3	test: test support; a suite reads back the fixture it wrote
+pkg/store/storetest/warm_hold.go	RunWarmHoldConformance	LoadRun	1	test: test support; a suite reads back the fixture it wrote
 pkg/store/value_format.go	LoadRunWithValueFormat	LoadRun	1	store: the format-binding read itself; its callers are on this census
+pkg/store/warm_hold.go	(*FilesystemRunStore).ListWarmHolds	LoadRun	1	P5d: a listing reads each record it lists
 pkg/supervise/coordinator.go	(*Coordinator).restoreCursor	LoadRun	1	P5e: an API or background reader
 pkg/supervise/inproc.go	(*StoreInjector).inject	LoadRun	1	P5e: an API or background reader
 pkg/trigger/runoutcome.go	BuildRunOutcome	LoadRun	1	P5e: an API or background reader

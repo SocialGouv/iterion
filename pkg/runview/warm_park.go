@@ -31,7 +31,7 @@ func (s *Service) parkWarmBeforeMutation(ctx context.Context, run *store.Run) (*
 	if err := parker.ParkWarmHold(ctx, run.ID); err != nil {
 		return nil, err
 	}
-	parked, err := s.store.LoadRun(ctx, run.ID)
+	_, parked, err := store.ObserveRun(ctx, s.store, run.ID)
 	if err != nil {
 		return nil, fmt.Errorf("load run after its park: %w", err)
 	}

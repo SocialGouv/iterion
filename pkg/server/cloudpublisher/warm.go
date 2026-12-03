@@ -64,7 +64,10 @@ func (p *Publisher) tryWarmResume(ctx context.Context, spec runview.ResumeSpec) 
 	if p.warmRun == nil || spec.Force || spec.Frozen != nil || spec.Automatic || spec.AcceptScratchLoss {
 		return false, nil, nil
 	}
-	prior, err := p.store.LoadRun(ctx, spec.RunID)
+	// The judged document, through the one door (ADR-181 D8): every later
+	// read of this run below is made under its binding, so a run born again
+	// under the same ID is refused, never taken for the pause judged here.
+	ctx, prior, err := store.ObserveRun(ctx, p.store, spec.RunID)
 	if err != nil || !prior.WarmHoldLive(time.Now()) {
 		return false, nil, nil
 	}
@@ -127,7 +130,7 @@ func (p *Publisher) tryWarmResume(ctx context.Context, spec runview.ResumeSpec) 
 			p.logger.Warn("cloudpublisher: run %s: its warm holder's reply was lost (%v), and its run_resumed carries the answer's receipt — continued in place", spec.RunID, err)
 			return true, nil, nil
 		}
-		cur, lerr := p.store.LoadRun(ctx, spec.RunID)
+		_, cur, lerr := store.ObserveRun(ctx, p.store, spec.RunID)
 		if lerr != nil || p.leftJudgedPause(ctx, cur, judgedPause) != nil {
 			return true, nil, fmt.Errorf("cloudpublisher: run %s: the answer's outcome is unknown — its warm holder did not reply (%v) and the run left the pause this answer was for; reload the run before answering again", spec.RunID, err)
 		}
@@ -219,7 +222,7 @@ func warmCarries(spec runview.ResumeSpec) bool {
 // does not clear in time is runview.ErrRunHeldWarm: the caller says so,
 // rather than mutate a run a live sandbox still serves.
 func (p *Publisher) ParkWarmHold(ctx context.Context, runID string) error {
-	r, err := p.store.LoadRun(ctx, runID)
+	ctx, r, err := store.ObserveRun(ctx, p.store, runID)
 	if err != nil {
 		return fmt.Errorf("cloudpublisher: load run %s: %w", runID, err)
 	}
@@ -258,7 +261,7 @@ func (p *Publisher) ParkWarmHold(ctx context.Context, runID string) error {
 	}
 	deadline := time.Now().Add(warmParkSettle)
 	for {
-		cur, err := p.store.LoadRun(ctx, runID)
+		_, cur, err := store.ObserveRun(ctx, p.store, runID)
 		if err != nil {
 			return fmt.Errorf("cloudpublisher: re-read run %s while its hold clears: %w", runID, err)
 		}

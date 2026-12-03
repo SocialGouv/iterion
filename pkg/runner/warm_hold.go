@@ -92,7 +92,7 @@ func (r *Runner) warmWindow(ctx context.Context, msg *queue.RunMessage) time.Dur
 	}
 	lctx, cancel := context.WithTimeout(store.WithIdentity(context.WithoutCancel(ctx), msg.TenantID, msg.OwnerID), 5*time.Second)
 	defer cancel()
-	run, err := r.cfg.Store.LoadRun(lctx, msg.RunID)
+	_, run, err := store.ObserveRun(lctx, r.cfg.Store, msg.RunID)
 	if err != nil {
 		r.cfg.Logger.Warn("runner: run %s: read its warm window: %v — parked at once", msg.RunID, err)
 		return 0
@@ -222,7 +222,7 @@ func (r *Runner) awaitWarm(ctx context.Context, msg *queue.RunMessage, held *run
 		case <-ctx.Done():
 			return warmWake{cancelled: true}, since
 		case <-poll.C:
-			run, err := r.cfg.Store.LoadRun(idCtx, msg.RunID)
+			_, run, err := store.ObserveRun(idCtx, r.cfg.Store, msg.RunID)
 			if errors.Is(err, store.ErrRunNotFound) || errors.Is(err, store.ErrRunDeleted) {
 				return warmWake{outcome: warmSuperseded}, since
 			}
