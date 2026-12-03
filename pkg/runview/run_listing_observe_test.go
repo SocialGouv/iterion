@@ -3,6 +3,7 @@ package runview
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -106,5 +107,104 @@ func TestRunListingNodeFilterNeverJudgesARunOnASuccessor(t *testing.T) {
 				t.Fatalf("the node filter listed %v, want [kept]: the run born again after its record was read is judged on no journal", ids)
 			}
 		})
+	}
+}
+
+// TestRunListingFromInsideARunListsEveryRun is a listing made under a run's
+// own invocation context (a run's tool listing the store): every run is
+// read, and the node filter scans each under its own observation, never only
+// the caller. Both listing paths, the id-by-id scan and the indexed window.
+func TestRunListingFromInsideARunListsEveryRun(t *testing.T) {
+	for _, windowed := range []bool{false, true} {
+		name := "scan"
+		if windowed {
+			name = "window"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			fs, err := store.New(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := context.Background()
+			for _, id := range []string{"self", "other"} {
+				if _, err := fs.CreateRun(ctx, id, "wf", nil); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := fs.AppendEvent(ctx, id, store.Event{Type: store.EventNodeStarted, NodeID: "listed-node"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var st store.RunStore = fs
+			if windowed {
+				st = &fsWindowStore{RunStore: fs}
+			}
+			svc, err := NewService(dir, WithStore(st), WithLogger(iterlog.Nop()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			inv, err := store.PrepareRunInvocation(ctx, fs, store.ExistingRunInvocation{ID: "self"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range []ListFilter{{}, {Node: "listed-node"}} {
+				got, err := svc.ListRunRecordsCtx(inv.Context, f)
+				if err != nil {
+					t.Fatalf("ListRunRecordsCtx(%+v) from inside self: %v", f, err)
+				}
+				if ids := runIDs(got); !slices.Equal(ids, []string{"other", "self"}) {
+					t.Fatalf("ListRunRecordsCtx(%+v) from inside self listed %v, want [other self]", f, ids)
+				}
+			}
+		})
+	}
+}
+
+// TestRunListingNodeFilterKeepsAMatchTheScanDelivered: the event scan of a
+// run delivers the node's start, then reports the journal's corrupt lines
+// (ErrEventsCorrupted, raised once the scan stops). The match the scan
+// delivered stands, and the run is listed.
+func TestRunListingNodeFilterKeepsAMatchTheScanDelivered(t *testing.T) {
+	dir := t.TempDir()
+	fs, err := store.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, id := range []string{"clean", "corrupt"} {
+		if _, err := fs.CreateRun(ctx, id, "wf", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "runs", "corrupt", "events.jsonl"), []byte("{not json\n{not json either\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"clean", "corrupt"} {
+		for _, e := range []store.Event{{Type: store.EventRunStarted}, {Type: store.EventNodeStarted, NodeID: "n1"}} {
+			if _, err := fs.AppendEvent(ctx, id, e); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	matched := false
+	if err := fs.ScanEvents(ctx, "corrupt", func(e *store.Event) bool {
+		if e.Type == store.EventNodeStarted && e.NodeID == "n1" {
+			matched = true
+			return false
+		}
+		return true
+	}); !matched || !errors.Is(err, store.ErrEventsCorrupted) {
+		t.Fatalf("fixture: the scan of corrupt matched %v and returned %v, want a match then ErrEventsCorrupted", matched, err)
+	}
+	svc, err := NewService(dir, WithStore(fs), WithLogger(iterlog.Nop()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.ListRunRecordsCtx(ctx, ListFilter{Node: "n1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ids := runIDs(got); !slices.Equal(ids, []string{"corrupt", "clean"}) {
+		t.Fatalf("the node filter listed %v, want [corrupt clean]: the match the scan delivered stands", ids)
 	}
 }

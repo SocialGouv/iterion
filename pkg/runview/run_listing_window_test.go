@@ -240,7 +240,9 @@ func (s *fsWindowStore) ObserveRunWindow(ctx context.Context, w store.RunWindow)
 	var skipped []store.SkippedRun
 	for _, id := range ids {
 		l, err := store.ObserveListedRecord(ctx, id,
-			func() (store.RunDataHeader, error) { return store.ObserveRunDataHeader(ctx, s.RunStore, id) },
+			func(fresh context.Context) (store.RunDataHeader, error) {
+				return store.ObserveRunDataHeader(fresh, s.RunStore, id)
+			},
 			func(bound context.Context) (*store.Run, error) { return lister.LoadRunForListing(bound, id) })
 		if err != nil {
 			skipped = append(skipped, store.SkippedRun{ID: id, Err: err})

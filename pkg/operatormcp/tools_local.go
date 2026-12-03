@@ -330,11 +330,12 @@ func handleLocalRunsList(ctx context.Context, s *Server, raw json.RawMessage) (s
 	summaries := make([]runSummary, 0, len(ids))
 	var loadErrs int
 	for _, id := range ids {
-		_, r, err := store.ObserveRun(ctx, st, id)
+		listed, err := store.ObserveListedRun(ctx, st, id)
 		if err != nil {
 			loadErrs++
 			continue
 		}
+		r := listed.Run
 		if args.Status != "" && string(r.Status) != args.Status {
 			continue
 		}

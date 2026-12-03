@@ -112,12 +112,13 @@ func (s *Service) List(f ListFilter) ([]RunSummary, error) {
 // A store with an indexed window (store.RunWindowObservingStore) answers the
 // status, workflow and since filters — and the limit, when no other filter is
 // set — in one read; the others are evaluated here on its answer. Any other
-// store is listed id by id, each run through the read door
-// (store.ObserveRun). Either way every record is read under its own
-// observation (ADR-181 D8), so a protocol-1 run is listed, and the node
-// filter scans a run's events under that observation: a run born again under
-// its ID since its record was read is left out, never judged on the
-// successor's events.
+// store is listed id by id, each run as a listed record
+// (store.ObserveListedRun). Either way every record is read under its own
+// observation (ADR-181 D8), made without the binding ctx carries, so a
+// protocol-1 run is listed and a listing made from inside a run lists every
+// run; the node filter scans a run's events under that observation: a run
+// born again under its ID since its record was read is left out, never
+// judged on the successor's events.
 //
 // A run that cannot be read is skipped and reported (logSkippedRun) so one
 // corrupt run document does not break the whole listing. Returning the
@@ -143,22 +144,22 @@ func (s *Service) ListRunRecordsCtx(ctx context.Context, f ListFilter) ([]*store
 	// read an empty string as "this run recorded none".
 	out := make([]*store.Run, 0, len(ids))
 	for _, id := range ids {
-		bound, r, err := store.ObserveRun(ctx, s.store, id, store.ListingProjection())
+		l, err := store.ObserveListedRun(ctx, s.store, id, store.ListingProjection())
 		if err != nil {
 			// A single corrupt run.json shouldn't break the whole listing.
 			s.logSkippedRun(id, err)
 			continue
 		}
-		if !matchesFilter(r, f) {
+		if !matchesFilter(l.Run, f) {
 			continue
 		}
 		// Node filter is more expensive (loads events.jsonl for each
 		// candidate). Run it last so cheaper rejection criteria above
 		// short-circuit first.
-		if f.Node != "" && !s.runTouchedNode(bound, r.ID, f.Node) {
+		if f.Node != "" && !s.listedRunTouchedNode(ctx, l, f.Node) {
 			continue
 		}
-		out = append(out, r)
+		out = append(out, l.Run)
 	}
 	sortNewestFirst(out)
 	if f.Limit > 0 && len(out) > f.Limit {
@@ -190,15 +191,8 @@ func (s *Service) listRunRecordsWindow(ctx context.Context, observer store.RunWi
 		if goOnly && !matchesGoOnlyFilter(l.Run, f) {
 			continue
 		}
-		if f.Node != "" {
-			bound, err := l.Bind(ctx)
-			if err != nil {
-				s.logSkippedRun(l.Run.ID, err)
-				continue
-			}
-			if !s.runTouchedNode(bound, l.Run.ID, f.Node) {
-				continue
-			}
+		if f.Node != "" && !s.listedRunTouchedNode(ctx, l, f.Node) {
+			continue
 		}
 		out = append(out, l.Run)
 		if goOnly && f.Limit > 0 && len(out) == f.Limit {
@@ -278,7 +272,7 @@ func (s *Service) ListCtx(ctx context.Context, f ListFilter) ([]RunSummary, erro
 // parentRunID — a run's shard/child subtree (T4b, refs #125), ordered by
 // created_at ascending (the store guarantees the ordering). Propagates
 // the caller's ctx so the mongo tenant filter applies. Each child is read
-// through the read door (store.ObserveRun). A run that fails to load is
+// as a listed record (store.ObserveListedRun). A run that fails to load is
 // skipped rather than failing the whole listing.
 func (s *Service) ListChildren(ctx context.Context, parentRunID string) ([]RunSummary, error) {
 	ids, err := s.store.ListChildRuns(ctx, parentRunID)
@@ -287,14 +281,14 @@ func (s *Service) ListChildren(ctx context.Context, parentRunID string) ([]RunSu
 	}
 	out := make([]RunSummary, 0, len(ids))
 	for _, id := range ids {
-		_, r, err := store.ObserveRun(ctx, s.store, id)
+		l, err := store.ObserveListedRun(ctx, s.store, id)
 		if err != nil {
 			if s.logger != nil {
 				s.logger.Warn("runview: skip child run %s: %v", id, err)
 			}
 			continue
 		}
-		out = append(out, s.summarize(r))
+		out = append(out, s.summarize(l.Run))
 	}
 	return out, nil
 }
@@ -397,7 +391,7 @@ func retryAttemptsOf(r *store.Run) int {
 // directly off an arbitrary store — the cross-store (?store=) counterpart
 // to Service.ListChildren. Runs owned by another daemon are never active in
 // this process, so their summaries carry Active=false. Each child is read
-// through the read door (store.ObserveRun). A child that fails to load is
+// as a listed record (store.ObserveListedRun). A child that fails to load is
 // skipped rather than failing the whole listing.
 func BuildChildrenFromStore(ctx context.Context, s store.RunStore, parentRunID string) ([]RunSummary, error) {
 	ids, err := s.ListChildRuns(ctx, parentRunID)
@@ -406,11 +400,11 @@ func BuildChildrenFromStore(ctx context.Context, s store.RunStore, parentRunID s
 	}
 	out := make([]RunSummary, 0, len(ids))
 	for _, id := range ids {
-		_, r, err := store.ObserveRun(ctx, s, id)
+		l, err := store.ObserveListedRun(ctx, s, id)
 		if err != nil {
 			continue
 		}
-		out = append(out, summarizeRun(r, false))
+		out = append(out, summarizeRun(l.Run, false))
 	}
 	return out, nil
 }
@@ -434,20 +428,36 @@ func deriveSourceKind(r *store.Run) string {
 	}
 }
 
+// listedRunTouchedNode reports whether the listed run l started nodeID
+// (runTouchedNode), its events scanned under the observation its record was
+// read under (store.ListedRun.Bind). A record whose observation cannot be
+// bound is left out and reported (logSkippedRun).
+func (s *Service) listedRunTouchedNode(ctx context.Context, l store.ListedRun, nodeID string) bool {
+	bound, err := l.Bind(ctx)
+	if err != nil {
+		s.logSkippedRun(l.Run.ID, err)
+		return false
+	}
+	return s.runTouchedNode(bound, l.Run.ID, nodeID)
+}
+
 // runTouchedNode returns true if the run's events.jsonl contains at
 // least one node_started event for nodeID. Short-circuits on first
-// match. Errors loading events are treated as "didn't touch" — a
-// run we can't read shouldn't surface as a hit — and reported
-// (logSkippedRun).
+// match. A scan that fails before a match is treated as "didn't touch" —
+// a run we can't read shouldn't surface as a hit — and reported
+// (logSkippedRun). A match the scan delivered stands when the scan
+// reports an error after it (a journal whose corrupt lines exceed the
+// tolerated share): every event it delivered was read under ctx's
+// observation.
 //
 // Streams events through ScanEvents instead of materialising the full
 // slice via LoadEvents — long-running runs can have hundreds of MB of
 // events.jsonl, and a list filter pass that calls this for every
 // candidate run would otherwise be O(N*size) memory.
 //
-// ctx is the context the run's record was read under (store.ObserveRun, or
-// a listed record's Bind): the scan reaches the incarnation that record
-// belongs to, or is refused.
+// ctx is the context the run's record was read under (a listed record's
+// Bind): the scan reaches the incarnation that record belongs to, or is
+// refused.
 func (s *Service) runTouchedNode(ctx context.Context, runID, nodeID string) bool {
 	hit := false
 	if err := s.store.ScanEvents(ctx, runID, func(e *store.Event) bool {
@@ -456,7 +466,7 @@ func (s *Service) runTouchedNode(ctx context.Context, runID, nodeID string) bool
 			return false
 		}
 		return true
-	}); err != nil {
+	}); err != nil && !hit {
 		s.logSkippedRun(runID, err)
 		return false
 	}

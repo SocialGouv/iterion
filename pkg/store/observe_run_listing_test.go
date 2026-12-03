@@ -81,7 +81,7 @@ func TestObserveListedRecordReadsUnderTheObservedHeader(t *testing.T) {
 	header := observedHeaderOf(created)
 	var reads []RunDataBinding
 	listed, err := ObserveListedRecord(t.Context(), "r",
-		func() (RunDataHeader, error) { return header, nil },
+		func(context.Context) (RunDataHeader, error) { return header, nil },
 		func(bound context.Context) (*Run, error) {
 			b, _ := RunDataBindingFrom(bound)
 			reads = append(reads, b)
@@ -122,7 +122,7 @@ func TestObserveListedRecordRefusesWhatTheDoorRefuses(t *testing.T) {
 	successor := *created
 	successor.BirthID = NewRunBirthID()
 	if _, err := ObserveListedRecord(t.Context(), "r",
-		func() (RunDataHeader, error) { return header, nil },
+		func(context.Context) (RunDataHeader, error) { return header, nil },
 		func(context.Context) (*Run, error) { return &successor, nil },
 	); !errors.Is(err, ErrRunDataIdentityChanged) {
 		t.Fatalf("a read that returns another birth = %v, want ErrRunDataIdentityChanged", err)
@@ -138,7 +138,7 @@ func TestObserveListedRecordRefusesWhatTheDoorRefuses(t *testing.T) {
 		}
 	}
 	if _, err := ObserveListedRecord(t.Context(), "r",
-		func() (RunDataHeader, error) { return RunDataHeader{}, parseErr },
+		func(context.Context) (RunDataHeader, error) { return RunDataHeader{}, parseErr },
 		read(ErrRunMetadataUndecodable),
 	); !errors.Is(err, ErrRunMetadataUndecodable) || errors.Is(err, parseErr) {
 		t.Fatalf("an unparseable header = %v, want the unbound read's ErrRunMetadataUndecodable", err)
@@ -148,13 +148,13 @@ func TestObserveListedRecordRefusesWhatTheDoorRefuses(t *testing.T) {
 	}
 	unbound = nil
 	if _, err := ObserveListedRecord(t.Context(), "r",
-		func() (RunDataHeader, error) { return RunDataHeader{}, ErrRunNotFound },
+		func(context.Context) (RunDataHeader, error) { return RunDataHeader{}, ErrRunNotFound },
 		read(nil),
 	); !errors.Is(err, ErrRunNotFound) || len(unbound) != 0 {
 		t.Fatalf("an absent record = %v after %d reads, want ErrRunNotFound and no read", err, len(unbound))
 	}
 	if _, err := ObserveListedRecord(t.Context(), "r",
-		func() (RunDataHeader, error) { return RunDataHeader{}, parseErr },
+		func(context.Context) (RunDataHeader, error) { return RunDataHeader{}, parseErr },
 		func(context.Context) (*Run, error) { return fs.LoadRunForListing(t.Context(), "r") },
 	); !errors.Is(err, parseErr) {
 		t.Fatalf("a header that cannot be observed over a record an unbound read reads = %v, want the observation's error", err)
@@ -162,7 +162,7 @@ func TestObserveListedRecordRefusesWhatTheDoorRefuses(t *testing.T) {
 	other := header
 	other.RunID = "other"
 	if _, err := ObserveListedRecord(t.Context(), "r",
-		func() (RunDataHeader, error) { return other, nil },
+		func(context.Context) (RunDataHeader, error) { return other, nil },
 		read(nil),
 	); !errors.Is(err, ErrRunDataIdentityChanged) {
 		t.Fatalf("a header of another run = %v, want ErrRunDataIdentityChanged", err)

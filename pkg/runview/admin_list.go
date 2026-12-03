@@ -145,8 +145,8 @@ func (s *Service) adminWindow(blind context.Context, observer store.RunWindowObs
 }
 
 // adminScan is the listing of a store with no indexed window (the
-// filesystem store): every id, each read through the read door
-// (store.ObserveRun), filtered, sorted and cut at the cursor here.
+// filesystem store): every id, each read as a listed record
+// (store.ObserveListedRun), filtered, sorted and cut at the cursor here.
 func (s *Service) adminScan(blind context.Context, f AdminListFilter) ([]*store.Run, error) {
 	ids, err := s.store.ListRuns(blind)
 	if err != nil {
@@ -157,13 +157,14 @@ func (s *Service) adminScan(blind context.Context, f AdminListFilter) ([]*store.
 	// listing-store upgrade applies here).
 	matched := make([]*store.Run, 0, len(ids))
 	for _, id := range ids {
-		_, r, err := store.ObserveRun(blind, s.store, id, store.ListingProjection())
+		l, err := store.ObserveListedRun(blind, s.store, id, store.ListingProjection())
 		if err != nil {
 			// A single unreadable run must not break the whole
 			// listing — same contract as every other listing path.
 			s.logSkippedRun(id, err)
 			continue
 		}
+		r := l.Run
 		if !matchesStoreFilter(r, ListFilter{Status: f.Status, Since: f.Since}) {
 			continue
 		}
