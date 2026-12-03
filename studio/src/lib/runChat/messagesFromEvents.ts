@@ -349,7 +349,8 @@ function processEvent(
   }
   switch (evt.type) {
     case "run_paused": {
-      if (evt.data?.branch_id) break;
+      // A branch's gate pauses the whole run: only the branch that won the
+      // interaction emits it, so it is the run's pause.
       state.pausedGapIdx = out.length;
       out.push({ kind: "run-gap", id: `gap:${evt.seq}`, phase: "paused", text: pausedText(evt.node_id ?? "", evt.data?.reason) });
       break;
@@ -862,11 +863,14 @@ function processEvent(
         out.pop();
       }
       {
-        const cause = evt.data?.cause as AttemptCause | undefined;
+        const recorded = evt.data?.cause as AttemptCause | undefined;
+        // An in-place resume recorded before causes is a continuation too.
+        const warm = recorded?.warm === true || evt.data?.in_place === true;
+        const cause = warm ? { ...(recorded ?? { kind: "resumed_after_answer" as const }), warm } : recorded;
         const idx = out.length;
         out.push({ kind: "run-gap", id: `gap:${evt.seq}`, phase: "resumed", text: resumedText(cause) });
         state.pausedGapIdx = null;
-        state.restartGap = cause?.warm ? null : { idx, at: evt.timestamp };
+        state.restartGap = warm ? null : { idx, at: evt.timestamp };
       }
       break;
 

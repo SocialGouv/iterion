@@ -102,3 +102,20 @@ it("totals the whole run's duration across attempts by default", () => {
   const { result } = renderHook(() => useRunMetrics(Date.parse(iso(105000))));
   expect(result.current.durationMs).toBe(25000);
 });
+
+// A header anchor older than the last pause would count the pause as active
+// time: the whole view then follows the engine's clock alone.
+it("never counts a pause through a stale header anchor", () => {
+  const snap = snapshot([a]);
+  snap.run.status = "running";
+  snap.run.active_duration_ms = 0;
+  snap.run.current_run_start = iso(0);
+  runStore.getState().applySnapshot(snap);
+  runStore.getState().applyEventsBatch([
+    { run_id: "r", seq: 4, type: "run_paused", timestamp: iso(10000), active_ms: 10000, node_id: "gate", data: {} },
+    { run_id: "r", seq: 5, type: "run_resumed", timestamp: iso(3600000), active_ms: 10000, data: { attempt: b } },
+    { run_id: "r", seq: 6, type: "node_started", timestamp: iso(3601000), active_ms: 11000, node_id: "work", data: { iteration: 0 } },
+  ] as RunEvent[]);
+  const { result } = renderHook(() => useRunMetrics(Date.parse(iso(3610000))));
+  expect(result.current.durationMs).toBeLessThan(60000);
+});

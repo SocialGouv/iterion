@@ -13,7 +13,9 @@ export function scopeAttempt(events: RunEvent[], attempts: RunAttempt[], selecte
   if (selectedID === WHOLE_RUN) {
     return { attempt: attempts[attempts.length - 1], events, startSeq: undefined as number | undefined,
       endSeq: undefined as number | undefined, start: undefined as string | undefined, end: undefined as string | undefined,
-      isCurrent: true, whole: true, key: WHOLE_RUN };
+      // The key follows the newest attempt: its workflow (labels, canvas) is
+      // refetched when a resume opens one, which may run a new source.
+      isCurrent: true, whole: true, key: `${WHOLE_RUN}:${attempts[attempts.length - 1]?.id ?? ""}` };
   }
   const attempt = attempts.find((a) => a.id === selectedID) ?? attempts[attempts.length - 1];
   const index = attempt ? attempts.indexOf(attempt) : -1;

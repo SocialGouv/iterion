@@ -126,3 +126,12 @@ it("keeps a continuation in place inside its attempt", () => {
   const scope = scopeAttempt(warm, [a], "a");
   expect(scope.events.map((e) => e.seq)).toEqual([0, 1, 2, 3, 4, 5]);
 });
+
+// The whole-run view's key follows the newest attempt, so its workflow is
+// refetched when a resume opens one (it may run a new source).
+it("keys the whole-run view on its newest attempt", () => {
+  const before = scopeAttempt(events, [a], "all");
+  const after = scopeAttempt(events, [a, b], "all");
+  expect(before.whole && after.whole).toBe(true);
+  expect(before.key).not.toBe(after.key);
+});

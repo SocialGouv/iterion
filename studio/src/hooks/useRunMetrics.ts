@@ -198,7 +198,13 @@ export function useRunMetrics(nowMs: number): RunMetrics {
       const running = snapshot?.run.status === "running";
       let total = Math.max(base, clock?.active_ms ?? 0);
       if (running && clock) total = Math.max(total, (clock.active_ms ?? 0) + Math.max(0, nowMs - Date.parse(clock.timestamp)));
-      if (running && anchorMs !== null) total = Math.max(total, base + Math.max(0, nowMs - anchorMs));
+      // The header's anchor counts only when it postdates the last pause or
+      // resume: an older snapshot would count the pause as active time.
+      let lastGapMs = -Infinity;
+      for (const e of scope.events) {
+        if (e.type === "run_paused" || e.type === "run_resumed") lastGapMs = Math.max(lastGapMs, Date.parse(e.timestamp));
+      }
+      if (running && anchorMs !== null && anchorMs >= lastGapMs) total = Math.max(total, base + Math.max(0, nowMs - anchorMs));
       return total;
     }
     if (scope.start) {
