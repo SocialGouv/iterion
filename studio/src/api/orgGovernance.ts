@@ -146,6 +146,10 @@ export interface OrgTeamSummary {
   personal?: boolean;
   max_concurrent_runs?: number;
   launch_rate_per_min?: number;
+  // The platform's override of the two executor caps (#3753), set by a
+  // super-admin: when present it is the cap, whatever the team's own value.
+  max_concurrent_runs_override?: number;
+  launch_rate_per_min_override?: number;
   // The team's ceilings under its org's monthly budget (ADR-175 D2):
   // 0 or -1 = no ceiling of its own, the org's limit still applies.
   monthly_run_quota?: number;

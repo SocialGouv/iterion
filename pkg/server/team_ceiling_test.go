@@ -323,9 +323,20 @@ func TestResolveLimit_FoldsTheLayersInOrder(t *testing.T) {
 		want resolvedLimit
 	}{
 		{"team value wins", limitTeamConcurrency, identity.Org{}, identity.Team{MaxConcurrentRuns: 3}, resolvedLimit{3, true, limitLayerTeam}},
-		{"team -1 is unbounded over the env", limitTeamConcurrency, identity.Org{}, identity.Team{MaxConcurrentRuns: -1}, resolvedLimit{0, false, limitLayerTeam}},
 		{"team 0 inherits the env", limitTeamConcurrency, identity.Org{}, identity.Team{}, resolvedLimit{8, true, limitLayerEnv}},
 		{"env 0 is no limit", limitTeamLaunchRate, identity.Org{}, identity.Team{}, resolvedLimit{0, false, limitLayerBuiltin}},
+		// #4008: the team's own value never lifts it past an env default,
+		// whenever that default was set.
+		{"team -1 cannot lift past the env", limitTeamConcurrency, identity.Org{}, identity.Team{MaxConcurrentRuns: -1}, resolvedLimit{8, true, limitLayerEnv}},
+		{"team value above the env is held at the env", limitTeamConcurrency, identity.Org{}, identity.Team{MaxConcurrentRuns: math.MaxInt32}, resolvedLimit{8, true, limitLayerEnv}},
+		{"team value with no env is the cap", limitTeamLaunchRate, identity.Org{}, identity.Team{LaunchRatePerMin: 1000}, resolvedLimit{1000, true, limitLayerTeam}},
+		{"team -1 with no env is unbounded", limitTeamLaunchRate, identity.Org{}, identity.Team{LaunchRatePerMin: -1}, resolvedLimit{0, false, limitLayerTeam}},
+		// #3753: the platform's override decides, past the env if it says so.
+		{"an override lifts past the env", limitTeamConcurrency, identity.Org{}, identity.Team{MaxConcurrentRuns: 3, MaxConcurrentRunsOverride: 50}, resolvedLimit{50, true, limitLayerOverride}},
+		{"an override wins below the team's own value", limitTeamConcurrency, identity.Org{}, identity.Team{MaxConcurrentRuns: 5, MaxConcurrentRunsOverride: 2}, resolvedLimit{2, true, limitLayerOverride}},
+		{"an override -1 is unbounded over the env", limitTeamConcurrency, identity.Org{}, identity.Team{MaxConcurrentRunsOverride: -1}, resolvedLimit{0, false, limitLayerOverride}},
+		{"the rate override is the rate's", limitTeamLaunchRate, identity.Org{}, identity.Team{LaunchRatePerMin: 5, LaunchRatePerMinOverride: 30, MaxConcurrentRunsOverride: 99}, resolvedLimit{30, true, limitLayerOverride}},
+		{"the concurrency override is the concurrency's", limitTeamConcurrency, identity.Org{}, identity.Team{LaunchRatePerMinOverride: 30}, resolvedLimit{8, true, limitLayerEnv}},
 		{"org value wins", limitOrgMonthlyRuns, identity.Org{MonthlyRunQuota: 7}, identity.Team{}, resolvedLimit{7, true, limitLayerOrg}},
 		{"org -1 is unbounded over the env", limitOrgMonthlyCostUSD, identity.Org{MonthlyCostCapUSD: -1}, identity.Team{}, resolvedLimit{0, false, limitLayerOrg}},
 		{"org 0 inherits the env", limitOrgMonthlyCostUSD, identity.Org{}, identity.Team{}, resolvedLimit{50, true, limitLayerEnv}},
@@ -606,6 +617,265 @@ func TestOrgUsageView_ShowsTheResolvedLimits(t *testing.T) {
 		if v.MonthlyRunQuota != tc.runs || v.MonthlyCostCapUSD != tc.costUSD {
 			t.Errorf("org %s: view shows %d runs / $%v, want %d / $%v", tc.org.ID, v.MonthlyRunQuota, v.MonthlyCostCapUSD, tc.runs, tc.costUSD)
 		}
+	}
+}
+
+// failingUsageOn is a MemoryCounter whose Usage errors on one subject.
+type failingUsageOn struct {
+	*orgusage.MemoryCounter
+	subject orgusage.Subject
+}
+
+func (c *failingUsageOn) Usage(ctx context.Context, s orgusage.Subject, when time.Time) (orgusage.MonthlyUsage, error) {
+	if s == c.subject {
+		return orgusage.MonthlyUsage{}, errGateStoreDown
+	}
+	return c.MemoryCounter.Usage(ctx, s, when)
+}
+
+// orgUsageTeams launches twice in team t1 and once in a second team t2 of
+// org o1 through the gate, charges $3.25 on t1's subject as the runner
+// does, and answers the team_usage rows the org usage route serves an org
+// admin. The two teams carry distinct numbers, so a month read on the
+// wrong subject — the org's, the other team's — shows.
+func orgUsageTeams(t *testing.T, r *ceilingRig) []map[string]any {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := r.s.authStore().CreateTeam(ctx, identity.Team{ID: "t2", OrgID: "o1", Name: "t2", Slug: "t2", CreatedAt: time.Now()}); err != nil {
+		t.Fatalf("seed t2: %v", err)
+	}
+	if err := r.s.authStore().UpsertOrgMembership(ctx, identity.OrgMembership{UserID: "orgadmin", OrgID: "o1", Role: identity.OrgRoleAdmin}); err != nil {
+		t.Fatal(err)
+	}
+	t2 := auth.WithIdentity(ctx, auth.Identity{UserID: "u2", TeamID: "t2", OrgID: "o1", Role: identity.RoleMember})
+	for _, lctx := range []context.Context{r.ctx, r.ctx, t2} {
+		if _, d := r.s.gateLaunch(lctx, launchSubject{}); d != nil {
+			t.Fatalf("launch refused: %+v", d)
+		}
+	}
+	r.spend(t, r.team, 3.25)
+	w := httptest.NewRecorder()
+	r.s.handleOrgUsage(w, orgReq(orgAdminCtx(), http.MethodGet, "/api/orgs/o1/usage", "", "o1"))
+	var got struct {
+		Runs      float64          `json:"runs_this_month"`
+		TeamUsage []map[string]any `json:"team_usage"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("code=%d body=%s err=%v", w.Code, w.Body.String(), err)
+	}
+	if got.Runs != 3 {
+		t.Fatalf("org runs_this_month = %v, want 3 (both teams' launches)", got.Runs)
+	}
+	if len(got.TeamUsage) != 2 || got.TeamUsage[0]["team_id"] != "t1" || got.TeamUsage[1]["team_id"] != "t2" {
+		t.Fatalf("team_usage = %v, want the rows of t1 then t2", got.TeamUsage)
+	}
+	return got.TeamUsage
+}
+
+// #4022: the org usage view shows each team's month — runs charged at
+// admission, dollars charged by the runner — on the subject the gate
+// meters, beside the team's own ceilings as the gate resolves them. Red
+// when a row reads the org's month or another team's, or drops a ceiling.
+func TestOrgUsageView_EachTeamsMonthBesideItsCeilings(t *testing.T) {
+	r := newCeilingRig(t, identity.Org{MonthlyRunQuota: 100}, identity.Team{MonthlyRunQuota: 40, MonthlyCostCapUSD: 12.5})
+	rows := orgUsageTeams(t, r)
+	want := []map[string]any{
+		{"runs_this_month": float64(2), "cost_usd_this_month": 3.25, "monthly_run_quota": float64(40), "monthly_cost_cap_usd": 12.5},
+		{"runs_this_month": float64(1), "cost_usd_this_month": float64(0), "monthly_run_quota": float64(0), "monthly_cost_cap_usd": float64(0)},
+	}
+	for i, w := range want {
+		for k, v := range w {
+			if rows[i][k] != v {
+				t.Errorf("%s %s = %v, want %v", rows[i]["team_id"], k, rows[i][k], v)
+			}
+		}
+		if e, ok := rows[i]["usage_error"]; ok {
+			t.Errorf("%s usage_error = %v on a healthy read", rows[i]["team_id"], e)
+		}
+	}
+}
+
+// A team whose month cannot be read says so on its row, and the other
+// teams' rows still answer: an unreadable month is unknown, never a zero
+// an admin would set a ceiling against.
+func TestOrgUsageView_AnUnreadableTeamMonthIsReportedNotZero(t *testing.T) {
+	r := newCeilingRig(t, identity.Org{}, identity.Team{})
+	t2Subject, _ := orgusage.TeamSubject("o1", "t2")
+	r.s.orgUsage = &failingUsageOn{MemoryCounter: r.counter, subject: t2Subject}
+	rows := orgUsageTeams(t, r)
+	if rows[0]["runs_this_month"] != float64(2) || rows[0]["usage_error"] != nil {
+		t.Errorf("t1 = %v, want its 2 runs and no error: one team's failed read must not blank the others", rows[0])
+	}
+	if e, _ := rows[1]["usage_error"].(string); !strings.Contains(e, "could not be read") {
+		t.Errorf("t2 usage_error = %q, want the failed read named", e)
+	}
+}
+
+// unlistableTeams is an identity store that cannot list an org's teams.
+type unlistableTeams struct{ identity.Store }
+
+func (unlistableTeams) ListTeamsByOrg(context.Context, string) ([]identity.Team, error) {
+	return nil, errGateStoreDown
+}
+
+// An org whose teams cannot be listed says so: its team count, per-team
+// sums and team rows are then partial, not an org with no team.
+func TestOrgUsageView_AnUnlistableTeamSetIsReported(t *testing.T) {
+	r := newCeilingRig(t, identity.Org{}, identity.Team{})
+	o, err := r.s.authStore().GetOrg(context.Background(), "o1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := r.s.buildOrgUsageView(context.Background(), unlistableTeams{r.s.authStore()}, o)
+	if !strings.Contains(v.TeamsError, "could not be listed") {
+		t.Fatalf("TeamsError = %q, want the failed listing named", v.TeamsError)
+	}
+}
+
+// #4008, through the org admin's route: an executor cap written while no
+// platform default was set is held at the default the platform sets
+// afterwards — the stored value no longer keeps the team past it.
+func TestTeamCaps_AValueWrittenBeforeADefaultIsHeldAtIt(t *testing.T) {
+	r := newCeilingRig(t, identity.Org{}, identity.Team{})
+	if err := r.s.authStore().UpsertOrgMembership(context.Background(), identity.OrgMembership{UserID: "orgadmin", OrgID: "o1", Role: identity.OrgRoleAdmin}); err != nil {
+		t.Fatal(err)
+	}
+	req := orgReq(orgAdminCtx(), http.MethodPatch, "/api/orgs/o1/teams/t1/caps", `{"max_concurrent_runs":9223372036854775807}`, "o1")
+	req.SetPathValue("team_id", "t1")
+	w := httptest.NewRecorder()
+	r.s.handleUpdateOrgTeamCaps(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("with no default the write is accepted: code=%d body=%s", w.Code, w.Body.String())
+	}
+	r.s.orgDefaults = OrgLimitDefaults{MaxConcurrentRuns: 10}
+	tm, err := r.s.authStore().GetTeam(context.Background(), "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err := r.s.authStore().GetOrg(context.Background(), "o1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.s.resolveLimit(limitTeamConcurrency, o, tm); got != (resolvedLimit{10, true, limitLayerEnv}) {
+		t.Fatalf("the gate's concurrency cap = %+v, want the later default 10 — the stored %d must not keep the team past it", got, tm.MaxConcurrentRuns)
+	}
+}
+
+// Revi on #4090: the org usage route admits any org member and any token
+// pinned to one of the org's teams. A team's month is shown to the org's
+// admins and to whoever can view that team — never to a sibling team's
+// member, nor through a token pinned to another team. Red when the rows are
+// not filtered, or filtered by the org standing alone.
+func TestOrgUsageView_ATeamsMonthIsShownToWhoCanViewTheTeam(t *testing.T) {
+	r := newCeilingRig(t, identity.Org{}, identity.Team{})
+	ctx := context.Background()
+	st := r.s.authStore()
+	if _, err := st.CreateTeam(ctx, identity.Team{ID: "t2", OrgID: "o1", Name: "t2", Slug: "t2", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	for _, om := range []identity.OrgMembership{
+		{UserID: "orgadmin", OrgID: "o1", Role: identity.OrgRoleAdmin},
+		{UserID: "m1", OrgID: "o1", Role: identity.OrgRoleMember},
+		{UserID: "both", OrgID: "o1", Role: identity.OrgRoleMember},
+	} {
+		if err := st.UpsertOrgMembership(ctx, om); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, m := range []identity.Membership{
+		{UserID: "m1", TeamID: "t1", Role: identity.RoleMember},
+		{UserID: "both", TeamID: "t1", Role: identity.RoleMember},
+		{UserID: "both", TeamID: "t2", Role: identity.RoleMember},
+	} {
+		if err := st.UpsertMembership(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := func(id auth.Identity) []string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r.s.handleOrgUsage(w, orgReq(auth.WithIdentity(ctx, id), http.MethodGet, "/api/orgs/o1/usage", "", "o1"))
+		var got struct {
+			TeamUsage []teamUsageView `json:"team_usage"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("%s: code=%d body=%s err=%v", id.UserID, w.Code, w.Body.String(), err)
+		}
+		var ids []string
+		for _, u := range got.TeamUsage {
+			ids = append(ids, u.TeamID)
+		}
+		return ids
+	}
+	for _, tc := range []struct {
+		name string
+		id   auth.Identity
+		want []string
+	}{
+		{"the org admin sees every team", auth.Identity{UserID: "orgadmin"}, []string{"t1", "t2"}},
+		{"a member of t1 sees t1 alone", auth.Identity{UserID: "m1"}, []string{"t1"}},
+		{"a member of both teams sees both", auth.Identity{UserID: "both"}, []string{"t1", "t2"}},
+		{"that member's token pinned to t2 sees t2 alone", auth.Identity{UserID: "both", TeamPin: "t2", OrgPin: "o1"}, []string{"t2"}},
+	} {
+		if got := rows(tc.id); strings.Join(got, ",") != strings.Join(tc.want, ",") {
+			t.Errorf("%s: team_usage rows = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// unreadableMembershipsOf is an identity store that cannot read one user's
+// team memberships.
+type unreadableMembershipsOf struct {
+	identity.Store
+	user string
+}
+
+func (u unreadableMembershipsOf) GetMembership(ctx context.Context, userID, teamID string) (identity.Membership, error) {
+	if userID == u.user {
+		return identity.Membership{}, errGateStoreDown
+	}
+	return u.Store.GetMembership(ctx, userID, teamID)
+}
+
+// A row whose visibility could not be checked keeps its team and says so,
+// its figures withheld: neither shown on a read nobody made, nor dropped as
+// if the team did not exist.
+func TestOrgUsageView_AnUncheckableRowWithholdsItsFigures(t *testing.T) {
+	r := newCeilingRig(t, identity.Org{}, identity.Team{})
+	ctx := context.Background()
+	if err := r.s.authStore().UpsertOrgMembership(ctx, identity.OrgMembership{UserID: "m1", OrgID: "o1", Role: identity.OrgRoleMember}); err != nil {
+		t.Fatal(err)
+	}
+	if _, d := r.s.gateLaunch(r.ctx, launchSubject{}); d != nil {
+		t.Fatalf("launch refused: %+v", d)
+	}
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		t.Fatal(err)
+	}
+	signer, err := auth.NewJWTSigner(base64.RawStdEncoding.EncodeToString(key), 15*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := auth.NewService(auth.Config{Store: unreadableMembershipsOf{Store: r.s.authStore(), user: "m1"},
+		Sessions: auth.NewMemorySessionStore(), Signer: signer, SignupMode: auth.SignupOpen, RefreshTTL: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.s.authSvc = svc
+	w := httptest.NewRecorder()
+	r.s.handleOrgUsage(w, orgReq(auth.WithIdentity(ctx, auth.Identity{UserID: "m1"}), http.MethodGet, "/api/orgs/o1/usage", "", "o1"))
+	var got struct {
+		TeamUsage []teamUsageView `json:"team_usage"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("code=%d body=%s err=%v", w.Code, w.Body.String(), err)
+	}
+	if len(got.TeamUsage) != 1 || got.TeamUsage[0].TeamID != "t1" {
+		t.Fatalf("team_usage = %+v, want t1's row kept", got.TeamUsage)
+	}
+	if row := got.TeamUsage[0]; row.RunsThisMonth != 0 || !strings.Contains(row.UsageError, "could not be checked") {
+		t.Fatalf("t1 = %+v, want its figures withheld and the failed check named", row)
 	}
 }
 

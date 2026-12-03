@@ -183,6 +183,91 @@ func TestAdminSetTeamLLMFallback(t *testing.T) {
 	}
 }
 
+// #3753: the super-admin's caps override is written by its own route, one
+// field at a time, audited on the team and its org with what it was, and
+// it is what the resolver then answers — past the platform default.
+func TestAdminSetTeamCapsOverride(t *testing.T) {
+	s, _, done := newPoolMappingTestServer(t)
+	defer done()
+	s.orgDefaults = OrgLimitDefaults{MaxConcurrentRuns: 8, LaunchRatePerMin: 30}
+	s.auditStore = audit.NewMemoryStore()
+	call := func(team, body string) *httptest.ResponseRecorder {
+		req := orgReq(superAdminCtx(), http.MethodPut, "/api/admin/teams/"+team+"/caps-override", body, team)
+		w := httptest.NewRecorder()
+		s.handleAdminSetTeamCapsOverride(w, req)
+		return w
+	}
+	resolved := func(f limitField) resolvedLimit {
+		t.Helper()
+		tm, err := s.authStore().GetTeam(context.Background(), "t1")
+		if err != nil {
+			t.Fatalf("read t1: %v", err)
+		}
+		return s.resolveLimit(f, identity.Org{}, tm)
+	}
+
+	w := call("t1", `{"max_concurrent_runs_override":50}`)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"max_concurrent_runs_override":50`) {
+		t.Fatalf("set 50: code=%d body=%s", w.Code, w.Body.String())
+	}
+	if got := resolved(limitTeamConcurrency); got != (resolvedLimit{50, true, limitLayerOverride}) {
+		t.Fatalf("concurrency after the override = %+v, want 50 from the override, past the default 8", got)
+	}
+	if got := resolved(limitTeamLaunchRate); got != (resolvedLimit{30, true, limitLayerEnv}) {
+		t.Fatalf("rate after a concurrency-only override = %+v, want the default 30 untouched", got)
+	}
+	var rows, orgRows []audit.Event
+	for i := 0; i < 100; i++ {
+		rows, _ = s.auditStore.ListByTenant(context.Background(), "t1", audit.Page{Action: "team.caps_override_set"})
+		orgRows, _ = s.auditStore.ListByTenant(context.Background(), "o1", audit.Page{Action: "team.caps_override_set"})
+		if len(rows) > 0 && len(orgRows) > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(rows) != 1 || len(orgRows) != 1 {
+		t.Fatalf("the trail must land in BOTH scopes: tenant=%d org=%d", len(rows), len(orgRows))
+	}
+
+	if w := call("t1", `{"launch_rate_per_min_override":-1}`); w.Code != http.StatusOK {
+		t.Fatalf("set the rate unbounded: code=%d body=%s", w.Code, w.Body.String())
+	}
+	if got := resolved(limitTeamLaunchRate); got.bounded || got.layer != limitLayerOverride {
+		t.Fatalf("rate after -1 = %+v, want unbounded by the override", got)
+	}
+	if got := resolved(limitTeamConcurrency); got.value != 50 {
+		t.Fatalf("a rate-only write moved the concurrency override: %+v", got)
+	}
+	if w := call("t1", `{"max_concurrent_runs_override":0}`); w.Code != http.StatusOK {
+		t.Fatalf("clear: code=%d body=%s", w.Code, w.Body.String())
+	}
+	if got := resolved(limitTeamConcurrency); got != (resolvedLimit{8, true, limitLayerEnv}) {
+		t.Fatalf("concurrency after clearing = %+v, want the default 8 back", got)
+	}
+
+	if w := call("t1", `{"max_concurrent_runs_override":-2}`); w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("-2 must 422: code=%d body=%s", w.Code, w.Body.String())
+	}
+	if w := call("t1", `{}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("an empty body must 400: code=%d body=%s", w.Code, w.Body.String())
+	}
+	if w := call("ghost", `{"max_concurrent_runs_override":5}`); w.Code != http.StatusNotFound {
+		t.Fatalf("an unknown team must 404: code=%d body=%s", w.Code, w.Body.String())
+	}
+}
+
+// The caps-override route sits behind requireSuperAdmin on the production
+// route stack: a team member is refused before the handler speaks.
+func TestAdminSetTeamCapsOverride_SuperAdminOnly(t *testing.T) {
+	_, _, _, _, hs, adminTok, userTok := newAdminLLMServerWith(t)
+	if code, _ := llmDo(t, hs, http.MethodPut, "/api/admin/teams/t1/caps-override", userTok, `{"max_concurrent_runs_override":50}`); code != http.StatusForbidden {
+		t.Fatalf("member PUT = %d, want 403 — the gate must speak before the handler", code)
+	}
+	if code, _ := llmDo(t, hs, http.MethodPut, "/api/admin/teams/t1/caps-override", adminTok, `{"max_concurrent_runs_override":50}`); code == http.StatusForbidden {
+		t.Fatal("super-admin PUT = 403 — the gate ate the super-admin")
+	}
+}
+
 // The mapping route consults the REGISTRY: a pool it does not know is
 // refused (422) even though the grammar is fine — mapping to a pool that
 // does not exist would refuse every launch forever. Wiring a registry on

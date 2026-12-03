@@ -28,15 +28,14 @@ func (p *Publisher) platformAudienceAdmits(ctx context.Context, orgID, tenantID 
 // PlatformTierConsulted reports whether a TRUSTED launch of teamID, as the
 // stores read now, consults the platform credential tier: the team is
 // neither mapped to a runner pool nor sovereign (blocksSharedTiers), and the
-// platform credential audience admits it with the team's org as the cache
-// orgIDForTeam answers it — which can lag the launch's fresh stamp
-// (spendOrgIDForTeam) by the cache's TTL, and answers "" on a failed read
-// (#4009). The model catalog reads it before counting platform
+// platform credential audience admits it with the team's org as the
+// launch stamps it (spendOrgIDForTeam, read fresh). The model catalog reads
+// it before counting platform
 // credentials as a team's, so a model only the platform funds is never
 // shown as usable to a team whose launch would never receive that
 // credential.
 //
-// The pool and policy reads are the launch's own fresh readers, and their
+// The pool, policy and org reads are the launch's own fresh readers, and their
 // errors are returned as the launch would refuse on them: an unknown answer
 // is never read as "consulted". An empty teamID consults nothing. A refusal
 // is not logged — it is the answer, not an incident.
@@ -55,5 +54,9 @@ func (p *Publisher) PlatformTierConsulted(ctx context.Context, teamID string) (b
 	if blocksSharedTiers(pool != "", policy == identity.LLMFallbackNone) {
 		return false, nil
 	}
-	return p.platformAudienceAdmits(ctx, p.orgIDForTeam(ctx, teamID), teamID), nil
+	orgID, err := p.spendOrgIDForTeam(ctx, teamID)
+	if err != nil {
+		return false, err
+	}
+	return p.platformAudienceAdmits(ctx, orgID, teamID), nil
 }

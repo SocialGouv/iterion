@@ -218,9 +218,10 @@ func (s *Server) handleUpdateOrgTeamCaps(w http.ResponseWriter, r *http.Request)
 //
 //   - The executor caps may not lift the team past the layer above it: a
 //     value above it is refused, and so is an explicit unbounded (-1)
-//     whatever the layer above says — written while no platform default is
-//     set it would change nothing, then keep the team unbounded past a
-//     default set later. Lifting a cap stays super-admin (#3753).
+//     whatever the layer above says. The resolver holds the team's own
+//     value under a platform default set later anyway (foldExecutorCap);
+//     refusing here says so at the write. Lifting a cap is the platform's
+//     override (PUT /api/admin/teams/{id}/caps-override, #3753).
 //   - A monthly ceiling may not exceed the org's own monthly limit: a
 //     ceiling above its envelope could never bind. -1, no ceiling at the
 //     team, is always allowed: the org's limit still holds the team.
@@ -242,10 +243,10 @@ func (s *Server) teamCapsClamp(org identity.Org, p identity.TeamPatch) string {
 			continue
 		}
 		if *c.v < 0 {
-			return fmt.Sprintf("%s -1 (unbounded) is a platform admin's to set — 0 inherits the platform default", c.name)
+			return fmt.Sprintf("%s -1 (unbounded) is a platform admin's to set, through the team's caps override — 0 inherits the platform default", c.name)
 		}
 		if l := above(c.field); l.exceeds(float64(*c.v)) {
-			return fmt.Sprintf("%s %d exceeds the platform ceiling %d — a platform admin must raise it", c.name, *c.v, l.runs())
+			return fmt.Sprintf("%s %d exceeds the platform ceiling %d — a platform admin lifts it through the team's caps override", c.name, *c.v, l.runs())
 		}
 	}
 	if p.MonthlyRunQuota != nil && *p.MonthlyRunQuota > 0 {
@@ -1405,7 +1406,30 @@ func (s *Server) handleOrgUsage(w http.ResponseWriter, r *http.Request) {
 		httpError(w, mapAuthErrorStatus(err), "%s", err.Error())
 		return
 	}
-	writeJSON(w, s.buildOrgUsageView(r.Context(), s.authStore(), o))
+	v := s.buildOrgUsageView(r.Context(), s.authStore(), o)
+	v.TeamUsage = s.teamUsageVisibleTo(r.Context(), id, v.TeamUsage)
+	writeJSON(w, v)
+}
+
+// teamUsageVisibleTo keeps the team_usage rows id may read: the teams it
+// can view (canViewTeam). This route admits any org member and any token
+// pinned to one of the org's teams, and one team's spend is not its
+// sibling's to read; an org admin, who sets the ceilings, views every team
+// of the org, and so does a super-admin. A row whose visibility could not
+// be checked keeps its team and says so, its figures withheld.
+func (s *Server) teamUsageVisibleTo(ctx context.Context, id auth.Identity, rows []teamUsageView) []teamUsageView {
+	out := make([]teamUsageView, 0, len(rows))
+	for _, r := range rows {
+		ok, err := s.canViewTeamOrFail(ctx, id, r.TeamID)
+		switch {
+		case err != nil:
+			out = append(out, teamUsageView{TeamID: r.TeamID, Name: r.Name,
+				UsageError: fmt.Sprintf("whether this team's month may be shown could not be checked: %v", err)})
+		case ok:
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 func (s *Server) handleListOrgTeams(w http.ResponseWriter, r *http.Request) {

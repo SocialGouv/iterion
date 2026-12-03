@@ -9271,10 +9271,16 @@
           "launch_rate_per_min": {
             "type": "integer"
           },
+          "launch_rate_per_min_override": {
+            "type": "integer"
+          },
           "llm_fallback": {
             "type": "string"
           },
           "max_concurrent_runs": {
+            "type": "integer"
+          },
+          "max_concurrent_runs_override": {
             "type": "integer"
           },
           "monthly_cost_cap_usd": {
@@ -11483,6 +11489,33 @@
           }
         },
         "summary": "PUT /api/admin/settings/usage-caps",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/teams/{id}/caps-override": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "putAdminTeamsByIdCapsOverride",
+        "responses": {
+          "401": {
+            "description": "The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone."
+          },
+          "403": {
+            "description": "The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route."
+          }
+        },
+        "summary": "PUT /api/admin/teams/{id}/caps-override",
         "tags": [
           "admin"
         ]

@@ -21,6 +21,7 @@ import (
 func (s *Server) registerAdminTeamRoutes() {
 	s.mux.Handle("PUT /api/admin/teams/{id}/runner-pool", s.requireSuperAdmin(http.HandlerFunc(s.handleAdminSetTeamRunnerPool)))
 	s.mux.Handle("PUT /api/admin/teams/{id}/llm-fallback", s.requireSuperAdmin(http.HandlerFunc(s.handleAdminSetTeamLLMFallback)))
+	s.mux.Handle("PUT /api/admin/teams/{id}/caps-override", s.requireSuperAdmin(http.HandlerFunc(s.handleAdminSetTeamCapsOverride)))
 	s.registerRunnerPoolRoutes()
 }
 
@@ -238,6 +239,66 @@ func (s *Server) handleAdminSetTeamLLMFallback(w http.ResponseWriter, r *http.Re
 		s.auditOrg(r, cur.OrgID, "team.llm_fallback_set", "team", teamID, map[string]any{
 			"llm_fallback": policy, "previous": cur.LLMFallback,
 		})
+	}
+	writeJSON(w, toTeamSummaryView(updated))
+}
+
+// handleAdminSetTeamCapsOverride sets the platform's override of a team's
+// executor caps (#3753): the one writer of Team.MaxConcurrentRunsOverride
+// and Team.LaunchRatePerMinOverride, the one layer the resolver lets past
+// the platform default — the org admin's caps route never lifts a team
+// past it. Body: either field or both; 0 clears an override, -1 is
+// explicitly unbounded, a positive value is the cap. Audited on every
+// write.
+func (s *Server) handleAdminSetTeamCapsOverride(w http.ResponseWriter, r *http.Request) {
+	teamID := r.PathValue("id")
+	var req struct {
+		MaxConcurrentRunsOverride *int `json:"max_concurrent_runs_override"`
+		LaunchRatePerMinOverride  *int `json:"launch_rate_per_min_override"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.MaxConcurrentRunsOverride == nil && req.LaunchRatePerMinOverride == nil {
+		httpError(w, http.StatusBadRequest, "max_concurrent_runs_override or launch_rate_per_min_override is required (0 clears, -1 is unbounded, a positive value is the cap)")
+		return
+	}
+	for _, f := range []struct {
+		name string
+		v    *int
+	}{
+		{"max_concurrent_runs_override", req.MaxConcurrentRunsOverride},
+		{"launch_rate_per_min_override", req.LaunchRatePerMinOverride},
+	} {
+		if f.v != nil && *f.v < -1 {
+			httpError(w, http.StatusUnprocessableEntity, "%s %d invalid (want -1 for unbounded, 0 to clear, or a positive cap)", f.name, *f.v)
+			return
+		}
+	}
+	cur, err := s.authStore().GetTeam(r.Context(), teamID)
+	if err != nil {
+		httpError(w, mapAuthErrorStatus(err), "%s", err.Error())
+		return
+	}
+	updated, err := s.authStore().PatchTeam(r.Context(), teamID, identity.TeamPatch{
+		MaxConcurrentRunsOverride: req.MaxConcurrentRunsOverride,
+		LaunchRatePerMinOverride:  req.LaunchRatePerMinOverride,
+	})
+	if err != nil {
+		httpError(w, mapAuthErrorStatus(err), "%s", err.Error())
+		return
+	}
+	detail := map[string]any{
+		"max_concurrent_runs_override": updated.MaxConcurrentRunsOverride,
+		"launch_rate_per_min_override": updated.LaunchRatePerMinOverride,
+		"previous": map[string]any{
+			"max_concurrent_runs_override": cur.MaxConcurrentRunsOverride,
+			"launch_rate_per_min_override": cur.LaunchRatePerMinOverride,
+		},
+	}
+	s.auditTenant(r, teamID, "team.caps_override_set", "team", teamID, detail)
+	if cur.OrgID != "" {
+		s.auditOrg(r, cur.OrgID, "team.caps_override_set", "team", teamID, detail)
 	}
 	writeJSON(w, toTeamSummaryView(updated))
 }

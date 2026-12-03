@@ -756,6 +756,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/teams/{id}/caps-override": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** PUT /api/admin/teams/{id}/caps-override */
+        put: operations["putAdminTeamsByIdCapsOverride"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/teams/{id}/llm-fallback": {
         parameters: {
             query?: never;
@@ -10387,8 +10406,10 @@ export interface components {
             created_at?: string;
             id: string;
             launch_rate_per_min?: number;
+            launch_rate_per_min_override?: number;
             llm_fallback?: string;
             max_concurrent_runs?: number;
+            max_concurrent_runs_override?: number;
             monthly_cost_cap_usd?: number;
             monthly_run_quota?: number;
             name: string;
@@ -12610,6 +12631,33 @@ export interface operations {
                     "application/json": components["schemas"]["usageCapsView"];
                 };
             };
+            /** @description The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The credential presented may not do this: a personal access token asked for a credential of its own account (a switch, a token, an SSO link, a password) or for a team token that would outlive it (a webhook, share-link or invitation token), an access token naming no session asked for an SSO link, or the account is not a platform super-admin on a platform-admin route. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    putAdminTeamsByIdCapsOverride: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
             /** @description The credential presented is refused: the access token's session is revoked (signed out everywhere, refresh reuse, a password change), the account is disabled or pending a password change, the token is expired, or a personal access token's row is revoked, expired or gone. */
             401: {
                 headers: {

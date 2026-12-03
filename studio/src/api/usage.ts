@@ -45,6 +45,28 @@ export interface OrgUsage {
   generic_secret_count: number;
   bot_binding_count: number;
   webhook_count: number;
+
+  // Each team's month against its own ceilings (ADR-175 D2), in team
+  // creation order. teams_error: the team listing failed, so the rows are
+  // partial.
+  team_usage?: TeamUsage[];
+  teams_error?: string;
+}
+
+// TeamUsage mirrors pkg/server.teamUsageView: what the gate charged on the
+// team's subject this month, beside the ceilings it enforces (0: none of
+// its own). usage_error: the month could not be read — unknown, not zero.
+export interface TeamUsage {
+  team_id: string;
+  name: string;
+  runs_this_month: number;
+  cost_usd_this_month: number;
+  input_tokens_this_month: number;
+  output_tokens_this_month: number;
+  aggregate_tokens_this_month: number;
+  monthly_run_quota: number;
+  monthly_cost_cap_usd: number;
+  usage_error?: string;
 }
 
 // getOrgUsage is the org-admin self-serve consumption view (any member of

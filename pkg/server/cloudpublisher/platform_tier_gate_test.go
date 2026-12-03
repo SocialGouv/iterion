@@ -110,7 +110,11 @@ func TestPlatformTierConsulted_MatchesTheWalksSeal(t *testing.T) {
 			if err != nil {
 				t.Fatalf("runnerPoolForTeam: %v", err)
 			}
-			creds, err := p.resolveAndSealCredentials(ctx, "run-"+team, p.orgIDForTeam(ctx, team), team, "owner", "", pool, nil, nil, nil, model.RouteView{}, nil, store.RunTrustDefault, nil, nil, nil, boundaryDerived)
+			orgID, err := p.spendOrgIDForTeam(ctx, team)
+			if err != nil {
+				t.Fatalf("spendOrgIDForTeam: %v", err)
+			}
+			creds, err := p.resolveAndSealCredentials(ctx, "run-"+team, orgID, team, "owner", "", pool, nil, nil, nil, model.RouteView{}, nil, store.RunTrustDefault, nil, nil, nil, boundaryDerived)
 			if err != nil {
 				t.Fatalf("resolveAndSealCredentials: %v", err)
 			}

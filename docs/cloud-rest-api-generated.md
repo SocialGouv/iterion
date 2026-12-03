@@ -120,6 +120,7 @@ by `board_cloud_routes.go`, `board_forge.go`, `local_secrets_routes.go`, `mcp_bo
 | `PUT` | `/api/admin/settings/sandbox` | platform admin | yes |
 | `GET` | `/api/admin/settings/usage-caps` | platform admin | yes |
 | `PUT` | `/api/admin/settings/usage-caps` | platform admin | yes |
+| `PUT` | `/api/admin/teams/{id}/caps-override` | platform admin | yes |
 | `PUT` | `/api/admin/teams/{id}/llm-fallback` | platform admin | yes |
 | `PUT` | `/api/admin/teams/{id}/runner-pool` | platform admin | yes |
 | `DELETE` | `/api/admin/tenants/{tenant}/bot-sources/{slug}/history` | platform admin | yes |

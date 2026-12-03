@@ -177,7 +177,7 @@ line each one leaves:
 |---|---|---|
 | `team_read` | The team could not be read. At admission: every check — the launch runs ungated, with no suspend, quota, concurrency, rate or metering check. At a webhook target's concurrency recheck (admission already metered it): the recheck; a team the store answers is gone is refused there, as at admission. | `launch gate: team … unreadable` |
 | `org_read` | The org could not be read — a store error, or a team naming an org that no longer exists: its suspend check and its caps are skipped, and the run is metered on the **team's** key with the platform defaults. | `launch gate: org … unreadable`, naming the key charged |
-| `budget_floor_read` | A check applied the budget-floor policy while no read of it had landed on this replica (its first read failed or has not answered): the repository quota, the slot reserve under a concurrency cap, or the dollar reserve under a cost cap held nothing back. Counted by each check that applies it, past the guards that make it irrelevant (no repository, no cap, no meter, a super-admin). | `budget floor: platformcfg: settings read failed` when the read failed; none while the first read has not answered yet |
+| `budget_floor_read` | A check applied the budget-floor policy while no read of it had landed on this replica (its first read failed or has not answered): the repository quota, the slot reserve under a concurrency cap, the dollar reserve under a cost cap, or — in the credential walk — the window reserve under a usage cap held nothing back. Counted by each check that applies it, past the guards that make it irrelevant (no repository, no cap, no meter, a super-admin; in the walk, an unmetered credential, no usage cap armed, or a credential its provider already refuses). The credential preview applies it too and counts nothing: it observes. | `budget floor: platformcfg: settings read failed` when the read failed; none while the first read has not answered yet |
 | `repo_usage` | The repository's monthly usage could not be read: its quota is unchecked. | `launch gate: repo usage for …` |
 | `active_count` | The team's active runs could not be counted: the concurrency cap is unchecked. | `launch gate: active-run count for …` |
 | `rate_limiter` | The limiter behind the launch rate did not answer: the rate is unchecked. | `rate limit: bucket orglaunch` |
@@ -405,10 +405,20 @@ The org admin sets the team fields through
 `launch_rate_per_min`, `monthly_run_quota`, `monthly_cost_cap_usd`), clamped
 by what the layers above the team resolve to: an executor cap may not lift
 the team past the platform default — a value above it is refused, and so is
--1, which would keep the team unbounded past a default set later — and a
-monthly ceiling may not exceed the org's own resolved monthly limit; -1 for
-a ceiling is always allowed. Raising past the platform default
-stays super-admin ([#3753](https://github.com/SocialGouv/iterion/issues/3753)).
+-1 — and a monthly ceiling may not exceed the org's own resolved monthly
+limit; -1 for a ceiling is always allowed. The resolver holds the team's own
+executor caps under the platform default whenever that default was set: a
+value an org admin wrote while no default existed is held at the default
+once one is set ([#4008](https://github.com/SocialGouv/iterion/issues/4008)).
+
+Lifting a team past the platform default is the platform's override, set by
+a super-admin alone through `PUT /api/admin/teams/{id}/caps-override`
+(`max_concurrent_runs_override`, `launch_rate_per_min_override`; `0` clears
+it, `-1` is explicitly unbounded, a positive value is the cap). An override
+wins over the team's own value and over the default, and every write is
+audited as `team.caps_override_set` on the team and its org
+([#3753](https://github.com/SocialGouv/iterion/issues/3753)). The team views
+carry both values, so the org admin sees the override that applies.
 
 A limit this table does NOT carry: **whose credential funds the run**. That
 is a separate question with its own two gates — the org's
@@ -975,9 +985,28 @@ Both views share the same JSON shape
   "api_key_count":                3,
   "generic_secret_count":         2,
   "bot_binding_count":            4,
-  "webhook_count":                3
+  "webhook_count":                3,
+  "team_usage": [
+    { "team_id": "…", "name": "platform", "runs_this_month": 210,
+      "cost_usd_this_month": 11.4, "input_tokens_this_month": 2504112,
+      "output_tokens_this_month": 560871, "aggregate_tokens_this_month": 0,
+      "monthly_run_quota": 400, "monthly_cost_cap_usd": 25.0 }
+  ]
 }
 ```
+
+`team_usage` is each team's month against its own ceilings (ADR-175 D2),
+in team creation order: runs the gate charged on the team's subject at
+admission, dollars and tokens the runner charged there, beside the team's
+ceilings as the gate resolves them (`0`: none of its own, the org's limit
+alone). The member route serves the rows of the teams the caller can view:
+an org admin and a super-admin see every team; an org member sees the teams
+they belong to, and a token pinned to one team that team alone — one team's
+spend is not its sibling's to read. A row whose month could not be read, or
+whose visibility could not be checked, carries `usage_error` and its
+counters are unknown, not zero; `teams_error` says the org's teams could
+not be listed, so the team count, the per-team sums and `team_usage` are
+partial. Governance shows each team's use under its monthly ceilings.
 
 Two routes serve it:
 

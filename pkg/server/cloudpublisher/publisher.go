@@ -283,13 +283,6 @@ type Publisher struct {
 	// a source that fails.
 	irNonceSource io.Reader
 
-	// orgCache memoizes team → org id so the publish hot path doesn't
-	// add a Mongo read per launch (team/org membership changes are
-	// rare; a 5-minute staleness only delays which usage doc new spend
-	// lands on).
-	orgCacheMu sync.Mutex
-	orgCache   map[string]orgCacheEntry
-
 	// probedNoReading remembers the account keys whose provider probe came back
 	// with NO READING — the provider reported no window at all, or it could not
 	// be reached — with the instant it did.
@@ -324,13 +317,6 @@ type Publisher struct {
 	detached sync.WaitGroup
 }
 
-type orgCacheEntry struct {
-	orgID   string
-	expires time.Time
-}
-
-const orgCacheTTL = 5 * time.Minute
-
 // spendOrgIDForTeam is the org id stamped on a run's queue message, the
 // one its spend is charged on: the runner charges the org's budget on it
 // and DERIVES the team's ceiling counter from it (ADR-175 D2), which the
@@ -353,40 +339,6 @@ func (p *Publisher) spendOrgIDForTeam(ctx context.Context, teamID string) (strin
 		return "", fmt.Errorf("cloudpublisher: resolve the org of team %s: %w (refusing the launch — its spend is charged on the team's org, never on a guess)", teamID, err)
 	}
 	return t.OrgID, nil
-}
-
-// orgIDForTeam is a cached team → OrgID resolve, "" on any miss
-// (resolver absent, unknown team, org-less team, a failed read). Only the
-// credential preview and the platform-tier catalog read it; the org a run
-// is charged on is spendOrgIDForTeam, read fresh. The two can disagree for
-// the cache's TTL (#4009).
-func (p *Publisher) orgIDForTeam(ctx context.Context, teamID string) string {
-	if p.identity == nil || teamID == "" {
-		return ""
-	}
-	now := time.Now()
-	p.orgCacheMu.Lock()
-	if e, ok := p.orgCache[teamID]; ok && now.Before(e.expires) {
-		p.orgCacheMu.Unlock()
-		return e.orgID
-	}
-	p.orgCacheMu.Unlock()
-	t, err := p.identity.GetTeam(ctx, teamID)
-	if err != nil {
-		// Not cached: a transient identity-store miss must not pin ""
-		// for the TTL window.
-		if p.logger != nil {
-			p.logger.Warn("cloudpublisher: org resolve for team %s: %v (spend will charge the team key)", teamID, err)
-		}
-		return ""
-	}
-	p.orgCacheMu.Lock()
-	if p.orgCache == nil {
-		p.orgCache = make(map[string]orgCacheEntry)
-	}
-	p.orgCache[teamID] = orgCacheEntry{orgID: t.OrgID, expires: now.Add(orgCacheTTL)}
-	p.orgCacheMu.Unlock()
-	return t.OrgID
 }
 
 // ErrPoolRemapped marks a resume refused because the team's runner-pool
@@ -2869,10 +2821,41 @@ func (p *Publisher) staleReadingsSuggestClosed(ctx context.Context, readings []u
 // per call so a runtime change reaches the walk without a restart (the
 // ADR-090 doctrine the usage caps already follow).
 type BudgetFloorSource interface {
-	// Get returns the stored policy, or nil when none is written — the
-	// platformcfg.Resolver shape, so the server's launch gate and this walk
-	// can share ONE resolver instance and see an admin write together.
-	Get(ctx context.Context) *budgetfloor.Policy
+	// Resolve returns the stored policy, or nil when none is written, and
+	// whether a read has landed: false while the replica's first read has
+	// failed or not answered, when the nil served means "nothing known",
+	// not "nothing stored". The platformcfg.Resolver shape, so the server's
+	// launch gate and this walk share ONE resolver instance and see an
+	// admin write together.
+	Resolve(ctx context.Context) (*budgetfloor.Policy, bool)
+}
+
+// walkFailOpenBudgetFloorRead is the launch gate's budget_floor_read arm of
+// iterion_launch_gate_fail_open_total (pkg/cloud/metrics): the walk applies
+// the policy the gate applies, so an unread one fails open in both, and one
+// alert names it.
+const walkFailOpenBudgetFloorRead = "budget_floor_read"
+
+// countUnreadFloor counts a fail-open where the launch walk judges a metered
+// credential against usage caps a reservation could lower while no read of
+// the budget-floor policy has landed on this replica: capPolicyFor then
+// lowers no window, and the other workloads' reserves hold nothing back.
+// One increment per judgment that applies the policy (refusedUntil): not
+// for a credential its provider already refused, whose verdict the policy
+// cannot change. A deployment whose caps cannot block applies nothing
+// (capPolicyFor leaves such a window untouched either way), and the
+// credential preview, which observes, never reaches this.
+func (p *Publisher) countUnreadFloor(ctx context.Context) {
+	if p.metrics == nil || p.budgetFloor == nil || p.capPolicy == nil {
+		return
+	}
+	if _, read := p.budgetFloor.Resolve(ctx); read {
+		return
+	}
+	if base := p.capPolicy.Effective(ctx); !base.FiveHour.Enabled() && !base.Week.Enabled() {
+		return
+	}
+	p.metrics.LaunchGateFailOpenTotal.WithLabelValues(walkFailOpenBudgetFloorRead).Inc()
 }
 
 // capPolicyFor lowers the operator's usage-cap ceilings by what every OTHER
@@ -2915,7 +2898,7 @@ func (p *Publisher) capPolicyFor(ctx context.Context, botID string) botCapPolicy
 	if p.budgetFloor == nil {
 		return out
 	}
-	stored := p.budgetFloor.Get(ctx)
+	stored, _ := p.budgetFloor.Resolve(ctx) // an unread policy is counted where the walk applies it (countUnreadFloor)
 	if stored == nil || len(stored.Reservations) == 0 {
 		return out
 	}
@@ -2985,9 +2968,16 @@ func (p *Publisher) refusedUntil(ctx context.Context, backend string, scope stri
 	if !p.meteredWindow(backend, fingerprint) {
 		return time.Time{}, "", false
 	}
-	if until, why, floor := p.refusedByEvidence(ctx, backend, scope, fingerprint, label, botID); !until.IsZero() {
+	until, why, floor, applied := p.refusedByEvidence(ctx, backend, scope, fingerprint, label, botID)
+	if !until.IsZero() {
+		if applied {
+			p.countUnreadFloor(ctx)
+		}
 		return until, why, floor
 	}
+	// The reservation is asked next, and it applies the policy whatever the
+	// evidence read.
+	p.countUnreadFloor(ctx)
 	if until, why := p.heldOutUntil(ctx, botID, time.Now()); !until.IsZero() {
 		return until, why, true
 	}
@@ -3022,9 +3012,10 @@ func (p *Publisher) meteredWindow(backend, fingerprint string) bool {
 // against this fingerprint, or the operator's usage cap reached over these
 // same readings. It knows the bot only to judge against that bot's lowered
 // ceiling — it never refuses on the reservation itself (refusedUntil does).
-func (p *Publisher) refusedByEvidence(ctx context.Context, backend string, scope string, fingerprint, label, botID string) (until time.Time, why string, floorHeld bool) {
+// capsApplied is evaluateCredentialWindows's: false on a failed meter read.
+func (p *Publisher) refusedByEvidence(ctx context.Context, backend string, scope string, fingerprint, label, botID string) (until time.Time, why string, floorHeld, capsApplied bool) {
 	if !p.meteredWindow(backend, fingerprint) {
-		return time.Time{}, "", false
+		return time.Time{}, "", false, false
 	}
 	lctx, cancel := context.WithTimeout(ctx, usageCapLookupTimeout)
 	defer cancel()
@@ -3033,14 +3024,16 @@ func (p *Publisher) refusedByEvidence(ctx context.Context, backend string, scope
 		// The meter is an optimisation; its failure must not change which
 		// credential a run gets.
 		p.logger.Warn("cloudpublisher: usage-cap lookup for %s/%s: %v", label, fingerprint, err)
-		return time.Time{}, "", false
+		return time.Time{}, "", false, false
 	}
 	return p.evaluateCredentialWindows(ctx, readings, time.Now(), botID)
 }
 
 // evaluateCredentialWindows is the pure policy shared by launch and preview,
-// judged for botID's workload (capPolicyFor).
-func (p *Publisher) evaluateCredentialWindows(ctx context.Context, readings []usagecap.Reading, now time.Time, botID string) (until time.Time, why string, floorHeld bool) {
+// judged for botID's workload (capPolicyFor). capsApplied reports whether
+// the judgment consulted that workload's caps, and with them the
+// budget-floor policy: false when a provider refusal already decided.
+func (p *Publisher) evaluateCredentialWindows(ctx context.Context, readings []usagecap.Reading, now time.Time, botID string) (until time.Time, why string, floorHeld, capsApplied bool) {
 	trust := p.trust.Normalized()
 	// When several windows are refused, the one that reopens LAST rules:
 	// the credential stays unusable until every refusal has lapsed. Folded
@@ -3068,6 +3061,7 @@ func (p *Publisher) evaluateCredentialWindows(ctx context.Context, readings []us
 		// reading's own staleness bound, the same synthesis the refusal
 		// branch above applies: bounded, self-healing, and symmetric.
 		caps := p.capPolicyFor(ctx, botID)
+		capsApplied = true
 		if d := usagecap.Preflight(readings, caps.effective, now, trust); d.Blocked {
 			reopen := d.ResetsAt
 			if reopen.IsZero() {
@@ -3086,7 +3080,7 @@ func (p *Publisher) evaluateCredentialWindows(ctx context.Context, readings []us
 			}
 		}
 	}
-	return until, why, floorHeld
+	return until, why, floorHeld, capsApplied
 }
 
 // warnRefusedPins says out loud that a PINNED key is one the provider is
@@ -3202,7 +3196,7 @@ func (p *Publisher) warnRefusedPins(ctx context.Context, runID, tenantID, botID 
 		// guard enforces the deployment-wide policy (pkg/budgetfloor), so a
 		// key blocked only by the reservation runs to the deployment's cap
 		// like any other — there is no park to announce.
-		until, why, floorHeld := p.refusedByEvidence(ctx, backend, usagecap.TenantScope(tenantID), r.Fingerprint, string(prov), botID)
+		until, why, floorHeld, _ := p.refusedByEvidence(ctx, backend, usagecap.TenantScope(tenantID), r.Fingerprint, string(prov), botID)
 		if until.IsZero() || floorHeld {
 			continue
 		}
