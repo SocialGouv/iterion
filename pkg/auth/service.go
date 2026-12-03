@@ -1906,9 +1906,12 @@ func (s *Service) pickActiveTeamInOrg(ctx context.Context, u identity.User, orgI
 // Register creates a new user. When SignupMode is invite_only, an
 // invitation token must be supplied and matching the email.
 func (s *Service) Register(ctx context.Context, email, password, name, invitationToken, userAgent, ip string) (LoginResult, error) {
-	email = identity.NormalizeEmail(email)
-	if email == "" {
-		return LoginResult{}, ErrInvalidCredentials
+	// An account's address is where its password resets, invitations and
+	// notices go: one that does not parse as a single bare mailbox is refused
+	// before anything is written, as an address change refuses it.
+	email, err := identity.ValidateEmail(email)
+	if err != nil {
+		return LoginResult{}, err
 	}
 	if len(password) < MinPasswordLen {
 		return LoginResult{}, ErrPasswordWeak
@@ -2850,6 +2853,13 @@ func (s *Service) mintInvitation(ctx context.Context, req InvitationRequest, not
 	if req.OrgRole != "" && orgRole == "" {
 		return "", identity.Invitation{}, fmt.Errorf("%w: a %s invitation carries no org role (ADR-078), so it cannot name org %s", identity.ErrInvalidRole, req.Role, req.OrgRole)
 	}
+	// The invitation is accepted by the account holding its address, and its
+	// token may be mailed there: an address that does not parse as a single
+	// bare mailbox is one no account can hold (Register refuses it too).
+	email, err := identity.ValidateEmail(req.Email)
+	if err != nil {
+		return "", identity.Invitation{}, err
+	}
 	if _, err := s.store.GetTeam(ctx, req.TeamID); errors.Is(err, identity.ErrNotFound) {
 		return "", identity.Invitation{}, ErrTeamNotFound
 	} else if err != nil {
@@ -2867,7 +2877,7 @@ func (s *Service) mintInvitation(ctx context.Context, req InvitationRequest, not
 	inv = identity.Invitation{
 		ID:         uuid.NewString(),
 		TeamID:     req.TeamID,
-		Email:      identity.NormalizeEmail(req.Email),
+		Email:      email,
 		Role:       req.Role,
 		OrgRole:    orgRole,
 		MintedWith: mintedWith,
@@ -2948,6 +2958,11 @@ func (s *Service) CreateUserAndPersonalTeam(ctx context.Context, email, name, pa
 			}
 		}
 		return existing, identity.Team{}, nil
+	}
+	// Only a new account is held to the address rule: an existing one is
+	// answered as it is, whatever address it was created under.
+	if _, err := identity.ValidateEmail(email); err != nil {
+		return identity.User{}, identity.Team{}, fmt.Errorf("auth: provision an account for %q: %w", email, err)
 	}
 	hash, err := HashPassword(password)
 	if err != nil {
