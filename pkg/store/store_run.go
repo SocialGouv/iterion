@@ -1507,7 +1507,8 @@ func (s *FilesystemRunStore) filterRunsSorted(ctx context.Context, pred func(*Ru
 // read as a listed record (ObserveListedRun, ADR-181 D8): its header is
 // observed and bound before its record is loaded, so a protocol-1 run is read
 // and judged like any other, and a run born again under its ID between the
-// two reads is refused, never judged on the successor's record. The read is
+// two reads is observed once more, never judged on the successor's record
+// under its predecessor's header; a second change is refused. The read is
 // made without the binding ctx carries, so a scan made from inside a run
 // judges every run, and it takes no run's write lock. A run the scan cannot
 // read is skipped with a warning, or, strict, fails the scan unless it is
@@ -1546,6 +1547,12 @@ func (s *FilesystemRunStore) filterRunsSortedChecked(ctx context.Context, pred f
 			return nil, err
 		}
 		listed, err := ObserveListedRun(ctx, s, id)
+		if errors.Is(err, ErrRunDataIdentityChanged) {
+			// The run was born again between its header read and its load:
+			// the successor is observed once, so a rebirth mid-scan is read
+			// rather than failing a strict scan. A second change is refused.
+			listed, err = ObserveListedRun(ctx, s, id)
+		}
 		if err != nil {
 			if strict && !errors.Is(err, ErrRunNotFound) && !errors.Is(err, ErrRunDeleted) && !os.IsNotExist(err) {
 				return nil, err
