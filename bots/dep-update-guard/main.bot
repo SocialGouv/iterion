@@ -1537,6 +1537,15 @@ tool continuity:
     # kind, requiredness or order it does not state. What cannot be read whole
     # proves nothing. The variable sigil is written @ and swapped at run time.
     #
+    # GitHub's cursors are offsets into a list it re-sorts on every request:
+    # between two page requests a context can slide across the boundary and
+    # be skipped, a failing required check included. So a read of several
+    # pages counts only when a second pass gives the same list on the same
+    # commit, every page states the same totalCount and the list holds that
+    # many contexts, and no StatusContext name repeats (one name on two
+    # pages is a boundary the list slid across). A one-page read is a
+    # snapshot already.
+    #
     # The query asks only what the run token reads: CheckRun, its checkSuite
     # and the suite's app are Checks (read), StatusContext is Commit statuses
     # (read). checkSuite.workflowRun would need Actions (read), which the run
@@ -1565,7 +1574,7 @@ tool continuity:
         q = ("query(@owner: String!, @name: String!, @number: Int!, @after: String) { "
              "repository(owner: @owner, name: @name) { "
              "pullRequest(number: @number) { commits(last: 1) { nodes { commit { oid "
-             "statusCheckRollup { contexts(first: 100, after: @after) { pageInfo { hasNextPage endCursor } "
+             "statusCheckRollup { contexts(first: 100, after: @after) { totalCount pageInfo { hasNextPage endCursor } "
              "nodes { __typename "
              "... on StatusContext { context state isRequired(pullRequestNumber: @number) } "
              "... on CheckRun { name status conclusion databaseId isRequired(pullRequestNumber: @number) "
@@ -1574,36 +1583,48 @@ tool continuity:
         # The pin may be abbreviated (7 hex at least): the rollup's commit is
         # compared on the common prefix.
         want = text(pin).lower()
-        listed, first, after = [], None, None
-        for _ in range(pages):
-            data = gql(q, {"owner": owner, "name": repo, "number": int(num), "after": after})
-            nodes = ((((data.get("repository") or {}).get("pullRequest") or {}).get("commits") or {}).get("nodes")) or []
-            if len(nodes) != 1 or not isinstance(nodes[0], dict) or not isinstance(nodes[0].get("commit"), dict):
-                return None
-            commit = nodes[0]["commit"]
-            oid = text(commit.get("oid")).lower()
-            n = min(len(oid), len(want))
-            if n < 7 or oid[:n] != want[:n] or (first is not None and oid != first):
-                return None
-            first = oid
-            rollup = commit.get("statusCheckRollup")
-            contexts = rollup.get("contexts") if isinstance(rollup, dict) else None
-            if not isinstance(contexts, dict) or not isinstance(contexts.get("nodes"), list):
-                return None
-            listed.extend(contexts["nodes"])
-            info = contexts.get("pageInfo") if isinstance(contexts.get("pageInfo"), dict) else {}
-            more, after = info.get("hasNextPage"), info.get("endCursor")
-            if more is False:
-                break
-            if more is not True or not text(after):
-                return None
-        else:
+        def read():
+            listed, first, after, total = [], None, None, None
+            for read_pages in range(1, pages + 1):
+                data = gql(q, {"owner": owner, "name": repo, "number": int(num), "after": after})
+                nodes = ((((data.get("repository") or {}).get("pullRequest") or {}).get("commits") or {}).get("nodes")) or []
+                if len(nodes) != 1 or not isinstance(nodes[0], dict) or not isinstance(nodes[0].get("commit"), dict):
+                    return None
+                commit = nodes[0]["commit"]
+                oid = text(commit.get("oid")).lower()
+                n = min(len(oid), len(want))
+                if n < 7 or oid[:n] != want[:n] or (first is not None and oid != first):
+                    return None
+                first = oid
+                rollup = commit.get("statusCheckRollup")
+                contexts = rollup.get("contexts") if isinstance(rollup, dict) else None
+                if not isinstance(contexts, dict) or not isinstance(contexts.get("nodes"), list):
+                    return None
+                count = contexts.get("totalCount")
+                if type(count) is not int or (total is not None and count != total):
+                    return None
+                total = count
+                listed.extend(contexts["nodes"])
+                info = contexts.get("pageInfo") if isinstance(contexts.get("pageInfo"), dict) else {}
+                more, after = info.get("hasNextPage"), info.get("endCursor")
+                if more is False:
+                    return (first, listed, read_pages) if len(listed) == total else None
+                if more is not True or not text(after):
+                    return None
             return None
-        judged, slots = [], {}
+        once = read()
+        if once is None or (once[2] > 1 and read() != once):
+            return None
+        listed = once[1]
+        judged, slots, statuses = [], {}, set()
         for c in listed:
             if not isinstance(c, dict):
                 return None
             if text(c.get("__typename")) != "CheckRun":
+                if text(c.get("__typename")) == "StatusContext":
+                    if text(c.get("context")) in statuses:
+                        return None
+                    statuses.add(text(c.get("context")))
                 judged.append(c)
                 continue
             suite = c.get("checkSuite") if isinstance(c.get("checkSuite"), dict) else {}
@@ -3366,6 +3387,15 @@ tool post_feedback:
     # kind, requiredness or order it does not state. What cannot be read whole
     # proves nothing. The variable sigil is written @ and swapped at run time.
     #
+    # GitHub's cursors are offsets into a list it re-sorts on every request:
+    # between two page requests a context can slide across the boundary and
+    # be skipped, a failing required check included. So a read of several
+    # pages counts only when a second pass gives the same list on the same
+    # commit, every page states the same totalCount and the list holds that
+    # many contexts, and no StatusContext name repeats (one name on two
+    # pages is a boundary the list slid across). A one-page read is a
+    # snapshot already.
+    #
     # The query asks only what the run token reads: CheckRun, its checkSuite
     # and the suite's app are Checks (read), StatusContext is Commit statuses
     # (read). checkSuite.workflowRun would need Actions (read), which the run
@@ -3394,7 +3424,7 @@ tool post_feedback:
         q = ("query(@owner: String!, @name: String!, @number: Int!, @after: String) { "
              "repository(owner: @owner, name: @name) { "
              "pullRequest(number: @number) { commits(last: 1) { nodes { commit { oid "
-             "statusCheckRollup { contexts(first: 100, after: @after) { pageInfo { hasNextPage endCursor } "
+             "statusCheckRollup { contexts(first: 100, after: @after) { totalCount pageInfo { hasNextPage endCursor } "
              "nodes { __typename "
              "... on StatusContext { context state isRequired(pullRequestNumber: @number) } "
              "... on CheckRun { name status conclusion databaseId isRequired(pullRequestNumber: @number) "
@@ -3403,36 +3433,48 @@ tool post_feedback:
         # The pin may be abbreviated (7 hex at least): the rollup's commit is
         # compared on the common prefix.
         want = text(pin).lower()
-        listed, first, after = [], None, None
-        for _ in range(pages):
-            data = gql(q, {"owner": owner, "name": repo, "number": int(num), "after": after})
-            nodes = ((((data.get("repository") or {}).get("pullRequest") or {}).get("commits") or {}).get("nodes")) or []
-            if len(nodes) != 1 or not isinstance(nodes[0], dict) or not isinstance(nodes[0].get("commit"), dict):
-                return None
-            commit = nodes[0]["commit"]
-            oid = text(commit.get("oid")).lower()
-            n = min(len(oid), len(want))
-            if n < 7 or oid[:n] != want[:n] or (first is not None and oid != first):
-                return None
-            first = oid
-            rollup = commit.get("statusCheckRollup")
-            contexts = rollup.get("contexts") if isinstance(rollup, dict) else None
-            if not isinstance(contexts, dict) or not isinstance(contexts.get("nodes"), list):
-                return None
-            listed.extend(contexts["nodes"])
-            info = contexts.get("pageInfo") if isinstance(contexts.get("pageInfo"), dict) else {}
-            more, after = info.get("hasNextPage"), info.get("endCursor")
-            if more is False:
-                break
-            if more is not True or not text(after):
-                return None
-        else:
+        def read():
+            listed, first, after, total = [], None, None, None
+            for read_pages in range(1, pages + 1):
+                data = gql(q, {"owner": owner, "name": repo, "number": int(num), "after": after})
+                nodes = ((((data.get("repository") or {}).get("pullRequest") or {}).get("commits") or {}).get("nodes")) or []
+                if len(nodes) != 1 or not isinstance(nodes[0], dict) or not isinstance(nodes[0].get("commit"), dict):
+                    return None
+                commit = nodes[0]["commit"]
+                oid = text(commit.get("oid")).lower()
+                n = min(len(oid), len(want))
+                if n < 7 or oid[:n] != want[:n] or (first is not None and oid != first):
+                    return None
+                first = oid
+                rollup = commit.get("statusCheckRollup")
+                contexts = rollup.get("contexts") if isinstance(rollup, dict) else None
+                if not isinstance(contexts, dict) or not isinstance(contexts.get("nodes"), list):
+                    return None
+                count = contexts.get("totalCount")
+                if type(count) is not int or (total is not None and count != total):
+                    return None
+                total = count
+                listed.extend(contexts["nodes"])
+                info = contexts.get("pageInfo") if isinstance(contexts.get("pageInfo"), dict) else {}
+                more, after = info.get("hasNextPage"), info.get("endCursor")
+                if more is False:
+                    return (first, listed, read_pages) if len(listed) == total else None
+                if more is not True or not text(after):
+                    return None
             return None
-        judged, slots = [], {}
+        once = read()
+        if once is None or (once[2] > 1 and read() != once):
+            return None
+        listed = once[1]
+        judged, slots, statuses = [], {}, set()
         for c in listed:
             if not isinstance(c, dict):
                 return None
             if text(c.get("__typename")) != "CheckRun":
+                if text(c.get("__typename")) == "StatusContext":
+                    if text(c.get("context")) in statuses:
+                        return None
+                    statuses.add(text(c.get("context")))
                 judged.append(c)
                 continue
             suite = c.get("checkSuite") if isinstance(c.get("checkSuite"), dict) else {}
@@ -4289,6 +4331,15 @@ tool arm_automerge:
     # kind, requiredness or order it does not state. What cannot be read whole
     # proves nothing. The variable sigil is written @ and swapped at run time.
     #
+    # GitHub's cursors are offsets into a list it re-sorts on every request:
+    # between two page requests a context can slide across the boundary and
+    # be skipped, a failing required check included. So a read of several
+    # pages counts only when a second pass gives the same list on the same
+    # commit, every page states the same totalCount and the list holds that
+    # many contexts, and no StatusContext name repeats (one name on two
+    # pages is a boundary the list slid across). A one-page read is a
+    # snapshot already.
+    #
     # The query asks only what the run token reads: CheckRun, its checkSuite
     # and the suite's app are Checks (read), StatusContext is Commit statuses
     # (read). checkSuite.workflowRun would need Actions (read), which the run
@@ -4317,7 +4368,7 @@ tool arm_automerge:
         q = ("query(@owner: String!, @name: String!, @number: Int!, @after: String) { "
              "repository(owner: @owner, name: @name) { "
              "pullRequest(number: @number) { commits(last: 1) { nodes { commit { oid "
-             "statusCheckRollup { contexts(first: 100, after: @after) { pageInfo { hasNextPage endCursor } "
+             "statusCheckRollup { contexts(first: 100, after: @after) { totalCount pageInfo { hasNextPage endCursor } "
              "nodes { __typename "
              "... on StatusContext { context state isRequired(pullRequestNumber: @number) } "
              "... on CheckRun { name status conclusion databaseId isRequired(pullRequestNumber: @number) "
@@ -4326,36 +4377,48 @@ tool arm_automerge:
         # The pin may be abbreviated (7 hex at least): the rollup's commit is
         # compared on the common prefix.
         want = text(pin).lower()
-        listed, first, after = [], None, None
-        for _ in range(pages):
-            data = gql(q, {"owner": owner, "name": repo, "number": int(num), "after": after})
-            nodes = ((((data.get("repository") or {}).get("pullRequest") or {}).get("commits") or {}).get("nodes")) or []
-            if len(nodes) != 1 or not isinstance(nodes[0], dict) or not isinstance(nodes[0].get("commit"), dict):
-                return None
-            commit = nodes[0]["commit"]
-            oid = text(commit.get("oid")).lower()
-            n = min(len(oid), len(want))
-            if n < 7 or oid[:n] != want[:n] or (first is not None and oid != first):
-                return None
-            first = oid
-            rollup = commit.get("statusCheckRollup")
-            contexts = rollup.get("contexts") if isinstance(rollup, dict) else None
-            if not isinstance(contexts, dict) or not isinstance(contexts.get("nodes"), list):
-                return None
-            listed.extend(contexts["nodes"])
-            info = contexts.get("pageInfo") if isinstance(contexts.get("pageInfo"), dict) else {}
-            more, after = info.get("hasNextPage"), info.get("endCursor")
-            if more is False:
-                break
-            if more is not True or not text(after):
-                return None
-        else:
+        def read():
+            listed, first, after, total = [], None, None, None
+            for read_pages in range(1, pages + 1):
+                data = gql(q, {"owner": owner, "name": repo, "number": int(num), "after": after})
+                nodes = ((((data.get("repository") or {}).get("pullRequest") or {}).get("commits") or {}).get("nodes")) or []
+                if len(nodes) != 1 or not isinstance(nodes[0], dict) or not isinstance(nodes[0].get("commit"), dict):
+                    return None
+                commit = nodes[0]["commit"]
+                oid = text(commit.get("oid")).lower()
+                n = min(len(oid), len(want))
+                if n < 7 or oid[:n] != want[:n] or (first is not None and oid != first):
+                    return None
+                first = oid
+                rollup = commit.get("statusCheckRollup")
+                contexts = rollup.get("contexts") if isinstance(rollup, dict) else None
+                if not isinstance(contexts, dict) or not isinstance(contexts.get("nodes"), list):
+                    return None
+                count = contexts.get("totalCount")
+                if type(count) is not int or (total is not None and count != total):
+                    return None
+                total = count
+                listed.extend(contexts["nodes"])
+                info = contexts.get("pageInfo") if isinstance(contexts.get("pageInfo"), dict) else {}
+                more, after = info.get("hasNextPage"), info.get("endCursor")
+                if more is False:
+                    return (first, listed, read_pages) if len(listed) == total else None
+                if more is not True or not text(after):
+                    return None
             return None
-        judged, slots = [], {}
+        once = read()
+        if once is None or (once[2] > 1 and read() != once):
+            return None
+        listed = once[1]
+        judged, slots, statuses = [], {}, set()
         for c in listed:
             if not isinstance(c, dict):
                 return None
             if text(c.get("__typename")) != "CheckRun":
+                if text(c.get("__typename")) == "StatusContext":
+                    if text(c.get("context")) in statuses:
+                        return None
+                    statuses.add(text(c.get("context")))
                 judged.append(c)
                 continue
             suite = c.get("checkSuite") if isinstance(c.get("checkSuite"), dict) else {}
