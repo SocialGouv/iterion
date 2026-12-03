@@ -177,7 +177,10 @@ operator may cap token lifetimes (`ITERION_PAT_MAX_TTL`). Details:
   changing your password or signing out everywhere cancels it. Once
   confirmed you sign in with the new address, your sessions stay open,
   your old address gets a notice, and password-reset links sent to it stop
-  working. An address that belongs, or belonged, to another account is
+  working. Your personal organization and team, where their name or slug
+  is still the one made from your old address, take the ones of the new
+  address (a script that names your personal team by its slug uses the new
+  one). An address that belongs, or belonged, to another account is
   refused. An address you leave stays yours: no other account can take it
   until your account is erased. An account with no password (SSO only)
   sets one first with **Forgot password**; a deployment without email

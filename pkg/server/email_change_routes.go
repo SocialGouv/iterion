@@ -79,12 +79,27 @@ func (s *Server) handleConfirmEmailChange(w http.ResponseWriter, r *http.Request
 		s.emailChangeError(w, r, err)
 		return
 	}
-	s.auditPlatform(r, "", "user.email_changed", "user", res.User.ID, map[string]any{
+	meta := map[string]any{
 		"email":          res.User.Email,
 		"previous_email": res.PreviousEmail,
 		"by":             "owner",
-	})
+	}
+	withPersonalSpaceRename(meta, res.PersonalSpaceRenamed, res.PersonalSpaceErr)
+	s.auditPlatform(r, "", "user.email_changed", "user", res.User.ID, meta)
 	writeJSON(w, emailChangedResponse{Email: res.User.Email})
+}
+
+// withPersonalSpaceRename adds to a user.email_changed audit line what moved
+// with the address in the account's personal organization and team
+// (auth.Service.FollowAddressInPersonalSpace), and what kept it from moving:
+// a failure there does not undo the change, so the trail is where it shows.
+func withPersonalSpaceRename(meta map[string]any, renamed []string, err error) {
+	if len(renamed) > 0 {
+		meta["personal_space_renamed"] = renamed
+	}
+	if err != nil {
+		meta["personal_space_error"] = err.Error()
+	}
 }
 
 // emailChangeError answers a refused or failed address change: the status

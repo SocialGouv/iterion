@@ -352,6 +352,12 @@ func (s *Service) RequestEmailChange(ctx context.Context, userID, currentPasswor
 type EmailChangeResult struct {
 	User          identity.User
 	PreviousEmail string
+	// PersonalSpaceRenamed names the personal organization and team whose
+	// slug or name moved with the address (FollowAddressInPersonalSpace),
+	// and PersonalSpaceErr what kept one from moving: the change itself is
+	// committed either way.
+	PersonalSpaceRenamed []string
+	PersonalSpaceErr     error
 }
 
 // ConfirmEmailChange redeems the link RequestEmailChange sent: the account
@@ -432,7 +438,8 @@ func (s *Service) ConfirmEmailChange(ctx context.Context, token string) (EmailCh
 		return EmailChangeResult{}, err
 	}
 	s.notifyEmailChanged(ctx, from, to, false)
-	return EmailChangeResult{User: updated, PreviousEmail: from}, nil
+	renamed, rerr := s.FollowAddressInPersonalSpace(ctx, updated.ID, from, to)
+	return EmailChangeResult{User: updated, PreviousEmail: from, PersonalSpaceRenamed: renamed, PersonalSpaceErr: rerr}, nil
 }
 
 // releaseEmailChange gives a claimed email-change link back after its
