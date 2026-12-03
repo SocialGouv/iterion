@@ -29,6 +29,8 @@ type fileSrcHandle struct {
 // in-process. Returns a release func the caller MUST invoke exactly
 // once when its subscription ends; the tailer is stopped — and the
 // run's alert registration released — when the last holder releases.
+// Once the service's Stop or Drain stopped its events tailers, the call
+// fails with errEventTailersStopped, for a held run as for a new one.
 //
 // The first holder also registers the run's alert origin: the capture
 // uses ctx, so on a bound context a capture failure fails the subscribe
@@ -43,6 +45,13 @@ type fileSrcHandle struct {
 // (harmless for the seq-dedup'd WS layer, but wasteful).
 func (s *Service) ensureEventSource(ctx context.Context, runID string) (release func(), err error) {
 	s.fileSrcMu.Lock()
+	// A stopped service bridges nothing: a run held before the stop keeps its
+	// handle, whose tailer the stop ended, so a new holder is refused here
+	// rather than handed a source that never delivers.
+	if err := s.eventTailers.admitting(); err != nil {
+		s.fileSrcMu.Unlock()
+		return nil, fmt.Errorf("runview: events tailer of %s: %w", runID, err)
+	}
 	if s.fileSrcs == nil {
 		s.fileSrcs = make(map[string]*fileSrcHandle)
 	}
@@ -54,8 +63,12 @@ func (s *Service) ensureEventSource(ctx context.Context, runID string) (release 
 			return nil, fmt.Errorf("runview: alert registration of %s: %w", runID, regErr)
 		}
 		h = &fileSrcHandle{done: make(chan struct{}), releaseAlerts: rel}
+		if err := startEventSource(s, runID, h.done, nil); err != nil {
+			s.fileSrcMu.Unlock()
+			rel()
+			return nil, fmt.Errorf("runview: events tailer of %s: %w", runID, err)
+		}
 		s.fileSrcs[runID] = h
-		startEventSource(s, runID, h.done)
 	}
 	h.refs++
 	s.fileSrcMu.Unlock()

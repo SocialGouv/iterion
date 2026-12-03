@@ -529,7 +529,11 @@ func watchDetachedExit(s *Service, runID string, pid int, done chan struct{}, lo
 // runstream.ErrSourceClosed, not a terminal completion), within ctx, then ends
 // every PERIODIC worker the service owns — the orphan reconcile ticker, the
 // pipeline scheduler, the alert manager's stall poll — and leaves the
-// in-flight runs strictly alone.
+// in-flight runs strictly alone. An events tailer whose last holder was one
+// of those feeds or streams ends with it and is joined within ctx; any other
+// events tailer — a detached run's own, or one another holder keeps — runs
+// on, and ends with its run or its last holder, or at Stop or Drain, which
+// join it.
 //
 // It exists for the caller that REPLACES a service without draining it (the
 // studio's project hot-swap): the engines that already captured this service
@@ -543,6 +547,12 @@ func watchDetachedExit(s *Service, runID string, pid int, done chan struct{}, lo
 // promise loudly rather than hanging the caller.
 func (s *Service) StopBackground(ctx context.Context) {
 	s.stopBackground(ctx, true)
+	// The feeds and streams ended above released their events tailers: a
+	// tailer they were the last holder of is signalled now, and its final
+	// drain, alert writes included, completes before StopBackground returns.
+	// Stop does not come through here: it joins every tailer last, after the
+	// runs, so this join never spends the budget the runs' join needs.
+	s.joinSignalledEventTailers(ctx)
 }
 
 // stopBackground is StopBackground; liveEvents false leaves the live event
@@ -571,14 +581,17 @@ func (s *Service) stopBackground(ctx context.Context, liveEvents bool) {
 // Stop cancels every active run and waits for their goroutines to
 // finish, but does not flip persisted statuses or emit any
 // observability event. Use Stop in tests or for a quiet teardown
-// where the caller takes responsibility for the on-disk state.
+// where the caller takes responsibility for the on-disk state. The
+// events tailers end last and are joined within ctx: once Stop returned,
+// none of them writes under the store root.
 //
 // Production shutdown should call Drain instead, which additionally
 // publishes EventRunInterrupted and flips each in-flight run to
 // failed_resumable so the next server boot can offer one-click resume.
 func (s *Service) Stop(ctx context.Context) {
-	s.StopBackground(ctx)
+	s.stopBackground(ctx, true)
 	s.manager.Stop(ctx)
+	s.stopEventTailers(ctx)
 }
 
 // Drain performs a graceful shutdown of every active run:
@@ -595,7 +608,8 @@ func (s *Service) Stop(ctx context.Context) {
 // The live event streams end last, on both return paths: a stream of a
 // drained run first gets up to liveEventsDrainGrace (within ctx) to end on its
 // own with its run, delivering what the run persisted on its way out; every
-// stream still open then ends with runstream.ErrSourceClosed.
+// stream still open then ends with runstream.ErrSourceClosed, and the events
+// tailers are stopped and joined after them.
 //
 // Drain is intended to be called once during process shutdown. After
 // it returns, the service should not be used to launch new work.
@@ -611,6 +625,7 @@ func (s *Service) Drain(ctx context.Context) {
 	defer func() {
 		s.liveEvents.awaitRuns(ctx, drained, liveEventsDrainGrace)
 		s.stopLiveEvents(ctx)
+		s.stopEventTailers(ctx)
 	}()
 
 	for _, h := range handles {
