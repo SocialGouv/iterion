@@ -47,6 +47,26 @@ func (s *tenantWatchRunStore) LoadRun(ctx context.Context, id string) (*store.Ru
 	return r, err
 }
 
+// ObserveRunDataHeader is the base store's header observation behind the same
+// boundary as LoadRun: a scoped context observes no run of another tenant. It
+// counts nothing, so a read through the door (store.ObserveRun) costs the
+// counted loads LoadRun alone did.
+func (s *tenantWatchRunStore) ObserveRunDataHeader(ctx context.Context, id string) (store.RunDataHeader, error) {
+	headers := store.AsRunDataHeaderStore(s.RunStore)
+	if headers == nil {
+		return store.RunDataHeader{}, store.ErrRunDataCapability
+	}
+	h, err := headers.ObserveRunDataHeader(ctx, id)
+	if err != nil || store.IsWithoutTenantFilter(ctx) {
+		return h, err
+	}
+	tenant := s.scoped(ctx)
+	if r, err := s.RunStore.LoadRun(ctx, id); err != nil || r.TenantID != tenant {
+		return store.RunDataHeader{}, store.ErrRunNotFound
+	}
+	return h, nil
+}
+
 func (s *tenantWatchRunStore) filter(ctx context.Context, ids []string) []string {
 	tenant := s.scoped(ctx)
 	var out []string

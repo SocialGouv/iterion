@@ -113,21 +113,38 @@ func TestRunPRFilesystemCancellationBoundaries(t *testing.T) {
 				}
 				done := make(chan result, 1)
 				go func() { ids, e := s.ListRunsForPR(ctx, "pr"); done <- result{ids, e} }()
-				// Opening the real FIFO writer proves the final os.ReadFile has entered;
-				// cancellation is sequenced by this barrier, not a scheduling delay.
-				writer, err := os.OpenFile(p, os.O_WRONLY, 0)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if cancelDuringRead {
-					cancel()
-				}
-				if _, err = writer.Write(raw); err != nil {
-					_ = writer.Close()
-					t.Fatal(err)
-				}
-				if err = writer.Close(); err != nil {
-					t.Fatal(err)
+				// The scan reads run.json twice, through the door: the header
+				// observation, under the run's write lock, then the load. Opening
+				// the real FIFO writer proves a read has entered. The first
+				// writer meets the observation; its lock is waited out before the
+				// second writer opens, so that writer meets the load alone, never
+				// the observation's still open read: it proves the final
+				// os.ReadFile has entered, and cancellation is sequenced by this
+				// barrier, not a scheduling delay.
+				for read := 1; read <= 2; read++ {
+					writer, err := os.OpenFile(p, os.O_WRONLY, 0)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if read == 2 && cancelDuringRead {
+						cancel()
+					}
+					if _, err = writer.Write(raw); err != nil {
+						_ = writer.Close()
+						t.Fatal(err)
+					}
+					if err = writer.Close(); err != nil {
+						t.Fatal(err)
+					}
+					if read == 1 {
+						lock, err := s.acquireRunWriteLock("r")
+						if err != nil {
+							t.Fatalf("wait out the observation's lock: %v", err)
+						}
+						if err := lock.Unlock(); err != nil {
+							t.Fatal(err)
+						}
+					}
 				}
 				got := <-done
 				if cancelDuringRead {

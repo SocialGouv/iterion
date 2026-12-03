@@ -91,9 +91,9 @@ func TestMongoUnboundRunDecodeAppliesTheStrictTenantRule(t *testing.T) {
 			}
 
 			for _, w := range []store.RunWindow{{}, {TenantIDs: []string{"T", "U"}}} {
-				runs, skipped, err := s.ListRunWindow(blind, w)
+				runs, skipped, err := runWindowRecords(blind, s, w)
 				if err != nil {
-					t.Fatalf("ListRunWindow %+v: %v", w, err)
+					t.Fatalf("ObserveRunWindow %+v: %v", w, err)
 				}
 				for _, r := range runs {
 					i, ok := byID[r.ID]
@@ -101,7 +101,7 @@ func TestMongoUnboundRunDecodeAppliesTheStrictTenantRule(t *testing.T) {
 						continue
 					}
 					if tc := cases[i]; !tc.valid || r.TenantID != tc.tenant {
-						t.Errorf("ListRunWindow %+v listed %s under tenant %q, want valid=%t tenant %q", w, r.ID, r.TenantID, tc.valid, tc.tenant)
+						t.Errorf("ObserveRunWindow %+v listed %s under tenant %q, want valid=%t tenant %q", w, r.ID, r.TenantID, tc.valid, tc.tenant)
 					}
 				}
 				refused := map[string]bool{}
@@ -111,7 +111,7 @@ func TestMongoUnboundRunDecodeAppliesTheStrictTenantRule(t *testing.T) {
 						shape = cases[i].shape
 					}
 					if !refusedWith(sk.Err, sk.ID, shape) {
-						t.Errorf("ListRunWindow %+v skipped %s with %v, want ErrInvalidRunDataIdentity naming the run and %s", w, sk.ID, sk.Err, shape)
+						t.Errorf("ObserveRunWindow %+v skipped %s with %v, want ErrInvalidRunDataIdentity naming the run and %s", w, sk.ID, sk.Err, shape)
 					}
 					refused[sk.ID] = true
 				}
@@ -120,7 +120,7 @@ func TestMongoUnboundRunDecodeAppliesTheStrictTenantRule(t *testing.T) {
 				}
 				for id, i := range byID {
 					if !cases[i].valid && !refused[id] {
-						t.Errorf("ListRunWindow %+v did not report %s as skipped", w, id)
+						t.Errorf("ObserveRunWindow %+v did not report %s as skipped", w, id)
 					}
 				}
 			}

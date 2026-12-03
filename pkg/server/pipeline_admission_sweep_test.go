@@ -45,6 +45,16 @@ func (f *fakeSweepRunStore) LoadRun(_ context.Context, id string) (*store.Run, e
 	return r, nil
 }
 
+// ObserveRunDataHeader answers the header a map run records, so the fork
+// index reads it through the door (store.ObserveRun).
+func (f *fakeSweepRunStore) ObserveRunDataHeader(_ context.Context, id string) (store.RunDataHeader, error) {
+	r, ok := f.runs[id]
+	if !ok {
+		return store.RunDataHeader{}, fmt.Errorf("run %s not found: %w", id, store.ErrRunNotFound)
+	}
+	return store.RunDataHeader{RunID: r.ID, Format: store.ValueFormat(r.FormatVersion), Protocol: r.DataProtocol, BirthID: r.BirthID}, nil
+}
+
 func (f *fakeSweepRunStore) ListRuns(_ context.Context) ([]string, error) {
 	f.listCalls++
 	ids := make([]string, 0, len(f.runs))

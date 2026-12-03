@@ -233,7 +233,7 @@ func recentRunIDs(ctx context.Context, s store.RunStore, n int) (ids, skipped []
 	}
 	rows := make([]dated, 0, len(all))
 	for _, id := range all {
-		run, err := s.LoadRun(ctx, id)
+		_, run, err := store.ObserveRun(ctx, s, id)
 		if err != nil {
 			skipped = append(skipped, id)
 			continue
