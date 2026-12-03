@@ -750,7 +750,8 @@ func (l *listState) advance(line string, isHeading bool) {
 		}
 	}
 	n := indentWidth(line)
-	if !(l.lazy && n < l.top()) {
+	lazyContinuation := l.lazy && n < l.top()
+	if !lazyContinuation {
 		for len(l.cols) > 0 && l.top() > n {
 			l.cols = l.cols[:len(l.cols)-1]
 		}
