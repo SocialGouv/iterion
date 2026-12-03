@@ -255,7 +255,11 @@ dispatch run of this repository, created inside the window plus two hours
 (a rerun of an old run proves an old sha), whose latest attempt concluded
 success with every `race-shard (N)` job a success. **A red heavy run keeps
 every push heavy until a green heavy run lands**: it never buys a light
-window. When the gate cannot read the history or the window it warns and
+window. **Neither does a rerun** (#3797). A green heavy run whose latest
+attempt is not its first makes the push heavy: a full rerun of an old light
+push runs heavy and proves that old sha, not the pushes after it. A rerun
+still in flight inside the window makes it heavy too. A flake rerun therefore
+costs one extra heavy run. When the gate cannot read the history or the window it warns and
 decides heavy; a gate that fails leaves no answer, and the push runs heavy
 too. `CI_HEAVY_EVERY_HOURS=0` makes every push heavy. The
 heavy layer thus runs about as often as a nightly would, and only when `main`

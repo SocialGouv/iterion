@@ -127,11 +127,29 @@ func TestHeavyLayerRunsOnTheDebouncedPush(t *testing.T) {
 
 // heavyRun is one canned tests.yml run on main: its trigger, the repository
 // its head lives in, its latest attempt's conclusion, the ages of its
-// created_at and updated_at, and the jobs of its latest attempt.
+// created_at and updated_at, and the jobs of its latest attempt. status
+// ("" = completed) and attempt (0 = 1) are its latest attempt's; pageSize,
+// when set, splits its jobs listing into pages of that many jobs, of which
+// the stand-in gh serves only the first unless asked to --paginate.
 type heavyRun struct {
 	event, repo, conclusion string
 	created, updated        time.Duration
 	jobs                    []heavyJob
+	status                  string
+	attempt, pageSize       int
+}
+
+// jobPages renders a jobs listing as GitHub pages it, one page per line.
+func jobPages(jobs []string, size int) string {
+	if size <= 0 || size > len(jobs) {
+		size = max(len(jobs), 1)
+	}
+	var pages []string
+	for i := 0; i < len(jobs) || i == 0; i += size {
+		end := min(i+size, len(jobs))
+		pages = append(pages, `{"total_count":`+fmt.Sprint(len(jobs))+`,"jobs":[`+strings.Join(jobs[i:end], ",")+`]}`)
+	}
+	return strings.Join(pages, "\n") + "\n"
 }
 
 type heavyJob struct {
@@ -191,13 +209,17 @@ func runHeavyGate(t *testing.T, window string, h heavyHistory) (decision, out st
 	sort.Ints(ids)
 	for _, id := range ids {
 		r := h.runs[id]
-		runs = append(runs, fmt.Sprintf(`{"id":%d,"event":%q,"conclusion":%q,"created_at":%q,"updated_at":%q,"head_repository":{"full_name":%q}}`,
-			id, r.event, r.conclusion, stamp(r.created), stamp(r.updated), r.repo))
+		status, attempt := r.status, max(r.attempt, 1)
+		if status == "" {
+			status = "completed"
+		}
+		runs = append(runs, fmt.Sprintf(`{"id":%d,"event":%q,"status":%q,"run_attempt":%d,"conclusion":%q,"created_at":%q,"updated_at":%q,"head_repository":{"full_name":%q}}`,
+			id, r.event, status, attempt, r.conclusion, stamp(r.created), stamp(r.updated), r.repo))
 		var jobs []string
 		for _, j := range r.jobs {
 			jobs = append(jobs, fmt.Sprintf(`{"name":%q,"conclusion":%q,"completed_at":%q}`, j.name, j.conclusion, stamp(j.age)))
 		}
-		writeFile(t, filepath.Join(docs, fmt.Sprintf("jobs-%d.json", id)), `{"jobs":[`+strings.Join(jobs, ",")+`]}`)
+		writeFile(t, filepath.Join(docs, fmt.Sprintf("jobs-%d.json", id)), jobPages(jobs, r.pageSize))
 	}
 	writeFile(t, filepath.Join(docs, "runs.json"), `{"workflow_runs":[`+strings.Join(runs, ",")+`]}`)
 	gh := `#!/usr/bin/env bash
@@ -206,9 +228,10 @@ echo call >>"$DOCS/calls"
 path="$2"
 if [ -n "$BROKEN" ] && [[ "$path" == *"$BROKEN"* ]]; then echo "HTTP 403: Resource not accessible by integration" >&2; exit 1; fi
 if [ -n "$GARBLED" ] && [[ "$path" == *"$GARBLED"* ]]; then echo "<html>bad gateway</html>"; exit 0; fi
+pages() { case " $* " in *" --paginate "*) cat "$1" ;; *) head -n 1 "$1" ;; esac; }
 case "$path" in
-  repos/SocialGouv/iterion/actions/workflows/tests.yml/runs\?branch=main\&status=completed*) cat "$DOCS/runs.json" ;;
-  repos/SocialGouv/iterion/actions/runs/*/jobs\?filter=latest*) id="${path#repos/SocialGouv/iterion/actions/runs/}"; cat "$DOCS/jobs-${id%%/*}.json" ;;
+  repos/SocialGouv/iterion/actions/workflows/tests.yml/runs\?branch=main\&per_page=100) cat "$DOCS/runs.json" ;;
+  repos/SocialGouv/iterion/actions/runs/*/jobs\?filter=latest*) id="${path#repos/SocialGouv/iterion/actions/runs/}"; pages "$DOCS/jobs-${id%%/*}.json" "$@" ;;
   *) echo "stand-in gh: unexpected path $path" >&2; exit 98 ;;
 esac
 `
@@ -244,6 +267,17 @@ esac
 	}
 	logged, _ := os.ReadFile(filepath.Join(docs, "calls"))
 	return string(got), string(b), strings.Count(string(logged), "call")
+}
+
+// secondPageRedShard is a jobs listing of 102: 99 unit legs and a green
+// race-shard (0) fill the first page of 100, and race-shard (1), red, opens
+// the second. A judge that reads one page sees every shard green.
+func secondPageRedShard() []heavyJob {
+	var jobs []heavyJob
+	for i := range 99 {
+		jobs = append(jobs, heavyJob{fmt.Sprintf("test-unit (%d)", i), "success", time.Hour})
+	}
+	return append(jobs, heavyJob{"race-shard (0)", "success", time.Hour}, heavyJob{"race-shard (1)", "failure", time.Hour}, heavyJob{"race-shard (2)", "success", time.Hour})
 }
 
 func writeFile(t *testing.T, path, content string) {
@@ -332,6 +366,27 @@ func TestHeavyGateDecidesFromTheRunHistory(t *testing.T) {
 			9: green,
 		}}, false, false},
 		{"a first attempt behind a green heavy run stays light", "6", func() heavyHistory { h := one(green); h.attempt = "1"; return h }(), false, false},
+		// A rerun never buys a light window (#3797): a full rerun of a light
+		// push seven hours old runs heavy and proves that old sha, while the
+		// pushes after it were never tested heavy. The attempt-1 twin of this
+		// run is the "just inside the window plus two hours" case above.
+		{"a green full rerun of an old light push buys no light window", "6", heavyHistory{runs: map[int]heavyRun{
+			7: with(greenRun(10*time.Minute), func(r *heavyRun) { r.created, r.attempt = 7*time.Hour, 2 }),
+			8: with(greenRun(2*time.Hour), func(r *heavyRun) { r.jobs = shards("skipped", "skipped", "skipped") }),
+			9: with(greenRun(time.Hour), func(r *heavyRun) { r.jobs = shards("skipped", "skipped", "skipped") }),
+		}}, true, false},
+		{"a green flake rerun of a heavy push makes the next push heavy", "6", one(with(green, func(r *heavyRun) { r.attempt = 2 })), true, false},
+		// A rerun in flight is in no completed history: behind it, a push
+		// would decide light on the run it re-proves.
+		{"a rerun in flight inside the window makes the push heavy", "6", heavyHistory{runs: map[int]heavyRun{
+			7: green,
+			8: with(greenRun(3*time.Hour), func(r *heavyRun) { r.event, r.status, r.attempt, r.conclusion = "schedule", "in_progress", 2, "" }),
+		}}, true, false},
+		{"a first attempt in flight is not a rerun", "6", heavyHistory{runs: map[int]heavyRun{
+			7: green,
+			8: with(greenRun(10*time.Minute), func(r *heavyRun) { r.status, r.conclusion = "in_progress", "" }),
+		}}, false, false},
+		{"a red shard on the second page of jobs", "6", one(with(green, func(r *heavyRun) { r.jobs, r.pageSize = secondPageRedShard(), 100 })), true, false},
 		{"no run on main", "6", heavyHistory{}, true, false},
 		{"the window defaults to nothing in the script", "-", one(green), true, true},
 		{"the run list is unreadable", "6", heavyHistory{broken: "/actions/workflows/"}, true, true},
@@ -442,8 +497,9 @@ const standInJudgeGH = `#!/usr/bin/env bash
 path="$2"
 printf '%s\n' "$path" >>"$DOCS/paths"
 if [ -n "${BROKEN:-}" ] && [[ "$path" == *"$BROKEN"* ]]; then echo "HTTP 403: Resource not accessible by integration" >&2; exit 1; fi
+pages() { case " $* " in *" --paginate "*) cat "$1" ;; *) head -n 1 "$1" ;; esac; }
 case "$path" in
-  repos/SocialGouv/iterion/actions/runs/*/attempts/*/jobs\?per_page=100) cat "$DOCS/jobs.json" ;;
+  repos/SocialGouv/iterion/actions/runs/*/attempts/*/jobs\?per_page=100) pages "$DOCS/jobs.json" "$@" ;;
   repos/SocialGouv/iterion/actions/runs/*/attempts/*) cat "$DOCS/attempt.json" ;;
   *) echo "stand-in gh: unexpected path $path" >&2; exit 98 ;;
 esac
@@ -462,7 +518,7 @@ func writeJudgeDocs(t *testing.T, r heavyRun, garble string) (docs, bin string) 
 	for _, j := range r.jobs {
 		jobs = append(jobs, fmt.Sprintf(`{"name":%q,"conclusion":%q,"completed_at":%q}`, j.name, j.conclusion, now.Add(-j.age).Format(time.RFC3339)))
 	}
-	listing := `{"total_count":` + fmt.Sprint(len(jobs)) + `,"jobs":[` + strings.Join(jobs, ",") + `]}`
+	listing := jobPages(jobs, r.pageSize)
 	switch garble {
 	case "attempt":
 		attempt = "<html>bad gateway</html>"
@@ -532,6 +588,7 @@ func TestHeavyGateJudgesOneRun(t *testing.T) {
 		{name: "a light run, every shard skipped", run: with(green, func(r *heavyRun) { r.jobs = shards("skipped", "skipped", "skipped") }), want: "not-green", reason: "race shards light: none ran\n"},
 		{name: "a fork's run", run: with(green, func(r *heavyRun) { r.repo = "someone/iterion" }), want: "not-green", reason: "not a push, schedule or dispatch run"},
 		{name: "a pull request run", run: with(green, func(r *heavyRun) { r.event = "pull_request" }), want: "not-green", reason: "not a push, schedule or dispatch run"},
+		{name: "a red shard on the second page of jobs", run: with(green, func(r *heavyRun) { r.jobs, r.pageSize = secondPageRedShard(), 100 }), want: "not-green", reason: "race shards red\n"},
 		{name: "an attempt that is not JSON", run: green, garble: "attempt", code: 2, reason: "cannot read"},
 		{name: "jobs that are not JSON", run: green, garble: "jobs", code: 2, reason: "cannot read the jobs"},
 		{name: "an API error", run: green, broken: "/attempts/", code: 2, reason: "cannot read"},
