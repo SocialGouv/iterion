@@ -9,7 +9,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
-// The indexed run listing (RunWindowListingStore) filters and sorts on the
+// The indexed run listing (RunWindowObservingStore) filters and sorts on the
 // persisted document, so a field it reads must be stored the same way by
 // both value formats: a format that encoded created_at or status differently
 // would have its runs silently dropped or misordered by a predicate written

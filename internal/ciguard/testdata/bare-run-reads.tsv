@@ -9,7 +9,7 @@
 #
 # Fields, tab-separated: file, enclosing function (F, T.M or (*T).M; "-"
 # outside any function), read, count, reason. The read is a store read
-# (LoadRun, LoadRunForListing, ListRunWindow, LoadRunWithValueFormat) or a
+# (LoadRun, LoadRunForListing, LoadRunWithValueFormat) or a
 # relay: a function that makes a bare read and hands the run record to its
 # caller (a result whose type carries it, or a callback that receives it),
 # named in the reason of the lines that call it ("through ..."). The reason

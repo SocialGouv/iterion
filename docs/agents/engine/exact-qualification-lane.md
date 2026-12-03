@@ -147,8 +147,8 @@ lock), or a Mongo window (`store.RunWindowObservingStore`) whose `ListedRun`s
 carry it (`Bind`). Protocol 1 is listed, never skipped.
 
 `TestBareRunReadsAreOnTheCensus` (`internal/ciguard`) counts, per function of
-every non-test `.go` file, the bare reads `LoadRun`, `LoadRunForListing`,
-`ListRunWindow` and `store.LoadRunWithValueFormat`, and holds them to
+every non-test `.go` file, the bare reads `LoadRun`, `LoadRunForListing`
+and `store.LoadRunWithValueFormat`, and holds them to
 `internal/ciguard/testdata/bare-run-reads.tsv` both ways. A function that
 hands on the run record it read bare is a relay: a result whose type holds it
 (a pointer, a slice, a struct field), or a callback it passes it to. Each
