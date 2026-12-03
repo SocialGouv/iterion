@@ -197,6 +197,7 @@ func (s *Server) routes() {
 	if s.authSvc != nil {
 		s.registerRoutingPolicyRoutes()
 		s.registerPriceFeedRoutes()
+		s.registerRunPolicyRoutes()
 	}
 	// Key pools (ADR-164): the named pools, their entries and the
 	// per-scope attachments. Registered inside the auth gate like the

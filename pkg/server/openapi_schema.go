@@ -394,10 +394,18 @@ func routeSchemas() map[string]routeOp {
 		// one-of(object, null) the generator cannot type (a json.RawMessage
 		// renders as a base64 string, which would teach every generated
 		// client to send base64).
-		"GET /api/orgs/{id}/routing-policy":  {response: routingPolicyView{}},
-		"PUT /api/orgs/{id}/routing-policy":  {response: routingPolicyView{}},
-		"GET /api/teams/{id}/routing-policy": {response: routingPolicyView{}},
-		"PUT /api/teams/{id}/routing-policy": {response: routingPolicyView{}},
+		"GET /api/orgs/{id}/routing-policy":         {response: routingPolicyView{}},
+		"PUT /api/orgs/{id}/routing-policy":         {response: routingPolicyView{}},
+		"GET /api/teams/{id}/routing-policy":        {response: routingPolicyView{}},
+		"PUT /api/teams/{id}/routing-policy":        {response: routingPolicyView{}},
+		"GET /api/admin/run-policy":                 {response: runPolicyView{}},
+		"PUT /api/admin/run-policy":                 {response: runPolicyView{}},
+		"GET /api/orgs/{id}/run-policy":             {response: runPolicyView{}},
+		"PUT /api/orgs/{id}/run-policy":             {response: runPolicyView{}},
+		"GET /api/teams/{id}/run-policy":            {response: runPolicyView{}},
+		"PUT /api/teams/{id}/run-policy":            {response: runPolicyView{}},
+		"GET /api/teams/{id}/bots/{bot}/run-policy": {response: runPolicyView{}},
+		"PUT /api/teams/{id}/bots/{bot}/run-policy": {response: runPolicyView{}},
 
 		// Shared-gateway status (super-admin, ADR-167 T2) — per gateway host,
 		// the alive runs and subbot trees holding its capacity subject.

@@ -2878,7 +2878,12 @@ func (e *Engine) startSandbox(ctx context.Context, runID string, repoRoot string
 	// A hold on the scratch bank protects the sandbox a failed restore
 	// started (restoreBankedScratch); a new sandbox starts without one.
 	e.scratchBankHeld = false
+	e.sandboxAdopted = false
 	noopCleanup := func() {}
+	// A warm continuation (ADR-183) adopts the sandbox its pause kept.
+	if h := e.adoptedSandbox; h != nil {
+		return e.adoptHeldSandbox(ctx, runID, h)
+	}
 	emitForSandbox := func(t store.EventType, data map[string]any) error {
 		return e.emit(ctx, runID, t, "", data)
 	}
@@ -3016,6 +3021,25 @@ func (e *Engine) startSandbox(ctx context.Context, runID string, repoRoot string
 	// that outcome or it hands agents container paths a host run cannot
 	// open — the ENOENT-and-improvise failure attachment_path.go exists to
 	// prevent, inverted.
+	e.pinSandbox(active, true)
+	cleanup := e.sandboxCleanup(ctx, runID, active, sandboxClosers{
+		runFiles:            closeRunFiles,
+		hostDevbox:          hostDevboxCleanup,
+		localAttachments:    localAttachmentsCleanup,
+		attachmentsLocalDir: e.attachmentsLocalDir,
+	})
+	grantTransferred = true
+	return cleanup, nil
+}
+
+// pinSandbox settles the engine on the sandbox the run executes in — or on
+// none — from what actually started: the attachments mapping, the share a
+// subbot child adopts, the executor's sandbox, state dir and per-run
+// listeners, and the in-container workspace. observe hands the live sandbox
+// to the host observer: false when the sandbox is adopted, whose observer
+// already watches it (a second checkpoint loop would push the same tree
+// twice).
+func (e *Engine) pinSandbox(active *activeSandbox, observe bool) {
 	e.sandboxSettled = true
 	e.attachmentsContainerDir = ""
 	e.activeShare = nil
@@ -3051,7 +3075,7 @@ func (e *Engine) startSandbox(ctx context.Context, runID string, repoRoot string
 		// start mid-run file-secret refresh against the driver's
 		// SecretFileRefresher. Must not block — the runner spawns its
 		// refresh loop on a goroutine keyed to the run ctx.
-		if e.sandboxRunObserver != nil {
+		if observe && e.sandboxRunObserver != nil {
 			e.sandboxRunObserver(active.run)
 		}
 		// C082: hand the per-run board MCP endpoint to the executor so it
@@ -3090,25 +3114,52 @@ func (e *Engine) startSandbox(ctx context.Context, runID string, repoRoot string
 			e.logger.Info("runtime: sandbox active (driver=%s, workspace=%s)", active.run.Driver(), active.workspaceFolder)
 		}
 	}
-	cleanup := func() {
-		defer closeRunFiles()
-		hostDevboxCleanup()
-		localAttachmentsCleanup()
-		if active == nil {
+}
+
+// sandboxClosers are the host-side resources a sandbox's teardown releases
+// beside the sandbox itself, created with it in startSandbox.
+type sandboxClosers struct {
+	runFiles, hostDevbox, localAttachments func()
+	// attachmentsLocalDir is the directory the run's attachments were
+	// fetched into ("" when the store has a root to bind from).
+	attachmentsLocalDir string
+}
+
+// sandboxCleanup is the teardown startSandbox hands its caller: it offers a
+// run paused at an eligible human gate to the warm holder (ADR-183), which
+// then owns the sandbox, and tears everything down otherwise.
+func (e *Engine) sandboxCleanup(ctx context.Context, runID string, active *activeSandbox, c sandboxClosers) func() {
+	return func() {
+		if e.offerWarmHold(ctx, runID, active, c) {
 			return
 		}
-		if active.run != nil {
-			e.captureSandboxWorkspaceIntegrity(active.run)
-			exportSandboxWorkspaceOnCleanup(active.run, e.logger, emitForSandbox)
-			drainRunFilesOnCleanup(ctx, active.run, e.logger, emitForSandbox)
-			e.bankScratchOnCleanup(ctx, runID, active)
-		}
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), sandboxShutdownTimeout)
-		defer cancel()
-		active.shutdown(cleanupCtx, e.logger)
+		e.teardownSandbox(ctx, runID, active, c)
 	}
-	grantTransferred = true
-	return cleanup, nil
+}
+
+// teardownSandbox ends a sandbox and the host resources started with it, on
+// behalf of e — the engine that owns it last, whose workspace integrity the
+// runner reads: the workspace HEAD and export, the run files, the scratch's
+// bank (ADR-106), the shutdown.
+func (e *Engine) teardownSandbox(ctx context.Context, runID string, active *activeSandbox, c sandboxClosers) {
+	emitForSandbox := func(t store.EventType, data map[string]any) error {
+		return e.emit(ctx, runID, t, "", data)
+	}
+	defer c.runFiles()
+	c.hostDevbox()
+	c.localAttachments()
+	if active == nil {
+		return
+	}
+	if active.run != nil {
+		e.captureSandboxWorkspaceIntegrity(active.run)
+		exportSandboxWorkspaceOnCleanup(active.run, e.logger, emitForSandbox)
+		drainRunFilesOnCleanup(ctx, active.run, e.logger, emitForSandbox)
+		e.bankScratchOnCleanup(ctx, runID, active)
+	}
+	cleanupCtx, cancel := context.WithTimeout(context.Background(), sandboxShutdownTimeout)
+	defer cancel()
+	active.shutdown(cleanupCtx, e.logger)
 }
 
 // sandboxWorkspaceExportTimeout bounds the end-of-run pod→host workspace

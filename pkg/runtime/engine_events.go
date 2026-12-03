@@ -19,6 +19,11 @@ func (e *Engine) emit(ctx context.Context, runID string, typ store.EventType, no
 	return e.emitBranch(ctx, runID, "", typ, nodeID, data)
 }
 
+// emitPersisted is emit returning the event as the store sequenced it.
+func (e *Engine) emitPersisted(ctx context.Context, runID string, typ store.EventType, nodeID string, data map[string]any) (*store.Event, error) {
+	return e.emitBranchPersisted(ctx, runID, "", typ, nodeID, data)
+}
+
 // emitBranch appends an event, optionally tagged with a branch ID. A blank
 // branchID is the non-branch case (what emit forwards) and keeps the
 // branch-free error message.
@@ -28,10 +33,17 @@ func (e *Engine) emit(ctx context.Context, runID string, typ store.EventType, no
 // redacted copy. A pause's questions, an author's rendered instructions or
 // a node error may quote a secret the run was launched with; the data the
 // engine reads back — checkpoint, interaction records — keeps the values.
-func (e *Engine) emitBranch(ctx context.Context, runID, branchID string, typ store.EventType, nodeID string, data map[string]any) (result error) {
+func (e *Engine) emitBranch(ctx context.Context, runID, branchID string, typ store.EventType, nodeID string, data map[string]any) error {
+	_, err := e.emitBranchPersisted(ctx, runID, branchID, typ, nodeID, data)
+	return err
+}
+
+// emitBranchPersisted is emitBranch returning the event as the store
+// sequenced it.
+func (e *Engine) emitBranchPersisted(ctx context.Context, runID, branchID string, typ store.EventType, nodeID string, data map[string]any) (persisted *store.Event, result error) {
 	if w := terminationScope(ctx); w != nil {
 		if w.refusal != nil {
-			return w.refusal
+			return nil, w.refusal
 		}
 		defer func() { w.observe(result) }()
 	}
@@ -46,11 +58,13 @@ func (e *Engine) emitBranch(ctx context.Context, runID, branchID string, typ sto
 	if typ == store.EventNodeFinished && nodeID != "" {
 		data = withFinishStamps(data, nodeMayWriteScratch(e.workflow, nodeID), onCycle(e.workflow, nodeID))
 	}
-	if typ == store.EventRunStarted || typ == store.EventRunResumed {
+	// A warm continuation (ADR-183) opens no attempt: the run never left
+	// the one its pause belongs to.
+	if typ == store.EventRunStarted || (typ == store.EventRunResumed && !resumedInPlace(data)) {
 		var err error
 		data, err = e.recordAttempt(ctx, runID, data)
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 	evt := store.Event{
@@ -62,15 +76,15 @@ func (e *Engine) emitBranch(ctx context.Context, runID, branchID string, typ sto
 	persisted, err := e.store.AppendEvent(ctx, runID, evt)
 	if err != nil {
 		if branchID != "" {
-			return fmt.Errorf("runtime: emit %s (branch %s): %w", typ, branchID, err)
+			return nil, fmt.Errorf("runtime: emit %s (branch %s): %w", typ, branchID, err)
 		}
-		return fmt.Errorf("runtime: emit %s: %w", typ, err)
+		return nil, fmt.Errorf("runtime: emit %s: %w", typ, err)
 	}
 	if e.onEvent != nil && persisted != nil {
 		e.onEvent(*persisted)
 	}
 	e.logEvent(typ, nodeID, branchID, data)
-	return nil
+	return persisted, nil
 }
 
 // withFinishStamps returns data with the facts a resume reads from a finish

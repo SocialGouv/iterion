@@ -619,6 +619,9 @@ func runServer(cmd *cobra.Command, _ []string) error {
 		// team documents); nil when no feed answers and the operator table
 		// is the floor.
 		PriceFeedEffective: server.PublisherPriceFeedEffective(stores.priceFeedConfigs, stores.priceFeedStates, logger.Warn),
+		// The run policy (ADR-183): folded at every launch from the
+		// run_policies levels, stamped on the run for its runner.
+		RunPolicyEffective: server.PublisherRunPolicyEffective(server.MongoRunPolicyStores(st.DB()), logger.Warn),
 		SandboxImage: func(ctx context.Context) string {
 			return sandboxResolver.Get(ctx).EffectiveImage()
 		},

@@ -110,3 +110,19 @@ it("retains consumed child relations from this attempt's events", () => {
   const children = [{ id: "reused", created_at: "2026-10-25T10:00:01Z" }] as import("@/api/runs").RunSummary[];
   expect(attemptChildren(children, scopeAttempt(stream, [a, next], null), []).map((c) => c.id)).toEqual(["reused"]);
 });
+
+// ADR-183: a run that continued in place after a human gate opened no
+// attempt; its run_resumed (in_place) is no attempt boundary. Mutation: count
+// it as one, and the continuation's cost falls outside the only attempt.
+it("keeps a continuation in place inside its attempt", () => {
+  const warm = [
+    event(0, "run_started", "", { attempt: a }),
+    event(1, "node_finished", "work", { output: { _tokens: 10, _cost_usd: 1 } }),
+    event(2, "run_paused", "gate"),
+    event(3, "run_resumed", "", { in_place: true, waited_ms: 4000 }),
+    event(4, "node_finished", "report", { output: { _tokens: 5, _cost_usd: 0.5 } }),
+    event(5, "run_finished"),
+  ];
+  const scope = scopeAttempt(warm, [a], "a");
+  expect(scope.events.map((e) => e.seq)).toEqual([0, 1, 2, 3, 4, 5]);
+});

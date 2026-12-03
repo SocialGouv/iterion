@@ -74,6 +74,24 @@ const (
 	// NON-BLOCKING async question (ADR-081) — see IsAsyncHumanInput.
 	asyncEventDataKey           = "async"
 	EventRunResumed   EventType = "run_resumed"
+	// EventRunWarmHeld marks a run paused at a human gate that its runner
+	// keeps warm (ADR-183): sandbox and slot up, so an answer continues it in
+	// place. Data:
+	//   - until: RFC3339 end of the window, when the run is parked
+	//   - node_id, interaction_id: the pause it waits on
+	//   - pool: the runner pool whose capacity it takes ("" = default)
+	EventRunWarmHeld EventType = "run_warm_held"
+	// EventRunWarmReleased ends a warm hold. Data:
+	//   - outcome: continued (the answer resumed it in place) | expired |
+	//     evicted (a launch waited for capacity) | drained (its runner
+	//     stopped) | superseded (the run moved: a cold resume, a rewind) |
+	//     cancelled | refused (the continuation was refused before any
+	//     write)
+	//   - held_ms: how long it was held
+	// Every outcome but continued parks the run as a pause did before
+	// ADR-183: scratch banked, sandbox and slot freed; the answer then
+	// resumes it cold.
+	EventRunWarmReleased EventType = "run_warm_released"
 	// EventRunResumeOverride is the audit marker for an explicit --force
 	// resume that accepted changed workflow or shared-bundle identity.
 	// Data: workflow_changed, bundle_changed, previous/current hashes.

@@ -40,6 +40,7 @@ var listRunsCallers = map[string]string{
 	"pkg/server/run_delegation.go":       "request path: a delegation launch looks for its prior attempts",
 	"pkg/store/store_run.go":             "the filesystem store's scan-based indexed questions (filterRunsSorted) — one process over a local tree, where the scan is the index",
 	"pkg/store/storetest/conformance.go": "the cross-backend conformance suite exercising the contract",
+	"pkg/store/warm_hold.go":             "the filesystem twin of ListWarmHolds — one process over a local tree, where the scan is the index; the Mongo twin reads the warm_hold_pool_since index",
 }
 
 // TestListRunsCallersAreOnTheLedger sweeps every non-test Go file of the

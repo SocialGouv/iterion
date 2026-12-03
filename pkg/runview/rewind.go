@@ -415,6 +415,24 @@ func (s *Service) Rewind(ctx context.Context, spec RewindSpec) (*RewindResult, e
 		return nil, fmt.Errorf("%w: %s (rewindable: %s)",
 			ErrRewindNotRewindable, run.Status, joinStatuses(rewindableStatuses))
 	}
+	// A paused run is rewindable because no engine holds it; one its runner
+	// keeps warm (ADR-183) still has a live sandbox behind it. Its runner
+	// parks it first, and the rewind reads the run the park left.
+	if run.WarmHoldLive(time.Now()) {
+		if run, err = s.parkWarmBeforeMutation(ctx, run); err != nil {
+			return nil, fmt.Errorf("runview: rewind: %w", err)
+		}
+		if err := spec.ExpectOrigin.Verify(run); err != nil {
+			return nil, fmt.Errorf("runview: rewind: %w", err)
+		}
+		if run.WarmHoldLive(time.Now()) {
+			return nil, fmt.Errorf("runview: rewind: %w: run %s is held warm again", ErrRunHeldWarm, run.ID)
+		}
+		if !isRewindableStatus(run.Status) {
+			return nil, fmt.Errorf("%w: %s (rewindable: %s)",
+				ErrRewindNotRewindable, run.Status, joinStatuses(rewindableStatuses))
+		}
+	}
 	cp := run.Checkpoint
 	if cp == nil {
 		return nil, fmt.Errorf("runview: rewind: run %s has no checkpoint — nothing to rewind", spec.RunID)

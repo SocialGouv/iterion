@@ -117,6 +117,14 @@ func (e *Engine) ResumeWithHostInputs(ctx context.Context, runID string, answers
 			return fmt.Errorf("runtime: resume of run %s refused: %w", runID, err)
 		}
 	}
+	// A warm continuation is bound to the run its answer was read against:
+	// a run that moved since resumes cold, refused here before any write.
+	if err := e.inPlaceRefusal(r); err != nil {
+		return err
+	}
+	if err := e.inPlaceAttachmentRefusal(ctx, runID); err != nil {
+		return err
+	}
 
 	// Registered first so it runs last: a throw-away test workdir belongs to
 	// this whole call, not to the helpers that prepare it and return early.
@@ -169,8 +177,12 @@ func (e *Engine) ResumeWithHostInputs(ctx context.Context, runID string, answers
 	// does not travel: resumed through its parent, never on its own. Both
 	// come before the source check, and name it: the operator is shown the
 	// loss, which --force never accepts, with the change it does.
-	if rerr := e.refuseResumeLosingScratch(ctx, r); rerr != nil {
-		return e.alsoNamingSourceChange(r, rerr)
+	// A resume that adopts the sandbox its pause kept warm loses no scratch:
+	// it never left the sandbox.
+	if e.adoptedSandbox == nil {
+		if rerr := e.refuseResumeLosingScratch(ctx, r); rerr != nil {
+			return e.alsoNamingSourceChange(r, rerr)
+		}
 	}
 	if rerr := e.refuseResumeOfSharedChild(ctx, r); rerr != nil {
 		return e.alsoNamingSourceChange(r, rerr)
@@ -2110,7 +2122,7 @@ func (e *Engine) markResumed(ctx context.Context, runID string, data map[string]
 		}
 		data["receipt_id"] = e.resumeReceiptID
 	}
-	return e.emit(ctx, runID, store.EventRunResumed, "", data)
+	return e.emit(ctx, runID, store.EventRunResumed, "", e.inPlaceResumedData(data))
 }
 
 // consumePausePointer clears the interaction evidence off the persisted
@@ -2266,9 +2278,12 @@ func (e *Engine) resumeRebuildState(ctx context.Context, r *store.Run, cp *store
 	if sbErr != nil {
 		return nil, nil, e.parkResumeSandboxFailure(ctx, runID, r.Checkpoint, humanNodeID, sbErr)
 	}
-	if rsErr := e.restoreBankedScratch(ctx, runID); rsErr != nil {
-		sandboxCleanup()
-		return nil, nil, e.parkResumeSandboxFailure(ctx, runID, r.Checkpoint, humanNodeID, rsErr)
+	// An adopted sandbox (ADR-183) still holds the scratch: nothing to restore.
+	if !e.sandboxAdopted {
+		if rsErr := e.restoreBankedScratch(ctx, runID); rsErr != nil {
+			sandboxCleanup()
+			return nil, nil, e.parkResumeSandboxFailure(ctx, runID, r.Checkpoint, humanNodeID, rsErr)
+		}
 	}
 	e.recordPendingForsake(ctx, runID)
 
@@ -2304,6 +2319,9 @@ func (e *Engine) resumeRebuildState(ctx context.Context, r *store.Run, cp *store
 	}
 	restoreLoopSnapshots(rs, cp)
 	if err := e.restoreCheckpointBudget(rs, cp); err != nil {
+		// The sandbox this resume started, or adopted (ADR-183), goes down
+		// with it: nobody else will tear it down.
+		sandboxCleanup()
 		return nil, nil, err
 	}
 	restoreSelectedIncoming(rs, cp)
@@ -4261,8 +4279,10 @@ func (e *Engine) doPause(rs *runState, nodeID string, questions map[string]any, 
 		return err
 	}
 
-	// Emit run_paused.
-	if err := e.emit(rs.ctx, rs.runID, store.EventRunPaused, nodeID, nil); err != nil {
+	// Emit run_paused. Its seq opens the pause instance: every claim of it
+	// emits a run_resumed after it, every earlier claim one before it.
+	pausedEvt, err := e.emitPersisted(rs.ctx, rs.runID, store.EventRunPaused, nodeID, nil)
+	if err != nil {
 		return err
 	}
 
@@ -4314,6 +4334,9 @@ func (e *Engine) doPause(rs *runState, nodeID string, questions map[string]any, 
 			return fmt.Errorf("runtime: pause run: %w", err)
 		}
 	}
+	// Persisted: a warm-eligible pause's sandbox is offered to the warm
+	// holder at the teardown that follows (ADR-183).
+	e.notePause(rs, nodeID, interactionID, info, pausedEvt)
 	return nil
 }
 

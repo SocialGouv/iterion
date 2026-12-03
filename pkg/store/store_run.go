@@ -83,6 +83,9 @@ func (s *FilesystemRunStore) SaveRun(ctx context.Context, r *Run) error {
 	if r.Status != RunStatusRunning {
 		r.AwaitAnswersWaits = nil
 	}
+	if r.Status != RunStatusPausedWaitingHuman {
+		r.WarmHold = nil
+	}
 	if err := s.guardNotDeleted(r.ID); err != nil {
 		return err
 	}
@@ -805,6 +808,7 @@ func (s *FilesystemRunStore) RevertQueuedFlip(ctx context.Context, id string, fl
 	r.WorkflowSources = slices.Clone(prior.WorkflowSources)
 	r.WorkflowHash = prior.WorkflowHash
 	r.AwaitAnswersWaits = nil
+	r.WarmHold = nil
 	r.CredAdmissionPending = false
 	r.UpdatedAt = time.Now().UTC()
 	if err := s.writeRunLockedContext(ctx, r, false, nil); err != nil {
@@ -898,6 +902,9 @@ func transitionRunStatus(r *Run, status RunStatus, runErr string, meta RunOutcom
 	if transition || status != RunStatusRunning {
 		r.ToolApprovalClaim = nil
 		r.AwaitAnswersWaits = nil
+	}
+	if transition {
+		r.WarmHold = nil
 	}
 	if terminal && transition {
 		r.OutcomeSeq++
@@ -1070,6 +1077,7 @@ func (s *FilesystemRunStore) PauseRun(ctx context.Context, id string, cp *Checkp
 	r.ResumePauseHandoff = nil
 	r.PreEngineRefusal = nil
 	r.AwaitAnswersWaits = nil
+	r.WarmHold = nil
 	// A fresh exact pause re-arms the approval cycle: its own claim/spend
 	// identity is the durable continuation of the cycle it replaces, so a
 	// marker an earlier ambiguous dispatch left (the force-resume path)

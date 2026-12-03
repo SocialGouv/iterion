@@ -471,7 +471,7 @@ emitter when a consumer needs an exact payload contract.
 
 | Family | Persisted event types |
 |---|---|
-| Run lifecycle/control | `run_started`, `run_paused`, `human_input_requested`, `human_answers_recorded`, `interaction_answered`, `run_resumed`, `run_auto_resumed`, `run_retry_scheduled`, `run_retry_skipped`, `run_workspace_reset`, `run_workspace_bank_restored`, `run_redelivery_deferred`, `run_delivery_exhausted`, `run_steered`, `run_health`, `run_finished`, `run_failed`, `run_cancelled`, `run_interrupted` |
+| Run lifecycle/control | `run_started`, `run_paused`, `human_input_requested`, `human_answers_recorded`, `interaction_answered`, `run_resumed`, `run_warm_held`, `run_warm_released`, `run_auto_resumed`, `run_retry_scheduled`, `run_retry_skipped`, `run_workspace_reset`, `run_workspace_bank_restored`, `run_redelivery_deferred`, `run_delivery_exhausted`, `run_steered`, `run_health`, `run_finished`, `run_failed`, `run_cancelled`, `run_interrupted` |
 
 `run_started` carries the run's **execution provenance**: `engine_version` /
 `engine_commit` (the build executing the workflow), `workflow_hash` (the

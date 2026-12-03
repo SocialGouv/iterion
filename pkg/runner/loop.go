@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1633,6 +1634,12 @@ type Runner struct {
 	// set at the top of Shutdown.
 	draining atomic.Bool
 	lastTick atomic.Int64
+	// Warm pauses (ADR-183, warm_hold.go): the run's warm subject, and the
+	// signal that parks every hold once the runner drains.
+	warmTransport   warmTransport
+	warmMu          sync.Mutex
+	warmDrain       chan struct{}
+	warmDrainClosed bool
 	// presencePaused is set while the loop holds its fetches because the
 	// fleet registry has not stored this runner's record recently
 	// (presenceAllowsFetch). The probes report it, and the stall detector
@@ -1790,7 +1797,7 @@ func New(ctx context.Context, cfg Config) (*Runner, error) {
 	// Run-completion webhook notifier (the env-configured construction
 	// every settling lane shares — see notify.NewFromEnv).
 	notifier := notify.NewFromEnv(cfg.Logger, 0)
-	r := &Runner{cfg: cfg, consumer: cons, completionNotifier: notifier}
+	r := &Runner{cfg: cfg, consumer: cons, completionNotifier: notifier, warmTransport: cfg.NATS}
 	r.boardMCP, r.boardTokens = boardMCPWiring(cfg)
 	return r, nil
 }
@@ -1951,6 +1958,9 @@ func (r *Runner) Shutdown(ctx context.Context) error {
 	// Flip readiness first: a pod that may sit in a lame-duck drain for
 	// hours must not look like a fresh one to an operator or a rollout.
 	r.draining.Store(true)
+	// A draining runner keeps no run warm: its holds park now, so the
+	// drain below waits on parks, not on windows.
+	r.closeWarmDrain()
 	r.mu.Lock()
 	cur := r.current
 	cancel := r.cancel
@@ -3229,28 +3239,33 @@ func (r *Runner) executeRun(ctx context.Context, msg *queue.RunMessage, usageOut
 	// missing payload is an anomaly (see contributionsEngineOptions) and is
 	// never read as "nothing enabled".
 	engineOpts = append(engineOpts, contributionsEngineOptions(msg.Contributions, r.cfg.Logger)...)
+	// The delivery's own resume — its --force, its consent to a scratch's
+	// loss, its codemode quota, its queued attempt, its receipt — applies to
+	// the engine this delivery starts, never to a warm continuation of the
+	// run (ADR-183), which is the human's next answer, not this delivery.
+	var deliveryResumeOpts []runtime.EngineOption
 	if msg.Resume != nil && msg.Resume.Force {
 		// Force-resume must be applied at engine construction so the
 		// hash-mismatch guard in pkg/runtime/resume.go reads the flag.
 		// This was previously dropped on the floor.
-		engineOpts = append(engineOpts, runtime.WithForceResume(true))
+		deliveryResumeOpts = append(deliveryResumeOpts, runtime.WithForceResume(true))
 	}
 	if msg.Resume != nil && msg.Resume.AcceptScratchLoss {
-		engineOpts = append(engineOpts, runtime.WithAcceptScratchLoss(true))
+		deliveryResumeOpts = append(deliveryResumeOpts, runtime.WithAcceptScratchLoss(true))
 	}
 	if msg.Resume != nil {
 		if quota := msg.Resume.CodemodeQuota; quota != nil {
-			engineOpts = append(engineOpts, runtime.WithOnResumeClaimed(func() { r.recordRunnerBuild(ctx, msg, nil) }))
-			engineOpts = append(engineOpts, runtime.WithResumeCodemodeQueuedAt(quota.QueuedAt))
+			deliveryResumeOpts = append(deliveryResumeOpts, runtime.WithOnResumeClaimed(func() { r.recordRunnerBuild(ctx, msg, nil) }))
+			deliveryResumeOpts = append(deliveryResumeOpts, runtime.WithResumeCodemodeQueuedAt(quota.QueuedAt))
 			if !msg.Resume.CodemodeQuotaSpent {
-				engineOpts = append(engineOpts, runtime.WithResumeCodemodeQuota(store.CodemodeScratchLimits{Entries: quota.Entries, Bytes: quota.Bytes}))
+				deliveryResumeOpts = append(deliveryResumeOpts, runtime.WithResumeCodemodeQuota(store.CodemodeScratchLimits{Entries: quota.Entries, Bytes: quota.Bytes}))
 			}
 		}
 		// The claim of a queued run is this delivery's attempt's, never one
 		// queued since it was published: that resume's own delivery claims
 		// it, with its own consent, --force and answers.
 		if publishedAt, perr := time.Parse(time.RFC3339Nano, msg.PublishedAtRFC); perr == nil {
-			engineOpts = append(engineOpts, runtime.WithQueuedAttempt(publishedAt))
+			deliveryResumeOpts = append(deliveryResumeOpts, runtime.WithQueuedAttempt(publishedAt))
 		} else {
 			r.cfg.Logger.Warn("runner: run %s: the resume's published_at %q does not parse — its claim of a queued run is by status alone: %v", msg.RunID, msg.PublishedAtRFC, perr)
 		}
@@ -3265,7 +3280,7 @@ func (r *Runner) executeRun(ctx context.Context, msg *queue.RunMessage, usageOut
 		// The publisher already consumed ExpectedStatus in its exact CAS to
 		// queued. The runner claims queued, but must retain the durable
 		// receipt so reconciliation can prove whether the action happened.
-		engineOpts = append(engineOpts, runtime.WithResumeReceiptID(msg.Resume.ReceiptID))
+		deliveryResumeOpts = append(deliveryResumeOpts, runtime.WithResumeReceiptID(msg.Resume.ReceiptID))
 	}
 	// Live steering: hand the engine the override channel processOne
 	// registered for this run, so bump_loop / raise_budget commands
@@ -3309,7 +3324,11 @@ func (r *Runner) executeRun(ctx context.Context, msg *queue.RunMessage, usageOut
 	if r.boardMCP != nil {
 		engineOpts = append(engineOpts, runtime.WithBoardMCPScoped(r.boardMCP, false))
 	}
-	engine := runtime.New(wf, r.cfg.Store, executor, engineOpts...)
+	// A pause at a human gate may stay warm (ADR-183): the engine offers its
+	// sandbox to this delivery's holder, which keeps the run for its window.
+	warm := r.newWarmHold(ctx, msg)
+	engineOpts = append(engineOpts, runtime.WithWarmHolder(warm))
+	engine := runtime.New(wf, r.cfg.Store, executor, append(slices.Clone(engineOpts), deliveryResumeOpts...)...)
 	if superviseHub != nil {
 		// The spawn resolves the run's OWN inputs: on a resume the message
 		// carries none (the engine re-reads the stored ones), so read the
@@ -3382,6 +3401,13 @@ func (r *Runner) executeRun(ctx context.Context, msg *queue.RunMessage, usageOut
 			runErr = engine.Run(ctx, msg.RunID, msg.Vars)
 		}
 	}
+	// A warm hold keeps the delivery — its lease, its sandbox, its slot —
+	// until the run continues in place, ending as any run does, or is
+	// parked as a pause was before (ADR-183). Only then has the engine
+	// returned in the lease's sense.
+	engine, runErr = r.continueWarm(ctx, msg, warm, engine, runErr, func(opts ...runtime.EngineOption) *runtime.Engine {
+		return runtime.New(wf, r.cfg.Store, executor, append(slices.Clone(engineOpts), opts...)...)
+	})
 	if engineReturned != nil {
 		engineReturned(r.awaitedAfterEngine(ctx, msg.RunID))
 	}

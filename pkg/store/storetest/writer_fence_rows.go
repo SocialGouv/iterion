@@ -336,6 +336,13 @@ func WriterFenceRows() []WriterFenceRow {
 			_, _, err := s.ScheduleRunRetry(ctx, FenceRun, now.Add(time.Hour), now.Add(time.Hour), "reason", "code", 3)
 			return err
 		}),
+		row("ClearWarmHold", func(ctx context.Context, s store.WarmHoldStore) error {
+			return s.ClearWarmHold(ctx, FenceRun, now)
+		}),
+		row("SetWarmHold", func(ctx context.Context, s store.WarmHoldStore) error {
+			_, err := s.SetWarmHold(ctx, FenceRun, store.WarmHold{Since: now.Truncate(time.Millisecond), Until: now.Truncate(time.Millisecond).Add(time.Hour), NodeID: "node", PauseSeq: 1})
+			return err
+		}),
 		row("SetAwaitAnswersWait", func(ctx context.Context, s store.RunStore) error {
 			return s.SetAwaitAnswersWait(ctx, FenceRun, "token", &store.AwaitAnswersWait{NodeID: "node", Until: now.Add(time.Hour)})
 		}),

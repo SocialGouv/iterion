@@ -48,6 +48,7 @@ func TestFork_CarriesTheLaunchFrozenCredentialFrame(t *testing.T) {
 			parent.LLMRoutePolicy = &store.RunLLMRoutePolicy{Providers: []string{"openai_compatible"}, PairOrder: []string{"claw+openai_compatible_key"}}
 			parent.PinnedProviders = []string{"openai_compatible"}
 			parent.PoolAttachment = &store.RunPoolAttachment{PoolID: "pool-1"}
+			parent.RunPolicy = &store.RunPolicySnapshot{HumanPauseWarm: "7m0s", Sources: map[string]string{"human_pause_warm": "bot"}}
 			parent.ModelOverrides = []store.RunModelOverride{{Selector: "step1", Backend: "claw", Provider: "openai_compatible", Model: "openai_compatible/team/m"}}
 			parent.LaunchModelOverrides = []store.RunModelOverride{{Selector: "*", Effort: "high"}}
 			parent.Status = store.RunStatusCancelled
@@ -83,6 +84,9 @@ func TestFork_CarriesTheLaunchFrozenCredentialFrame(t *testing.T) {
 			}
 			if !reflect.DeepEqual(child.PinnedProviders, parent.PinnedProviders) {
 				t.Errorf("child pinned_providers = %v, want the parent's %v", child.PinnedProviders, parent.PinnedProviders)
+			}
+			if !reflect.DeepEqual(child.RunPolicy, parent.RunPolicy) {
+				t.Errorf("child run_policy = %+v, want the parent's %+v (ADR-183: a fork child pauses with its parent's warm window)", child.RunPolicy, parent.RunPolicy)
 			}
 			if !reflect.DeepEqual(child.PoolAttachment, parent.PoolAttachment) {
 				t.Errorf("child pool_attachment = %+v, want the parent's %+v", child.PoolAttachment, parent.PoolAttachment)

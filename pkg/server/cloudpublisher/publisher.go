@@ -77,6 +77,12 @@ type Config struct {
 	// An error is a level the fold could not read: the launch or resume
 	// is refused with it (ADR-166 §4).
 	PriceFeedEffective func(ctx context.Context, orgID, teamID string, named []string) (json.RawMessage, error)
+	// RunPolicyEffective answers the run policy (pkg/runpolicy, ADR-183)
+	// a launch is stamped with: the server-side fold over the bot, team,
+	// org and platform levels. It never fails a launch — a level it cannot
+	// read stamps a run that parks its pauses at once, and says so. Nil
+	// (local shape, no stores) stamps nothing: the run parks at once.
+	RunPolicyEffective func(ctx context.Context, orgID, teamID, botID string) *store.RunPolicySnapshot
 	// MongoColl is the Mongo collection the publisher counts
 	// queued runs against (for queue_position computation). The
 	// caller passes it directly so the publisher doesn't have to
@@ -229,6 +235,10 @@ type Publisher struct {
 	// Tests replace it with zero delays while exercising the same choke point.
 	publishRetryDelays []time.Duration
 	cancelRun          func(string, store.LeaseIdentity) error
+	// warmRun sends a command on a run's warm subject (ADR-183, warm.go).
+	warmRun func(ctx context.Context, runID string, cmd queue.WarmCommand, admitted store.LeaseIdentity, timeout time.Duration) (queue.WarmReply, error)
+	// runLocked reports whether a runner holds the run's lease (natsq).
+	runLocked func(ctx context.Context, runID string) (bool, error)
 	// maxPayload reports the NATS server-negotiated max message size so
 	// the offload path can size a RunMessage against it. Nil (the default
 	// in unit tests) disables IR offload — the message is published as-is.
@@ -267,6 +277,7 @@ type Publisher struct {
 	// — the bundle then serializes exactly as before this field existed.
 	// An error refuses the launch or resume.
 	priceFeedEffective func(ctx context.Context, orgID, teamID string, named []string) (json.RawMessage, error)
+	runPolicyEffective func(ctx context.Context, orgID, teamID, botID string) *store.RunPolicySnapshot
 	// irNonceSource is nil in production: an offloaded IR's content id
 	// draws its nonce from crypto/rand.Reader. Tests replace it to exercise
 	// a source that fails.
@@ -562,6 +573,8 @@ func New(cfg Config) (*Publisher, error) {
 		return err
 	}
 	p.cancelRun = cfg.NATS.CancelRun
+	p.warmRun = cfg.NATS.WarmRun
+	p.runLocked = cfg.NATS.IsRunLocked
 	p.maxPayload = cfg.NATS.MaxPayload
 	return p, nil
 }
@@ -611,6 +624,7 @@ func newPublisher(cfg Config) *Publisher {
 		credPool:             cfg.CredPool,
 		usageCaps:            cfg.UsageCaps,
 		priceFeedEffective:   cfg.PriceFeedEffective,
+		runPolicyEffective:   cfg.RunPolicyEffective,
 		capPolicy:            cfg.CapPolicy,
 		budgetFloor:          cfg.BudgetFloor,
 		platformAudience:     cfg.PlatformCredentialAudience,
@@ -4259,6 +4273,12 @@ func (p *Publisher) SubmitLaunch(ctx context.Context, runID string, spec runview
 	if err != nil {
 		return runview.LaunchSubmission{}, err
 	}
+	// The run policy rides the queued doc like the retry and routing
+	// policies above: resolved here, where the org is known, and read by
+	// the runner from the document it loads (ADR-183's warm window).
+	if p.runPolicyEffective != nil {
+		r.RunPolicy = p.runPolicyEffective(ctx, orgID, tenantID, spec.BotID)
+	}
 	// The pinned set is derived ONCE, here, and stamped on the document
 	// before it is persisted: every later resolution of this run (every
 	// resume) replays it from the doc instead of re-reading a source that
@@ -4847,6 +4867,12 @@ func publishInstant(now time.Time, marker time.Time, grant *credpool.Grant) time
 }
 
 func (p *Publisher) SubmitResume(ctx context.Context, spec runview.ResumeSpec, wf *ir.Workflow, cs *runview.CompiledSource) (retErr error) {
+	// A run its runner holds warm (ADR-183) continues in place there; any
+	// other answer, or one the holder does not continue, resumes cold below.
+	handled, judged, err := p.tryWarmResume(ctx, spec)
+	if handled {
+		return err
+	}
 	// The program this attempt runs: a frozen re-admission republishes the
 	// parked delivery's IR byte for byte, under the identity the envelope
 	// records (runview.FrozenResume); any other resume publishes what the run
@@ -4880,6 +4906,15 @@ func (p *Publisher) SubmitResume(ctx context.Context, spec runview.ResumeSpec, w
 	prior, loadErr := p.store.LoadRun(ctx, spec.RunID)
 	if loadErr != nil {
 		return fmt.Errorf("cloudpublisher: load prior run %s: %w", spec.RunID, loadErr)
+	}
+	// After a warm detour (ADR-183) the run may have moved: its holder may
+	// have continued it — this answer's continuation or another's — and it
+	// may wait at another gate already. The answer resumes only the pause it
+	// was judged against, never a later one.
+	if judged != nil {
+		if why := p.leftJudgedPause(ctx, prior, judged); why != nil {
+			return fmt.Errorf("cloudpublisher: resume raced for %s — %v, while its warm holder was asked; reload the run before answering again", spec.RunID, why)
+		}
 	}
 	if err := runtime.CheckApprovalReplay(prior); err != nil && !spec.Force {
 		return err
@@ -4981,6 +5016,19 @@ func (p *Publisher) SubmitResume(ctx context.Context, spec runview.ResumeSpec, w
 			flip, claimed, claimErr = bound.FlipAcknowledgedRevisionToQueued(claimCtx, spec.RunID, priorStatus, time.Now(), prior.CASVersion)
 		} else {
 			flip, claimed, claimErr = bound.FlipRevisionToQueued(claimCtx, spec.RunID, priorStatus, time.Now(), prior.CASVersion)
+			// After a warm detour the holder's own writes — its hold's
+			// clear once the park's bank is done — move the run's revision
+			// without moving the run. The flip is retried on the fresh
+			// revision while the run is still the pause the answer was
+			// judged against (same birth, no claim past its run_paused),
+			// never past it.
+			for retry := 0; retry < warmFlipRetries && claimErr == nil && !claimed && judged != nil; retry++ {
+				_, cur, rerr := store.ObserveRun(ctx, p.store, spec.RunID)
+				if rerr != nil || cur.BirthID != prior.BirthID || p.leftJudgedPause(ctx, cur, judged) != nil {
+					break
+				}
+				flip, claimed, claimErr = bound.FlipRevisionToQueued(claimCtx, spec.RunID, priorStatus, time.Now(), cur.CASVersion)
+			}
 		}
 	} else if flipper != nil {
 		flip, claimed, claimErr = flipper.FlipToQueued(claimCtx, spec.RunID, priorStatus, time.Now())

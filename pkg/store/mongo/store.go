@@ -395,6 +395,10 @@ func (s *Store) EnsureSchema(ctx context.Context, eventsTTLDays int) error {
 			"status":             string(store.RunStatusFailedResumable),
 			"continuation_state": string(store.ContinuationRedeliveryPending),
 		})},
+		// Warm holds (ADR-183): the eviction lists a pool's live holds,
+		// oldest first. Partial on the hold, so the index carries only the
+		// few runs a runner keeps warm.
+		{Keys: bson.D{{Key: "warm_hold.pool", Value: 1}, {Key: "warm_hold.since", Value: 1}}, Options: options.Index().SetName("warm_hold_pool_since").SetPartialFilterExpression(bson.M{"warm_hold": bson.M{"$exists": true}})},
 		{Keys: bson.D{{Key: "workflow_name", Value: 1}, {Key: "created_at", Value: -1}}, Options: options.Index().SetName("workflow_created_desc")},
 		{Keys: bson.D{{Key: "updated_at", Value: -1}}, Options: options.Index().SetName("updated_desc")},
 		// The run listings' order (ListRunWindow): newest first, the id

@@ -491,6 +491,9 @@ func (c *cappedWriter) Write(p []byte) (int, error) {
 
 // scratchPark is what the run's last teardown recorded about its scratch.
 type scratchPark struct {
+	// held: the last record is a warm hold's — the scratch was in a live
+	// pod, unbanked (ADR-183).
+	held     bool
 	recorded bool
 	banked   bool
 	empty    bool
@@ -567,6 +570,7 @@ func lastScratchPark(ctx context.Context, st store.RunStore, wf *ir.Workflow, ru
 			p.banked, _ = ev.Data["banked"].(bool)
 			p.empty, _ = ev.Data["empty"].(bool)
 			p.unknown, _ = ev.Data["unknown"].(bool)
+			p.held, _ = ev.Data["held"].(bool)
 			p.reason, _ = ev.Data["reason"].(string)
 			_, p.raced = ev.Data["raced"]
 			_, p.unquiesced = ev.Data["unquiesced"]
@@ -739,7 +743,10 @@ func ValidateResumeScratch(ctx context.Context, st store.RunStore, r *store.Run,
 		return nil
 	}
 	p, err := readScratchPark(ctx, st, wf, r.ID)
-	if err != nil || p.superseded {
+	// A scratch its runner holds warm (ADR-183) is still in its live pod:
+	// the answer may continue it there, or its park banks it before any
+	// cold resume reads it — the engine judges that run under its lock.
+	if err != nil || p.superseded || p.held {
 		return err
 	}
 	if cause := p.refusal(); cause != "" {
@@ -759,7 +766,8 @@ func ResumeScratchRefusal(ctx context.Context, st store.RunStore, r *store.Run, 
 		return nil
 	}
 	p, err := readScratchPark(ctx, st, wf, r.ID)
-	if err != nil {
+	if err != nil || p.held {
+		// A held scratch may still be live in its pod (ValidateResumeScratch).
 		return err
 	}
 	cause := p.refusal()

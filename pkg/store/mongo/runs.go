@@ -367,6 +367,9 @@ func (s *Store) saveRun(ctx context.Context, r *store.Run, park *store.CapacityP
 	if r.Status != store.RunStatusRunning {
 		r.AwaitAnswersWaits = nil
 	}
+	if r.Status != store.RunStatusPausedWaitingHuman {
+		r.WarmHold = nil
+	}
 	if err := s.guardNotDeleted(ctx, r.ID); err != nil {
 		return err
 	}
@@ -1485,6 +1488,8 @@ func statusTransitionSet(status store.RunStatus, runErr string, meta store.RunOu
 		set["pre_engine_refusal"] = bson.M{"$cond": bson.A{bson.M{"$or": clearRefusal}, "$$REMOVE", bson.M{"$ifNull": bson.A{"$pre_engine_refusal", "$$REMOVE"}}}}
 	}
 	set["execution_epoch"] = executionEpochExpr(bson.M{"$or": bson.A{statusChanged, status == store.RunStatusQueued}})
+	// A transition ends a warm hold (ADR-183); a same-status rewrite keeps it.
+	set["warm_hold"] = bson.M{"$cond": bson.A{statusChanged, "$$REMOVE", bson.M{"$ifNull": bson.A{"$warm_hold", "$$REMOVE"}}}}
 	if status == store.RunStatusRunning {
 		set["tool_approval_claim"] = bson.M{"$cond": bson.A{statusChanged, "$$REMOVE", bson.M{"$ifNull": bson.A{"$tool_approval_claim", "$$REMOVE"}}}}
 		set["await_answers_waits"] = bson.M{"$cond": bson.A{statusChanged, "$$REMOVE", bson.M{"$ifNull": bson.A{"$await_answers_waits", "$$REMOVE"}}}}
@@ -2052,7 +2057,7 @@ func (s *Store) RevertQueuedFlip(ctx context.Context, id string, flip store.Queu
 		runErr = prior.Error
 	}
 	set := bson.M{"status": prior.Status, "updated_at": time.Now().UTC(), "execution_epoch": store.NewExecutionEpoch()}
-	unset := bson.M{"await_answers_waits": "", "cred_admission_pending": ""}
+	unset := bson.M{"await_answers_waits": "", "cred_admission_pending": "", "warm_hold": ""}
 	if !prior.Status.CarriesResumePauseHandoff() {
 		unset[resumePauseHandoffField] = ""
 	}
@@ -2187,7 +2192,7 @@ func (s *Store) PauseRun(ctx context.Context, id string, cp *store.Checkpoint) e
 		set := bson.M{"status": string(store.RunStatusPausedWaitingHuman), "checkpoint": bson.M{"$literal": whole}, "updated_at": now,
 			"version":         bson.M{"$add": bson.A{bson.M{"$ifNull": bson.A{"$version", 0}}, 1}},
 			"execution_epoch": executionEpochExpr(bson.M{"$ne": bson.A{"$status", string(store.RunStatusPausedWaitingHuman)}}),
-			"finished_at":     "$$REMOVE", "failure_code": "$$REMOVE", "continuation_state": "$$REMOVE", "continuation_until": "$$REMOVE", "await_answers_waits": "$$REMOVE", "pre_engine_refusal": "$$REMOVE", "tool_approval_claim": "$$REMOVE", resumePauseHandoffField: "$$REMOVE"}
+			"finished_at":     "$$REMOVE", "failure_code": "$$REMOVE", "continuation_state": "$$REMOVE", "continuation_until": "$$REMOVE", "await_answers_waits": "$$REMOVE", "warm_hold": "$$REMOVE", "pre_engine_refusal": "$$REMOVE", "tool_approval_claim": "$$REMOVE", resumePauseHandoffField: "$$REMOVE"}
 		// A fresh exact pause re-arms the approval cycle: its own claim/spend
 		// identity is the durable continuation of the cycle it replaces, so a
 		// marker an earlier ambiguous dispatch left (the force-resume path)

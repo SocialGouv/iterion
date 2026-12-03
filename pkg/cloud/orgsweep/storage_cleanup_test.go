@@ -255,3 +255,34 @@ func TestOrgStoragePoolAttachments(t *testing.T) {
 		}
 	}
 }
+
+// The run-policy levels (ADR-183) go with their org: the org doc, each
+// team's doc and each team's bot docs, by prefix — a regex-special team id
+// and a team whose id starts with another's must not reach a foreign doc, and
+// the platform doc stays.
+func TestOrgStorageRunPolicies(t *testing.T) {
+	db, ctx := orgStorageDB(t)
+	st := identity.NewMemoryStore()
+	org := pendingOrg(t, st, "purged", "team.+")
+	ids := []string{"org:" + org.ID, "team:team.+", "bot:team.+/one", "bot:team.+/two/deep", "team:foreign", "bot:teamX+/one", "bot:team.+other/one", "platform", "org:foreign"}
+	for _, id := range ids {
+		if _, err := db.Collection("run_policies").InsertOne(ctx, bson.M{"_id": id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := &Purger{DB: db, Store: st, Runs: newFakeRunStore(), Cascade: func(context.Context, string) error { return nil }}
+	n, err := p.PurgeOrg(ctx, org.ID)
+	if err != nil || n != 4 {
+		t.Fatalf("run-policy purge n=%d want4 err=%v", n, err)
+	}
+	for i, id := range ids {
+		want := int64(1)
+		if i < 4 {
+			want = 0
+		}
+		n, err := db.Collection("run_policies").CountDocuments(ctx, bson.M{"_id": id})
+		if err != nil || n != want {
+			t.Fatalf("run policy %s n=%d want%d err=%v", id, n, want, err)
+		}
+	}
+}

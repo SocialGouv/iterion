@@ -1,6 +1,6 @@
 # ADR-183 — A paused run stays warm for an idle window before it is parked
 
-- **Status**: Proposed
+- **Status**: Accepted — the operator chose the direction and the default on 2026-12-02 and accepted the record with its implementation, [#4068](https://github.com/SocialGouv/iterion/pull/4068), on 2026-12-03. Where the implementation had to choose is in *Implementation notes*.
 - **Date**: 2026-12-02
 - **Deciders**: jo (the direction and the default), Claude (the design and the measurements)
 - **Relates to**: [ADR-106](106-resume-restores-the-scratch-banked-at-teardown.md) (a resume restores the scratch banked at teardown) · [ADR-081](081-async-human-interaction.md) (async human interaction) · [ADR-176](176-a-launch-past-capacity-waits-as-a-run.md) (a launch past capacity waits as a run) · [ADR-184](184-a-resumed-run-says-why-and-reads-as-one-story.md) (a resumed run says why)
@@ -104,3 +104,49 @@ sixth of the fleet.
   needs its own row, is the implementation's first read.
 - **Other pauses.** The same window may suit other pauses (a recovery pause,
   an `await_answers` pause, ADR-081). This record decides human gates only.
+
+## Implementation notes (#4033)
+
+How the decision landed, where it had to choose:
+
+- **The window lives in its own run policy** (`pkg/runpolicy`, the
+  `run_policies` collection, one document per level: `platform`,
+  `org:<id>`, `team:<id>`, `bot:<team>/<bot>`), not in the provider and model
+  cascade, whose bot level is the bot manifest. It is resolved at launch and
+  frozen on the run, like the retry and routing policies. A level that cannot
+  be read stamps the run `unavailable`, and it parks at once: a latency setting
+  never refuses a launch.
+- **The warm continuation is the cold resume without its infrastructure.** A
+  sandbox has one owner at a time: the engine that started it, the runner's
+  warm holder between two engines, then the engine that adopts it
+  (`runtime.WithAdoptedSandbox`). That engine resumes the run through
+  `Engine.Resume`, so every pause kind a resume knows would continue the same
+  way; one predicate (`warmEligible`) decides which may stay warm — human
+  gates. It restores no scratch, opens no attempt (`run_resumed` carries
+  `in_place`), and is bound to the run revision the answer was read at.
+- **A lost wake falls back cold at once**, not at the window's end. The answer
+  goes to the run's warm subject (`iterion.warm.<run_id>`). No holder or a
+  refusal sends it down the cold path, after the holder is asked to let the
+  run go, bound to the pause INSTANCE the answer was read for: the hold names
+  the seq of the `run_paused` event that opened it, every claim of it emits a
+  `run_resumed` past that seq, and a review gate waits again on the same
+  interaction — so a `run_resumed` past it refuses the cold resume. The check
+  is a range read from the pause on (an index range on Mongo). A lost reply is attributed by the
+  answer's receipt on the continuation's `run_resumed`; without it and with
+  the pause moved, the outcome is reported unknown, never resumed twice.
+- **The capacity a warm hold gives way to is the runner queue's.** ADR-176's
+  `waiting_capacity` is not built, and its logical axes (team, org, key,
+  gateway) are not held by a pause. The elected warm evictor parks the oldest
+  hold of a pool whose runner queue has a backlog, one at a time.
+- **A continuation re-asserts its delivery's capacity places at its claim.** A
+  pause holds none of them. One taken while the run waited refuses the
+  continuation, and the cold resume admits the run again.
+- **A rewind parks a warm hold first**, and refuses with a 409 when the park
+  does not land in time. The other mutations of a paused run go through the
+  resume or cancel it first.
+- **A runner that dies while it holds a run** leaves it paused with no bank of
+  that pause: the cold resume refuses the scratch's loss by name, as for a
+  death mid-execution.
+
+Open question 2 (other pauses) stays open. The mechanism serves them already,
+and widening `warmEligible` is the change.

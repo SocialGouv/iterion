@@ -370,6 +370,13 @@ func (s *Server) ListenAndServe() error {
 			s.runQueueSweeper(ctx, lister, s.queue)
 		})
 	}
+	// Warm evictor (ADR-183, cloud only): parks the oldest run held warm in
+	// a pool whose runner queue has a backlog. Election inside the loop.
+	if s.warmEvictorStarts() {
+		s.goUntilShutdown("server.warmEvictor", func(ctx context.Context) {
+			s.runElectedWarmEvictor(ctx)
+		})
+	}
 	// Abandoned-lease sweeper: gives a lending contributor back the
 	// concurrency slot of a run whose pod died without reporting.
 	if s.credPool != nil {

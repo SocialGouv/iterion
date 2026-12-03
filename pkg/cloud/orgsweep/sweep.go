@@ -35,6 +35,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/SocialGouv/iterion/pkg/credpool"
+	"github.com/SocialGouv/iterion/pkg/runpolicy"
 	"os"
 	"regexp"
 	"strconv"
@@ -140,6 +141,7 @@ var purgedByBespokeFilter = map[string]string{
 	"price_feeds":             "composite _id (\"platform\" / \"org:<id>\" / \"team:<id>\"), ADR-163 — the platform doc is NOT an org row and stays",
 	"price_feed_state":        "composite _id (\"platform/<feed>\" / \"<scope>:<id>/<feed>\"), purged by the org: and team: scope prefixes, ADR-163 — the platform feeds' states stay",
 	"pool_attachments":        "composite _id (\"platform\" / \"org:<id>\" / \"team:<id>\" / \"bot:<team>/<bot>\"), purged by the scope prefix, ADR-164 — the platform doc is NOT an org row and stays",
+	"run_policies":            "composite _id (\"platform\" / \"org:<id>\" / \"team:<id>\" / \"bot:<team>/<bot>\"), purged by the scope prefix, ADR-183 — the platform doc is NOT an org row and stays",
 	"org_usage":               "composite _id (\"org|<id>|<month>\", \"forkauthor|<id>|…\", \"team|<id>|<team>|<month>\"), purged by the id-prefix alternation",
 	"schedule_launch_intents": "the tenant rides the embedded schedule document (schedule.tenant_id), not a top-level field",
 }
@@ -433,6 +435,18 @@ func (p *Purger) PurgeOrg(ctx context.Context, orgID string) (int64, error) {
 			bson.M{"_id": bson.M{"$in": bson.A{
 				credpool.TeamScopeID(tm.ID),
 				bson.Regex{Pattern: "^" + regexp.QuoteMeta("bot:"+tm.ID+"/")},
+			}}})
+	}
+	// The run-policy levels (ADR-183): the pool attachments' composite-id
+	// shape — the org doc, each team's doc, each team's bot docs by prefix.
+	// The PLATFORM doc is the deployment's own and stays.
+	deleted += deleteRows(ctx, platformcfg.ColRunPolicies,
+		bson.M{"_id": runpolicy.OrgScopeID(orgID)})
+	for _, tm := range teams {
+		deleted += deleteRows(ctx, platformcfg.ColRunPolicies,
+			bson.M{"_id": bson.M{"$in": bson.A{
+				runpolicy.TeamScopeID(tm.ID),
+				bson.Regex{Pattern: "^" + regexp.QuoteMeta(runpolicy.BotScopeID(tm.ID, ""))},
 			}}})
 	}
 	// A launch intent carries its tenant INSIDE the schedule it embeds
