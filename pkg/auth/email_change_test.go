@@ -732,3 +732,50 @@ func TestTheChangeNoticeOutlivesTheRequestThatCommittedIt(t *testing.T) {
 		t.Fatal("a client hanging up after the commit cancelled the notice to the address left")
 	}
 }
+
+// TestASignOutEverywhereRacingTheRequestTakesItBack: a sign-out everywhere
+// that lands between the request's proof and its write leaves the account
+// active, and its deletion ran before the row existed; the request reads
+// the generation again and takes its change back.
+func TestASignOutEverywhereRacingTheRequestTakesItBack(t *testing.T) {
+	hooked := &statusAfterPutChanges{MemoryEmailChangeStore: NewMemoryEmailChangeStore()}
+	f := newEmailChangeFixture(t, func(c *Config) { c.EmailChanges = hooked })
+	ctx := context.Background()
+	hooked.after = func() {
+		hooked.after = nil
+		if err := f.svc.RevokeUserSessions(ctx, "u1"); err != nil {
+			t.Errorf("sign out everywhere: %v", err)
+		}
+	}
+	if _, err := f.svc.RequestEmailChange(ctx, "u1", emailChangeTestPassword, "new@example.org"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Fatalf("err = %v, want the request taken back", err)
+	}
+	if len(f.sentTo("new@example.org")) != 0 {
+		t.Fatal("a link was mailed for a change a sign-out everywhere outran")
+	}
+}
+
+// TestAChangeAskedBeforeARevocationIsRedeemedByNobody: a pending row that
+// survived an account revocation (its delete raced the row's write) still
+// redeems nothing — the confirmation reads the generation.
+func TestAChangeAskedBeforeARevocationIsRedeemedByNobody(t *testing.T) {
+	f := newEmailChangeFixture(t, nil)
+	ctx := context.Background()
+	tok := f.request(t, "attacker@example.org")
+	rec, err := f.changes.GetByTokenHash(ctx, HashRefreshToken(tok))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.RevokeUserSessions(ctx, "u1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.changes.Put(ctx, rec); err != nil { // the row the delete missed
+		t.Fatal(err)
+	}
+	if _, err := f.svc.ConfirmEmailChange(ctx, tok); !errors.Is(err, ErrEmailChangeLinkInvalid) {
+		t.Fatalf("err = %v, want ErrEmailChangeLinkInvalid", err)
+	}
+	if u := f.user(t, "u1"); u.Email != "old@example.org" {
+		t.Fatalf("the account moved after the owner signed out everywhere: %s", u.Email)
+	}
+}

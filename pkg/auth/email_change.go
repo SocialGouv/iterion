@@ -32,11 +32,15 @@ const noticeSendTimeout = 30 * time.Second
 // the link it carried. The plaintext token travels only in the email; only
 // its hash is persisted.
 type EmailChange struct {
-	ID         string     `bson:"_id"`
-	UserID     string     `bson:"user_id"`
-	FromEmail  string     `bson:"from_email"`
-	ToEmail    string     `bson:"to_email"`
-	TokenHash  string     `bson:"token_hash"`
+	ID        string `bson:"_id"`
+	UserID    string `bson:"user_id"`
+	FromEmail string `bson:"from_email"`
+	ToEmail   string `bson:"to_email"`
+	TokenHash string `bson:"token_hash"`
+	// Generation is the account's session generation the request read
+	// before its proof: every account revocation raises it, and a change
+	// asked before one is redeemed by nobody.
+	Generation int64      `bson:"generation"`
 	CreatedAt  time.Time  `bson:"created_at"`
 	ExpiresAt  time.Time  `bson:"expires_at"`
 	ConsumedAt *time.Time `bson:"consumed_at,omitempty"`
@@ -268,6 +272,13 @@ func (s *Service) RequestEmailChange(ctx context.Context, userID, currentPasswor
 	if u.PasswordHash == "" {
 		return EmailChangePending{}, ErrPasswordRequired
 	}
+	// Read before the proof: a revocation recorded from here on (a password
+	// change, a sign-out everywhere — which leaves the account active) is
+	// one the change must not outlive.
+	generation, err := s.sessions.SessionGeneration(ctx, u.ID)
+	if err != nil {
+		return EmailChangePending{}, fmt.Errorf("auth: read the session generation of user %s: %w", u.ID, err)
+	}
 	if s.declaredBootstrapEmail(u.Email) || s.declaredBootstrapEmail(to) {
 		return EmailChangePending{}, ErrEmailDeclaredByOperator
 	}
@@ -291,22 +302,33 @@ func (s *Service) RequestEmailChange(ctx context.Context, userID, currentPasswor
 	plaintext := EmailChangeTokenPrefix + tok
 	now := s.now().UTC().Truncate(time.Millisecond)
 	rec := EmailChange{
-		ID:        u.ID,
-		UserID:    u.ID,
-		FromEmail: u.Email,
-		ToEmail:   to,
-		TokenHash: HashRefreshToken(plaintext),
-		CreatedAt: now,
-		ExpiresAt: now.Add(EmailChangeTokenTTL),
+		ID:         u.ID,
+		UserID:     u.ID,
+		FromEmail:  u.Email,
+		ToEmail:    to,
+		TokenHash:  HashRefreshToken(plaintext),
+		Generation: generation,
+		CreatedAt:  now,
+		ExpiresAt:  now.Add(EmailChangeTokenTTL),
 	}
 	if err := s.emailChanges.Put(ctx, rec); err != nil {
 		return EmailChangePending{}, err
 	}
-	// A revocation that ran between the read above and the Put (a
-	// sign-out everywhere, a disable, an erasure) ended the changes it saw,
-	// not this one: the row is read again, and the change taken back unless
-	// the account is still active.
-	if after, err := s.store.GetUser(ctx, u.ID); err != nil || after.Status != identity.UserStatusActive {
+	// A revocation that ran between the reads above and the Put ended the
+	// changes it saw, not this one: the account and its generation are read
+	// again, and the change taken back unless both are as the request saw
+	// them.
+	after, err := s.store.GetUser(ctx, u.ID)
+	if err == nil {
+		var now int64
+		if now, err = s.sessions.SessionGeneration(ctx, u.ID); err == nil && now != generation {
+			if _, derr := s.emailChanges.DeleteByUser(ctx, u.ID); derr != nil {
+				return EmailChangePending{}, fmt.Errorf("auth: take back the email change of user %s: %w", u.ID, derr)
+			}
+			return EmailChangePending{}, refused(ErrInvalidCredentials, ReasonCredentialReplaced)
+		}
+	}
+	if err != nil || after.Status != identity.UserStatusActive {
 		if _, derr := s.emailChanges.DeleteByUser(ctx, u.ID); derr != nil {
 			return EmailChangePending{}, fmt.Errorf("auth: take back the email change of user %s: %w", u.ID, derr)
 		}
@@ -367,6 +389,16 @@ func (s *Service) ConfirmEmailChange(ctx context.Context, token string) (EmailCh
 		return EmailChangeResult{}, fmt.Errorf("auth: read the account of email change %s: %w", rec.ID, err)
 	}
 	if u.Status != identity.UserStatusActive || u.Email != rec.FromEmail {
+		return EmailChangeResult{}, ErrEmailChangeLinkInvalid
+	}
+	// An account revocation recorded since the request (a password change,
+	// a sign-out everywhere, a disable) is the owner's compromise response:
+	// the change asked before it is redeemed by nobody.
+	generation, err := s.sessions.SessionGeneration(ctx, u.ID)
+	if err != nil {
+		return EmailChangeResult{}, fmt.Errorf("auth: read the session generation of user %s: %w", u.ID, err)
+	}
+	if generation != rec.Generation {
 		return EmailChangeResult{}, ErrEmailChangeLinkInvalid
 	}
 	// The declaration is read again: one that took effect since the request

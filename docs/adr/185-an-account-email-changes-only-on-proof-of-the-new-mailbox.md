@@ -57,7 +57,10 @@ Two risks follow:
    - Every account revocation (a password change or reset, a sign-out
      everywhere, a disable, a refresh-token reuse, an erasure) ends the
      pending change: whoever knew the password cannot finish a move after
-     the owner's compromise response.
+     the owner's compromise response. The change carries the account's
+     session generation read before the proof; the request takes it back and
+     the confirmation refuses it once a revocation has raised the generation,
+     so a revocation racing the request's write is covered too.
 2. **An account without a password sets one first** (jo, 2026-12-03). It
    uses "Forgot password", which is itself a proof of the current mailbox.
    There is no second proof mechanism.
