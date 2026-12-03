@@ -281,7 +281,7 @@ func runStoreRecords(c *migrate.ReadCollection) runRefSource {
 // counter (a compound _id, or the legacy plain run id) and the
 // credential-slot holders; the live runs' links to other runs; and the
 // platform's pointers to a run.
-func runRefSources(db *migrate.ReadDB) []runRefSource {
+func runRefSources(db *migrate.ReadDB) ([]runRefSource, error) {
 	sources := []runRefSource{
 		runStoreRecords(db.Collection(colEvents)),
 		runStoreRecords(db.Collection(colInteractions)),
@@ -310,8 +310,12 @@ func runRefSources(db *migrate.ReadDB) []runRefSource {
 		})
 	}
 	for _, p := range platformPointers {
+		coll, err := pointerCollection(db, p.coll)
+		if err != nil {
+			return nil, err
+		}
 		s := runRefSource{
-			coll:  db.Collection(p.coll),
+			coll:  coll,
 			label: p.label(),
 			match: bson.D{{Key: p.mongoPath(), Value: present()}},
 			key:   "$" + p.mongoPath(),
@@ -321,7 +325,39 @@ func runRefSources(db *migrate.ReadDB) []runRefSource {
 		}
 		sources = append(sources, s)
 	}
-	return sources
+	return sources, nil
+}
+
+// pointerCollection opens the collection of a platform pointer. Each
+// collection has its own call site, named by its constant, so the diagrams
+// guard (internal/docsguard) resolves every one of them; a name no case
+// lists is refused.
+func pointerCollection(db *migrate.ReadDB, name string) (*migrate.ReadCollection, error) {
+	switch name {
+	case colRunSecrets:
+		return db.Collection(colRunSecrets), nil
+	case colCredLeases:
+		return db.Collection(colCredLeases), nil
+	case colWebhookDeliveries:
+		return db.Collection(colWebhookDeliveries), nil
+	case colConnectorPairs:
+		return db.Collection(colConnectorPairs), nil
+	case colRunWatches:
+		return db.Collection(colRunWatches), nil
+	case colRunWatchEpisodes:
+		return db.Collection(colRunWatchEpisodes), nil
+	case colAssistantMissions:
+		return db.Collection(colAssistantMissions), nil
+	case colTriggerSubscriptions:
+		return db.Collection(colTriggerSubscriptions), nil
+	case colScheduledBots:
+		return db.Collection(colScheduledBots), nil
+	case colRetryCircuits:
+		return db.Collection(colRetryCircuits), nil
+	case colBoardIssues:
+		return db.Collection(colBoardIssues), nil
+	}
+	return nil, fmt.Errorf("platform pointer collection %q has no case in pointerCollection", name)
 }
 
 // noRunID is the breakdown name of records that carry no run id.
@@ -337,8 +373,12 @@ func (i runReferences) mongo(ctx context.Context, db *migrate.ReadDB) (migrate.I
 	if err != nil {
 		return migrate.ItemCensus{}, err
 	}
+	sources, err := runRefSources(db)
+	if err != nil {
+		return migrate.ItemCensus{}, err
+	}
 	t := newRefTally(i.ID(), live, map[string]int64{})
-	for _, s := range runRefSources(db) {
+	for _, s := range sources {
 		var pipeline mongo.Pipeline
 		if s.unwind != "" {
 			pipeline = append(pipeline, bson.D{{Key: "$unwind", Value: s.unwind}})

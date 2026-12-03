@@ -1,9 +1,15 @@
 package preflight
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"testing"
+
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+
+	"github.com/SocialGouv/iterion/pkg/migrate"
 )
 
 // The server returns a collection's groups in an order nothing promises:
@@ -56,5 +62,54 @@ func TestFoldMemoryGroupsIsTheSameInBothGroupOrders(t *testing.T) {
 	})
 	if forward != want {
 		t.Fatalf("rows = %s, want %s", forward, want)
+	}
+}
+
+// offlineReadDB is a read-only handle on a client that points at nothing:
+// opening a collection handle reaches no server.
+func offlineReadDB(t *testing.T) *migrate.ReadDB {
+	t.Helper()
+	cli, err := mongo.Connect(options.Client().ApplyURI("mongodb://127.0.0.1:1").SetServerSelectionTimeout(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cli.Disconnect(context.Background()) })
+	h, err := migrate.ForMongo(cli.Database("census"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h.Source().Mongo
+}
+
+// Every platform pointer's source reads the collection the pointer names:
+// a pointer whose collection pointerCollection does not list fails here,
+// not at the first cloud census.
+func TestEveryPlatformPointerReadsItsCollection(t *testing.T) {
+	sources, err := runRefSources(offlineReadDB(t))
+	if err != nil {
+		t.Fatalf("runRefSources: %v", err)
+	}
+	byLabel := map[string]string{}
+	for _, s := range sources {
+		byLabel[s.label] = s.coll.Name()
+	}
+	for _, p := range platformPointers {
+		got, ok := byLabel[p.label()]
+		if !ok {
+			t.Errorf("pointer %s has no source", p.label())
+			continue
+		}
+		if got != p.coll {
+			t.Errorf("pointer %s reads collection %q, want %q", p.label(), got, p.coll)
+		}
+	}
+}
+
+// A collection name no case of pointerCollection lists is refused, not
+// opened under that name.
+func TestPointerCollectionRefusesAnUnlistedName(t *testing.T) {
+	coll, err := pointerCollection(offlineReadDB(t), "no_such_pointer_collection")
+	if err == nil {
+		t.Fatalf("pointerCollection opened %q", coll.Name())
 	}
 }
