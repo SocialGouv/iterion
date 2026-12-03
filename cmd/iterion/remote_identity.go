@@ -347,7 +347,11 @@ var remoteMeCmd = &cobra.Command{
 var remoteMePasswordCmd = &cobra.Command{
 	Use:   "password",
 	Short: "Change your password (prompts; never takes passwords as args)",
-	Args:  cobra.NoArgs,
+	Long: "Change your password. The stored token cannot change its own account's\n" +
+		"credentials, so the command signs in with the current password and changes\n" +
+		"it under that session, as the studio does. Every other session is signed\n" +
+		"out; personal access tokens, this CLI's included, keep working.",
+	Args: cobra.NoArgs,
 	RunE: remoteRunE(func(cmd *cobra.Command, args []string, c *cli.RemoteClient, p *cli.Printer) error {
 		if !term.IsTerminal(int(os.Stdin.Fd())) {
 			return fmt.Errorf("password change needs an interactive terminal")
@@ -364,16 +368,10 @@ var remoteMePasswordCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		body := map[string]string{"current_password": string(oldPw), "new_password": string(newPw)}
-		raw, err := c.Call(cmd.Context(), "POST", "/api/me/password", body, nil)
-		if err != nil {
+		if err := c.ChangePassword(cmd.Context(), string(oldPw), string(newPw)); err != nil {
 			return err
 		}
-		if len(raw) > 0 {
-			cli.PrintRemoteJSON(p, raw)
-		} else {
-			p.Line("Password changed")
-		}
+		p.Line("Password changed: every other session is signed out, personal access tokens keep working")
 		return nil
 	}),
 }
