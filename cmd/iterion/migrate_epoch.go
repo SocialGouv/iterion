@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -40,7 +41,11 @@ schema_migrations.json file under the store root otherwise (--store-dir,
 default: the store the working directory resolves to).
 
   --census  count and fingerprint what each step would change, reading the
-            store through a read-only handle; record the census.
+            store through a read-only handle; record the census. Then run
+            every census item (the v8 cut's preflight, pkg/migrate/preflight)
+            on the same handle: what the store still holds that the cut must
+            drain, answer or carry. The items record nothing, and a store
+            that did not change gives the same report and fingerprint.
   --apply   apply each step whose census still matches the store (same
             fingerprint, same count), then verify it at zero. A step already
             applied with nothing left is a no-op, recorded as such. A step
@@ -49,8 +54,10 @@ default: the store the working directory resolves to).
   --verify  count what each step still has to change; exit non-zero unless
             every step is applied and at zero.
 
-A step needing a capability this binary does not compile in refuses to
-apply. The boot floor of 'iterion server' and 'iterion runner' reads the
+--json prints {mode, backend, location, steps, preflight, unknown, error};
+preflight is {fingerprint, items: [{id, version, summary, applies, reason,
+count, fingerprint, breakdown, refs, notes, error}]}. A step needing a
+capability this binary does not compile in refuses to apply. The boot floor of 'iterion server' and 'iterion runner' reads the
 same ledger (see --` + migrate.FloorHatchFlag + ` on either).`,
 	Args: cobra.NoArgs,
 	RunE: runMigrateEpoch,
@@ -72,8 +79,10 @@ type migrateEpochResult struct {
 	Backend  migrate.Backend  `json:"backend"`
 	Location string           `json:"location"`
 	Steps    []migrate.Report `json:"steps"`
-	Unknown  []migrateUnknown `json:"unknown,omitempty"`
-	Error    string           `json:"error,omitempty"`
+	// Preflight is the census items' report; --census only.
+	Preflight *migrate.CensusReport `json:"preflight,omitempty"`
+	Unknown   []migrateUnknown      `json:"unknown,omitempty"`
+	Error     string                `json:"error,omitempty"`
 }
 
 // migrateUnknown is a ledger entry of a step this binary does not know.
@@ -139,9 +148,12 @@ func runMigrateEpoch(cmd *cobra.Command, _ []string) error {
 		Actor:        fmt.Sprintf("iterion %s on %s pid %d", cli.Version(), host, os.Getpid()),
 	}
 	var reports []migrate.Report
+	var preflight *migrate.CensusReport
 	switch mode {
 	case "census":
 		reports, err = runner.Census(ctx, migrateEpochOpts.steps)
+		items, ierr := runner.CensusItems(ctx)
+		preflight, err = &items, errors.Join(err, ierr)
 	case "apply":
 		reports, err = runner.Apply(ctx, migrateEpochOpts.steps, migrate.ApplyOptions{})
 	case "resume":
@@ -149,7 +161,7 @@ func runMigrateEpoch(cmd *cobra.Command, _ []string) error {
 	case "verify":
 		reports, err = runner.Verify(ctx, migrateEpochOpts.steps)
 	}
-	res := migrateEpochResult{Mode: mode, Backend: handles.Backend(), Location: handles.Location(), Steps: reports}
+	res := migrateEpochResult{Mode: mode, Backend: handles.Backend(), Location: handles.Location(), Steps: reports, Preflight: preflight}
 	if res.Steps == nil {
 		res.Steps = []migrate.Report{}
 	}
@@ -233,7 +245,55 @@ func printMigrateEpoch(p *cli.Printer, res migrateEpochResult, registered int) {
 		}
 		p.Table([]string{"STEP", "OUTCOME", "STATE", count, "DETAIL"}, rows)
 	}
+	if res.Preflight != nil {
+		printMigrateEpochPreflight(p, *res.Preflight)
+	}
 	for _, u := range res.Unknown {
 		p.Line("! the ledger records step %s (%s), which this binary does not know", u.StepID, u.recorded)
 	}
+}
+
+// printMigrateEpochPreflight prints the census items: one row each, its
+// count and breakdown, its reason when it does not apply, its error when
+// it failed; the names it lists are in --json.
+func printMigrateEpochPreflight(p *cli.Printer, rep migrate.CensusReport) {
+	p.Blank()
+	p.Header("census preflight")
+	rows := make([][]string, 0, len(rep.Items))
+	for _, it := range rep.Items {
+		count, detail := fmt.Sprint(it.Count), migrateEpochBreakdown(it.Breakdown)
+		switch {
+		case it.Error != "":
+			count, detail = "-", it.Error
+		case !it.Applies:
+			count, detail = "n/a", it.Reason
+		case len(it.Refs) > 0:
+			detail = strings.TrimSpace(fmt.Sprintf("%s (%d named in --json)", detail, len(it.Refs)))
+		}
+		rows = append(rows, []string{it.ID, fmt.Sprintf("v%d", it.Version), count, detail})
+		for _, n := range it.Notes {
+			rows = append(rows, []string{"", "", "", "note: " + n})
+		}
+	}
+	p.Table([]string{"ITEM", "VERSION", "COUNT", "DETAIL"}, rows)
+	if rep.Fingerprint != "" {
+		p.KV("fingerprint", rep.Fingerprint)
+	}
+}
+
+// migrateEpochBreakdown renders a breakdown as "key=value" pairs in key
+// order, its zero entries left out.
+func migrateEpochBreakdown(b map[string]int64) string {
+	keys := make([]string, 0, len(b))
+	for k, v := range b {
+		if v != 0 {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	parts := make([]string, len(keys))
+	for i, k := range keys {
+		parts[i] = fmt.Sprintf("%s=%d", k, b[k])
+	}
+	return strings.Join(parts, " ")
 }

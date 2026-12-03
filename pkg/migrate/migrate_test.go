@@ -26,6 +26,10 @@ func TestFSRunnerContract(t *testing.T) {
 	migratetest.RunnerContract(t, migratetest.FSBackend{})
 }
 
+func TestFSCensusContract(t *testing.T) {
+	migratetest.CensusContract(t, migratetest.FSBackend{})
+}
+
 func TestFSKillMidApplyThenResume(t *testing.T) {
 	migratetest.KillMidApply(t, migratetest.FSBackend{}, "TestFSMigrateHelperProcess")
 }
@@ -148,6 +152,38 @@ func TestRegistryValidatesAndOrders(t *testing.T) {
 	}
 	if all, _ := reg.Select(nil); len(all) != 3 || all[0].ID() != "v8-020-b" {
 		t.Fatal("Select(nil) is not every step in registration order")
+	}
+}
+
+func TestRegistryValidatesCensusItems(t *testing.T) {
+	item := func(id string, version int) migrate.CensusItem {
+		return &migratetest.RecordsItem{ItemID: id, ItemVersion: version}
+	}
+	reg, err := migrate.NewRegistry(&migratetest.RecordsStep{StepID: "a-step"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, items := range map[string][]migrate.CensusItem{
+		"duplicate id":    {item("dup", 1), item("dup", 1)},
+		"step id":         {item("a-step", 1)},
+		"malformed id":    {item("Upper", 1)},
+		"version zero":    {&migratetest.RecordsItem{ItemID: "v0", ItemVersion: -1}},
+		"nil census item": {nil},
+	} {
+		if _, err := reg.WithCensusItems(items...); err == nil {
+			t.Errorf("%s: the census items were registered", name)
+		}
+	}
+	with, err := reg.WithCensusItems(item("z-last", 2), item("a-first", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := with.CensusItems()
+	if len(got) != 2 || got[0].ID() != "z-last" || got[1].ID() != "a-first" || got[0].Version() != 2 {
+		t.Fatalf("census items lost their registration order or version: %v", got)
+	}
+	if len(with.Steps()) != 1 || len(reg.CensusItems()) != 0 {
+		t.Fatal("WithCensusItems dropped the steps or changed the registry it was called on")
 	}
 }
 

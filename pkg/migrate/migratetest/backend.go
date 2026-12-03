@@ -16,6 +16,9 @@ type Env struct {
 	Handles *migrate.Handles
 	Records Records
 	Locator string
+	// Snapshot digests the whole store (StoreSnapshot); nil walks the
+	// filesystem root through the read-only source.
+	Snapshot func(t *testing.T) string
 }
 
 // Backend provisions stores for the contract suites.
