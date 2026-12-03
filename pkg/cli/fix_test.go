@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"errors"
+	"github.com/SocialGouv/iterion/internal/clifixture"
 	"os"
 	"strings"
 	"testing"
@@ -27,8 +28,8 @@ workflow w:
 // a broken file beside them is refused while the others are fixed.
 func TestFixWritesTheMechanicalRemedies(t *testing.T) {
 	inTempWorkspace(t)
-	path := writeBot(t, "f/quoted.bot", quotedRefBot)
-	broken := writeBot(t, "f/broken.bot", "agent :\n  model\n")
+	path := clifixture.WriteBot(t, "f/quoted.bot", quotedRefBot)
+	broken := clifixture.WriteBot(t, "f/broken.bot", "agent :\n  model\n")
 	p, out := humanPrinter()
 	res, err := RunFix(t.Context(), FixOptions{Paths: []string{"f"}, DryRun: true, Printer: p})
 	if !errors.Is(err, ErrFixRefused) || len(res.Refused) != 1 || len(res.Files) != 1 || !res.Files[0].Changed || res.Files[0].Written {
@@ -66,7 +67,7 @@ func TestFixWritesTheMechanicalRemedies(t *testing.T) {
 // loop reads `edit` and applies it without a second command.
 func TestValidateCarriesTheEditOnTheDiagnostic(t *testing.T) {
 	inTempWorkspace(t)
-	path := writeBot(t, "quoted.bot", quotedRefBot)
+	path := clifixture.WriteBot(t, "quoted.bot", quotedRefBot)
 	jp, out := jsonPrinter()
 	if err := RunValidateWith(path, jp, ValidateOptions{}); err != nil {
 		t.Fatalf("validate: %v\n%s", err, out.String())
@@ -98,7 +99,7 @@ func TestValidateCarriesTheEditOnTheDiagnostic(t *testing.T) {
 	// three diagnostics, two edits — each diagnostic carries the edit of
 	// its OWN literal, the postcondition's never the command's.
 	three := "dsl: 2\n\nvars:\n  base: string = \"main\"\n  other: string = \"x\"\n\ntool checkout:\n  command: \"git checkout '{{vars.base}}' '{{vars.other}}'\"\n  postcondition: \"test -n '{{vars.base}}'\"\n\nworkflow w:\n  worktree: none\n  sandbox: none\n  entry: checkout\n  checkout -> done\n"
-	path3 := writeBot(t, "three.bot", three)
+	path3 := clifixture.WriteBot(t, "three.bot", three)
 	jp3, out3 := jsonPrinter()
 	if err := RunValidateWith(path3, jp3, ValidateOptions{}); err != nil {
 		t.Fatalf("validate: %v\n%s", err, out3.String())
@@ -143,7 +144,7 @@ func TestValidateCarriesTheEditOnTheDiagnostic(t *testing.T) {
 	// edit rides the postcondition's diagnostic — never the command's,
 	// which carry none — whatever order the diagnostics come in.
 	twice := "dsl: 2\n\nvars:\n  base: string = \"main\"\n\ntool checkout:\n  command: \"A='{{vars.base}}' B='{{vars.base}}'\"\n  postcondition: \"test -n '{{vars.base}}'\"\n\nworkflow w:\n  worktree: none\n  sandbox: none\n  entry: checkout\n  checkout -> done\n"
-	path4 := writeBot(t, "twice.bot", twice)
+	path4 := clifixture.WriteBot(t, "twice.bot", twice)
 	jp4, out4 := jsonPrinter()
 	if err := RunValidateWith(path4, jp4, ValidateOptions{}); err != nil {
 		t.Fatalf("validate: %v\n%s", err, out4.String())
@@ -177,7 +178,7 @@ func TestValidateCarriesTheEditOnTheDiagnostic(t *testing.T) {
 func TestValidateCarriesTheGroupEditOnEveryUse(t *testing.T) {
 	inTempWorkspace(t)
 	group := "dsl: 2\n\nvars:\n  base: string = \"main\"\n\ngroup g:\n  tool assess:\n    command: \"git checkout '{{vars.base}}'\"\n\nuse g as u1\nuse g as u2\n\nworkflow w:\n  worktree: none\n  sandbox: none\n  entry: u1.assess\n  u1.assess -> u2.assess\n  u2.assess -> done\n"
-	path := writeBot(t, "group.bot", group)
+	path := clifixture.WriteBot(t, "group.bot", group)
 	jp, out := jsonPrinter()
 	if err := RunValidateWith(path, jp, ValidateOptions{}); err != nil {
 		t.Fatalf("validate: %v\n%s", err, out.String())
@@ -216,8 +217,8 @@ func TestFixReachesAFragmentThroughItsMain(t *testing.T) {
 	frag := "vars:\n  base: string = \"main\"\n\ntool doit:\n  command: \"test -n '{{vars.base}}'\"\n"
 	mainText := "import \"lib/tools.bot\"\n\nworkflow w:\n  worktree: none\n  sandbox: none\n  entry: doit\n  doit -> done\n"
 	for _, named := range []string{"b/main.bot", "b/lib/tools.bot", "b"} {
-		writeBot(t, "b/main.bot", mainText)
-		fragPath := writeBot(t, "b/lib/tools.bot", frag)
+		clifixture.WriteBot(t, "b/main.bot", mainText)
+		fragPath := clifixture.WriteBot(t, "b/lib/tools.bot", frag)
 		res, err := RunFix(t.Context(), FixOptions{Paths: []string{named}})
 		if err != nil {
 			t.Fatalf("%s: %v %+v", named, err, res)

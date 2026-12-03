@@ -4,33 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/SocialGouv/iterion/pkg/dsl/parser/parsertest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/SocialGouv/iterion/internal/enginefixture"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
-	"github.com/SocialGouv/iterion/pkg/dsl/parser"
 	"github.com/SocialGouv/iterion/pkg/store"
 )
-
-func compileBotText(t *testing.T, src string) *ir.Workflow {
-	t.Helper()
-	pr := parsertest.Parse("x.bot", src)
-	for _, d := range pr.Diagnostics {
-		if d.Severity == parser.SeverityError {
-			t.Fatalf("fixture does not parse: %s", d.Error())
-		}
-	}
-	cr := ir.Compile(pr.File)
-	for _, d := range cr.Diagnostics {
-		if d.Severity == ir.SeverityError {
-			t.Fatalf("fixture does not compile: %s", d.Error())
-		}
-	}
-	return cr.Workflow
-}
 
 const spentLoopBot = `schema verdict:
   ok: bool
@@ -63,7 +45,7 @@ func TestALoopSpentWithNoExitFailsAsLoopExhausted(t *testing.T) {
 	exec.on("check", never)
 	exec.on("assess", never)
 	s := tmpStore(t)
-	eng := New(compileBotText(t, spentLoopBot), s, exec)
+	eng := New(enginefixture.CompileBotText(t, spentLoopBot), s, exec)
 	if err := eng.Run(context.Background(), "run-spent", nil); err == nil {
 		t.Fatal("a spent loop with no exit finished the run")
 	}
@@ -79,7 +61,7 @@ func TestALoopSpentWithNoExitFailsAsLoopExhausted(t *testing.T) {
 	exec2.on("check", never)
 	exec2.on("assess", never)
 	s2 := tmpStore(t)
-	eng2 := New(compileBotText(t, spentLoopBot+"  assess -> done\n"), s2, exec2)
+	eng2 := New(enginefixture.CompileBotText(t, spentLoopBot+"  assess -> done\n"), s2, exec2)
 	if err := eng2.Run(context.Background(), "run-exit", nil); err != nil {
 		t.Fatalf("the loop-exhaustion exit did not carry the run to done: %v", err)
 	}
@@ -112,7 +94,7 @@ func TestALoopEdgeWithBudgetWinsOverItsExitInEitherOrder(t *testing.T) {
 			exec.on("assess", never)
 			s := tmpStore(t)
 			src := strings.Replace(spentLoopBot, "  assess -> check when not ok as retry(2)\n  assess -> done when ok\n", edges, 1)
-			eng := New(compileBotText(t, src), s, exec)
+			eng := New(enginefixture.CompileBotText(t, src), s, exec)
 			if err := eng.Run(context.Background(), "run-order", nil); err != nil {
 				t.Fatalf("the run did not reach done: %v", err)
 			}
@@ -155,7 +137,7 @@ func TestALoopEdgeWithBudgetWinsOverAnElseExitInEitherOrder(t *testing.T) {
 			s := tmpStore(t)
 			src := strings.Replace(spentLoopBot, "workflow w:\n", "tool giveup:\n  command: \"true\"\n\nworkflow w:\n", 1)
 			src = strings.Replace(src, "  assess -> check when not ok as retry(2)\n  assess -> done when ok\n", edges, 1)
-			eng := New(compileBotText(t, src), s, exec)
+			eng := New(enginefixture.CompileBotText(t, src), s, exec)
 			if err := eng.Run(context.Background(), "run-else-order", nil); err != nil {
 				t.Fatalf("the run did not reach done: %v", err)
 			}
@@ -274,7 +256,7 @@ func TestAnExitLeadingBackIntoTheIterationOutlivesTheCap(t *testing.T) {
 		return map[string]any{"ok": false}, nil
 	})
 	exec.on("assess", func(map[string]any) (map[string]any, error) { return map[string]any{"ok": false}, nil })
-	wf := compileBotText(t, guardedLoopExitBot)
+	wf := enginefixture.CompileBotText(t, guardedLoopExitBot)
 	retarget(t, wf, "assess", "done", "check")
 	s := tmpStore(t)
 	if err := New(wf, s, exec).Run(context.Background(), "run-guarded-reentry", nil); err == nil {
@@ -335,7 +317,7 @@ func TestAGuardedLoopExitIsSelectedByDeclarationOrder(t *testing.T) {
 					return bot.output, nil
 				})
 				exec.on("assess", func(map[string]any) (map[string]any, error) { return bot.output, nil })
-				wf := compileBotText(t, bot.src)
+				wf := enginefixture.CompileBotText(t, bot.src)
 				if tc.exitFirst {
 					// The order C011 refuses. It cannot be compiled from
 					// source, so the same program is reordered here.
@@ -384,7 +366,7 @@ func TestAGuardedLoopExitRefusesAnOutputWithNoConditionField(t *testing.T) {
 			// assess answers without `ok` — the field its conditional edges read.
 			exec.on("assess", func(map[string]any) (map[string]any, error) { return map[string]any{}, nil })
 			s := tmpStore(t)
-			err := New(compileBotText(t, src), s, exec, WithOutputValidation(false)).Run(context.Background(), "run-guarded-malformed", nil)
+			err := New(enginefixture.CompileBotText(t, src), s, exec, WithOutputValidation(false)).Run(context.Background(), "run-guarded-malformed", nil)
 			if tc.wantFailure == "" && err != nil {
 				t.Fatalf("the bare exit did not carry the unchecked output onward: %v", err)
 			}
@@ -420,7 +402,7 @@ func TestALoopEdgeWhoseCapCannotResolveFailsTheRunInEitherOrder(t *testing.T) {
 			s := tmpStore(t)
 			src := strings.Replace(spentLoopBot, "schema verdict:\n  ok: bool\n", "schema verdict:\n  ok: bool\n  cap: int\n", 1)
 			src = strings.Replace(src, "  assess -> check when not ok as retry(2)\n  assess -> done when ok\n", edges, 1)
-			err := New(compileBotText(t, src), s, exec, WithOutputValidation(false)).Run(context.Background(), "run-cap-order", nil)
+			err := New(enginefixture.CompileBotText(t, src), s, exec, WithOutputValidation(false)).Run(context.Background(), "run-cap-order", nil)
 			if err == nil || !strings.Contains(err.Error(), `loop "broken"`) {
 				t.Fatalf("the unresolvable cap did not fail the run: %v", err)
 			}
@@ -459,7 +441,7 @@ func TestADeclinedLoopEdgeSaysWhy(t *testing.T) {
 		s := tmpStore(t)
 		var payloads []map[string]any
 		src := strings.Replace(spentLoopBot, "  assess -> check when not ok as retry(2)\n  assess -> done when ok\n", tc.edge, 1)
-		eng := New(compileBotText(t, src), s, exec, WithEventObserver(func(evt store.Event) {
+		eng := New(enginefixture.CompileBotText(t, src), s, exec, WithEventObserver(func(evt store.Event) {
 			if evt.Type == store.EventBudgetWarning {
 				payloads = append(payloads, evt.Data)
 			}
@@ -492,7 +474,7 @@ func TestADeclinedLoopEdgeSaysWhy(t *testing.T) {
 	exec.on("check", never)
 	exec.on("assess", never)
 	var warnings []map[string]any
-	eng := New(compileBotText(t, spentLoopBot), tmpStore(t), exec, WithEventObserver(func(evt store.Event) {
+	eng := New(enginefixture.CompileBotText(t, spentLoopBot), tmpStore(t), exec, WithEventObserver(func(evt store.Event) {
 		if evt.Type == store.EventBudgetWarning {
 			warnings = append(warnings, evt.Data)
 		}
@@ -529,7 +511,7 @@ func TestADeathWithNoEdgeLeftCarriesTheDecline(t *testing.T) {
 			return map[string]any{"ok": false, "n": time.Now().UnixNano()}, nil
 		})
 		src := strings.Replace(spentLoopBot, "  assess -> check when not ok as retry(2)\n  assess -> done when ok\n", tc.edge, 1)
-		err := New(compileBotText(t, src), tmpStore(t), exec).Run(context.Background(), "run-carries-"+tc.reason, nil)
+		err := New(enginefixture.CompileBotText(t, src), tmpStore(t), exec).Run(context.Background(), "run-carries-"+tc.reason, nil)
 		var rtErr *RuntimeError
 		if !errors.As(err, &rtErr) || rtErr.Code != tc.code || rtErr.NodeID != "assess" {
 			t.Fatalf("%s: the death is not typed as expected: %v", tc.reason, err)
@@ -544,7 +526,7 @@ func TestADeathWithNoEdgeLeftCarriesTheDecline(t *testing.T) {
 	exec := newStubExecutor()
 	exec.on("check", never)
 	exec.on("assess", func(map[string]any) (map[string]any, error) { return map[string]any{}, nil })
-	err := New(compileBotText(t, spentLoopBot), tmpStore(t), exec, WithOutputValidation(false)).Run(context.Background(), "run-carries-none", nil)
+	err := New(enginefixture.CompileBotText(t, spentLoopBot), tmpStore(t), exec, WithOutputValidation(false)).Run(context.Background(), "run-carries-none", nil)
 	var rtErr *RuntimeError
 	var d *LoopDeclined
 	if !errors.As(err, &rtErr) || rtErr.Code != ErrCodeNoOutgoingEdge || errors.As(err, &d) {
@@ -614,7 +596,7 @@ func TestABranchEndReachesTheRun(t *testing.T) {
 		exec.on("c1", yes)
 		var mu sync.Mutex
 		var branchIDs []string
-		eng := New(compileBotText(t, branchEndBot), tmpStore(t), exec, WithEventObserver(func(evt store.Event) {
+		eng := New(enginefixture.CompileBotText(t, branchEndBot), tmpStore(t), exec, WithEventObserver(func(evt store.Event) {
 			// Branch goroutines call the observer concurrently.
 			mu.Lock()
 			defer mu.Unlock()
@@ -641,7 +623,7 @@ func TestABranchEndReachesTheRun(t *testing.T) {
 		exec.on("b1", yes)
 		exec.on("b2", func(map[string]any) (map[string]any, error) { return map[string]any{}, nil })
 		exec.on("c1", yes)
-		err := New(compileBotText(t, branchEndBot), tmpStore(t), exec, WithOutputValidation(false)).Run(context.Background(), "run-branch-dead-end", nil)
+		err := New(enginefixture.CompileBotText(t, branchEndBot), tmpStore(t), exec, WithOutputValidation(false)).Run(context.Background(), "run-branch-dead-end", nil)
 		var rtErr *RuntimeError
 		var d *LoopDeclined
 		if !errors.As(err, &rtErr) || rtErr.Code != ErrCodeNoOutgoingEdge || errors.As(err, &d) {
@@ -655,7 +637,7 @@ func TestABranchEndReachesTheRun(t *testing.T) {
 		exec.on("b1", yes)
 		exec.on("b2", no)
 		exec.on("c1", yes)
-		err := New(compileBotText(t, src), tmpStore(t), exec).Run(context.Background(), "run-branch-refusal", nil)
+		err := New(enginefixture.CompileBotText(t, src), tmpStore(t), exec).Run(context.Background(), "run-branch-refusal", nil)
 		var rtErr *RuntimeError
 		if !errors.As(err, &rtErr) || rtErr.Code != "REJECTED" || !errors.Is(err, ErrDeliberateFailure) {
 			t.Fatalf("the branch's refusal is not a decision on the run: %v", err)
@@ -670,7 +652,7 @@ func TestABranchEndReachesTheRun(t *testing.T) {
 		exec.on("b1", yes)
 		exec.on("b2", no)
 		exec.on("c1", no)
-		eng := New(compileBotText(t, src), tmpStore(t), exec, WithSimulation(Simulation{BranchesRunToTheirEnd: true}))
+		eng := New(enginefixture.CompileBotText(t, src), tmpStore(t), exec, WithSimulation(Simulation{BranchesRunToTheirEnd: true}))
 		err := eng.Run(context.Background(), "run-two-refusals", nil)
 		var rtErr *RuntimeError
 		if !errors.As(err, &rtErr) || rtErr.Code != ErrCodeExecutionFailed || !errors.Is(err, ErrDeliberateFailure) {
@@ -693,7 +675,7 @@ func TestABranchEndReachesTheRun(t *testing.T) {
 		exec.on("c2", yes)
 		var mu sync.Mutex
 		var started []string
-		eng := New(compileBotText(t, src), tmpStore(t), exec, WithSimulation(Simulation{BranchesRunToTheirEnd: true}), WithEventObserver(func(evt store.Event) {
+		eng := New(enginefixture.CompileBotText(t, src), tmpStore(t), exec, WithSimulation(Simulation{BranchesRunToTheirEnd: true}), WithEventObserver(func(evt store.Event) {
 			// Branch goroutines call the observer concurrently.
 			mu.Lock()
 			defer mu.Unlock()
@@ -783,7 +765,7 @@ func TestTwoLoopsOfDifferentKindsAtOneNodeCarryNoDecline(t *testing.T) {
 		exec.on("a0", never)
 		exec.on("a1", never)
 		exec.on("a2", never)
-		err := New(compileBotText(t, src), tmpStore(t), exec).Run(context.Background(), "run-two-loops-"+strings.ReplaceAll(name, " ", "-"), nil)
+		err := New(enginefixture.CompileBotText(t, src), tmpStore(t), exec).Run(context.Background(), "run-two-loops-"+strings.ReplaceAll(name, " ", "-"), nil)
 		var rtErr *RuntimeError
 		var d *LoopDeclined
 		if !errors.As(err, &rtErr) || rtErr.Code != ErrCodeLoopExhausted {

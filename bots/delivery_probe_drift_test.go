@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 )
 
@@ -36,7 +37,7 @@ func discoverDeliveryProbeCarriers(t *testing.T) []deliveryProbeCarrier {
 	var found []deliveryProbeCarrier
 	declares, matched := map[string]bool{}, map[string]bool{}
 	for _, rel := range mains {
-		pr := parseBotUnit(rel)
+		pr := catalogtest.ParseBotUnit(rel)
 		if pr.File == nil {
 			continue
 		}

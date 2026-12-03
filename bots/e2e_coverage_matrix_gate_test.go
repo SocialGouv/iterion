@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/internal/gittest"
 	"github.com/SocialGouv/iterion/pkg/dsl/expr"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
@@ -839,7 +840,7 @@ func TestE2ECoverageMatrixGate(t *testing.T) {
 // TestGateFailLogCarriesTheReviewOnASkippedBuild): a gate expression parses
 // and validates clean and only runs once something else already went wrong.
 func TestE2ECoverageConvergedRequiresAnExecutedSuite(t *testing.T) {
-	pr := parseBotUnit("e2e-coverage/main.bot")
+	pr := catalogtest.ParseBotUnit("e2e-coverage/main.bot")
 	if pr.File == nil {
 		t.Fatalf("parse produced no File")
 	}

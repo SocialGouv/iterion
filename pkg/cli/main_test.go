@@ -1,34 +1,25 @@
 package cli_test
 
 import (
-	"github.com/SocialGouv/iterion/internal/detecttest"
-	"github.com/SocialGouv/iterion/internal/gittest"
-	"github.com/SocialGouv/iterion/internal/hometest"
-	"github.com/SocialGouv/iterion/internal/pricingtest"
-	"github.com/SocialGouv/iterion/internal/proctest"
 	"os"
 	"testing"
+
+	"github.com/SocialGouv/iterion/internal/clitest"
+	"github.com/SocialGouv/iterion/internal/detecttest"
+	"github.com/SocialGouv/iterion/internal/pricingtest"
 )
 
-// `iterion run` takes its workspace from the process cwd, so a run with
-// `worktree: auto` (the IR default) registers its per-run worktree in that
-// workspace's repository while the store holding it lives under the test's
-// t.TempDir() and is deleted on return. Under `go test` the engine refuses a
-// cwd inside iterion's own checkout (#2781), which leaves the workspaces a
-// test named — a `t.Chdir` fixture, a `WithWorkDir` — reaching a repository.
-//
-// The guard fails the package when the registry the tests run in gained such
-// an entry, and names the test that left it. The runs those tests launch
-// resolve their stores from the iterion home, which hometest keeps off the
-// operator's.
+// `iterion run` takes its workspace from the process cwd. Under `go test`
+// the engine refuses a cwd inside iterion's own checkout (#2781), which
+// leaves the workspaces a test named — a `t.Chdir` fixture, a `WithWorkDir`
+// — reaching a repository. clitest.RunIsolated fails the package when the
+// worktree registry those tests run in gained an entry, keeps the iterion
+// home off the operator's and no host provider in reach; the pricing tiers
+// are stubbed first, for the rest of the process: no restore before
+// os.Exit.
 func TestMain(m *testing.M) {
-	pricingtest.Isolate() // for the rest of the process: no restore before os.Exit
-	restoreProviders := detecttest.IsolateProviders()
-	code := hometest.Isolate(func() int {
-		return proctest.NoProcessLeaks(func() int { return gittest.NoWorktreeLeaks(m) })
-	})
-	restoreProviders()
-	os.Exit(code)
+	pricingtest.Isolate()
+	os.Exit(clitest.RunIsolated(m))
 }
 
 // The provider isolation TestMain installs, witnessed: a fixture whose answer

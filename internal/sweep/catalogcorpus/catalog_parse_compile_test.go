@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/internal/gittest"
 	"github.com/SocialGouv/iterion/pkg/botregistry"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
@@ -19,52 +20,34 @@ import (
 	gitlib "github.com/SocialGouv/iterion/pkg/git"
 )
 
-// exampleFragments are the .bot files under examples/ that are not
-// workflows: declaration catalogues meant to be pasted into one
-// (examples_cursors_test.go compiles the cursor catalogue inside a workflow).
-// Discovery routes them anyway, so each is named in routableNonWorkflows too —
-// and dropping it from either list reddens the other.
-var exampleFragments = map[string]bool{"../examples/cursors/cursors.bot": true}
-
-// catalogRoot is one glob of the shipped corpus, with the floor under that
-// root's OWN discovery and what the root holds.
-type catalogRoot struct {
-	glob  string
-	least int
-	what  string
-}
-
-// bundleRoot is the catalogue's bundles. Named, because teamBotFiles hands the
-// same corpus to the guards that read the bundles alone: one root, one
-// spelling, so the two enumerators of this file cannot drift apart.
-var bundleRoot = catalogRoot{"*/*.bot", 35, "the catalogue bundles under bots/, every entrypoint of each — not only main.bot"}
-
 // bundleEntryRoot and exampleEntryRoot are the two trees' ENTRY workflows,
 // for the guards whose verdict binds ONE file to the bundle that ships it —
 // a manifest cross-check, a chat surface. The manifest names the entry
 // workflow, not every sibling, so widening those guards to the whole corpus
 // would judge a sibling against its neighbour's contract. They go through
-// catalogRootFiles like any root, so a rename that stops the main.bot
+// catalogtest.CatalogRootFiles like any root, so a rename that stops the main.bot
 // spelling matching reddens naming the root, instead of leaving the guard
 // green over nothing.
 var (
-	bundleEntryRoot  = catalogRoot{"*/main.bot", 30, "every bundle's entry workflow — the file its manifest binds to"}
-	exampleEntryRoot = catalogRoot{"../examples/*/main.bot", 5, "every example's entry workflow"}
+	bundleEntryRoot  = catalogtest.CatalogRoot{Glob: "*/main.bot", Least: 30, What: "every bundle's entry workflow — the file its manifest binds to"}
+	exampleEntryRoot = catalogtest.CatalogRoot{Glob: "../examples/*/main.bot", Least: 5, What: "every example's entry workflow"}
 )
 
 // teamEntryFiles lists the bundles' entry workflows — teamBotFiles' root,
 // narrowed to the file a manifest binds to.
-func teamEntryFiles(t *testing.T) []string { return catalogRootFiles(t, bundleEntryRoot) }
+func teamEntryFiles(t *testing.T) []string { return catalogtest.CatalogRootFiles(t, bundleEntryRoot) }
 
 // exampleEntryFiles lists the examples' entry workflows.
-func exampleEntryFiles(t *testing.T) []string { return catalogRootFiles(t, exampleEntryRoot) }
+func exampleEntryFiles(t *testing.T) []string {
+	return catalogtest.CatalogRootFiles(t, exampleEntryRoot)
+}
 
 // catalogRoots is the one definition of "every shipped workflow" this package
 // has: catalogWorkflowFiles walks the whole table, teamBotFiles reads
-// bundleRoot alone, and TestEveryRoutableBotIsAShippedWorkflow holds the table
+// catalogtest.BundleRoot alone, and TestEveryRoutableBotIsAShippedWorkflow holds the table
 // against the discovery production actually routes. Every guard in this
 // package enumerates the corpus through this table or through
-// catalogRootFiles on a root of its own — none globs examples/ privately.
+// catalogtest.CatalogRootFiles on a root of its own — none globs examples/ privately.
 //
 // The floor is PER ROOT because a total cannot see a root: the standalone
 // examples are 7 of the 70 files the walk keeps, so a layout rename that
@@ -81,15 +64,15 @@ func exampleEntryFiles(t *testing.T) []string { return catalogRootFiles(t, examp
 // today's count, so a workflow may be retired without touching this table
 // while a wholesale loss of its root cannot pass; the dispatcher fallback is
 // an exact path, so its floor of 1 says the file must be there.
-// catalogRootFiles is where they redden. scripts/adhoc/ ships no workflow, so
+// catalogtest.CatalogRootFiles is where they redden. scripts/adhoc/ ships no workflow, so
 // its floor is 0: the root stays so that a `.bot` an operator drops there is
 // held by every guard of the corpus, the frozen class list first.
-var catalogRoots = []catalogRoot{
-	bundleRoot,
-	{"../examples/*.bot", 5, "the standalone examples"},
-	{"../examples/*/*.bot", 15, "the examples that ship a directory, subbot children included"},
-	{dispatchFallbackPath, 1, "the dispatcher's `default` assignee, copied into the //go:embed tree at build — a parse regression there breaks `iterion dispatch` in every binary"},
-	{"../scripts/adhoc/*.bot", 0, "the operator scripts under scripts/adhoc/"},
+var catalogRoots = []catalogtest.CatalogRoot{
+	catalogtest.BundleRoot,
+	{Glob: "../examples/*.bot", Least: 5, What: "the standalone examples"},
+	{Glob: "../examples/*/*.bot", Least: 15, What: "the examples that ship a directory, subbot children included"},
+	{Glob: dispatchFallbackPath, Least: 1, What: "the dispatcher's `default` assignee, copied into the //go:embed tree at build — a parse regression there breaks `iterion dispatch` in every binary"},
+	{Glob: "../scripts/adhoc/*.bot", Least: 0, What: "the operator scripts under scripts/adhoc/"},
 }
 
 // dispatchFallbackPath is the dispatcher's zero-config fallback. Shipped like
@@ -98,39 +81,6 @@ var catalogRoots = []catalogRoot{
 // nodes off this same spelling, so the root and the key cannot drift.
 const dispatchFallbackPath = "../pkg/cli/templates/dispatch_bots_default.bot"
 
-// catalogRootFiles lists what ONE root contributes to the shipped corpus — its
-// glob's matches, the declaration fragments dropped — and fails its caller
-// when that is fewer files than the root's floor, naming the root that broke.
-//
-// It is the one place a root's files are produced, so no enumerator can hand
-// them on without the floor: most walks of the catalogue hold no floor of
-// their own, and a guard reading a root that matches nothing — a layout
-// rename, or a pattern filepath.Glob rejects, which yields no match and no
-// error — reports the same green as one reading it whole. A `-run` that
-// selects a single guard reddens here too.
-//
-// The floor reads the KEPT files, not the raw match count: four more
-// declaration fragments would otherwise shrink the corpus every guard walks
-// while the floor still read the files the glob matched.
-func catalogRootFiles(t *testing.T, root catalogRoot) []string {
-	t.Helper()
-	paths, err := filepath.Glob(root.glob)
-	if err != nil {
-		t.Fatalf("glob %q (%s): %v", root.glob, root.what, err)
-	}
-	kept := make([]string, 0, len(paths))
-	for _, p := range paths {
-		if !exampleFragments[p] {
-			kept = append(kept, p)
-		}
-	}
-	if len(kept) < root.least {
-		t.Fatalf("root %q (%s) contributes %d workflow file(s), want at least %d: the discovery broke, and every guard built on this root is now passing over a corpus that lost it",
-			root.glob, root.what, len(kept), root.least)
-	}
-	return kept
-}
-
 // catalogWorkflowFiles lists every shipped workflow — what every root of
 // catalogRoots contributes — sorted, so the order a guard reports in does not
 // depend on the order the globs ran.
@@ -138,7 +88,7 @@ func catalogWorkflowFiles(t *testing.T) []string {
 	t.Helper()
 	var targets []string
 	for _, root := range catalogRoots {
-		targets = append(targets, catalogRootFiles(t, root)...)
+		targets = append(targets, catalogtest.CatalogRootFiles(t, root)...)
 	}
 	sort.Strings(targets)
 	return targets

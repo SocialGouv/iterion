@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/backend/model"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 	"github.com/SocialGouv/iterion/pkg/dsl/unit"
@@ -46,17 +47,17 @@ func TestSecuredRenovacyShowsTheOperatorsUpdateScope(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s: no node %q", path, id)
 		}
-		surfaces := promptSurfacesOf(w, node)
+		surfaces := catalogtest.PromptSurfacesOf(w, node)
 		if len(surfaces) == 0 {
 			t.Fatalf("%s: node %q has no prompt surface — nothing would be read", path, id)
 		}
-		resolver := &model.TemplateResolver{Vars: map[string]any{varName: marker(varName)}}
+		resolver := &model.TemplateResolver{Vars: map[string]any{varName: catalogtest.Marker(varName)}}
 		var shown strings.Builder
 		for _, s := range surfaces {
-			shown.WriteString(resolver.Resolve(s.body, nil, nil))
+			shown.WriteString(resolver.Resolve(s.Body, nil, nil))
 			shown.WriteString("\n")
 		}
-		if !strings.Contains(shown.String(), marker(varName)) {
+		if !strings.Contains(shown.String(), catalogtest.Marker(varName)) {
 			t.Errorf("%s: no channel of node %q shows {{vars.%s}} — the scope filter is delegated to this agent, which would then run on the whole dependency graph the operator told it to stay out of. Render {{vars.%s}} in this node's own system or user prompt",
 				path, id, varName, varName)
 		}

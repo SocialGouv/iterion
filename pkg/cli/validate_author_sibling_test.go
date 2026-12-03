@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/clitest"
 	"github.com/SocialGouv/iterion/pkg/cli"
 )
 
@@ -26,17 +27,17 @@ func TestValidatePromotesASiblingTwinToItsBundle(t *testing.T) {
 	writeFixture(t, dir, "extend.bot", bot)
 	doc := writeFixture(t, dir, "extend.bot.yaml", "dsl: 2\nnodes:\n  - agent: worker\n    backend: claude_code\n    model: anthropic/claude-opus-4-8\n    system: mission\nworkflow:\n  name: extend_w\n  entry: worker\n  edges:\n    - worker -> done\n")
 
-	res, out, err := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+	res, out, err := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 	if err != nil || !res.Valid {
 		t.Fatalf("the twin of a sibling entry did not validate in its bundle: %v\n%s", err, out)
 	}
-	if hasDiagCode(res, "C003") {
+	if clitest.HasDiagCode(res, "C003") {
 		t.Fatalf("the bundle's prompts/ were not in scope for the twin:\n%s", out)
 	}
 	if res.BundleName != "probe" || res.BotPath != filepath.Join(dir, "extend.bot") {
 		t.Fatalf("bundle=%q bot=%q, want the sibling's bundle and .bot:\n%s", res.BundleName, res.BotPath, out)
 	}
-	if !hasDiagCode(res, "C252") {
+	if !clitest.HasDiagCode(res, "C252") {
 		t.Fatalf("the twin's own profile was not held against the manifest (no C252):\n%s", out)
 	}
 }

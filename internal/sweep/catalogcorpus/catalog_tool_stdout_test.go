@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 )
 
@@ -290,16 +291,16 @@ func toolStdoutFindings(body, language string) map[string][]string {
 // `_tools/validate_syntax.js` those tests copy from
 // `examples/validate_syntax.js`, a file this tree does not hold — so what
 // they print cannot be read from here.
-var productRunFixtures = []catalogRoot{
-	{"../studio/e2e/fixtures/bots/*/*.bot", 5, "the studio e2e suite's seed bots"},
-	{"../e2e/testdata/exhaustive_dsl_coverage.bot", 1, "the fixture the live-tagged e2e test runs"},
+var productRunFixtures = []catalogtest.CatalogRoot{
+	{Glob: "../studio/e2e/fixtures/bots/*/*.bot", Least: 5, What: "the studio e2e suite's seed bots"},
+	{Glob: "../e2e/testdata/exhaustive_dsl_coverage.bot", Least: 1, What: "the fixture the live-tagged e2e test runs"},
 }
 
 func productRunFixtureBots(t *testing.T) []string {
 	t.Helper()
 	var paths []string
 	for _, root := range productRunFixtures {
-		paths = append(paths, catalogRootFiles(t, root)...)
+		paths = append(paths, catalogtest.CatalogRootFiles(t, root)...)
 	}
 	sort.Strings(paths)
 	return paths
@@ -313,7 +314,7 @@ func TestCatalogToolStdoutIsItsJSONAnswer(t *testing.T) {
 	checked := 0
 	used := map[string]bool{}
 	for _, path := range append(catalogWorkflowFiles(t), productRunFixtureBots(t)...) {
-		pr := parseBotUnit(path)
+		pr := catalogtest.ParseBotUnit(path)
 		if pr.File == nil {
 			t.Logf("%s: not inspected (unparseable — the parse/compile test owns that)", path)
 			continue

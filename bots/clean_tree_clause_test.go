@@ -1,6 +1,7 @@
 package bots
 
 import (
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"regexp"
 	"strings"
 	"testing"
@@ -54,7 +55,7 @@ var numberedBullet = regexp.MustCompile(`^\d+\. `)
 // inspected — under-capture is only safe for the presence assertions.
 func cleanTreeClause(t *testing.T, botPath string) string {
 	t.Helper()
-	src, err := botUnitSource(botPath)
+	src, err := catalogtest.BotUnitSource(botPath)
 	if err != nil {
 		t.Fatalf("read %s: %v", botPath, err)
 	}

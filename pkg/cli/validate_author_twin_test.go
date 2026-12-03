@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/clifixture"
+	"github.com/SocialGouv/iterion/internal/clitest"
 	"github.com/SocialGouv/iterion/pkg/cli"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 	"github.com/SocialGouv/iterion/pkg/dsl/unit"
@@ -18,7 +20,7 @@ import (
 // `fmt --to bot` writes it.
 func writeTheBotBeside(t *testing.T, doc string) {
 	t.Helper()
-	p, out := newTestPrinter(cli.OutputJSON)
+	p, out := clitest.NewTestPrinter(cli.OutputJSON)
 	if _, err := cli.RunFmt(t.Context(), cli.FmtOptions{Paths: []string{doc}, To: "bot", Printer: p}); err != nil {
 		t.Fatalf("fmt --to bot %s: %v\n%s", doc, err, out.String())
 	}
@@ -54,23 +56,12 @@ func readsAsValue(t *testing.T, out string) string {
 	return m[1]
 }
 
-// runFmtTwin runs one conversion as the operator runs it — the two remedies
-// E056's hint names, and the canonical-form check that is not E056 — and
-// returns its error and the report it printed.
-func runFmtTwin(t *testing.T, opts cli.FmtOptions) (string, error) {
-	t.Helper()
-	p, out := newTestPrinter(cli.OutputJSON)
-	opts.Printer = p
-	_, err := cli.RunFmt(t.Context(), opts)
-	return out.String(), err
-}
-
 // canonicalFormIsRed fails unless `fmt --to bot --check` refuses the pair of
 // doc: the gate on the canonical form, red wherever the .bot beside a
 // document is not byte-for-byte the text it writes.
 func canonicalFormIsRed(t *testing.T, doc string) {
 	t.Helper()
-	if out, err := runFmtTwin(t, cli.FmtOptions{Paths: []string{doc}, To: "bot", Check: true}); err == nil {
+	if out, err := clitest.RunFmtTwin(t, cli.FmtOptions{Paths: []string{doc}, To: "bot", Check: true}); err == nil {
 		t.Fatalf("`fmt --to bot --check` is green on this pair, so it holds no byte difference for E056 to be silent about:\n%s", out)
 	}
 }
@@ -79,19 +70,9 @@ func canonicalFormIsRed(t *testing.T, doc string) {
 // carries and the program it describes has no form for.
 func prependTo(t *testing.T, path, text string) {
 	t.Helper()
-	if err := os.WriteFile(path, append([]byte(text), mustReadFile(t, path)...), 0o644); err != nil {
+	if err := os.WriteFile(path, append([]byte(text), clifixture.MustReadFile(t, path)...), 0o644); err != nil {
 		t.Fatal(err)
 	}
-}
-
-// mustReadFile is path's bytes, or a failure.
-func mustReadFile(t *testing.T, path string) []byte {
-	t.Helper()
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return b
 }
 
 // documentAhead is authorHello with a prompt, a node and two edges it does
@@ -109,7 +90,7 @@ func theBotOf(t *testing.T, document string) []byte {
 	t.Helper()
 	dir := t.TempDir()
 	writeTheBotBeside(t, writeFixture(t, dir, "hello.bot.yaml", document))
-	return mustReadFile(t, filepath.Join(dir, "hello.bot"))
+	return clifixture.MustReadFile(t, filepath.Join(dir, "hello.bot"))
 }
 
 // twoAgentsDocument is a document of two agent nodes, the one named first
@@ -246,11 +227,11 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 	t.Run("no .bot beside the document", func(t *testing.T) {
 		dir := t.TempDir()
 		doc := writeFixture(t, dir, "hello.bot.yaml", authorHello)
-		res, out, err := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+		res, out, err := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 		if err != nil || !res.Valid {
 			t.Fatalf("validate refused a valid document: %v\n%s", err, out)
 		}
-		if hasDiagCode(res, "E056") {
+		if clitest.HasDiagCode(res, "E056") {
 			t.Fatalf("E056 where no .bot is written beside the document:\n%s", out)
 		}
 	})
@@ -259,11 +240,11 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 		dir := t.TempDir()
 		doc := writeFixture(t, dir, "hello.bot.yaml", authorHello)
 		writeTheBotBeside(t, doc)
-		res, out, err := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+		res, out, err := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 		if err != nil || !res.Valid {
 			t.Fatalf("validate refused a valid document: %v\n%s", err, out)
 		}
-		if hasDiagCode(res, "E056") {
+		if clitest.HasDiagCode(res, "E056") {
 			t.Fatalf("E056 beside the very .bot the document writes:\n%s", out)
 		}
 	})
@@ -286,21 +267,21 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 		const oneNodeReadingTheBundle = "dsl: 2\nnodes:\n  - agent: hello\n    model: m\n    system: ask\nworkflow:\n  name: hello\n  entry: hello\n  edges:\n    - hello -> done\n"
 		doc := writeFixture(t, dir, "main.bot.yaml", oneNodeReadingTheBundle)
 		writeTheBotBeside(t, doc)
-		res, out, err := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+		res, out, err := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 		if err != nil || !res.Valid {
 			t.Fatalf("the bundle's prompt was not in scope for the document: %v\n%s", err, out)
 		}
-		if hasDiagCode(res, "E056") {
+		if clitest.HasDiagCode(res, "E056") {
 			t.Fatalf("E056 on the very .bot this document writes, its prompt supplied by the bundle:\n%s", out)
 		}
 		// The author adds a node reading another of the bundle's prompts and
 		// has not rewritten the .bot: the node is what is named.
-		ahead := strings.Replace(string(mustReadFile(t, doc)), "    system: ask\n", "    system: ask\n  - agent: judge\n    model: m\n    system: check\n", 1)
+		ahead := strings.Replace(string(clifixture.MustReadFile(t, doc)), "    system: ask\n", "    system: ask\n  - agent: judge\n    model: m\n    system: check\n", 1)
 		ahead = strings.Replace(ahead, "    - hello -> done", "    - hello -> judge\n    - judge -> done", 1)
 		if err := os.WriteFile(doc, []byte(ahead), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		res, out, err = validateDocumentJSON(t, doc, cli.ValidateOptions{})
+		res, out, err = clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 		if err != nil || !res.Valid {
 			t.Fatalf("a warning flipped the verdict: %v\n%s", err, out)
 		}
@@ -322,7 +303,7 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 			t.Fatal(err)
 		}
 		writeFixture(t, dir, "main.bot", "dsl: 2\n\nprompt ask:\n  Another body entirely.\n\nagent hello:\n  model: m\n  system: ask\n\nworkflow hello:\n  entry: hello\n  hello -> done\n")
-		res, out, err = validateDocumentJSON(t, doc, cli.ValidateOptions{})
+		res, out, err = clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 		if err != nil || !res.Valid {
 			t.Fatalf("a warning flipped the verdict: %v\n%s", err, out)
 		}
@@ -363,11 +344,11 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 		}
 		doc := writeFixture(t, dir, "main.bot.yaml", "dsl: 2\nnodes:\n  - agent: hello\n    model: m\n    system: ask\nworkflow:\n  name: hello\n  entry: hello\n  edges:\n    - hello -> done\n")
 		writeTheBotBeside(t, doc)
-		res, out, err := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+		res, out, err := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 		if err != nil || !res.Valid {
 			t.Fatalf("validate refused the pair fmt wrote: %v\n%s", err, out)
 		}
-		if hasDiagCode(res, "E056") {
+		if clitest.HasDiagCode(res, "E056") {
 			t.Fatalf("E056 on the very .bot this document writes, over a bundle prompt read once per side:\n%s", out)
 		}
 	})
@@ -393,13 +374,13 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(dir, "hello.bot"), theBotOf(t, authorHello), 0o644); err != nil {
 					t.Fatal(err)
 				}
-				res, out, _ := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+				res, out, _ := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 				// The premise: the refusal is the document's own, and the
 				// verdict says so.
-				if res.Valid || !hasDiagCode(res, tc.code) {
+				if res.Valid || !clitest.HasDiagCode(res, tc.code) {
 					t.Fatalf("the fixture's premise is broken — %s is not what refuses this document:\n%s", tc.code, out)
 				}
-				if hasDiagCode(res, "E056") {
+				if clitest.HasDiagCode(res, "E056") {
 					t.Fatalf("E056 beside a document the compiler refuses on its own account:\n%s", out)
 				}
 			})
@@ -421,7 +402,7 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 		if err := os.WriteFile(doc, []byte(strings.Replace(twoNodes, "    - one -> done", "    - one -> two\n    - two -> done", 1)), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		res, out, _ := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+		res, out, _ := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 		d := diagnosticWithCode(t, res, "E056", out)
 		if !strings.Contains(d.Message, `node "two" is missing`) {
 			t.Fatalf("E056 does not name the node the two workflows differ by: %+v", d)
@@ -442,10 +423,10 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 		bot := filepath.Join(dir, "hello.bot")
 		// The document's own text over the .bot: YAML the .bot parser
 		// refuses line after line.
-		if err := os.WriteFile(bot, mustReadFile(t, doc), 0o644); err != nil {
+		if err := os.WriteFile(bot, clifixture.MustReadFile(t, doc), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		res, out, _ := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+		res, out, _ := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 		d := diagnosticWithCode(t, res, "E056", out)
 		if strings.Count(d.Message, "; ") > 0 {
 			t.Fatalf("E056 joins every refusal of the .bot into one sentence: %+v", d)
@@ -471,7 +452,7 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 		}
 		doc := writeFixture(t, dir, filepath.Join("lib", "frag.bot.yaml"), "dsl: 2\nprompts:\n  ask: Say hello.\n")
 		bot := writeFixture(t, dir, filepath.Join("lib", "frag.bot"), "dsl: 2\n\nimport \"lib/missing.bot\"\n\nprompt ask:\n  Say hello.\n")
-		res, out, _ := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+		res, out, _ := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 		d := diagnosticWithCode(t, res, "E056", out)
 		if !strings.HasPrefix(d.Message, bot+" is ") || !strings.Contains(d.Message, bot+":3:") {
 			t.Fatalf("E056's subject and its position name the .bot in two forms: %+v\nwant both as %s", d, bot)
@@ -487,14 +468,14 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 		writeTheBotBeside(t, doc)
 		bot := filepath.Join(dir, "hello.bot")
 		prependTo(t, bot, "## a line the document carries no form for\n")
-		if fout, err := runFmtTwin(t, cli.FmtOptions{Paths: []string{bot}, To: "yaml", Force: true}); err != nil {
+		if fout, err := clitest.RunFmtTwin(t, cli.FmtOptions{Paths: []string{bot}, To: "yaml", Force: true}); err != nil {
 			t.Fatalf("fmt --to yaml --force %s: %v\n%s", bot, err, fout)
 		}
-		res, out, err := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+		res, out, err := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 		if err != nil || !res.Valid {
 			t.Fatalf("validate refused the document fmt --to yaml wrote: %v\n%s", err, out)
 		}
-		if hasDiagCode(res, "E056") {
+		if clitest.HasDiagCode(res, "E056") {
 			t.Fatalf("E056 on a pair whose only difference is a comment line:\n%s", out)
 		}
 		// And the byte difference is there all the same: it is the canonical
@@ -510,11 +491,11 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 		writeTheBotBeside(t, doc)
 		prependTo(t, filepath.Join(dir, "hello.bot"), "## a comment the .bot keeps\n")
 		prependTo(t, doc, "# a note the author keeps in the document\n")
-		res, out, err := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+		res, out, err := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 		if err != nil || !res.Valid {
 			t.Fatalf("validate refused a commented document: %v\n%s", err, out)
 		}
-		if hasDiagCode(res, "E056") {
+		if clitest.HasDiagCode(res, "E056") {
 			t.Fatalf("E056 on a pair where each file carries a comment of its own:\n%s", out)
 		}
 		canonicalFormIsRed(t, doc)
@@ -527,15 +508,15 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 		bot := filepath.Join(dir, "hello.bot")
 		// Two blank lines at the end and every indentation widened: a text
 		// the parser reads as the very program the document describes.
-		reindented := strings.ReplaceAll(string(mustReadFile(t, bot)), "  ", "   ") + "\n\n"
+		reindented := strings.ReplaceAll(string(clifixture.MustReadFile(t, bot)), "  ", "   ") + "\n\n"
 		if err := os.WriteFile(bot, []byte(reindented), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		res, out, err := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+		res, out, err := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 		if err != nil || !res.Valid {
 			t.Fatalf("validate refused a valid document: %v\n%s", err, out)
 		}
-		if hasDiagCode(res, "E056") {
+		if clitest.HasDiagCode(res, "E056") {
 			t.Fatalf("E056 on a .bot that differs by its spelling alone:\n%s", out)
 		}
 		canonicalFormIsRed(t, doc)
@@ -565,8 +546,8 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(dir, "lib", "frag.bot"), theBotOf(t, tc.bot), 0o644); err != nil {
 					t.Fatal(err)
 				}
-				res, out, _ := validateDocumentJSON(t, doc, cli.ValidateOptions{})
-				if hasDiagCode(res, "E056") {
+				res, out, _ := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
+				if clitest.HasDiagCode(res, "E056") {
 					t.Fatalf("E056 about a pair of fragments, which describe no program at all:\n%s", out)
 				}
 				if tc.textDiffers {
@@ -594,17 +575,17 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 		// The control: the .bot that document writes, imports and all, is
 		// silent — so what the edit below reddens is the import, not the
 		// presence of an import.
-		if res, out, _ := validateDocumentJSON(t, doc, cli.ValidateOptions{}); hasDiagCode(res, "E056") {
+		if res, out, _ := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{}); clitest.HasDiagCode(res, "E056") {
 			t.Fatalf("E056 beside the very .bot an importing document writes:\n%s", out)
 		}
-		imported := strings.Replace(string(mustReadFile(t, bot)), "lib/a.bot", "lib/b.bot", 1)
+		imported := strings.Replace(string(clifixture.MustReadFile(t, bot)), "lib/a.bot", "lib/b.bot", 1)
 		if !strings.Contains(imported, "lib/b.bot") {
 			t.Fatalf("the fixture .bot carries no import line:\n%s", imported)
 		}
 		if err := os.WriteFile(bot, []byte(imported), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		res, out, _ := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+		res, out, _ := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 		d := diagnosticWithCode(t, res, "E056", out)
 		// The fragments are opened: each declares a prompt of its own, so
 		// the two programs differ by their prompts and the author is sent to
@@ -628,13 +609,13 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 		dir := t.TempDir()
 		doc := writeFixture(t, dir, "hello.bot.yaml", strings.Replace(authorHello, "dsl: 2\n", "dsl: 2\nimports:\n  - lib/missing.bot\n", 1))
 		writeTheBotBeside(t, doc)
-		res, out, _ := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+		res, out, _ := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 		// The premise: the import is refused, on the document's own
 		// account, by the verdict itself.
 		if res.Valid {
 			t.Fatalf("a document importing a fragment that is not there validated OK:\n%s", out)
 		}
-		if hasDiagCode(res, "E056") {
+		if clitest.HasDiagCode(res, "E056") {
 			t.Fatalf("E056 reads a fragment neither file can read as this .bot's own refusal:\n%s", out)
 		}
 	})
@@ -648,7 +629,7 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 		doc := writeFixture(t, dir, "hello.bot.yaml", authorHello)
 		writeTheBotBeside(t, doc)
 		bot := filepath.Join(dir, "hello.bot")
-		canonical := string(mustReadFile(t, bot))
+		canonical := string(clifixture.MustReadFile(t, bot))
 		withImport := strings.Replace(canonical, "dsl: 2\n", "dsl: 2\n\nimport \"lib/missing.bot\"\n", 1)
 		if withImport == canonical {
 			t.Fatalf("the .bot `fmt --to bot` wrote carries no `dsl: 2` line:\n%s", canonical)
@@ -656,7 +637,7 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 		if err := os.WriteFile(bot, []byte(withImport), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		res, out, err := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+		res, out, err := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 		if err != nil || !res.Valid {
 			t.Fatalf("a warning flipped the verdict: %v\n%s", err, out)
 		}
@@ -687,7 +668,7 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 		doc := writeFixture(t, dir, "hello.bot.yaml", authorHello)
 		writeTheBotBeside(t, doc)
 		bot := filepath.Join(dir, "hello.bot")
-		canonical := string(mustReadFile(t, bot))
+		canonical := string(clifixture.MustReadFile(t, bot))
 		withImport := strings.Replace(canonical, "dsl: 2\n", "dsl: 2\n\nimport \"lib/empty.bot\"\n", 1)
 		if withImport == canonical {
 			t.Fatalf("the .bot `fmt --to bot` wrote carries no `dsl: 2` line:\n%s", canonical)
@@ -699,11 +680,11 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 		if why := ir.SameProgram(theProgramALauncherRuns(t, bot), theProgramALauncherRuns(t, asTheDocumentWritesIt)); why != "" {
 			t.Fatalf("the fixture's premise is broken — a launcher runs two programs from the two .bots: %s", why)
 		}
-		res, out, err := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+		res, out, err := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 		if err != nil || !res.Valid {
 			t.Fatalf("a warning flipped the verdict: %v\n%s", err, out)
 		}
-		if hasDiagCode(res, "E056") {
+		if clitest.HasDiagCode(res, "E056") {
 			t.Fatalf("E056 on a pair its own oracle reads as one program:\n%s", out)
 		}
 		// The two texts differ all the same — the `import` line is in one
@@ -737,11 +718,11 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 		if why := ir.SameProgram(importing, theProgramALauncherRuns(t, bot)); why != "" {
 			t.Fatalf("the fixture's premise is broken — a launcher runs two programs from the two .bots: %s", why)
 		}
-		res, out, err := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+		res, out, err := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 		if err != nil || !res.Valid {
 			t.Fatalf("a warning flipped the verdict: %v\n%s", err, out)
 		}
-		if hasDiagCode(res, "E056") {
+		if clitest.HasDiagCode(res, "E056") {
 			t.Fatalf("E056 on a .bot declaring in place what the document imports — one program for a launcher:\n%s", out)
 		}
 		canonicalFormIsRed(t, doc)
@@ -767,7 +748,7 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "hello.bot"), []byte(ahead), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		res, out, _ := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+		res, out, _ := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 		d := diagnosticWithCode(t, res, "E056", out)
 		if !strings.Contains(d.Message, "describes another program") {
 			t.Fatalf("E056 reads a .bot of another program as an import difference alone: %+v", d)
@@ -790,13 +771,13 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 		}
 		// The control: the .bot this document writes is silent, so what the
 		// swap reddens is the order, not the pair.
-		if res, out, _ := validateDocumentJSON(t, doc, cli.ValidateOptions{}); hasDiagCode(res, "E056") {
+		if res, out, _ := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{}); clitest.HasDiagCode(res, "E056") {
 			t.Fatalf("E056 beside the very .bot this document writes:\n%s", out)
 		}
-		if err := os.WriteFile(bot, mustReadFile(t, otherOrder), 0o644); err != nil {
+		if err := os.WriteFile(bot, clifixture.MustReadFile(t, otherOrder), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		res, out, err := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+		res, out, err := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 		if err != nil || !res.Valid {
 			t.Fatalf("a warning flipped the verdict: %v\n%s", err, out)
 		}
@@ -816,19 +797,19 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 	t.Run("a .bot whose group uses are declared in the other order", func(t *testing.T) {
 		dir := t.TempDir()
 		bot := writeFixture(t, dir, "pairs.bot", twoUsesBot("one", "two"))
-		if out, err := runFmtTwin(t, cli.FmtOptions{Paths: []string{bot}, To: "yaml"}); err != nil {
+		if out, err := clitest.RunFmtTwin(t, cli.FmtOptions{Paths: []string{bot}, To: "yaml"}); err != nil {
 			t.Fatalf("fmt --to yaml refused the fixture: %v\n%s", err, out)
 		}
 		doc := bot + ".yaml"
 		// The control: the document written FROM this .bot is silent beside
 		// it, so what the swap reddens is the rank and not the pair.
-		if res, out, _ := validateDocumentJSON(t, doc, cli.ValidateOptions{}); hasDiagCode(res, "E056") {
+		if res, out, _ := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{}); clitest.HasDiagCode(res, "E056") {
 			t.Fatalf("E056 beside the very .bot this document was written from:\n%s", out)
 		}
 		if err := os.WriteFile(bot, []byte(twoUsesBot("two", "one")), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		res, out, err := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+		res, out, err := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 		if err != nil || !res.Valid {
 			t.Fatalf("a warning flipped the verdict: %v\n%s", err, out)
 		}
@@ -849,7 +830,7 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 		// Given by its relative name: the warning names the .bot as the
 		// document was named, the form `file` and `bot_path` carry.
 		t.Chdir(dir)
-		res, out, err := validateDocumentJSON(t, "hello.bot.yaml", cli.ValidateOptions{})
+		res, out, err := clitest.ValidateDocumentJSON(t, "hello.bot.yaml", cli.ValidateOptions{})
 		if err != nil || !res.Valid {
 			t.Fatalf("a warning flipped the verdict: %v\n%s", err, out)
 		}
@@ -870,7 +851,7 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 			t.Fatalf("E056 does not name the program difference it found, read against this document: %+v", d)
 		}
 		// The human output carries it too, beside an OK verdict.
-		hp, hout := newTestPrinter(cli.OutputHuman)
+		hp, hout := clitest.NewTestPrinter(cli.OutputHuman)
 		if err := cli.RunValidateWith(doc, hp, cli.ValidateOptions{}); err != nil {
 			t.Fatalf("validate, human form: %v\n%s", err, hout.String())
 		}
@@ -879,7 +860,7 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 		}
 		// The diagram of the same document draws, and says nothing of it:
 		// E056 is validate's word, and a diagram carries no diagnostic.
-		dp, dout := newTestPrinter(cli.OutputJSON)
+		dp, dout := clitest.NewTestPrinter(cli.OutputJSON)
 		if err := cli.RunDiagram(cli.DiagramOptions{File: doc}, dp); err != nil {
 			t.Fatalf("the diagram of a document beside a differing .bot: %v\n%s", err, dout.String())
 		}
@@ -894,7 +875,7 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 		dir := t.TempDir()
 		doc := writeFixture(t, dir, "hello.bot.yaml", authorHello)
 		bot := writeFixture(t, dir, "hello.bot", brokenBot)
-		res, out, err := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+		res, out, err := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 		if err != nil || !res.Valid {
 			t.Fatalf("a warning flipped the verdict: %v\n%s", err, out)
 		}
@@ -928,7 +909,7 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 		dir := t.TempDir()
 		doc := writeFixture(t, dir, "hello.bot.yaml", authorHello)
 		writeFixture(t, dir, "hello.bot", botTheCompilerRefuses)
-		res, out, err := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+		res, out, err := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 		if err != nil || !res.Valid {
 			t.Fatalf("a warning flipped the verdict: %v\n%s", err, out)
 		}
@@ -953,11 +934,11 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 		doc := writeFixture(t, dir, "hello.bot.yaml", authorHello)
 		writeTheBotBeside(t, doc)
 		bot := filepath.Join(dir, "hello.bot")
-		twoWorkflows := string(mustReadFile(t, bot)) + "\nworkflow second:\n\n  entry: hello\n\n  hello -> done\n"
+		twoWorkflows := string(clifixture.MustReadFile(t, bot)) + "\nworkflow second:\n\n  entry: hello\n\n  hello -> done\n"
 		if err := os.WriteFile(bot, []byte(twoWorkflows), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		res, out, err := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+		res, out, err := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 		if err != nil || !res.Valid {
 			t.Fatalf("a warning flipped the verdict: %v\n%s", err, out)
 		}
@@ -979,7 +960,7 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 		if err := os.WriteFile(bot, []byte("dsl: 2\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		res, out, err := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+		res, out, err := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 		if err != nil || !res.Valid {
 			t.Fatalf("a warning flipped the verdict: %v\n%s", err, out)
 		}
@@ -1006,11 +987,11 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "hello.bot"), theBotOf(t, authorHello), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		res, out, _ := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+		res, out, _ := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 		if res.Valid {
 			t.Fatalf("a document carrying no workflow validated OK:\n%s", out)
 		}
-		if hasDiagCode(res, "E056") {
+		if clitest.HasDiagCode(res, "E056") {
 			t.Fatalf("E056 about a document that describes no program at all:\n%s", out)
 		}
 	})
@@ -1021,11 +1002,11 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 		// program the document describes is not known.
 		doc := writeFixture(t, dir, "hello.bot.yaml", "dsl: 2\nprompts: &p\n  ask: Say hello.\n")
 		writeFixture(t, dir, "hello.bot", "dsl: 2\n")
-		res, out, _ := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+		res, out, _ := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 		if res.Valid {
 			t.Fatalf("a document holding an anchor validated OK:\n%s", out)
 		}
-		if hasDiagCode(res, "E056") {
+		if clitest.HasDiagCode(res, "E056") {
 			t.Fatalf("E056 on a document that does not read — `fmt --to bot` writes nothing from one:\n%s", out)
 		}
 	})
@@ -1034,11 +1015,11 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 		dir := t.TempDir()
 		doc := writeFixture(t, dir, "long.bot.yaml", noWrittenFormDocument())
 		writeFixture(t, dir, "long.bot", "dsl: 1\n")
-		res, out, _ := validateDocumentJSON(t, doc, cli.ValidateOptions{})
-		if !hasDiagCode(res, "E054") {
+		res, out, _ := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
+		if !clitest.HasDiagCode(res, "E054") {
 			t.Fatalf("the document whose program has no written .bot form drew no E054:\n%s", out)
 		}
-		if hasDiagCode(res, "E056") {
+		if clitest.HasDiagCode(res, "E056") {
 			t.Fatalf("E056 beside an E054 — `fmt --to bot` writes nothing from such a document:\n%s", out)
 		}
 	})
@@ -1049,7 +1030,7 @@ func TestValidateSaysWhenTheBotBesideADocumentIsAnotherProgram(t *testing.T) {
 		dir := t.TempDir()
 		doc := writeFixture(t, dir, "UPPER.BOT.YAML", authorHello)
 		writeFixture(t, dir, "UPPER.BOT", "dsl: 2\n")
-		res, out, err := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+		res, out, err := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 		if err != nil || !res.Valid {
 			t.Fatalf("validate refused a document whose suffix is spelled otherwise: %v\n%s", err, out)
 		}
@@ -1089,11 +1070,11 @@ func TestValidateReadsADeclarationsRankAsNoPartOfTheProgram(t *testing.T) {
 			if err := os.WriteFile(doc, []byte(twoAgentsDocument(importing, "judge")), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			res, out, err := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+			res, out, err := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 			if err != nil || !res.Valid {
 				t.Fatalf("validate refused a valid document: %v\n%s", err, out)
 			}
-			if hasDiagCode(res, "E056") {
+			if clitest.HasDiagCode(res, "E056") {
 				t.Fatalf("E056 on a pair that differs by the rank of two declarations:\n%s", out)
 			}
 			// The two texts differ all the same: that pair is the canonical
@@ -1105,10 +1086,10 @@ func TestValidateReadsADeclarationsRankAsNoPartOfTheProgram(t *testing.T) {
 	// order-blind comparison is not a blind one.
 	t.Run("one prompt more, importing a fragment", func(t *testing.T) {
 		doc, bot := documentWithItsBot(t, twoAgentsDocument(true, "hello"))
-		if err := os.WriteFile(bot, append(mustReadFile(t, bot), []byte("\nprompt extra:\n  More.\n")...), 0o644); err != nil {
+		if err := os.WriteFile(bot, append(clifixture.MustReadFile(t, bot), []byte("\nprompt extra:\n  More.\n")...), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		res, out, _ := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+		res, out, _ := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 		d := diagnosticWithCode(t, res, "E056", out)
 		if !strings.Contains(d.Message, "describes another program") {
 			t.Fatalf("E056 reads an extra prompt as the same program: %+v", d)
@@ -1129,7 +1110,7 @@ func TestTheConversionsE056sHintNamesWriteTheirDestinationWhole(t *testing.T) {
 		doc := writeFixture(t, dir, "hello.bot.yaml", authorHello)
 		bot := writeFixture(t, dir, "hello.bot", string(theBotOf(t, documentAhead())))
 		prependTo(t, bot, "## a comment the .bot carries\n")
-		res, out, err := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+		res, out, err := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 		if err != nil || !res.Valid {
 			t.Fatalf("a warning flipped the verdict: %v\n%s", err, out)
 		}
@@ -1138,13 +1119,13 @@ func TestTheConversionsE056sHintNamesWriteTheirDestinationWhole(t *testing.T) {
 			t.Fatalf("the hint does not name the conversion that writes the .bot, nor what it replaces: %q", d.Hint)
 		}
 
-		fout, ferr := runFmtTwin(t, cli.FmtOptions{Paths: []string{doc}, To: "bot", Force: true})
+		fout, ferr := clitest.RunFmtTwin(t, cli.FmtOptions{Paths: []string{doc}, To: "bot", Force: true})
 		if ferr != nil {
 			t.Fatalf("the conversion the hint names refused the pair it is named for: %v\n%s", ferr, fout)
 		}
 		// Whole: the program that .bot described and the comment it carried
 		// are both gone, and what is there is the text the document writes.
-		after := string(mustReadFile(t, bot))
+		after := string(clifixture.MustReadFile(t, bot))
 		if strings.Contains(after, "judge") || strings.Contains(after, "a comment the .bot carries") {
 			t.Fatalf("the --force write did not replace the .bot whole:\n%s", after)
 		}
@@ -1154,8 +1135,8 @@ func TestTheConversionsE056sHintNamesWriteTheirDestinationWhole(t *testing.T) {
 		if !strings.Contains(fout, "comment line(s)") || strings.Contains(fout, "judge") {
 			t.Fatalf("the --force account does not count the comment line, or names the program it replaced:\n%s", fout)
 		}
-		res, out, err = validateDocumentJSON(t, doc, cli.ValidateOptions{})
-		if err != nil || hasDiagCode(res, "E056") {
+		res, out, err = clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
+		if err != nil || clitest.HasDiagCode(res, "E056") {
 			t.Fatalf("E056 after the conversion the hint names: %v\n%s", err, out)
 		}
 	})
@@ -1165,7 +1146,7 @@ func TestTheConversionsE056sHintNamesWriteTheirDestinationWhole(t *testing.T) {
 		dir := t.TempDir()
 		doc := writeFixture(t, dir, "hello.bot.yaml", "# a note the author keeps\n"+authorHello)
 		bot := writeFixture(t, dir, "hello.bot", string(theBotOf(t, documentAhead())))
-		res, out, err := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+		res, out, err := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 		if err != nil || !res.Valid {
 			t.Fatalf("a warning flipped the verdict: %v\n%s", err, out)
 		}
@@ -1174,17 +1155,17 @@ func TestTheConversionsE056sHintNamesWriteTheirDestinationWhole(t *testing.T) {
 			t.Fatalf("the hint does not name the conversion that writes the document, nor the file it writes: %q", d.Hint)
 		}
 
-		fout, ferr := runFmtTwin(t, cli.FmtOptions{Paths: []string{bot}, To: "yaml", Force: true})
+		fout, ferr := clitest.RunFmtTwin(t, cli.FmtOptions{Paths: []string{bot}, To: "yaml", Force: true})
 		if ferr != nil {
 			t.Fatalf("the conversion the hint names refused the pair it is named for: %v\n%s", ferr, fout)
 		}
 		// Whole: the author's note is gone and the program is that .bot's.
-		after := string(mustReadFile(t, doc))
+		after := string(clifixture.MustReadFile(t, doc))
 		if strings.Contains(after, "a note the author keeps") || !strings.Contains(after, "judge") {
 			t.Fatalf("the --force write did not replace the document whole with the .bot's program:\n%s", after)
 		}
-		res, out, err = validateDocumentJSON(t, doc, cli.ValidateOptions{})
-		if err != nil || hasDiagCode(res, "E056") {
+		res, out, err = clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
+		if err != nil || clitest.HasDiagCode(res, "E056") {
 			t.Fatalf("E056 after the conversion the hint names: %v\n%s", err, out)
 		}
 	})
@@ -1197,14 +1178,14 @@ func TestTheConversionsE056sHintNamesWriteTheirDestinationWhole(t *testing.T) {
 		dir := t.TempDir()
 		doc := writeFixture(t, dir, "UPPER.BOT.YAML", authorHello)
 		writeFixture(t, dir, "UPPER.BOT", "dsl: 2\n")
-		if res, out, _ := validateDocumentJSON(t, doc, cli.ValidateOptions{}); !hasDiagCode(res, "E056") {
+		if res, out, _ := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{}); !clitest.HasDiagCode(res, "E056") {
 			t.Fatalf("no E056 on the pair the remedy is named for:\n%s", out)
 		}
-		if fout, ferr := runFmtTwin(t, cli.FmtOptions{Paths: []string{doc}, To: "bot", Force: true}); ferr != nil {
+		if fout, ferr := clitest.RunFmtTwin(t, cli.FmtOptions{Paths: []string{doc}, To: "bot", Force: true}); ferr != nil {
 			t.Fatalf("the conversion the hint names refused the pair it is named for: %v\n%s", ferr, fout)
 		}
-		res, out, err := validateDocumentJSON(t, doc, cli.ValidateOptions{})
-		if err != nil || hasDiagCode(res, "E056") {
+		res, out, err := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
+		if err != nil || clitest.HasDiagCode(res, "E056") {
 			t.Fatalf("E056 after the conversion the hint names: %v\n%s", err, out)
 		}
 	})
@@ -1226,14 +1207,14 @@ func TestValidateNamesADocumentsBotAsTheDocumentWasNamed(t *testing.T) {
 	abs := writeFixture(t, dir, filepath.Join("d e", "hello.bot.yaml"), authorHello)
 	t.Chdir(dir)
 
-	res, out, err := validateDocumentJSON(t, "d e/hello.bot.yaml", cli.ValidateOptions{})
+	res, out, err := clitest.ValidateDocumentJSON(t, "d e/hello.bot.yaml", cli.ValidateOptions{})
 	if err != nil || !res.Valid {
 		t.Fatalf("validate refused the document by its relative path: %v\n%s", err, out)
 	}
 	if res.File != "d e/hello.bot.yaml" || res.BotPath != "d e/hello.bot" {
 		t.Fatalf("file %q bot_path %q, want `d e/hello.bot.yaml` / `d e/hello.bot` — the two in the form the document was named", res.File, res.BotPath)
 	}
-	hp, hout := newTestPrinter(cli.OutputHuman)
+	hp, hout := clitest.NewTestPrinter(cli.OutputHuman)
 	if err := cli.RunValidateWith("d e/hello.bot.yaml", hp, cli.ValidateOptions{}); err != nil {
 		t.Fatalf("validate, human form: %v\n%s", err, hout.String())
 	}
@@ -1246,7 +1227,7 @@ func TestValidateNamesADocumentsBotAsTheDocumentWasNamed(t *testing.T) {
 
 	// An absolute document keeps the absolute form, as every surface that
 	// resolves its input does (the MCP server resolves against its workdir).
-	res, out, err = validateDocumentJSON(t, abs, cli.ValidateOptions{})
+	res, out, err = clitest.ValidateDocumentJSON(t, abs, cli.ValidateOptions{})
 	if err != nil || !res.Valid {
 		t.Fatalf("validate refused the document by its absolute path: %v\n%s", err, out)
 	}

@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/SocialGouv/iterion/internal/clifixture"
 	"github.com/SocialGouv/iterion/pkg/authoringlock"
 )
 
@@ -127,8 +128,8 @@ func TestAReplacementRefusesWhileASaveHoldsTheLock(t *testing.T) {
 func TestFmtRefusesAFileASaveHoldsAndFormatsTheRest(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		inTempWorkspace(t)
-		held := writeBot(t, "f/held.bot", looseBot)
-		free := writeBot(t, "f/free.bot", looseBot)
+		held := clifixture.WriteBot(t, "f/held.bot", looseBot)
+		free := clifixture.WriteBot(t, "f/free.bot", looseBot)
 		lock, err := authoringlock.Take(context.Background(), held)
 		if err != nil {
 			t.Fatalf("stand in for an editor's save: %v", err)

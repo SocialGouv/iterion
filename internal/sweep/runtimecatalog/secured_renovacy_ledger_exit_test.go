@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/enginefixture"
 	"github.com/SocialGouv/iterion/internal/sweepwalk"
 )
 
@@ -21,7 +22,7 @@ func TestTheSecuredRenovacyLedgerExitCarriesTheGuard(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the shipped bot is unreadable: %v", err)
 	}
-	wf := compileBotText(t, string(src))
+	wf := enginefixture.CompileBotText(t, string(src))
 	// The exact three-edge contract, conditions in their simple form: an
 	// Expression substitute (e.g. `outputs.write_audit_md.was_batch != true`,
 	// which a MISSING field satisfies) must fail here as loudly as a lost

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/clitest"
 	"github.com/SocialGouv/iterion/pkg/cli"
 )
 
@@ -17,7 +18,7 @@ func TestBundlePackSaysHowManyDraftsItLeftOut(t *testing.T) {
 	writeFixture(t, src, "main.bot", "tool t:\n  command: \"true\"\n  output: out\n\nschema out:\n  ok: bool\n\nworkflow w:\n  entry: t\n  t -> done\n")
 	writeFixture(t, src, "main.bot.yaml", "dsl: 2\n")
 
-	p, buf := newTestPrinter(cli.OutputJSON)
+	p, buf := clitest.NewTestPrinter(cli.OutputJSON)
 	if err := cli.RunBundlePack(src, filepath.Join(t.TempDir(), "x.botz"), false, p); err != nil {
 		t.Fatalf("pack (json): %v", err)
 	}
@@ -29,7 +30,7 @@ func TestBundlePackSaysHowManyDraftsItLeftOut(t *testing.T) {
 		t.Fatalf("drafts_left_out = %d, want 1:\n%s", res.DraftsLeftOut, buf.String())
 	}
 
-	p, buf = newTestPrinter(cli.OutputHuman)
+	p, buf = clitest.NewTestPrinter(cli.OutputHuman)
 	if err := cli.RunBundlePack(src, filepath.Join(t.TempDir(), "y.botz"), false, p); err != nil {
 		t.Fatalf("pack (human): %v", err)
 	}
@@ -44,7 +45,7 @@ func TestBundlePackSaysHowManyDraftsItLeftOut(t *testing.T) {
 	// that does not count them.
 	bare := t.TempDir()
 	writeFixture(t, bare, "main.bot", "tool t:\n  command: \"true\"\n  output: out\n\nschema out:\n  ok: bool\n\nworkflow w:\n  entry: t\n  t -> done\n")
-	p, buf = newTestPrinter(cli.OutputJSON)
+	p, buf = clitest.NewTestPrinter(cli.OutputJSON)
 	if err := cli.RunBundlePack(bare, filepath.Join(t.TempDir(), "z.botz"), false, p); err != nil {
 		t.Fatalf("pack (bare): %v", err)
 	}

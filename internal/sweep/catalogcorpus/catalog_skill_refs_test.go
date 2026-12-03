@@ -3,64 +3,11 @@ package catalogcorpus
 import (
 	"os"
 	"path/filepath"
-	"regexp"
-	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/bundle"
 )
-
-// A node's `skills: [...]` list names skills BY NAME, and nothing in the
-// toolchain checks that a name resolves.
-//
-// `iterion validate` compiles the graph and lints the bundle's skill
-// FILES (C231–C234: frontmatter present, description not terse, names
-// unique) — but it never joins the two. A name in `skills:` that matches
-// no file is not a compile error and not a lint finding; the runtime
-// simply mirrors nothing for it, and the agent's Skill tool comes up
-// empty on a skill the prompt told it to load.
-//
-// That failure is silent in the worst way: the bot still answers. It just
-// answers from the model's own priors instead of the bundle's authored
-// knowledge, which reads as "the bot got dumber" rather than as a typo.
-// Same family as the `_session_id` trap the DSL-authoring skill warns
-// about — a load-bearing string the compiler does not check.
-//
-// So: every name declared in a catalog bot's `skills:` list must exist as
-// `<bundle>/skills/<name>.md`, with matching `name:` frontmatter — or be
-// DECLARED as a shared dependency the install materializes at exactly that
-// path (`dependencies.skills`, ADR-144 clause 2), which this gate holds to
-// the same promise, against the producer in this very tree.
-//
-// EXCEPT that `skills:` resolves from three places, not one — bundle,
-// plugin, then the operator-curated skill LIBRARY (ADR-059), in that
-// precedence. A bot may therefore reference a skill it deliberately does
-// NOT ship, so the operator supplies it. That is a design choice, not a
-// typo, and the two are indistinguishable from the name alone — hence the
-// allowlist below rather than a cleverer rule. Adding to it is a decision
-// to be defended in review; the entry carries its reason.
-var operatorAttachedSkills = map[string]string{
-	// app-dev (Appy) and review-env deploy to a platform they refuse to
-	// know: the playbook — auth, provisioning, how to derive the public
-	// URL — is the skill the operator attaches, alongside a mounted
-	// credential. Shipping one would put a platform literal in a catalog
-	// bot, which is exactly what "catalog bots are repo-agnostic" forbids.
-	// Both bots handle its absence explicitly.
-	"deploy-target": "operator-attached platform playbook; shipping one would pin the bot to a platform",
-	// product-docs (Prody) publishes the same way: the Onyxia/SSPCloud
-	// HOW is an org-private skill the operator attaches. Shipping it
-	// would pin a catalog bot to one datalab. Absence is handled by
-	// publish_gate + optional secrets; swap the skill to swap target.
-	"deploy-onyxia-sspcloud": "org-private operator-attached Onyxia-SSPCloud publish playbook; product-docs handles its absence via publish_gate / optional secrets",
-}
-
-// skillsListRe matches a node's inline skills list. Lists in this DSL are
-// inline arrays — a multi-line YAML sequence does not parse (see the
-// iterion-dsl-authoring skill), so one line always holds the whole list.
-var skillsListRe = regexp.MustCompile(`^\s+skills:\s*\[([^\]]*)\]`)
-
-// skillFrontmatterNameRe reads `name:` out of a SKILL.md's frontmatter.
-var skillFrontmatterNameRe = regexp.MustCompile(`(?m)^name:\s*(\S+)\s*$`)
 
 func TestCatalogSkillReferencesResolve(t *testing.T) {
 	// Every shipped workflow, not only each entry: a skills: list resolves
@@ -73,15 +20,15 @@ func TestCatalogSkillReferencesResolve(t *testing.T) {
 
 	checked := 0
 	for _, botPath := range all {
-		src, err := botUnitSource(botPath)
+		src, err := catalogtest.BotUnitSource(botPath)
 		if err != nil {
 			t.Fatalf("read %s: %v", botPath, err)
 		}
 		bundleDir := filepath.Dir(botPath)
 
-		deps := declaredSkillDependencies(t, bundleDir)
-		for _, declared := range declaredSkills(string(src)) {
-			switch answerForSkillReference(declared, operatorAttachedSkills, deps) {
+		deps := catalogtest.DeclaredSkillDependencies(t, bundleDir)
+		for _, declared := range catalogtest.DeclaredSkills(string(src)) {
+			switch answerForSkillReference(declared, catalogtest.OperatorAttachedSkills, deps) {
 			case skillOperatorAttached:
 				continue
 			case skillDeclaredDependency:
@@ -105,7 +52,7 @@ func TestCatalogSkillReferencesResolve(t *testing.T) {
 			// The mirrored skill is addressed by its FRONTMATTER name, so a
 			// file whose name disagrees with its filename is reachable under
 			// neither reliably.
-			m := skillFrontmatterNameRe.FindSubmatch(body)
+			m := catalogtest.SkillFrontmatterNameRe.FindSubmatch(body)
 			if m == nil {
 				t.Errorf("%s: skill file %s has no `name:` frontmatter", botPath, path)
 				continue
@@ -121,33 +68,6 @@ func TestCatalogSkillReferencesResolve(t *testing.T) {
 		t.Fatal("matched no skills: declaration at all — the regexp or the DSL changed")
 	}
 	t.Logf("checked %d skill reference(s) across %d catalog bot(s)", checked, len(all))
-}
-
-// declaredSkills returns every skill name appearing in any `skills: [...]`
-// list in a .bot source, de-duplicated.
-func declaredSkills(src string) []string {
-	seen := map[string]bool{}
-	var out []string
-	for _, line := range strings.Split(src, "\n") {
-		// A `##` comment may legitimately show an example list; only the
-		// real declaration counts.
-		if strings.HasPrefix(strings.TrimSpace(line), "##") {
-			continue
-		}
-		m := skillsListRe.FindStringSubmatch(line)
-		if m == nil {
-			continue
-		}
-		for _, raw := range strings.Split(m[1], ",") {
-			name := strings.Trim(strings.TrimSpace(raw), `"'`)
-			if name == "" || seen[name] {
-				continue
-			}
-			seen[name] = true
-			out = append(out, name)
-		}
-	}
-	return out
 }
 
 // skillAnswer is what answers a node's `skills:` name. Only one of the three
@@ -182,26 +102,6 @@ func answerForSkillReference(name string, attached map[string]string, deps map[s
 	return skillShipped
 }
 
-// declaredSkillDependencies reads one bundle's `dependencies.skills`, keyed
-// by the name its own `skills:` lists reference. A bundle with no manifest
-// declares none, which is every bundle that carries a copy of every skill it
-// references.
-func declaredSkillDependencies(t *testing.T, bundleDir string) map[string]bundle.SkillDependency {
-	t.Helper()
-	m, err := bundle.LoadManifest(filepath.Join(bundleDir, "manifest.yaml"))
-	if err != nil {
-		t.Fatalf("%s: load manifest: %v", bundleDir, err)
-	}
-	if m == nil {
-		return nil
-	}
-	deps := make(map[string]bundle.SkillDependency, len(m.Dependencies.Skills))
-	for _, dep := range m.Dependencies.Skills {
-		deps[dep.Name] = dep
-	}
-	return deps
-}
-
 // TestASkillReferenceIsAnsweredByOneOfThreeThings pins the classification the
 // walk reads. A declared dependency accepted as a missing file would redden
 // the gate for a bundle that correctly stopped carrying a copy; an
@@ -222,7 +122,7 @@ func TestASkillReferenceIsAnsweredByOneOfThreeThings(t *testing.T) {
 		"an operator name with no deps": {"deploy-onyxia-sspcloud", skillOperatorAttached},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got := answerForSkillReference(tc.ref, operatorAttachedSkills, deps); got != tc.want {
+			if got := answerForSkillReference(tc.ref, catalogtest.OperatorAttachedSkills, deps); got != tc.want {
 				t.Fatalf("answerForSkillReference(%q) = %d, want %d", tc.ref, got, tc.want)
 			}
 		})

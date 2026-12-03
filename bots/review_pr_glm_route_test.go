@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 	"github.com/SocialGouv/iterion/pkg/secrets"
 )
@@ -59,7 +60,7 @@ func TestReviConverseAgentFallsBackToGlmOnASpentForfait(t *testing.T) {
 func assertAnthropicPinnedWithGlmRoute(t *testing.T, bot string, nodeIDs ...string) {
 	t.Helper()
 	path := filepath.Join(bot, "main.bot")
-	cr := ir.Compile(parseBotUnit(path).File)
+	cr := ir.Compile(catalogtest.ParseBotUnit(path).File)
 	if cr.HasErrors() {
 		t.Fatalf("%s does not compile: %+v", path, cr.Diagnostics)
 	}

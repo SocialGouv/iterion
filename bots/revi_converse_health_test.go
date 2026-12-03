@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/backend/model"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 )
@@ -19,7 +20,7 @@ import (
 // returns the command and the references left unresolved.
 func renderReviConverseHealth(t *testing.T, input map[string]any) (string, []string) {
 	t.Helper()
-	wf := compileBotFile(t, filepath.Join(botsDir(t), "revi-converse", "main.bot"))
+	wf := catalogtest.CompileBotFile(t, filepath.Join(botsDir(t), "revi-converse", "main.bot"))
 	raw, ok := wf.Nodes["converse_health"]
 	if !ok {
 		t.Fatal("revi-converse has no converse_health node")

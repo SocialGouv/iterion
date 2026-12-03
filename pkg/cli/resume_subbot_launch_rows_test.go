@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/clitest"
 	cli "github.com/SocialGouv/iterion/pkg/cli"
 	"github.com/SocialGouv/iterion/pkg/store"
 )
@@ -82,7 +83,7 @@ workflow parent:
 // the run persists failed_resumable. It returns the root's document.
 func (tr launchRowsTree) launch(t *testing.T, runID string, modelFor ...string) *store.Run {
 	t.Helper()
-	p, _ := newTestPrinter(cli.OutputHuman)
+	p, _ := clitest.NewTestPrinter(cli.OutputHuman)
 	if err := cli.RunRun(context.Background(), cli.RunOptions{
 		File:     tr.parentPath,
 		StoreDir: tr.storeDir,
@@ -161,7 +162,7 @@ func TestResume_ASubbotChildFoldsTheRunsRecordedLaunchRows(t *testing.T) {
 		t.Fatalf("child launch rows = %+v, want the tree's %+v", tr.child(t, r.ID).LaunchModelOverrides, want)
 	}
 	tr.unblock(t)
-	p2, _ := newTestPrinter(cli.OutputHuman)
+	p2, _ := clitest.NewTestPrinter(cli.OutputHuman)
 	err := cli.RunResumeWithFile(context.Background(), tr.parentPath, cli.ResumeOptions{RunID: r.ID, StoreDir: tr.storeDir}, p2)
 	if got := dispatched(t, err, "gpt-6-sol", "claude-sonnet-4-5"); got != "gpt-6-sol" {
 		t.Fatalf("resumed child dispatched on %s, want the run's launch row gpt-6-sol (error: %v)", got, err)
@@ -187,7 +188,7 @@ func TestResume_ASubbotChildOfARunWithoutRecordedLaunchRowsFoldsItsRows(t *testi
 		t.Fatalf("precondition: the document records its rows and no raw launch row (rows %+v, launch rows %+v)", got.ModelOverrides, got.LaunchModelOverrides)
 	}
 	tr.unblock(t)
-	p2, _ := newTestPrinter(cli.OutputHuman)
+	p2, _ := clitest.NewTestPrinter(cli.OutputHuman)
 	err = cli.RunResumeWithFile(context.Background(), tr.parentPath, cli.ResumeOptions{RunID: r.ID, StoreDir: tr.storeDir}, p2)
 	if got := dispatched(t, err, "gpt-6-sol", "claude-sonnet-4-5"); got != "gpt-6-sol" {
 		t.Fatalf("resumed child dispatched on %s, want the document's row gpt-6-sol (error: %v)", got, err)
@@ -203,7 +204,7 @@ func TestResume_ASubbotChildResumedAloneRunsTheRootsLaunchRows(t *testing.T) {
 	r := tr.launch(t, "launch-rows-lone-1", "act=openai/gpt-6-sol")
 	child := tr.child(t, r.ID)
 	tr.unblock(t)
-	p2, _ := newTestPrinter(cli.OutputHuman)
+	p2, _ := clitest.NewTestPrinter(cli.OutputHuman)
 	err := cli.RunResumeWithFile(context.Background(), tr.childPath, cli.ResumeOptions{RunID: child.ID, StoreDir: tr.storeDir, Force: true}, p2)
 	if got := dispatched(t, err, "gpt-6-sol", "claude-sonnet-4-5"); got != "gpt-6-sol" {
 		t.Fatalf("the child resumed alone dispatched on %s, want the root's launch row gpt-6-sol (error: %v)", got, err)
@@ -221,7 +222,7 @@ func TestResume_ASubbotChildDocumentRecordsTheRootsLaunchRowsNotTheAttemptsFlags
 	tr := newLaunchRowsTree(t)
 	r := tr.launch(t, "launch-rows-flags-1", "act=openai/gpt-6-sol")
 	tr.unblock(t)
-	p2, _ := newTestPrinter(cli.OutputHuman)
+	p2, _ := clitest.NewTestPrinter(cli.OutputHuman)
 	err := cli.RunResumeWithFile(context.Background(), tr.parentPath, cli.ResumeOptions{RunID: r.ID, StoreDir: tr.storeDir, ModelFor: []string{"*=openai/gpt-5.5-mini"}}, p2)
 	if got := dispatched(t, err, "gpt-6-sol", "gpt-5.5-mini", "claude-sonnet-4-5"); got != "gpt-5.5-mini" {
 		t.Fatalf("the attempt's child dispatched on %s, want the attempt's flag gpt-5.5-mini over the recorded row (error: %v)", got, err)

@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/enginefixture"
 	"github.com/SocialGouv/iterion/internal/gittest"
 	"github.com/SocialGouv/iterion/internal/sweepwalk"
 	"github.com/SocialGouv/iterion/pkg/backend/model"
@@ -189,7 +190,7 @@ func TestFixerWorkflowDiffRefusesBeforeAnalysis(t *testing.T) {
 			guard := secretguard.New([]secretguard.Secret{{Name: "forge_token", FilePath: tokenPath}}, secretguard.DefaultConfig())
 			executor := &deliveryProbeExecutor{ClawExecutor: model.NewClawExecutor(nil, wf, model.WithWorkDir(ws), model.WithSecretGuard(guard))}
 			t.Cleanup(func() { _ = executor.Close() })
-			s := tmpStore(t)
+			s := enginefixture.TmpStore(t)
 			err = runtime.New(wf, s, executor, runtime.WithWorkDir(ws), runtime.WithSandboxOverride("none")).Run(t.Context(), "delivery-refusal", map[string]any{
 				"workspace_dir": ws, "base_ref": "main", "plan_phase": "off", "pr_url": prURL,
 				"forge_delivery_preflight_url": checkURL, "forge_publish_token": "scoped-grant",

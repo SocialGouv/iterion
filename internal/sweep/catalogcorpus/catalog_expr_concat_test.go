@@ -1,6 +1,7 @@
 package catalogcorpus
 
 import (
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"regexp"
 	"strings"
 	"testing"
@@ -31,7 +32,7 @@ func TestCatalogExprConcatIsArrayOnly(t *testing.T) {
 	targets := catalogWorkflowFiles(t)
 
 	for _, path := range targets {
-		src, err := botUnitSource(path)
+		src, err := catalogtest.BotUnitSource(path)
 		if err != nil {
 			t.Errorf("%s: read: %v", path, err)
 			continue

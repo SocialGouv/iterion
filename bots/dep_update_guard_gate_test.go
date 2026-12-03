@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/internal/gittest"
 	"github.com/SocialGouv/iterion/pkg/backend/secretguard"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
@@ -716,7 +717,7 @@ func firstRef(s string) string {
 // compiled bundle, the counterpart of toolCommand for script-form nodes.
 func toolScript(t *testing.T, rel, node string) string {
 	t.Helper()
-	pr := parseBotUnit(rel)
+	pr := catalogtest.ParseBotUnit(rel)
 	if pr.File == nil {
 		t.Fatalf("parse produced no File")
 	}

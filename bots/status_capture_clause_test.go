@@ -1,6 +1,7 @@
 package bots
 
 import (
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"strings"
 	"testing"
 )
@@ -30,7 +31,7 @@ const statusCaptureMarker = "CAPTURE THE STATUS, THEN FILTER"
 func TestCampaignContractsCaptureStatusBeforeFiltering(t *testing.T) {
 	for _, bot := range statusCaptureCarriers {
 		t.Run(bot, func(t *testing.T) {
-			raw, err := botUnitSource(bot)
+			raw, err := catalogtest.BotUnitSource(bot)
 			if err != nil {
 				t.Fatalf("read %s: %v", bot, err)
 			}

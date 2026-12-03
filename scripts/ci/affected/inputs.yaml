@@ -54,8 +54,8 @@ global:
 
 packages:
   bots:
-    reads: ["pkg/botreplay/testdata/bot-goldens/rgaa-audit/*.json", "scripts/ultra11y-engine/**", "scripts/ultra11y-engine.sh", "scripts/ultra11y-pin.sh", "README.md", "examples/cursors/cursors.bot"]
-    why: "the behaviour tests read bots/ (their own directory, ultra11y.pin included) and compile bundles whose imports stay under bots/; TestRgaaAuditEngineDrivenNodes' golden subtest reads the two rgaa-audit batch goldens of pkg/botreplay, and the rgaa engine-contract tests read and run scripts/ultra11y-engine{,.sh} and scripts/ultra11y-pin.sh. README.md is a symlink target written into a temp repository by delivery_gate_test.go and examples/cursors/cursors.bot a map key of catalog_shared_helpers_test.go — neither is read, the scan names both. The whole-tree catalogue sweeps live in internal/sweep/{catalogcorpus,catalogclaims,publishedtree,e2ematrix,sandboximages} (#3758)"
+    reads: ["pkg/botreplay/testdata/bot-goldens/rgaa-audit/*.json", "scripts/ultra11y-engine/**", "scripts/ultra11y-engine.sh", "scripts/ultra11y-pin.sh", "README.md"]
+    why: "the behaviour tests read bots/ (their own directory, ultra11y.pin included) and compile bundles whose imports stay under bots/; TestRgaaAuditEngineDrivenNodes' golden subtest reads the two rgaa-audit batch goldens of pkg/botreplay, and the rgaa engine-contract tests read and run scripts/ultra11y-engine{,.sh} and scripts/ultra11y-pin.sh. README.md is a symlink target written into a temp repository by delivery_gate_test.go — not read, the scan names it. The catalogue reading these tests share with the sweeps is internal/catalogtest, which the import graph follows. The whole-tree catalogue sweeps live in internal/sweep/{catalogcorpus,catalogclaims,publishedtree,e2ematrix,sandboximages} (#3758)"
   charts/iterion:
     reads: ["charts/**", "scripts/chart-kind-wait.sh", "scripts/chart-check-deps.sh", "scripts/chart-render-diff.sh", "Taskfile.yml", ".github/workflows/*.yml", ".github/workflows/*.yaml", "devbox.json", "devbox.lock", "scripts/**"]
     why: "the kind-wait tests read the Taskfile, the workflows and devbox; the deps and render-diff tests run the chart scripts over charts/; plus paths named literally in render_diff_scratch_test.go"
@@ -156,8 +156,8 @@ packages:
     reads: ["cmd/iterion/**", "pkg/cli/**", "pkg/server/**", "pkg/dispatcher/native/http.go", "pkg/dispatcher/manager.go", "docs/**"]
     why: "the CLI route sweeps read the .go files of cmd/iterion and pkg/cli; routescan.ServedRouteTable derives the served table from pkg/server's registrations, pkg/dispatcher/native/http.go and pkg/dispatcher/manager.go; the REST reference guards read docs/cloud-rest-api.md (the scan reads the Join tail \"docs\" as docs/); the bootstrap guard parses cmd/iterion/server.go"
   internal/sweep/sweepguard:
-    reads: ["internal/sweep/**"]
-    why: "TestNoParallelSweepTestSharesProcessState lists every directory of internal/sweep (os.ReadDir(\"..\"), so a new sweep package joins the verdict) and parses each one's _test.go files through testparallel.ReadCampaign; only _test.go files are read, but the listing is discovered, so the scan holds the whole tree"
+    reads: ["internal/sweep/**", "bots/**/*_test.go", "pkg/**/*_test.go"]
+    why: "TestNoParallelSweepTestSharesProcessState lists every directory of internal/sweep (os.ReadDir(\"..\"), so a new sweep package joins the verdict) and parses each one's _test.go files through testparallel.ReadCampaign; only _test.go files are read, but the listing is discovered, so the scan holds the whole tree. TestNoTestHelperIsCopiedAcrossPackages walks bots/, pkg/ and internal/sweep/ from sweepwalk.ModuleRoot and parses every _test.go file it reaches"
   internal/sweepwalk:
     why: "every test runs on t.TempDir fixtures; TestModuleRootJudgesTheExecutionTree chdirs into one, so no repository file is read"
   internal/tenantguard:

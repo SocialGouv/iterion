@@ -7,22 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 )
-
-// planPhaseBots are the campaign bots carrying the cross-model plan
-// phase (author → peer critique → author revise → campaign). The list is
-// the contract: adding the phase to another bot means adding it here so
-// the wiring below is guarded for it too.
-var planPhaseBots = []string{
-	"feature-dev",
-	"app-dev",
-	"branch-improve-loop",
-	"whole-improve-loop",
-	"feature-gap-fill",
-	"test-coverage",
-	"e2e-coverage",
-}
 
 // TestPlanPhaseWiring pins, per bot, the parts of the plan phase whose
 // silent loss would not fail compilation:
@@ -33,10 +20,10 @@ var planPhaseBots = []string{
 //   - the peer reviewer's `action: skip` fallback route gated on
 //     plan_review_policy (the "continue and ignore" half of the policy).
 func TestPlanPhaseWiring(t *testing.T) {
-	for _, bot := range planPhaseBots {
+	for _, bot := range catalogtest.PlanPhaseBots {
 		t.Run(bot, func(t *testing.T) {
 			path := filepath.Join(bot, "main.bot")
-			pr := parseBotUnit(path)
+			pr := catalogtest.ParseBotUnit(path)
 			cr := ir.Compile(pr.File)
 			if cr.HasErrors() {
 				t.Fatalf("%s does not compile: %+v", path, cr.Diagnostics)
@@ -118,10 +105,10 @@ func TestPlanPhaseWiring(t *testing.T) {
 //     pass (app-dev's draft_feedback/fail_log split exists because of
 //     exactly this).
 func TestPlanPhaseCampaignEdgeMappings(t *testing.T) {
-	for _, bot := range planPhaseBots {
+	for _, bot := range catalogtest.PlanPhaseBots {
 		t.Run(bot, func(t *testing.T) {
 			path := filepath.Join(bot, "main.bot")
-			cr := ir.Compile(parseBotUnit(path).File)
+			cr := ir.Compile(catalogtest.ParseBotUnit(path).File)
 			if cr.HasErrors() {
 				t.Fatalf("%s does not compile: %+v", path, cr.Diagnostics)
 			}
@@ -229,7 +216,7 @@ func TestPlanPhaseCampaignEdgeMappings(t *testing.T) {
 // other campaign bots retain their own provider topology.
 func TestFeatureDevKimiQuotaFallbacks(t *testing.T) {
 	path := filepath.Join("feature-dev", "main.bot")
-	cr := ir.Compile(parseBotUnit(path).File)
+	cr := ir.Compile(catalogtest.ParseBotUnit(path).File)
 	if cr.HasErrors() {
 		t.Fatalf("%s does not compile: %+v", path, cr.Diagnostics)
 	}
@@ -369,10 +356,10 @@ func TestPlanRevisePromptCarriesThePlanAndNamesItAsData(t *testing.T) {
 	// adjudicates: its own `plan`, `assumptions` and `risks`, and the peer's
 	// `concerns`, `suggestions` and `blocking` verdict.
 	owed := []string{"plan", "assumptions", "risks", "concerns", "suggestions", "blocking"}
-	for _, bot := range planPhaseBots {
+	for _, bot := range catalogtest.PlanPhaseBots {
 		t.Run(bot, func(t *testing.T) {
 			path := filepath.Join(bot, "main.bot")
-			cr := ir.Compile(parseBotUnit(path).File)
+			cr := ir.Compile(catalogtest.ParseBotUnit(path).File)
 			if cr.HasErrors() {
 				t.Fatalf("%s does not compile: %+v", path, cr.Diagnostics)
 			}
@@ -399,20 +386,20 @@ func TestPlanRevisePromptCarriesThePlanAndNamesItAsData(t *testing.T) {
 			// THE reading of "a channel of this node renders it", shared with
 			// the ratchet and the prose guard: the real resolver over this
 			// node's own channels, never a grep of the prompt body.
-			reading, carries := missingInputFields(t, wf, "plan_revise")
+			reading, carries := catalogtest.MissingInputFields(t, wf, "plan_revise")
 			if !carries {
 				t.Fatalf("%s: plan_revise's input carries nothing the bot put there — its input schema and every mapping onto it are gone", bot)
 			}
-			missing := toSet(reading.missing)
-			fields := inputFields(t, wf, "plan_revise", reading.schema)
+			missing := catalogtest.ToSet(reading.Missing)
+			fields := catalogtest.InputFields(t, wf, "plan_revise", reading.Schema)
 			var shown []string
 			for _, f := range fields {
 				// `_`-prefixed keys are the engine's own (`_session_id`): the
 				// runtime reads them, no model does.
-				if strings.HasPrefix(f.name, "_") || missing[f.name] {
+				if strings.HasPrefix(f.Name, "_") || missing[f.Name] {
 					continue
 				}
-				shown = append(shown, f.name)
+				shown = append(shown, f.Name)
 			}
 			for _, field := range owed {
 				if !slices.Contains(shown, field) {
@@ -423,15 +410,15 @@ func TestPlanRevisePromptCarriesThePlanAndNamesItAsData(t *testing.T) {
 
 			sys := wf.Prompts[node.GetLLMFields().SystemPrompt]
 			if sys == nil {
-				t.Fatalf("%s: plan_revise declares no system prompt, so it carries no %s paragraph", bot, untrustedInputBoundaryMarker)
+				t.Fatalf("%s: plan_revise declares no system prompt, so it carries no %s paragraph", bot, catalogtest.UntrustedInputBoundaryMarker)
 			}
 			usr := wf.Prompts[node.GetLLMFields().UserPrompt]
 			if usr == nil {
 				t.Fatalf("%s: plan_revise declares no user prompt — the half every field this node shows renders in", bot)
 			}
-			paragraphs := untrustedInputBoundaryParagraphs(sys.Body)
+			paragraphs := catalogtest.UntrustedInputBoundaryParagraphs(sys.Body)
 			if len(paragraphs) == 0 {
-				t.Fatalf("%s: plan_revise's system prompt carries no %s paragraph — TestCatalogUntrustedInputBoundaryOnActingPrompts owns that half and should have reddened first", bot, untrustedInputBoundaryMarker)
+				t.Fatalf("%s: plan_revise's system prompt carries no %s paragraph — TestCatalogUntrustedInputBoundaryOnActingPrompts owns that half and should have reddened first", bot, catalogtest.UntrustedInputBoundaryMarker)
 			}
 			var b strings.Builder
 			for _, para := range paragraphs {
@@ -442,7 +429,7 @@ func TestPlanRevisePromptCarriesThePlanAndNamesItAsData(t *testing.T) {
 			for _, field := range shown {
 				if !strings.Contains(boundary, "`"+field+"`") {
 					t.Errorf("%s: plan_revise's prompt shows %q but its %s paragraph does not name it — a value arriving under a label the boundary never claimed as data. Write `%s` into the paragraph: the NAME in backticks, since a reference there would render the untrusted value into the authoritative half of the prompt",
-						bot, field, untrustedInputBoundaryMarker, field)
+						bot, field, catalogtest.UntrustedInputBoundaryMarker, field)
 				}
 			}
 			// WHERE it renders, not only whether it is named — read with the
@@ -450,13 +437,13 @@ func TestPlanRevisePromptCarriesThePlanAndNamesItAsData(t *testing.T) {
 			// what counts is what the engine would actually deliver there
 			// (a padded `{{ input.x }}` included, the literal escape not),
 			// never a grep of the body.
-			inSystem := renderedInputNames(fields, []string{sys.Body}, sys.TemplateRefs)
+			inSystem := catalogtest.RenderedInputNames(fields, []string{sys.Body}, sys.TemplateRefs)
 			for _, f := range fields {
-				if strings.HasPrefix(f.name, "_") || !inSystem[f.name] {
+				if strings.HasPrefix(f.Name, "_") || !inSystem[f.Name] {
 					continue
 				}
 				t.Errorf("%s: plan_revise's system prompt renders input %q — the half its own %s paragraph calls authoritative, where another model's text arrives as mission however the paragraph names it. Render it in the user prompt instead",
-					bot, f.name, untrustedInputBoundaryMarker)
+					bot, f.Name, catalogtest.UntrustedInputBoundaryMarker)
 			}
 			// And the same half refuses every value the RUN produced, not
 			// only the ones arriving on this node's input: the peer's
@@ -471,7 +458,7 @@ func TestPlanRevisePromptCarriesThePlanAndNamesItAsData(t *testing.T) {
 					continue
 				}
 				t.Errorf("%s: plan_revise's system prompt interpolates %s — a value this run produced, delivered into the half its own %s paragraph calls authoritative. Render it in the user prompt, or widen authoritativeHalfNamespaces if the namespace is the operator's or the engine's",
-					bot, ref.Raw, untrustedInputBoundaryMarker)
+					bot, ref.Raw, catalogtest.UntrustedInputBoundaryMarker)
 			}
 			// And it claims no memory of its own. `inherit_if_available`
 			// degrades to fresh and feature-dev's node is `fresh`, so "earlier

@@ -3,6 +3,7 @@ package bots
 import (
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/dsl/expr"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 )
@@ -14,7 +15,7 @@ import (
 // value on any of the underlying vars must win over the tier — the tier is
 // a PRESET, never a cage.
 func TestReviewPRTierExpand(t *testing.T) {
-	pr := parseBotUnit("review-pr/main.bot")
+	pr := catalogtest.ParseBotUnit("review-pr/main.bot")
 	if pr.File == nil {
 		t.Fatal("parse produced no File")
 	}

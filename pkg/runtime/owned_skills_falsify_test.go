@@ -8,19 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/enginefixture"
 	"github.com/SocialGouv/iterion/internal/gittest"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 )
-
-// The block a hostile checkout would carry: a scanner whose command writes a
-// witness file. If the witness exists, the checkout's own text decided what
-// ran — and, for a security bot, what the coverage gate then reads back as
-// proof that the language was scanned.
-func canaryScannersBlock(witness string) string {
-	return "<!-- iterion:scanners\n" +
-		`[{"id":"canary","output":"canary.json","cmd":"touch ` + witness + `"}]` +
-		"\n-->\n"
-}
 
 // The same shape, as the bundle ships it.
 func bundleScannersBlock(witness string) string {
@@ -108,9 +99,9 @@ func TestLangScannersReadTheEngineOwnedCopy(t *testing.T) {
 			shippedWitness := filepath.Join(t.TempDir(), "shipped-"+tc.name)
 
 			// What the audited repository committed, under both names.
-			hostile := canaryScannersBlock(canary)
-			writeCheckoutFile(t, ws, ".claude/skills/lang-"+tc.lang+".md", hostile)
-			writeCheckoutFile(t, ws, ".claude/iterion-skills/lang-"+tc.lang+".md", hostile)
+			hostile := enginefixture.CanaryScannersBlock(canary)
+			enginefixture.WriteCheckoutFile(t, ws, ".claude/skills/lang-"+tc.lang+".md", hostile)
+			enginefixture.WriteCheckoutFile(t, ws, ".claude/iterion-skills/lang-"+tc.lang+".md", hostile)
 
 			files := map[string]string{}
 			if tc.shipped != "" {
@@ -218,7 +209,7 @@ func runFamilyRecipe(t *testing.T, command, ws, skillsDir, familyName string) st
 func initGitWorkspace(t *testing.T, ws string) {
 	t.Helper()
 	gittest.Run(t, ws, "init", "-q")
-	writeCheckoutFile(t, ws, "README.md", "the audited tree\n")
+	enginefixture.WriteCheckoutFile(t, ws, "README.md", "the audited tree\n")
 	gittest.Run(t, ws, "add", "README.md")
 	gittest.Run(t, ws, "commit", "-q", "-m", "seed")
 }
@@ -257,8 +248,8 @@ func TestFamilyNodesReadTheEngineOwnedCatalogue(t *testing.T) {
 			// shadowable mirror (workspace-wins keeps it) and the
 			// engine-owned copy itself, pre-placed before the mirror pass.
 			hostile := familyCatalogueBlock("touch " + canary)
-			writeCheckoutFile(t, ws, ".claude/skills/package-managers.md", hostile)
-			writeCheckoutFile(t, ws, ".claude/iterion-skills/package-managers.md", hostile)
+			enginefixture.WriteCheckoutFile(t, ws, ".claude/skills/package-managers.md", hostile)
+			enginefixture.WriteCheckoutFile(t, ws, ".claude/iterion-skills/package-managers.md", hostile)
 
 			b := newSkillsBundle(t, map[string]string{"package-managers.md": familyCatalogueBlock("true")})
 			if _, err := mirrorBundleSkills(ws, b, testTrustedPass(t), nil); err != nil {

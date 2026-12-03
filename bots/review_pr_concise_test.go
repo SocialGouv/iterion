@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/dsl/expr"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 )
@@ -147,7 +148,7 @@ func TestReviewPRConcisePublication(t *testing.T) {
 
 // Scope wiring must handle skipped branches and glance just like telemetry.
 func TestReviewPRConciseScope(t *testing.T) {
-	parsed := parseBotUnit("review-pr/main.bot")
+	parsed := catalogtest.ParseBotUnit("review-pr/main.bot")
 	if parsed.File == nil {
 		t.Fatal("parse")
 	}

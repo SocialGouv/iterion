@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/backend/delegate"
 	"github.com/SocialGouv/iterion/pkg/backend/toolcatalog"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
@@ -274,7 +275,7 @@ func TestTheBoundaryClassOnlyWidens(t *testing.T) {
 			continue
 		}
 		widened++
-		reason := ToolSurfaceWriteReason(p.cell.node(), p.cell.dflt, authoredDefaults)
+		reason := ToolSurfaceWriteReason(p.cell.node(), p.cell.dflt, catalogtest.AuthoredDefaults)
 		var hit []string
 		for _, arm := range theArmsThatWiden {
 			if arm.matches(reason) {
@@ -373,7 +374,7 @@ func TestTheLookupDecidesWhereAFieldFallsThroughFrom(t *testing.T) {
 	if !routeFallsThroughWhileNamed(ref, nil) {
 		t.Errorf("routeFallsThroughWhileNamed(%q, nil) = false: the lookup a run takes reads the host, which answers this reference with a word that falls through", ref)
 	}
-	if routeFallsThroughWhileNamed(ref, authoredDefaults) {
+	if routeFallsThroughWhileNamed(ref, catalogtest.AuthoredDefaults) {
 		t.Errorf("routeFallsThroughWhileNamed(%q, authoredDefaults) = true: the catalogue's lookup answers no name, so this field names no route and is not the fold the workflow default answers for", ref)
 	}
 	// And what the swap would DO to the enumerated guarantee, measured on the
@@ -552,7 +553,7 @@ func TestEveryCellTheWorkflowDefaultTookOutOfTheBoundaryClassIsNamed(t *testing.
 	// fold and every count below would be a different cell set's.
 	//
 	// Pinned AFTER the rows are read: the verdicts they hold are the catalogue
-	// question's (authoredDefaults) and admission's (the process environment,
+	// question's (catalogtest.AuthoredDefaults) and admission's (the process environment,
 	// which toolSurfaceGridRows pins empty for the freeze), so this value
 	// reaches the bucketing alone.
 	if !slices.Contains(toolSurfaceGridEnvNames, gridHostAnsweredBackend) {

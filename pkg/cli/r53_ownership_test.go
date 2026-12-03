@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"context"
+	"github.com/SocialGouv/iterion/internal/clitest"
 	"github.com/SocialGouv/iterion/pkg/cli"
 	"github.com/SocialGouv/iterion/pkg/store"
 	"github.com/SocialGouv/iterion/pkg/store/storetest"
@@ -81,7 +82,7 @@ func r53ResumeOwnership(t *testing.T, external bool) {
 		return n
 	}
 	before := count()
-	p, _ := newTestPrinter(cli.OutputHuman)
+	p, _ := clitest.NewTestPrinter(cli.OutputHuman)
 	opts := cli.ResumeOptions{RunID: r.ID, StoreDir: sd}
 	custom := &r53ExternalExecutor{}
 	if external {

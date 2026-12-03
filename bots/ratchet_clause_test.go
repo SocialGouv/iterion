@@ -1,6 +1,7 @@
 package bots
 
 import (
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"strings"
 	"testing"
 )
@@ -43,7 +44,7 @@ const continuationIndent = "      "
 // backticked.
 func ratchetClause(t *testing.T, botPath string) string {
 	t.Helper()
-	src, err := botUnitSource(botPath)
+	src, err := catalogtest.BotUnitSource(botPath)
 	if err != nil {
 		t.Fatalf("read %s: %v", botPath, err)
 	}

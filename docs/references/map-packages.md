@@ -31,15 +31,20 @@ One row per package of this module, excluding vendored and generated trees. The 
 | `e2e/fixtures/review-pr-mix/storage` | reads/writes job payloads from a directory tree. | — |
 | `e2e/fixtures/review-pr-mix/worker` | pulls jobs off a queue.Queue and runs them. | — |
 | `examples/mcp_test_server` | Tiny MCP stdio server used by the live tests. | — |
+| `internal/astexpr` | reads the few go/ast expression shapes the source sweeps compare by spelling: the dotted text of a qualified name and the name a call resolves to by… | — |
 | `internal/automaintguard` | holds the acceptance witness of scripts/auto-maintenance-check.sh — the preflight that decides whether a repository's dependency loop is safe to… | — |
+| `internal/catalogtest` | the one reading of the shipped bot catalogue that the bots package's behaviour tests and the corpus-wide sweeps under internal/sweep (catalogcorpus,… | — |
 | `internal/ciguard` | holds tests that keep this repository's CI configuration honest from inside the test suite, where a required check can see them. | — |
 | `internal/clawfold` | computes and applies the fold of claw-code-go into pkg/claw, with a per-file proof that each moved file is the pinned source byte for byte except on… | `GoTool` |
+| `internal/clifixture` | holds the cli-free fixtures pkg/cli's tests — internal and external — and the author-corpus sweep (internal/sweep/authorcorpus) share: a minimal… | — |
+| `internal/clitest` | the test support pkg/cli's external tests and the author-corpus sweep (internal/sweep/authorcorpus) share: a buffered Printer, the validate and fmt… | — |
 | `internal/corpusreading` | reads the committed corpus the way internal/mdcode's four first-party readers do — every tracked .md, .yaml and .yml outside the skipped trees that… | — |
 | `internal/credheader` | reads ANTHROPIC_CUSTOM_HEADERS-format text — the newline-separated "Name: Value" lines a Claude-Code-compatible CLI applies LAST on every request… | — |
 | `internal/credparity` | ADR-161's parity table: one row per shape of "which credential does this call spend?", and the one answer every reader of that question owes it —… | — |
 | `internal/detecttest` | stages the host pkg/backend/detect probes, for a witness whose verdict follows a host detection report: the provider keys it names and a claude_code… | — |
 | `internal/docsguard` | holds tests that keep this repository's documentation honest from inside the test suite, where a required check can see them. | `FS` |
 | `internal/dotenv` | parses dotenv files the way every iterion loader plants them: ONE Go reader for the CLI's cwd walk (cmd/iterion applyDotEnv), the studio's… | — |
+| `internal/enginefixture` | the fixture support pkg/runtime's tests and the sweeps that drive its engine from outside it (internal/sweep/runtimecatalog,… | — |
 | `internal/envtrust` | tells apart the environment iterion INHERITED from the part a project `.env` filled in. | — |
 | `internal/floorsalign` | realigns the syntax-floor pins at the release cut. | — |
 | `internal/floortest` | derives, for a syntax-floor test, the release below a floor from the floor itself. | — |
@@ -76,7 +81,7 @@ One row per package of this module, excluding vendored and generated trees. The 
 | `internal/sweep/runtimeseams` | holds the pkg/runtime guards whose subject is the code AROUND the engine: they read or type-check the module's source to hold every caller of an… | — |
 | `internal/sweep/sandboximages` | holds the guards that hold the sandbox images and the runner image to the bots that run on them: the sec image's exact deepsec pin and its… | — |
 | `internal/sweep/serversurface` | guards the seams between the server's REST surface and the sources that spell it from outside pkg/server: every /api path and (method, path) pair the… | — |
-| `internal/sweep/sweepguard` | holds the one parallel-isolation guard over every package under internal/sweep: a test that calls t.Parallel() there may not reach the environment,… | — |
+| `internal/sweep/sweepguard` | holds the guards over every package under internal/sweep as a set. | — |
 | `internal/sweepwalk` | the one walk every repository-wide AST sweep reads: the skip list and the nested-checkout rule below, and one visit per Go file they reach. | — |
 | `internal/testfs` | holds the filesystem gestures tests share: removing only scratch paths inside a test-owned root, and writing an executable no concurrent fork can… | — |
 | `internal/testparallel` | bounds how wide a test binary runs its parallel tests, from TestMain. | — |

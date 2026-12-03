@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/bundle"
 )
 
@@ -62,7 +63,7 @@ var manifestNameRe = regexp.MustCompile(`(?m)^name:\s*"?([A-Za-z0-9_.-]+)"?`)
 func TestPerBotMemoryConsumersHaveStableBotID(t *testing.T) {
 	bots := teamBotFiles(t)
 	for _, botPath := range bots {
-		data, err := botUnitSource(botPath)
+		data, err := catalogtest.BotUnitSource(botPath)
 		if err != nil {
 			t.Errorf("%s: read: %v", botPath, err)
 			continue

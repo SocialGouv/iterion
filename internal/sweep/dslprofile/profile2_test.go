@@ -87,7 +87,7 @@ func wrapFragment(f docfences.Fence) (src string, ok bool) {
 	var decl string
 	switch kind {
 	case "edges":
-		decl = "workflow _snippet:\n  entry: " + firstEdgeSource(body)
+		decl = "workflow _snippet:\n  entry: " + docfences.FirstEdgeSource(body)
 	case "workflow":
 		decl = "workflow _snippet:"
 	default:
@@ -102,21 +102,6 @@ func wrapFragment(f docfences.Fence) (src string, ok bool) {
 		b.WriteString("\n")
 	}
 	return b.String(), true
-}
-
-// firstEdgeSource returns the source node of the first edge line, for the
-// synthetic `entry:` of an edges fragment.
-func firstEdgeSource(body string) string {
-	for _, l := range strings.Split(body, "\n") {
-		s := strings.TrimSpace(l)
-		if s == "" || strings.HasPrefix(s, "#") {
-			continue
-		}
-		if i := strings.Index(s, "->"); i > 0 {
-			return strings.TrimSpace(s[:i])
-		}
-	}
-	return "_entry"
 }
 
 // readsDifferently reports whether a fence's text means something else

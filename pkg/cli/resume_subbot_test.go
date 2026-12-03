@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/clitest"
 	cli "github.com/SocialGouv/iterion/pkg/cli"
 	"github.com/SocialGouv/iterion/pkg/store"
 )
@@ -63,7 +64,7 @@ workflow parent:
 
 	// 1. Initial run: the subbot child fails -> parent failed_resumable
 	//    (prep checkpointed first, so the failure is past the first node).
-	p1, _ := newTestPrinter(cli.OutputHuman)
+	p1, _ := clitest.NewTestPrinter(cli.OutputHuman)
 	err := cli.RunRun(context.Background(), cli.RunOptions{
 		File:     parentPath,
 		StoreDir: storeDir,
@@ -85,7 +86,7 @@ workflow parent:
 	if err := os.Remove(marker); err != nil {
 		t.Fatalf("remove marker: %v", err)
 	}
-	p2, _ := newTestPrinter(cli.OutputHuman)
+	p2, _ := clitest.NewTestPrinter(cli.OutputHuman)
 	if err := cli.RunResumeWithFile(context.Background(), parentPath, cli.ResumeOptions{
 		RunID:    "subbot-resume-1",
 		StoreDir: storeDir,

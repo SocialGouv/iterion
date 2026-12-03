@@ -8,6 +8,7 @@ import (
 
 	"github.com/SocialGouv/iterion/pkg/claw/pkg/api"
 
+	"github.com/SocialGouv/iterion/internal/enginefixture"
 	"github.com/SocialGouv/iterion/pkg/backend/compatgw"
 	"github.com/SocialGouv/iterion/pkg/backend/delegate"
 	"github.com/SocialGouv/iterion/pkg/backend/model"
@@ -75,7 +76,7 @@ func TestAGatewayNodesProvenanceReachesThePersistedOutput(t *testing.T) {
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			wf := compileBotText(t, c.bot)
+			wf := enginefixture.CompileBotText(t, c.bot)
 			ws := t.TempDir()
 			reg := model.NewRegistry()
 			mock := &askMock{scripts: c.scripts}

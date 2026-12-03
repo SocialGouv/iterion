@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/internal/gittest"
 	"github.com/SocialGouv/iterion/pkg/dsl/expr"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
@@ -27,7 +28,7 @@ import (
 // report, as the engine does: outputs.lot_verify.<field> and the bot's vars.
 func lotGateHolds(t *testing.T, field string, report map[string]any) bool {
 	t.Helper()
-	cr := ir.Compile(parseBotUnit("modernize/main.bot").File)
+	cr := ir.Compile(catalogtest.ParseBotUnit("modernize/main.bot").File)
 	if cr.Workflow == nil {
 		t.Fatal("modernize/main.bot does not compile")
 	}

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 )
 
@@ -25,15 +26,11 @@ import (
 // resolver; the second holds the seven prompts to ONE text, so the block
 // cannot be dropped from one bundle while six keep it.
 
-// planRevisePromptNode is the node this pair is about, and the edge target
-// whose incoming `with` mappings build its input.
-const planRevisePromptNode = "plan_revise"
-
 // TestThePlanRevisePromptsAreOneText is the drift guard the typed field buys:
 // the per-bundle difference lives entirely in the plan_gate edge's
 // `mission_context` value, so the seven prompts themselves are ONE text. The
 // class is discovered from the compiled bundles rather than from
-// planPhaseBots — and the two sets are compared, so the hand-written contract
+// catalogtest.PlanPhaseBots — and the two sets are compared, so the hand-written contract
 // list cannot go stale on either side (a bundle that grows the phase without
 // joining the list, or a list naming a bundle that lost it).
 //
@@ -42,17 +39,17 @@ const planRevisePromptNode = "plan_revise"
 func TestThePlanRevisePromptsAreOneText(t *testing.T) {
 	bodies := map[string]string{}
 	for _, sw := range shippedWorkflows(t) {
-		if _, ok := sw.wf.Nodes[planRevisePromptNode]; !ok {
+		if _, ok := sw.wf.Nodes[catalogtest.PlanRevisePromptNode]; !ok {
 			continue
 		}
-		node, isLLM := sw.wf.Nodes[planRevisePromptNode].(ir.LLMNode)
+		node, isLLM := sw.wf.Nodes[catalogtest.PlanRevisePromptNode].(ir.LLMNode)
 		if !isLLM {
-			t.Errorf("%s%s is %T, not an LLM node — this class is about what a model reads", sw.prefix, planRevisePromptNode, sw.wf.Nodes[planRevisePromptNode])
+			t.Errorf("%s%s is %T, not an LLM node — this class is about what a model reads", sw.prefix, catalogtest.PlanRevisePromptNode, sw.wf.Nodes[catalogtest.PlanRevisePromptNode])
 			continue
 		}
 		usr := sw.wf.Prompts[node.GetLLMFields().UserPrompt]
 		if usr == nil {
-			t.Errorf("%s%s declares no user prompt — the half every value it shows renders in", sw.prefix, planRevisePromptNode)
+			t.Errorf("%s%s declares no user prompt — the half every value it shows renders in", sw.prefix, catalogtest.PlanRevisePromptNode)
 			continue
 		}
 		bodies[sw.prefix] = usr.Body
@@ -64,14 +61,14 @@ func TestThePlanRevisePromptsAreOneText(t *testing.T) {
 		discovered = append(discovered, strings.TrimSuffix(prefix, "/"))
 	}
 	sort.Strings(discovered)
-	declared := slices.Clone(planPhaseBots)
+	declared := slices.Clone(catalogtest.PlanPhaseBots)
 	sort.Strings(declared)
 	if !slices.Equal(discovered, declared) {
 		t.Errorf("the bundles carrying a %q node are %v, planPhaseBots says %v — one of the two is stale, and every guard keyed on the list answers for the wrong set until they agree",
-			planRevisePromptNode, discovered, declared)
+			catalogtest.PlanRevisePromptNode, discovered, declared)
 	}
 	if len(bodies) < 2 {
-		t.Fatalf("only %d %q prompt(s) found: a drift guard over fewer than two texts proves nothing", len(bodies), planRevisePromptNode)
+		t.Fatalf("only %d %q prompt(s) found: a drift guard over fewer than two texts proves nothing", len(bodies), catalogtest.PlanRevisePromptNode)
 	}
 
 	// One text, byte for byte. The reference is the lexicographically first
@@ -87,13 +84,13 @@ func TestThePlanRevisePromptsAreOneText(t *testing.T) {
 			continue
 		}
 		t.Errorf("%s%s's user prompt is not %s%s's, byte for byte — the seven are ONE text so the mission block is provable for all of them from one reading; the per-bundle difference belongs in the plan_gate edge's mission_context value.\n%s",
-			prefix, planRevisePromptNode, ref, planRevisePromptNode, firstDivergence(bodies[ref], bodies[prefix]))
+			prefix, catalogtest.PlanRevisePromptNode, ref, catalogtest.PlanRevisePromptNode, firstDivergence(bodies[ref], bodies[prefix]))
 	}
 
 	// And the one text carries the mission block: a drift guard over seven
 	// identical prompts stays green if all seven drop it together.
 	if n := strings.Count(bodies[ref], "{{input.mission_context}}"); n != 1 {
-		t.Errorf("the shared %q prompt renders {{input.mission_context}} %d time(s), want exactly 1 — without it the typed field is plumbing that delivers nothing, and the seven agree on a prompt that loses the mission", planRevisePromptNode, n)
+		t.Errorf("the shared %q prompt renders {{input.mission_context}} %d time(s), want exactly 1 — without it the typed field is plumbing that delivers nothing, and the seven agree on a prompt that loses the mission", catalogtest.PlanRevisePromptNode, n)
 	}
 }
 

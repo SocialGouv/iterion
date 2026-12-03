@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/backend/toolcatalog"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 )
@@ -232,7 +233,7 @@ func TestNoShippedWorkflowDeclaresReadonlyWithAWritingTool(t *testing.T) {
 	var offenders []string
 	nodes, readonlyNodes, writerNodes := 0, 0, 0
 	for _, path := range paths {
-		wf := compileBotFile(t, path)
+		wf := catalogtest.CompileBotFile(t, path)
 		ids := make([]string, 0, len(wf.Nodes))
 		for id := range wf.Nodes {
 			ids = append(ids, id)
@@ -517,9 +518,9 @@ func TestEveryDroppedReadonlyCommentStatesWhatWentWithTheFlag(t *testing.T) {
 // `default_backend:` says, so a classification that read `auto` as the route
 // would judge this catalogue on a route no run takes.
 func resolvedBackend(llm ir.LLMNode, defaultBackend string) string {
-	b := strings.TrimSpace(ir.ExpandWithDefault(llm.GetLLMFields().Backend, authoredDefaults))
+	b := strings.TrimSpace(ir.ExpandWithDefault(llm.GetLLMFields().Backend, catalogtest.AuthoredDefaults))
 	if ir.BackendFallsThrough(b) {
-		b = strings.TrimSpace(ir.ExpandWithDefault(defaultBackend, authoredDefaults))
+		b = strings.TrimSpace(ir.ExpandWithDefault(defaultBackend, catalogtest.AuthoredDefaults))
 	}
 	return b
 }

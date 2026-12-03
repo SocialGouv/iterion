@@ -3,6 +3,7 @@ package runtime
 import (
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/backend/delegate"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 )
@@ -37,7 +38,7 @@ func TestACodexRouteBoundsOnlyTheNamesItsSandboxReads(t *testing.T) {
 			tools := []string{name}
 			sandboxed := delegate.CodexDeclaredListIsReadOnly(tools, true)
 			node := &ir.AgentNode{BaseNode: ir.BaseNode{ID: "a"}, LLMFields: ir.LLMFields{Backend: "codex"}, Tools: tools}
-			reason := ToolSurfaceWriteReason(node, "", authoredDefaults)
+			reason := ToolSurfaceWriteReason(node, "", catalogtest.AuthoredDefaults)
 			if sandboxed != (reason == "") {
 				t.Fatalf("tools: [%s] on codex: the delegate's sandbox is read-only=%v while the boundary question answers %q — one list, two readings, and the engine's is the one the catalogue guard trusts", name, sandboxed, reason)
 			}
@@ -58,11 +59,11 @@ func TestACodexRouteBoundsOnlyTheNamesItsSandboxReads(t *testing.T) {
 		Tools:     []string{"read_file"},
 		Fallbacks: []ir.Fallback{{Name: "rescue", Backend: "codex"}},
 	}
-	if got := ToolSurfaceWriteReason(withRoute, "", authoredDefaults); got != "" {
+	if got := ToolSurfaceWriteReason(withRoute, "", catalogtest.AuthoredDefaults); got != "" {
 		t.Errorf("a codex node declaring a name codex reads, with a codex route, holds its list on both: got %q", got)
 	}
 	withRoute.Tools = []string{"tree"}
-	if got := ToolSurfaceWriteReason(withRoute, "", authoredDefaults); got != noBound {
+	if got := ToolSurfaceWriteReason(withRoute, "", catalogtest.AuthoredDefaults); got != noBound {
 		t.Errorf("the same two routes with a name codex does not read: got %q, want %q", got, noBound)
 	}
 	// A list declared EMPTY keeps the verdict an undeclared one reaches — the
@@ -73,7 +74,7 @@ func TestACodexRouteBoundsOnlyTheNamesItsSandboxReads(t *testing.T) {
 	if !delegate.CodexDeclaredListIsReadOnly([]string{}, true) {
 		t.Fatal("precondition: codex sandboxes a declared-empty list read-only")
 	}
-	if got := ToolSurfaceWriteReason(declaredEmpty, "", authoredDefaults); got == "" {
+	if got := ToolSurfaceWriteReason(declaredEmpty, "", catalogtest.AuthoredDefaults); got == "" {
 		t.Error("`tools: []` on codex must keep the verdict an undeclared list reaches: the sandbox is read-only, and the appends it cannot see are why that is no proof")
 	}
 }

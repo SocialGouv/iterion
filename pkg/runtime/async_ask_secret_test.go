@@ -11,6 +11,7 @@ import (
 
 	"github.com/SocialGouv/iterion/pkg/claw/pkg/api"
 
+	"github.com/SocialGouv/iterion/internal/enginefixture"
 	"github.com/SocialGouv/iterion/pkg/backend/delegate"
 	"github.com/SocialGouv/iterion/pkg/backend/model"
 	"github.com/SocialGouv/iterion/pkg/backend/secretguard"
@@ -55,7 +56,7 @@ func TestAnAsyncQuestionIsScrubbedInTheEventLog(t *testing.T) {
 		{"placeholder", "Is the hook key __ITERION_SECRET_hook_key__ still valid?"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			wf := compileBotText(t, asyncAskBot)
+			wf := enginefixture.CompileBotText(t, asyncAskBot)
 			ws := t.TempDir()
 			guard := secretguard.New([]secretguard.Secret{{Name: "hook_key", Value: key}}, secretguard.DefaultConfig())
 			in, _ := json.Marshal(map[string]any{"question": c.question})

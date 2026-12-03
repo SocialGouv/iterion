@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/enginefixture"
 	"github.com/SocialGouv/iterion/pkg/backend/model"
 	"github.com/SocialGouv/iterion/pkg/backend/secretguard"
 	"github.com/SocialGouv/iterion/pkg/store"
@@ -46,7 +47,7 @@ workflow w:
 // its fields.
 func TestAHumanGatesInstructionsAreScrubbedInTheEventLog(t *testing.T) {
 	const secret = "hunter2-9f8e7d6c5b4a"
-	wf := compileBotText(t, humanGateInstructionsBot)
+	wf := enginefixture.CompileBotText(t, humanGateInstructionsBot)
 	ws := t.TempDir()
 	if err := os.WriteFile(filepath.Join(ws, "creds.txt"), []byte("db_password: "+secret+"\n"), 0o600); err != nil {
 		t.Fatal(err)

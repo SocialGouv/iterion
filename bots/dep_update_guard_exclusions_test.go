@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 )
 
@@ -30,7 +31,7 @@ import (
 // assertion reddens); drop its mapping from one audited edge into
 // post_feedback (the edge assertion reddens, naming that edge).
 func TestDepUpdateGuardExcludedFindingsReachEveryAuditedVerdict(t *testing.T) {
-	cr := ir.Compile(parseBotUnit(depUpdateGuardBot).File)
+	cr := ir.Compile(catalogtest.ParseBotUnit(depUpdateGuardBot).File)
 	if cr.Workflow == nil {
 		t.Fatal("compile produced no Workflow")
 	}

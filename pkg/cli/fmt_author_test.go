@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/clifixture"
 	"github.com/SocialGouv/iterion/pkg/bundle"
 	"github.com/SocialGouv/iterion/pkg/dsl/ast"
 	"github.com/SocialGouv/iterion/pkg/dsl/author"
@@ -38,7 +39,7 @@ const settledDoc = "dsl: 2\nprompts:\n  spaced: |\n\n\n      Indented and surrou
 // --check.
 func TestFmtToBotWritesTheBotADocumentStandsFor(t *testing.T) {
 	inTempWorkspace(t)
-	doc := writeBot(t, "d/hello.bot.yaml", authorHelloDoc)
+	doc := clifixture.WriteBot(t, "d/hello.bot.yaml", authorHelloDoc)
 	bot := "d/hello.bot"
 	jp, _ := jsonPrinter()
 	res, err := RunFmt(t.Context(), FmtOptions{Paths: []string{doc}, To: "bot", Check: true, Printer: jp})
@@ -113,7 +114,7 @@ func TestFmtToBotWritesTheBotADocumentStandsFor(t *testing.T) {
 func TestFmtForceSaysWhatTheFileItReplacesCarried(t *testing.T) {
 	inTempWorkspace(t)
 	jp, _ := jsonPrinter()
-	bot := writeBot(t, "d/x.bot", "## owner: jo\n## tags: [x]\n\n# Why this bot exists.\ndsl: 2\n\nagent hello:\n  model: \"m\" # trailing\n  system: \"Say hello.\"\n\nworkflow hello:\n  entry: hello\n\n  hello -> done\n")
+	bot := clifixture.WriteBot(t, "d/x.bot", "## owner: jo\n## tags: [x]\n\n# Why this bot exists.\ndsl: 2\n\nagent hello:\n  model: \"m\" # trailing\n  system: \"Say hello.\"\n\nworkflow hello:\n  entry: hello\n\n  hello -> done\n")
 	if _, err := RunFmt(t.Context(), FmtOptions{Paths: []string{bot}, To: "yaml", Printer: jp}); err != nil {
 		t.Fatalf("--to yaml: %v", err)
 	}
@@ -169,7 +170,7 @@ func TestFmtForceSaysWhatTheFileItReplacesCarried(t *testing.T) {
 	// A frontmatter is compared by key: the writer spells it its own way, so
 	// a value the document carries (the quoted description) is not lost, and
 	// a key it does not carry (the tags) is named.
-	fm := writeBot(t, "f/y.bot", "## ---\n## name: hello\n## description: \"Says hello\"\n## tags:\n##   - a\n##   - b\n## ---\n\n# kept nowhere\ndsl: 2\n\nagent hello:\n  model: \"m\"\n  system: \"Say hello.\"\n\nworkflow hello:\n  entry: hello\n\n  hello -> done\n")
+	fm := clifixture.WriteBot(t, "f/y.bot", "## ---\n## name: hello\n## description: \"Says hello\"\n## tags:\n##   - a\n##   - b\n## ---\n\n# kept nowhere\ndsl: 2\n\nagent hello:\n  model: \"m\"\n  system: \"Say hello.\"\n\nworkflow hello:\n  entry: hello\n\n  hello -> done\n")
 	if _, err := RunFmt(t.Context(), FmtOptions{Paths: []string{fm}, To: "yaml", Printer: jp}); err != nil {
 		t.Fatalf("--to yaml of a .bot with a frontmatter: %v", err)
 	}
@@ -202,7 +203,7 @@ func TestFmtForceSaysWhatTheFileItReplacesCarried(t *testing.T) {
 
 	// The block's own YAML comments are named — the writer keeps none — and a
 	// key written twice is one key, as the catalogue reads it.
-	fm2 := writeBot(t, "g/z.bot", "## ---\n## # owned by team-x: do not rename\n## name: old\n## name: hello # the public name\n## description: Says hello\n## ---\n\ndsl: 2\n\nagent hello:\n  model: \"m\"\n  system: \"Say hello.\"\n\nworkflow hello:\n  entry: hello\n\n  hello -> done\n")
+	fm2 := clifixture.WriteBot(t, "g/z.bot", "## ---\n## # owned by team-x: do not rename\n## name: old\n## name: hello # the public name\n## description: Says hello\n## ---\n\ndsl: 2\n\nagent hello:\n  model: \"m\"\n  system: \"Say hello.\"\n\nworkflow hello:\n  entry: hello\n\n  hello -> done\n")
 	if _, err := RunFmt(t.Context(), FmtOptions{Paths: []string{fm2}, To: "yaml", Printer: jp}); err != nil {
 		t.Fatalf("--to yaml of a .bot whose frontmatter carries comments: %v", err)
 	}
@@ -217,7 +218,7 @@ func TestFmtForceSaysWhatTheFileItReplacesCarried(t *testing.T) {
 
 	// A block that is not one document — a `...` ends the first — is compared
 	// line by line: what follows the end marker is named, never dropped.
-	fm3 := writeBot(t, "h/w.bot", "## ---\n## name: hello\n## ...\n## owner: team-x\n## ---\n\ndsl: 2\n\nagent hello:\n  model: \"m\"\n  system: \"Say hello.\"\n\nworkflow hello:\n  entry: hello\n\n  hello -> done\n")
+	fm3 := clifixture.WriteBot(t, "h/w.bot", "## ---\n## name: hello\n## ...\n## owner: team-x\n## ---\n\ndsl: 2\n\nagent hello:\n  model: \"m\"\n  system: \"Say hello.\"\n\nworkflow hello:\n  entry: hello\n\n  hello -> done\n")
 	if _, err := RunFmt(t.Context(), FmtOptions{Paths: []string{fm3}, To: "yaml", Printer: jp}); err != nil {
 		t.Fatalf("--to yaml of a .bot whose frontmatter holds an end marker: %v", err)
 	}
@@ -232,8 +233,8 @@ func TestFmtForceSaysWhatTheFileItReplacesCarried(t *testing.T) {
 
 	// A .bot the parser only recovers on is replaced uncounted, and says so:
 	// what it carries past the error cannot be listed.
-	doc2 := writeBot(t, "k/v.bot.yaml", authorHelloDoc)
-	writeBot(t, "k/v.bot", "# keep me\ndsl: 2\n\nagent hello:\n  model: \"m\n# after the error\n")
+	doc2 := clifixture.WriteBot(t, "k/v.bot.yaml", authorHelloDoc)
+	clifixture.WriteBot(t, "k/v.bot", "# keep me\ndsl: 2\n\nagent hello:\n  model: \"m\n# after the error\n")
 	res, err = RunFmt(t.Context(), FmtOptions{Paths: []string{doc2}, To: "bot", Force: true, Printer: jp})
 	if err != nil || !said(res, "k/v.bot: --force replaces it whole — it does not parse as a .bot") {
 		t.Fatalf("--force over a .bot that does not parse said nothing of what it replaced: %v %q", err, res.Notices)
@@ -247,7 +248,7 @@ func TestFmtForceSaysWhatTheFileItReplacesCarried(t *testing.T) {
 func TestFmtToBotRefusesADocumentWithNoWrittenForm(t *testing.T) {
 	inTempWorkspace(t)
 	desc := strings.Repeat("    a line of the description\n", 40)
-	doc := writeBot(t, "e/long.bot.yaml", "dsl: 1\ncatalog:\n  name: probe\n  description: |\n"+desc+
+	doc := clifixture.WriteBot(t, "e/long.bot.yaml", "dsl: 1\ncatalog:\n  name: probe\n  description: |\n"+desc+
 		"nodes:\n  - tool: t\n    command: \"printf `x` \\\"y\\\"\"\n    output: out\nschemas:\n  out:\n    ok: bool\nworkflow:\n  name: w\n  entry: t\n  edges:\n    - t -> done\n")
 	jp, _ := jsonPrinter()
 	res, err := RunFmt(t.Context(), FmtOptions{Paths: []string{doc}, To: "bot", Printer: jp})
@@ -266,7 +267,7 @@ func TestFmtToBotRefusesADocumentWithNoWrittenForm(t *testing.T) {
 // the name the command was given.
 func TestFmtRefusesToSettleADocumentsPromptBody(t *testing.T) {
 	inTempWorkspace(t)
-	doc := writeBot(t, "s/settled.bot.yaml", settledDoc)
+	doc := clifixture.WriteBot(t, "s/settled.bot.yaml", settledDoc)
 	jp, _ := jsonPrinter()
 	res, err := RunFmt(t.Context(), FmtOptions{Paths: []string{doc}, Printer: jp})
 	if !errors.Is(err, ErrFmtRefused) || len(res.Refused) != 1 || !strings.Contains(res.Refused[0], "E053") || !strings.Contains(res.Refused[0], "otherwise") {
@@ -297,7 +298,7 @@ func TestFmtRefusesToSettleADocumentsPromptBody(t *testing.T) {
 // conversion: the .bot is still written, the value as YAML read it.
 func TestFmtToBotSaysTheCommentsItDoesNotCarry(t *testing.T) {
 	inTempWorkspace(t)
-	doc := writeBot(t, "c/x.bot.yaml", "# a draft\ndsl: 2\nnodes:\n  - tool: status\n    command: echo \"see #123\"\nworkflow:\n  name: w\n  entry: status\n  edges:\n    - status -> done\n")
+	doc := clifixture.WriteBot(t, "c/x.bot.yaml", "# a draft\ndsl: 2\nnodes:\n  - tool: status\n    command: echo \"see #123\"\nworkflow:\n  name: w\n  entry: status\n  edges:\n    - status -> done\n")
 	jp, _ := jsonPrinter()
 	res, err := RunFmt(t.Context(), FmtOptions{Paths: []string{doc}, To: "bot", Printer: jp})
 	if err != nil {
@@ -313,12 +314,12 @@ func TestFmtToBotSaysTheCommentsItDoesNotCarry(t *testing.T) {
 	}
 	// The comment a ` #` started is named before the one written under it,
 	// which yaml.v3 hangs on the key.
-	under := writeBot(t, "u/x.bot.yaml", "dsl: 2\nnodes:\n  - tool: status\n    command: echo \"see #123\"\n    # retries are handled by the caller\nworkflow:\n  name: w\n  entry: status\n  edges:\n    - status -> done\n")
+	under := clifixture.WriteBot(t, "u/x.bot.yaml", "dsl: 2\nnodes:\n  - tool: status\n    command: echo \"see #123\"\n    # retries are handled by the caller\nworkflow:\n  name: w\n  entry: status\n  edges:\n    - status -> done\n")
 	res, err = RunFmt(t.Context(), FmtOptions{Paths: []string{under}, To: "bot", Printer: jp})
 	if err != nil || !strings.Contains(strings.Join(res.Notices, "\n"), under+": 2 YAML comment line(s) are not carried into the .bot (the first: #123\")") {
 		t.Fatalf("the note does not name first the comment the ` #` started: %v %q", err, res.Notices)
 	}
-	plain := writeBot(t, "p/x.bot.yaml", "dsl: 2\nnodes:\n  - tool: status\n    command: echo ready\nworkflow:\n  name: w\n  entry: status\n  edges:\n    - status -> done\n")
+	plain := clifixture.WriteBot(t, "p/x.bot.yaml", "dsl: 2\nnodes:\n  - tool: status\n    command: echo ready\nworkflow:\n  name: w\n  entry: status\n  edges:\n    - status -> done\n")
 	res, err = RunFmt(t.Context(), FmtOptions{Paths: []string{plain}, To: "bot", Printer: jp})
 	if err != nil || len(res.Notices) != 0 {
 		t.Fatalf("a document without a comment: %v, notices %q — want none", err, res.Notices)
@@ -335,12 +336,12 @@ func TestFmtKeepsADocumentsOwnBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	withBytes := "\ufeff" + strings.ReplaceAll(string(canonical), "\n", "\r\n")
-	doc := writeBot(t, "b/hello.bot.yaml", withBytes)
+	doc := clifixture.WriteBot(t, "b/hello.bot.yaml", withBytes)
 	jp, _ := jsonPrinter()
 	if _, err := RunFmt(t.Context(), FmtOptions{Paths: []string{doc}, Check: true, Printer: jp}); err != nil {
 		t.Fatalf("--check on a canonical document with a BOM and CRLF: %v", err)
 	}
-	loose := writeBot(t, "b/loose.bot.yaml", "\ufeff"+strings.ReplaceAll(looseHelloDoc, "\n", "\r\n"))
+	loose := clifixture.WriteBot(t, "b/loose.bot.yaml", "\ufeff"+strings.ReplaceAll(looseHelloDoc, "\n", "\r\n"))
 	if _, err := RunFmt(t.Context(), FmtOptions{Paths: []string{loose}, Printer: jp}); err != nil {
 		t.Fatalf("fmt: %v", err)
 	}
@@ -356,7 +357,7 @@ func TestFmtKeepsADocumentsOwnBytes(t *testing.T) {
 func TestFmtToYamlWritesTheDocumentOfABot(t *testing.T) {
 	inTempWorkspace(t)
 	botText := "## ---\n## name: probe\n## owner: jo\n## ---\n\nprompt ask:\n  Say hello.\n\n## the agent\nagent hello:\n  model: \"m\"\n  system: ask\n\nworkflow hello:\n  entry: hello\n  hello -> done\n"
-	bot := writeBot(t, "y/hello.bot", botText)
+	bot := clifixture.WriteBot(t, "y/hello.bot", botText)
 	jp, _ := jsonPrinter()
 	res, err := RunFmt(t.Context(), FmtOptions{Paths: []string{bot}, To: "yaml", Printer: jp})
 	if err != nil {
@@ -387,7 +388,7 @@ func TestFmtToYamlWritesTheDocumentOfABot(t *testing.T) {
 		t.Fatalf("a document that carries a catalog was said not to: %q", res.Notices)
 	}
 
-	broken := writeBot(t, "y/broken.bot", "agent :\n  model\n")
+	broken := clifixture.WriteBot(t, "y/broken.bot", "agent :\n  model\n")
 	res, err = RunFmt(t.Context(), FmtOptions{Paths: []string{broken}, To: "yaml", Force: true, Printer: jp})
 	if !errors.Is(err, ErrFmtRefused) || len(res.Refused) != 1 || !strings.Contains(res.Refused[0], "does not parse") {
 		t.Fatalf("a .bot that does not parse was converted: %v %v", err, res.Refused)
@@ -410,7 +411,7 @@ func TestFmtToYamlWritesTheDocumentOfABot(t *testing.T) {
 func TestFmtToYamlWritesADocumentThatReadsBack(t *testing.T) {
 	inTempWorkspace(t)
 	botText := "dsl: 2\n\nvars:\n  ratio: float = 01.5\n  n: int = 010\n\nagent a:\n  model: \"m\"\n\nworkflow w:\n  entry: a\n\n  a -> done\n"
-	bot := writeBot(t, "r/numbers.bot", botText)
+	bot := clifixture.WriteBot(t, "r/numbers.bot", botText)
 	jp, _ := jsonPrinter()
 	if _, err := RunFmt(t.Context(), FmtOptions{Paths: []string{bot}, To: "yaml", Printer: jp}); err != nil {
 		t.Fatalf("--to yaml: %v", err)
@@ -440,7 +441,7 @@ func TestFmtToYamlWritesADocumentThatReadsBack(t *testing.T) {
 		"r/lib/reordered.bot": "dsl: 2\n\nschema z:\n  ok: bool\n\nschema a:\n  ok: bool\n\nprompt z:\n  Zeta.\n\nprompt a:\n  Alpha.\n\ntool z:\n  command: \"zeta\"\n\ntool a:\n  command: \"alpha\"\n",
 		"r/merge.bot":         "dsl: 2\n\ntool c:\n  action: forgejo.issue.comment\n  connection: \"forge-main\"\n  params:\n    \"<<\": \"x\"\n\nworkflow w:\n  entry: c\n\n  c -> done\n",
 	} {
-		frag := writeBot(t, path, text)
+		frag := clifixture.WriteBot(t, path, text)
 		if _, err := RunFmt(t.Context(), FmtOptions{Paths: []string{frag}, To: "yaml", Printer: jp}); err != nil {
 			t.Fatalf("--to yaml %s: %v", path, err)
 		}
@@ -451,8 +452,8 @@ func TestFmtToYamlWritesADocumentThatReadsBack(t *testing.T) {
 	// A prompt that includes a file resolves it beside the .bot, a file on
 	// disk: the proof reads the document back where the .bot is, not under
 	// the document's own name, which nothing has written yet.
-	writeBot(t, "r/rules.md", "Be brief.\n")
-	inc := writeBot(t, "r/include.bot", "dsl: 2\n\nprompt ask:\n  Say hello. {{include \"rules.md\"}}\n\nagent a:\n  model: \"m\"\n  system: ask\n\nworkflow w:\n  entry: a\n\n  a -> done\n")
+	clifixture.WriteBot(t, "r/rules.md", "Be brief.\n")
+	inc := clifixture.WriteBot(t, "r/include.bot", "dsl: 2\n\nprompt ask:\n  Say hello. {{include \"rules.md\"}}\n\nagent a:\n  model: \"m\"\n  system: ask\n\nworkflow w:\n  entry: a\n\n  a -> done\n")
 	if res, err := RunFmt(t.Context(), FmtOptions{Paths: []string{inc}, To: "yaml", Printer: jp}); err != nil {
 		t.Fatalf("--to yaml of a .bot whose prompt includes a file beside it: %v %q", err, res.Refused)
 	}
@@ -472,7 +473,7 @@ func TestFmtToYamlWritesADocumentThatReadsBack(t *testing.T) {
 	} {
 		written := tc.written
 		writeDocument = func(*ast.File) ([]byte, error) { return []byte(written), nil }
-		other := writeBot(t, "r/other.bot", tc.bot)
+		other := clifixture.WriteBot(t, "r/other.bot", tc.bot)
 		res, err := RunFmt(t.Context(), FmtOptions{Paths: []string{other}, To: "yaml", Printer: jp})
 		if !errors.Is(err, ErrFmtRefused) || len(res.Refused) != 1 || !strings.Contains(res.Refused[0], tc.want) {
 			t.Fatalf("a document the proof must refuse was converted: %v %q, want %q\n--- written:\n%s", err, res.Refused, tc.want, written)
@@ -489,7 +490,7 @@ func TestFmtToYamlWritesADocumentThatReadsBack(t *testing.T) {
 // still writes the document it proved.
 func TestFmtToYamlAcceptsAFragmentReadBackWithReorderedDeclarations(t *testing.T) {
 	inTempWorkspace(t)
-	bot := writeBot(t, "r/reordered.bot", "dsl: 2\n\nprompt z:\n  Zeta.\n\nprompt a:\n  Alpha.\n\nschema z:\n  ok: bool\n\nschema a:\n  ok: bool\n")
+	bot := clifixture.WriteBot(t, "r/reordered.bot", "dsl: 2\n\nprompt z:\n  Zeta.\n\nprompt a:\n  Alpha.\n\nschema z:\n  ok: bool\n\nschema a:\n  ok: bool\n")
 	written := "dsl: 2\nschemas:\n  a:\n    ok: bool\n  z:\n    ok: bool\nprompts:\n  a: Alpha.\n  z: Zeta.\n"
 	defer func(w func(*ast.File) ([]byte, error)) { writeDocument = w }(writeDocument)
 	writeDocument = func(*ast.File) ([]byte, error) { return []byte(written), nil }
@@ -552,13 +553,13 @@ func TestFmtToYamlRefusesAFragmentReadBackWhoseOrderChangesTheProgram(t *testing
 		t.Run(tc.name, func(t *testing.T) {
 			inTempWorkspace(t)
 			for _, dir := range []string{"original", "reordered"} {
-				writeBot(t, dir+"/main.bot", tc.main)
+				clifixture.WriteBot(t, dir+"/main.bot", tc.main)
 				for path, text := range tc.extra {
-					writeBot(t, dir+"/"+path, text)
+					clifixture.WriteBot(t, dir+"/"+path, text)
 				}
 			}
-			fragment := writeBot(t, "original/lib/fragment.bot", tc.original)
-			writeBot(t, "reordered/lib/fragment.bot", tc.reordered)
+			fragment := clifixture.WriteBot(t, "original/lib/fragment.bot", tc.original)
+			clifixture.WriteBot(t, "reordered/lib/fragment.bot", tc.reordered)
 			a := ir.Compile(unittest.Whole(unit.LoadDir("original/main.bot")).Merged)
 			b := ir.Compile(unittest.Whole(unit.LoadDir("reordered/main.bot")).Merged)
 			if why := ir.SameProgram(a, b); why == "" || !strings.Contains(why, tc.want) {
@@ -612,7 +613,7 @@ func TestFmtToYamlCarriesTheCatalogTheCatalogReaderReads(t *testing.T) {
 		"the four, and more":      {"## ---\n## name: probe\n## owner: jo\n## ---\n", true, "carries no `catalog:`", "1 key(s) of the frontmatter are not carried by `catalog:` (owner)"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			bot := writeBot(t, "c/"+strings.ReplaceAll(name, " ", "_")+".bot", tc.head+body)
+			bot := clifixture.WriteBot(t, "c/"+strings.ReplaceAll(name, " ", "_")+".bot", tc.head+body)
 			jp, _ := jsonPrinter()
 			res, err := RunFmt(t.Context(), FmtOptions{Paths: []string{bot}, To: "yaml", Printer: jp})
 			if err != nil {
@@ -657,7 +658,7 @@ func TestFmtToYamlCountsTheLinesOfABlockTheDocumentDoesNotCarry(t *testing.T) {
 		"carried, a control": {"## ---\n## name: probe\n## ---\n", "1 comment line(s) are not represented"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			bot := writeBot(t, "l/"+strings.ReplaceAll(name, " ", "_")+".bot", tc.head+body)
+			bot := clifixture.WriteBot(t, "l/"+strings.ReplaceAll(name, " ", "_")+".bot", tc.head+body)
 			jp, _ := jsonPrinter()
 			res, err := RunFmt(t.Context(), FmtOptions{Paths: []string{bot}, To: "yaml", Printer: jp})
 			if err != nil {
@@ -684,8 +685,8 @@ func catalogIdentity(fm *bundle.Frontmatter) string {
 // said by --check — and the .bot beside it is formatted all the same.
 func TestFmtCanonicalisesADocumentInAWalk(t *testing.T) {
 	inTempWorkspace(t)
-	doc := writeBot(t, "w/hello.bot.yaml", looseHelloDoc)
-	bot := writeBot(t, "w/other.bot", looseBot)
+	doc := clifixture.WriteBot(t, "w/hello.bot.yaml", looseHelloDoc)
+	bot := clifixture.WriteBot(t, "w/other.bot", looseBot)
 	jp, _ := jsonPrinter()
 	if _, err := RunFmt(t.Context(), FmtOptions{Paths: []string{"w"}, Check: true, Printer: jp}); !errors.Is(err, ErrFmtWouldChange) {
 		t.Fatalf("--check on a loose document: %v, want ErrFmtWouldChange", err)
@@ -724,7 +725,7 @@ func TestFmtRewritesACommentedDocumentKeepingItsComments(t *testing.T) {
 		t.Fatal("the fixture no longer holds the sequence this test moves to the margin")
 	}
 	commented := "# keep me\n" + strings.Replace(loose, "  ask: Say hello.\n", "  ask: Say hello. # and me\n", 1) + "# the foot\n"
-	doc := writeBot(t, "k/hello.bot.yaml", commented)
+	doc := clifixture.WriteBot(t, "k/hello.bot.yaml", commented)
 	jp, _ := jsonPrinter()
 	res, err := RunFmt(t.Context(), FmtOptions{Paths: []string{"k"}, Printer: jp})
 	if err != nil || len(res.Refused) != 0 {
@@ -855,7 +856,7 @@ func TestFmtKeepsTheCommentsOfADocumentEndMarker(t *testing.T) {
 	} {
 		t.Run(tc.dir, func(t *testing.T) {
 			src := tc.body + tc.tail
-			doc := writeBot(t, tc.dir+"/end.bot.yaml", src)
+			doc := clifixture.WriteBot(t, tc.dir+"/end.bot.yaml", src)
 			jp, _ := jsonPrinter()
 			res, err := RunFmt(t.Context(), FmtOptions{Paths: []string{doc}, Printer: jp})
 			if err != nil || len(res.Refused) != 0 {
@@ -914,7 +915,7 @@ func TestFmtKeepsTheCommentsOfADocumentEndMarker(t *testing.T) {
 		{dir: "fcb", src: flowBareCloseHelloDoc, n: 2},
 	} {
 		t.Run(tc.dir+" is rewritten", func(t *testing.T) {
-			doc := writeBot(t, tc.dir+"/end.bot.yaml", tc.src)
+			doc := clifixture.WriteBot(t, tc.dir+"/end.bot.yaml", tc.src)
 			jp, _ := jsonPrinter()
 			res, err := RunFmt(t.Context(), FmtOptions{Paths: []string{doc}, Printer: jp})
 			if err != nil || len(res.Refused) != 0 {
@@ -955,7 +956,7 @@ func TestFmtKeepsTheCommentsOfADocumentEndMarker(t *testing.T) {
 		if src == looseHelloDoc {
 			t.Fatal("the fixture no longer holds the prompt this test rewrites")
 		}
-		doc := writeBot(t, "t/text.bot.yaml", src)
+		doc := clifixture.WriteBot(t, "t/text.bot.yaml", src)
 		jp, _ := jsonPrinter()
 		res, err := RunFmt(t.Context(), FmtOptions{Paths: []string{doc}, Printer: jp})
 		if err != nil || len(res.Refused) != 0 {
@@ -996,7 +997,7 @@ const headerCommentDoc = "dsl: 2\nworkflow:\n  name: hello\n  entry: run\n  edge
 // and `--check` is green afterwards.
 func TestFmtRewritesADocumentWhoseHeaderCommentOpensAgainstItsIndicators(t *testing.T) {
 	inTempWorkspace(t)
-	doc := writeBot(t, "hc/end.bot.yaml", headerCommentDoc)
+	doc := clifixture.WriteBot(t, "hc/end.bot.yaml", headerCommentDoc)
 	jp, _ := jsonPrinter()
 	res, err := RunFmt(t.Context(), FmtOptions{Paths: []string{doc}, Printer: jp})
 	if err != nil || len(res.Refused) != 0 {
@@ -1030,7 +1031,7 @@ func TestFmtRewritesADocumentWhoseHeaderCommentOpensAgainstItsIndicators(t *test
 func TestFmtForceCountsNoCommentInsideAPropertiedValue(t *testing.T) {
 	inTempWorkspace(t)
 	jp, _ := jsonPrinter()
-	bot := writeBot(t, "p/x.bot", looseBot)
+	bot := clifixture.WriteBot(t, "p/x.bot", looseBot)
 	carried := func(res FmtResult) string {
 		for _, n := range res.Notices {
 			if strings.Contains(n, "--force replaces it whole") {
@@ -1086,7 +1087,7 @@ func TestFmtForceCountsNoCommentInsideAPropertiedValue(t *testing.T) {
 func TestFmtForceCountsAMovedFlowCommentOnce(t *testing.T) {
 	inTempWorkspace(t)
 	jp, _ := jsonPrinter()
-	bot := writeBot(t, "p/x.bot", looseBot)
+	bot := clifixture.WriteBot(t, "p/x.bot", looseBot)
 	carried := func(res FmtResult) string {
 		for _, n := range res.Notices {
 			if strings.Contains(n, "--force replaces it whole") {
@@ -1124,8 +1125,8 @@ func TestFmtForceCountsAMovedFlowCommentOnce(t *testing.T) {
 // it are converted all the same.
 func TestFmtToRefusesADestinationThatIsNotAFile(t *testing.T) {
 	inTempWorkspace(t)
-	doc := writeBot(t, "r/taken.bot.yaml", authorHelloDoc)
-	other := writeBot(t, "r/free.bot.yaml", authorHelloDoc)
+	doc := clifixture.WriteBot(t, "r/taken.bot.yaml", authorHelloDoc)
+	other := clifixture.WriteBot(t, "r/free.bot.yaml", authorHelloDoc)
 	if err := os.MkdirAll("r/taken.bot", 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -1148,7 +1149,7 @@ func TestFmtToRefusesADestinationThatIsNotAFile(t *testing.T) {
 // fmt, the walks and `--to yaml` all read.
 func TestFmtToBotWritesADestinationFmtReadsBack(t *testing.T) {
 	inTempWorkspace(t)
-	doc := writeBot(t, "u/UPPER.BOT.YAML", authorHelloDoc)
+	doc := clifixture.WriteBot(t, "u/UPPER.BOT.YAML", authorHelloDoc)
 	jp, _ := jsonPrinter()
 	res, err := RunFmt(t.Context(), FmtOptions{Paths: []string{doc}, To: "bot", Printer: jp})
 	if err != nil {
@@ -1169,7 +1170,7 @@ func TestFmtToBotWritesADestinationFmtReadsBack(t *testing.T) {
 // parse carries the absolute path, the message does not repeat it.
 func TestFmtToNamesTheFileOnceInARefusal(t *testing.T) {
 	inTempWorkspace(t)
-	doc := writeBot(t, "o/bad.bot.yaml", "dsl: 2\nnodes: nope\n")
+	doc := clifixture.WriteBot(t, "o/bad.bot.yaml", "dsl: 2\nnodes: nope\n")
 	jp, _ := jsonPrinter()
 	res, err := RunFmt(t.Context(), FmtOptions{Paths: []string{doc}, To: "bot", Printer: jp})
 	if !errors.Is(err, ErrFmtRefused) || len(res.Refused) != 1 || !strings.HasPrefix(res.Refused[0], doc+": does not read: "+doc+":") || strings.Count(res.Refused[0], "bad.bot.yaml") != 2 {
@@ -1180,8 +1181,8 @@ func TestFmtToNamesTheFileOnceInARefusal(t *testing.T) {
 // --to takes named files of the kind the direction converts, and no baseline.
 func TestFmtToNeedsNamedFilesOfTheRightKind(t *testing.T) {
 	inTempWorkspace(t)
-	doc := writeBot(t, "n/hello.bot.yaml", authorHelloDoc)
-	bot := writeBot(t, "n/other.bot", looseBot)
+	doc := clifixture.WriteBot(t, "n/hello.bot.yaml", authorHelloDoc)
+	bot := clifixture.WriteBot(t, "n/other.bot", looseBot)
 	jp, _ := jsonPrinter()
 	if _, err := RunFmt(t.Context(), FmtOptions{Paths: []string{"n"}, To: "bot", Printer: jp}); !errors.Is(err, ErrFmtToNeedsFiles) {
 		t.Fatalf("--to on a directory: %v", err)
@@ -1204,7 +1205,7 @@ func TestFmtToNeedsNamedFilesOfTheRightKind(t *testing.T) {
 // it works on.
 func TestFixTakesNoDocument(t *testing.T) {
 	inTempWorkspace(t)
-	doc := writeBot(t, "f/hello.bot.yaml", authorHelloDoc)
+	doc := clifixture.WriteBot(t, "f/hello.bot.yaml", authorHelloDoc)
 	jp, _ := jsonPrinter()
 	_, err := RunFix(t.Context(), FixOptions{Paths: []string{doc}, Printer: jp})
 	if err == nil || !strings.Contains(err.Error(), "author document") || !strings.Contains(err.Error(), "fmt --to bot") {

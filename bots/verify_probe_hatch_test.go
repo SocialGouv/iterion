@@ -12,6 +12,7 @@ import (
 	"testing"
 	"unicode"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/internal/gittest"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 )
@@ -65,7 +66,7 @@ func discoverReusePrechecks(t *testing.T) []reusePrecheck {
 	declares := map[string]bool{}
 	matched := map[string]bool{}
 	for _, rel := range mains {
-		pr := parseBotUnit(rel)
+		pr := catalogtest.ParseBotUnit(rel)
 		if pr.File == nil {
 			continue
 		}

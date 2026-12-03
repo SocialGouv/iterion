@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SocialGouv/iterion/internal/enginefixture"
 	"github.com/SocialGouv/iterion/pkg/backend/delegate"
 	"github.com/SocialGouv/iterion/pkg/backend/model"
 	"github.com/SocialGouv/iterion/pkg/backend/permission"
@@ -93,17 +94,10 @@ func (s *stubExecutor) Execute(_ context.Context, node ir.Node, input map[string
 }
 
 // ---------------------------------------------------------------------------
-// tmpStore helper
+// tmpStore is enginefixture.TmpStore, named for this package's many fixtures
 // ---------------------------------------------------------------------------
 
-func tmpStore(t *testing.T) store.RunStore {
-	t.Helper()
-	s, err := store.New(t.TempDir())
-	if err != nil {
-		t.Fatalf("create store: %v", err)
-	}
-	return s
-}
+func tmpStore(t *testing.T) store.RunStore { return enginefixture.TmpStore(t) }
 
 // waitBranchFinished blocks until the given branch's branch_finished event is
 // durably recorded in the store, or a short deadline elapses. A branch the

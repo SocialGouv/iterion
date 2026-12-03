@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/enginefixture"
 	"github.com/SocialGouv/iterion/pkg/backend/model"
 	"github.com/SocialGouv/iterion/pkg/backend/recipe"
 	"github.com/SocialGouv/iterion/pkg/backend/secretguard"
@@ -66,7 +67,7 @@ func TestRunLogRedactsTheWorkspaceSnapshotDiagnostic(t *testing.T) {
 	const secret = "hunter2-9f8e7d6c5b4a"
 	const runID = "log-redact-snapshot"
 
-	wf := compileBotText(t, snapshotSecretBot)
+	wf := enginefixture.CompileBotText(t, snapshotSecretBot)
 	ws := t.TempDir()
 	if err := os.WriteFile(filepath.Join(ws, "creds.txt"), []byte("db_password: "+secret+"\n"), 0o600); err != nil {
 		t.Fatal(err)

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/astexpr"
 	"github.com/SocialGouv/iterion/pkg/internal/proc"
 )
 
@@ -390,7 +391,7 @@ func walkSeam(t *testing.T, root string, pkgs []string) (found []inContainerComm
 			ast.Inspect(f, func(n ast.Node) bool {
 				// A command line handed to the seam, however it is wrapped
 				// on the way (`wrap([]string{…})`, `append([]string{…}, …)`).
-				if call, ok := n.(*ast.CallExpr); ok && execSelectors[calleeName(call)] {
+				if call, ok := n.(*ast.CallExpr); ok && execSelectors[astexpr.CalleeName(call)] {
 					for _, arg := range call.Args {
 						ast.Inspect(arg, func(x ast.Node) bool {
 							argvLiteral(x)
@@ -447,18 +448,6 @@ func functionScripts(f *ast.File, name string) []string {
 		})
 	}
 	return out
-}
-
-// calleeName is the name a call resolves to by its syntax: the selector of a
-// method call, or the identifier of a plain one.
-func calleeName(call *ast.CallExpr) string {
-	switch fun := call.Fun.(type) {
-	case *ast.SelectorExpr:
-		return fun.Sel.Name
-	case *ast.Ident:
-		return fun.Name
-	}
-	return ""
 }
 
 // scriptText is the text an expression spells: a literal, a constant of this

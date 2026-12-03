@@ -1,6 +1,7 @@
 package bots
 
 import (
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"os"
 	"os/exec"
 	"regexp"
@@ -170,7 +171,7 @@ const productDocsBotPath = "product-docs/main.bot"
 // line is not: the prompt has several).
 func publishSystemPrompt(t *testing.T) string {
 	t.Helper()
-	src, err := botUnitSource(productDocsBotPath)
+	src, err := catalogtest.BotUnitSource(productDocsBotPath)
 	if err != nil {
 		t.Fatalf("read %s: %v", productDocsBotPath, err)
 	}

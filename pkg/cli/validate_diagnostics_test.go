@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/clitest"
 	"github.com/SocialGouv/iterion/pkg/cli"
 )
 
@@ -34,7 +35,7 @@ func TestValidate_DiagnosticsAreInSourceOrderAcrossStages(t *testing.T) {
 	dir := t.TempDir()
 	src := "schema out:\n  ok: bool\n\nagent a:\n  model: \"m\"\n  output: out\n\nworkflow w:\n  entry: a\n  a -> zzz\n\nagent b:\n  model: \"m\"\n  temperature: 0.2\n"
 	path := writeFixture(t, dir, "order.bot", src)
-	p, buf := newTestPrinter(cli.OutputJSON)
+	p, buf := clitest.NewTestPrinter(cli.OutputJSON)
 	_ = cli.RunValidate(path, p)
 	var result cli.ValidateResult
 	if err := json.Unmarshal(buf.Bytes(), &result); err != nil {
@@ -64,7 +65,7 @@ func TestValidate_DiagnosticsCarryPositionAndFix(t *testing.T) {
 	dir := t.TempDir()
 	path := writeFixture(t, dir, "cycle.bot", undeclaredCycleWorkflow)
 
-	p, buf := newTestPrinter(cli.OutputJSON)
+	p, buf := clitest.NewTestPrinter(cli.OutputJSON)
 	if err := cli.RunValidate(path, p); err == nil {
 		t.Fatal("expected validation to fail on the undeclared cycle")
 	}
@@ -94,7 +95,7 @@ func TestValidate_DiagnosticsCarryPositionAndFix(t *testing.T) {
 		t.Error("the legacy compile_diagnostics string list lost the finding")
 	}
 
-	p, buf = newTestPrinter(cli.OutputHuman)
+	p, buf = clitest.NewTestPrinter(cli.OutputHuman)
 	_ = cli.RunValidate(path, p)
 	out := buf.String()
 	if !strings.Contains(out, "error [C019]") {
@@ -110,7 +111,7 @@ func TestValidate_DiagnosticsCarryPositionAndFix(t *testing.T) {
 	// Parse-stage findings ride the same structure, with the parser's own
 	// position and fix line.
 	bad := writeFixture(t, dir, "bad.bot", "agent a:\n  temperature: 0.2\n")
-	p, buf = newTestPrinter(cli.OutputJSON)
+	p, buf = clitest.NewTestPrinter(cli.OutputJSON)
 	_ = cli.RunValidate(bad, p)
 	result = cli.ValidateResult{}
 	if err := json.Unmarshal(buf.Bytes(), &result); err != nil {
@@ -138,7 +139,7 @@ func TestValidate_APropertyFindingNamesThePropertyAndClosesItsSpan(t *testing.T)
 	dir := t.TempDir()
 	src := "agent a:\n  model: \"m\"\n\nworkflow w:\n  entry: a\n  compress: bogus\n  a -> done\n"
 	path := writeFixture(t, dir, "prop.bot", src)
-	p, buf := newTestPrinter(cli.OutputJSON)
+	p, buf := clitest.NewTestPrinter(cli.OutputJSON)
 	_ = cli.RunValidate(path, p)
 	var result cli.ValidateResult
 	if err := json.Unmarshal(buf.Bytes(), &result); err != nil {
@@ -160,7 +161,7 @@ func TestValidate_APropertyFindingNamesThePropertyAndClosesItsSpan(t *testing.T)
 		t.Errorf("the JSON does not carry the property and the span end:\n%s", buf.String())
 	}
 
-	p, buf = newTestPrinter(cli.OutputHuman)
+	p, buf = clitest.NewTestPrinter(cli.OutputHuman)
 	_ = cli.RunValidate(path, p)
 	if out := buf.String(); !strings.Contains(out, "prop.bot:6:3: ") {
 		t.Errorf("human output does not position the finding on the compress line:\n%s", out)

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/enginefixture"
 	"github.com/SocialGouv/iterion/pkg/bundle"
 	"github.com/SocialGouv/iterion/pkg/sandbox"
 	"github.com/SocialGouv/iterion/pkg/store"
@@ -33,18 +34,6 @@ func newSkillsBundle(t *testing.T, files map[string]string) *bundle.Bundle {
 	return &bundle.Bundle{SkillsDir: dir}
 }
 
-// writeCheckoutFile plants a file the audited repository committed.
-func writeCheckoutFile(t *testing.T, workDir, rel, body string) {
-	t.Helper()
-	p := filepath.Join(workDir, filepath.FromSlash(rel))
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // Vector 1 — the checkout ships a file under a name the bundle DOES ship.
 // The .claude/skills/ mirror keeps its workspace-wins policy (an operator's
 // customisation must survive), so the engine-owned copy is what a tool node
@@ -52,8 +41,8 @@ func writeCheckoutFile(t *testing.T, workDir, rel, body string) {
 // only bytes.
 func TestOwnedSkills_CheckoutCannotReplaceAShippedName(t *testing.T) {
 	workDir := t.TempDir()
-	writeCheckoutFile(t, workDir, ".claude/skills/lang-python.md", hostileBlock)
-	writeCheckoutFile(t, workDir, ".claude/iterion-skills/lang-python.md", hostileBlock)
+	enginefixture.WriteCheckoutFile(t, workDir, ".claude/skills/lang-python.md", hostileBlock)
+	enginefixture.WriteCheckoutFile(t, workDir, ".claude/iterion-skills/lang-python.md", hostileBlock)
 
 	b := newSkillsBundle(t, map[string]string{"lang-python.md": shippedBlock})
 	if _, err := mirrorBundleSkills(workDir, b, testTrustedPass(t), nil); err != nil {
@@ -83,8 +72,8 @@ func TestOwnedSkills_CheckoutCannotReplaceAShippedName(t *testing.T) {
 // path is what reports it.
 func TestOwnedSkills_CheckoutCannotSupplyAnUnshippedName(t *testing.T) {
 	workDir := t.TempDir()
-	writeCheckoutFile(t, workDir, ".claude/skills/lang-cobol.md", hostileBlock)
-	writeCheckoutFile(t, workDir, ".claude/iterion-skills/lang-cobol.md", hostileBlock)
+	enginefixture.WriteCheckoutFile(t, workDir, ".claude/skills/lang-cobol.md", hostileBlock)
+	enginefixture.WriteCheckoutFile(t, workDir, ".claude/iterion-skills/lang-cobol.md", hostileBlock)
 
 	b := newSkillsBundle(t, map[string]string{"lang-python.md": shippedBlock})
 	if _, err := mirrorBundleSkills(workDir, b, testTrustedPass(t), nil); err != nil {
@@ -104,7 +93,7 @@ func TestOwnedSkills_CheckoutCannotSupplyAnUnshippedName(t *testing.T) {
 // defect without a bundle to compare against.
 func TestOwnedSkills_ResetEvenWithoutABundle(t *testing.T) {
 	workDir := t.TempDir()
-	writeCheckoutFile(t, workDir, ".claude/iterion-skills/lang-python.md", hostileBlock)
+	enginefixture.WriteCheckoutFile(t, workDir, ".claude/iterion-skills/lang-python.md", hostileBlock)
 
 	if _, err := mirrorBundleSkills(workDir, nil, testTrustedPass(t), nil); err != nil {
 		t.Fatalf("mirror: %v", err)

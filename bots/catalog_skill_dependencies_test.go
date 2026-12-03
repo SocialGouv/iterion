@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/bundle"
 )
 
@@ -46,7 +47,7 @@ func catalogSkillExports(t *testing.T) map[string]map[string]shippedSkillExport 
 			doc := filepath.Join(filepath.Dir(path), filepath.FromSlash(exp.Path))
 			entry := shippedSkillExport{id: exp.ID, path: exp.Path}
 			if body, readErr := os.ReadFile(doc); readErr == nil {
-				if match := skillFrontmatterNameRe.FindSubmatch(body); match != nil {
+				if match := catalogtest.SkillFrontmatterNameRe.FindSubmatch(body); match != nil {
 					entry.frontmatterName = string(match[1])
 				}
 			} else {
@@ -130,7 +131,7 @@ func TestCatalogSkillDependenciesResolve(t *testing.T) {
 	}
 	for _, path := range bundles {
 		dir := filepath.Dir(path)
-		deps := declaredSkillDependencies(t, dir)
+		deps := catalogtest.DeclaredSkillDependencies(t, dir)
 		if len(deps) == 0 {
 			continue
 		}
@@ -144,7 +145,7 @@ func TestCatalogSkillDependenciesResolve(t *testing.T) {
 		for _, dep := range deps {
 			list = append(list, dep)
 		}
-		for _, finding := range refuseUnresolvableSkillDependencies(dir, list, shipped, exports, operatorAttachedSkills) {
+		for _, finding := range refuseUnresolvableSkillDependencies(dir, list, shipped, exports, catalogtest.OperatorAttachedSkills) {
 			t.Error(finding)
 		}
 	}
@@ -198,7 +199,7 @@ func TestTheSkillDependencyGateBites(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			findings := refuseUnresolvableSkillDependencies("a-bot", []bundle.SkillDependency{tc.dep}, tc.shipped, exports, operatorAttachedSkills)
+			findings := refuseUnresolvableSkillDependencies("a-bot", []bundle.SkillDependency{tc.dep}, tc.shipped, exports, catalogtest.OperatorAttachedSkills)
 			if tc.want == "" {
 				if len(findings) != 0 {
 					t.Fatalf("a resolvable declaration was refused: %v", findings)

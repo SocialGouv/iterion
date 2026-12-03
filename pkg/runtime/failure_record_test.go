@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/enginefixture"
 	"github.com/SocialGouv/iterion/pkg/backend/model"
 	"github.com/SocialGouv/iterion/pkg/backend/secretguard"
 	iterlog "github.com/SocialGouv/iterion/pkg/log"
@@ -66,7 +67,7 @@ type secretRunHarness struct {
 
 func newSecretRunHarness(t *testing.T, bot, secret, runID string) secretRunHarness {
 	t.Helper()
-	wf := compileBotText(t, bot)
+	wf := enginefixture.CompileBotText(t, bot)
 	ws := t.TempDir()
 	if err := os.WriteFile(filepath.Join(ws, "creds.txt"), []byte("db_password: "+secret+"\n"), 0o600); err != nil {
 		t.Fatal(err)

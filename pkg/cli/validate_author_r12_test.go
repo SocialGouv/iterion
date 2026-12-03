@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/clitest"
 	"github.com/SocialGouv/iterion/pkg/cli"
 )
 
@@ -17,15 +18,15 @@ func TestValidateReadsTheSyntaxFloorOffTheDocument(t *testing.T) {
 	dir := t.TempDir()
 	writeFixture(t, dir, "manifest.yaml", "schema_version: 1\nname: probe\n")
 	doc := writeFixture(t, dir, "main.bot.yaml", authorHello)
-	res, out, _ := validateDocumentJSON(t, doc, cli.ValidateOptions{})
-	if !hasDiagCode(res, "C252") {
+	res, out, _ := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
+	if !clitest.HasDiagCode(res, "C252") {
 		t.Fatalf("a profile-2 document in a bundle without an engine floor drew no C252 — the floor was read off the disk, where no main.bot is:\n%s", out)
 	}
 
 	writeFixture(t, dir, "main.bot", "dsl: 2\n\nprompt ask:\n  Say hello.\n\nagent hello:\n  model: \"m\"\n  system: ask\n\nworkflow hello:\n  entry: hello\n  hello -> done\n")
 	doc = writeFixture(t, dir, "main.bot.yaml", strings.Replace(authorHello, "dsl: 2", "dsl: 1", 1))
-	res, out, _ = validateDocumentJSON(t, doc, cli.ValidateOptions{})
-	if hasDiagCode(res, "C252") {
+	res, out, _ = clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
+	if clitest.HasDiagCode(res, "C252") {
 		t.Fatalf("C252 on a profile-1 document: the floor was read off the stale profile-2 main.bot beside it:\n%s", out)
 	}
 }
@@ -44,7 +45,7 @@ func TestValidateRefusesADocumentWithNoWrittenBotForm(t *testing.T) {
 	}
 	dir := t.TempDir()
 	long := writeFixture(t, dir, "long.bot.yaml", document(40))
-	res, out, err := validateDocumentJSON(t, long, cli.ValidateOptions{})
+	res, out, err := clitest.ValidateDocumentJSON(t, long, cli.ValidateOptions{})
 	if err == nil || res.Valid {
 		t.Fatalf("a document whose program has no written .bot form validated OK:\n%s", out)
 	}
@@ -62,7 +63,7 @@ func TestValidateRefusesADocumentWithNoWrittenBotForm(t *testing.T) {
 		t.Fatalf("no E054 among the findings:\n%s", out)
 	}
 	short := writeFixture(t, dir, "short.bot.yaml", document(1))
-	res, out, err = validateDocumentJSON(t, short, cli.ValidateOptions{})
+	res, out, err = clitest.ValidateDocumentJSON(t, short, cli.ValidateOptions{})
 	if err != nil || !res.Valid {
 		t.Fatalf("the same document with a short catalog is refused: %v\n%s", err, out)
 	}
@@ -76,11 +77,11 @@ func TestValidateReadsADocumentsCatalogWhateverItsErrors(t *testing.T) {
 	dir := t.TempDir()
 	writeFixture(t, dir, "manifest.yaml", "schema_version: 1\nname: probe\ncapabilities: [network]\n")
 	doc := writeFixture(t, dir, "main.bot.yaml", "dsl: 2\ncatalog:\n  name: probe\n  capabilities: [shell]\nprompts:\n  ask: Say hello.\nnodes:\n  - agent: hello\n    model: m\n    system: ask\n    max_turns: 3\nworkflow:\n  name: hello\n  entry: hello\n  edges:\n    - hello -> done\n")
-	res, out, _ := validateDocumentJSON(t, doc, cli.ValidateOptions{})
-	if !hasDiagCode(res, "E012") {
+	res, out, _ := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
+	if !clitest.HasDiagCode(res, "E012") {
 		t.Fatalf("the unknown property drew no E012:\n%s", out)
 	}
-	if !hasDiagCode(res, "C221") {
+	if !clitest.HasDiagCode(res, "C221") {
 		t.Fatalf("the frontmatter check vanished with an unrelated error (no C221):\n%s", out)
 	}
 }
@@ -95,7 +96,7 @@ func TestValidateNamesTheBotAFragmentDocumentStandsFor(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc := writeFixture(t, filepath.Join(dir, "lib"), "y.bot.yaml", "dsl: 2\nprompts:\n  p: hi\n")
-	res, out, err := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+	res, out, err := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 	if err == nil || res.Valid {
 		t.Fatalf("a document without a workflow validated OK:\n%s", out)
 	}
@@ -121,7 +122,7 @@ func TestValidateOfADirectoryNamesTheDocumentBesideTheMissingMain(t *testing.T) 
 	dir := t.TempDir()
 	writeFixture(t, dir, "manifest.yaml", "schema_version: 1\nname: probe\n")
 	writeFixture(t, dir, "main.bot.yaml", authorHello)
-	p, buf := newTestPrinter(cli.OutputJSON)
+	p, buf := clitest.NewTestPrinter(cli.OutputJSON)
 	err := cli.RunValidate(dir, p)
 	if err == nil {
 		t.Fatalf("a directory whose only source is a document opened as a bundle:\n%s", buf.String())
@@ -138,11 +139,11 @@ func TestValidateWarnsOfAForeignManifestBesideADocument(t *testing.T) {
 	dir := t.TempDir()
 	writeFixture(t, dir, "manifest.yaml", "name: probe\nfoo: [bar\n")
 	doc := writeFixture(t, dir, "main.bot.yaml", authorHello)
-	res, out, err := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+	res, out, err := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 	if err != nil || !res.Valid {
 		t.Fatalf("a foreign manifest beside the document refused it: %v\n%s", err, out)
 	}
-	if !hasDiagCode(res, "C223") {
+	if !clitest.HasDiagCode(res, "C223") {
 		t.Fatalf("the foreign manifest beside the document was not said (no C223):\n%s", out)
 	}
 }

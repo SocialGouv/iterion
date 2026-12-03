@@ -4,33 +4,28 @@ import (
 	"os"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
+	"github.com/SocialGouv/iterion/internal/pricingtest"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
-	"github.com/SocialGouv/iterion/pkg/dsl/parser"
-	"github.com/SocialGouv/iterion/pkg/dsl/unit"
-	"github.com/SocialGouv/iterion/pkg/dsl/unit/unittest"
 )
 
 // The contract slice runs read-only git in the checkout. The operator's
 // global and system git config must not reach it: an alias, a pager or an
-// fsmonitor configured there changes what git does and answers.
+// fsmonitor configured there changes what git does and answers. The shared
+// catalog helpers link the model resolver, and with it the live pricing
+// tiers: the binary runs on the static pricing table.
 func TestMain(m *testing.M) {
+	pricingtest.Isolate() // for the rest of the process: no restore before os.Exit
 	os.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	os.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
 	os.Exit(m.Run())
-}
-
-// parseBotUnit parses a catalog bot as its UNIT — the file and the fragments
-// its imports reach — and returns what parser.Parse returns for a single file.
-func parseBotUnit(path string) *parser.ParseResult {
-	u := unittest.Whole(unit.LoadDir(path))
-	return &parser.ParseResult{File: u.Merged, Diagnostics: u.Diagnostics}
 }
 
 // toolCommand compiles the bot at path and returns the command of its tool
 // node named node.
 func toolCommand(t *testing.T, path, node string) string {
 	t.Helper()
-	pr := parseBotUnit(path)
+	pr := catalogtest.ParseBotUnit(path)
 	if pr.File == nil {
 		t.Fatalf("parse of %s produced no File", path)
 	}

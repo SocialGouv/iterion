@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/internal/gittest"
 	"github.com/SocialGouv/iterion/pkg/botregistry"
 	gitlib "github.com/SocialGouv/iterion/pkg/git"
@@ -19,19 +20,19 @@ import (
 // the catalog templates — every catalog template
 // RegenerateWhatsNextCatalog's own write set can reach. The recursive walk
 // this replaced SkipDir'd a missing examples/, leaving the guard green over
-// a write set it no longer mirrored; catalogRootFiles floors the bots/ root
+// a write set it no longer mirrored; catalogtest.CatalogRootFiles floors the bots/ root
 // on its own. No example ships a template today, so the examples root
 // carries floor 0: a template added there must have its generated catalog
 // committed, and its presence is what the root tracks. A template nested one level deeper
 // than today's flat layout reddens the routing guard before it can reach
 // regen's write set unseen.
 var (
-	catalogTemplateRoot        = catalogRoot{"*/iterion-bot-catalog-static.md", 2, "every router bundle's generated-catalog template"}
-	exampleCatalogTemplateRoot = catalogRoot{"../examples/*/iterion-bot-catalog-static.md", 0, "catalog templates under examples/ — none ships today; a new one must commit its generated catalog"}
+	catalogTemplateRoot        = catalogtest.CatalogRoot{Glob: "*/iterion-bot-catalog-static.md", Least: 2, What: "every router bundle's generated-catalog template"}
+	exampleCatalogTemplateRoot = catalogtest.CatalogRoot{Glob: "../examples/*/iterion-bot-catalog-static.md", Least: 0, What: "catalog templates under examples/ — none ships today; a new one must commit its generated catalog"}
 )
 
 func catalogTemplates(t *testing.T) []string {
-	return append(catalogRootFiles(t, catalogTemplateRoot), catalogRootFiles(t, exampleCatalogTemplateRoot)...)
+	return append(catalogtest.CatalogRootFiles(t, catalogTemplateRoot), catalogtest.CatalogRootFiles(t, exampleCatalogTemplateRoot)...)
 }
 
 // catalogRegenInputs are the roots RegenerateWhatsNextCatalog discovers bots

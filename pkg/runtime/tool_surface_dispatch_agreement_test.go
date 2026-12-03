@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/backend/model"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 )
@@ -63,7 +64,7 @@ var theQuestionsThisPackageAsks = []struct {
 	question unnamedRouteReading
 	lookup   func(string) string
 }{
-	{"the boundary class", unnamedRouteIsNoBound, authoredDefaults},
+	{"the boundary class", unnamedRouteIsNoBound, catalogtest.AuthoredDefaults},
 	{"shared-worktree admission", unnamedRouteUnread, nil},
 }
 
@@ -334,7 +335,7 @@ func TestAnExecutorsAnswerOverridesTheFoldOntoTheWorkflowDefault(t *testing.T) {
 	} {
 		t.Run(tc.dflt+" overridden by "+tc.route, func(t *testing.T) {
 			node := agentNode("a", readOnly, "auto", nil)
-			if got := llmDeclaredSurfaceWriteReason(node, node.LLMFields, node.Tools, tc.dflt, answersRoute(tc.route), unnamedRouteIsNoBound, authoredDefaults); got != tc.reason {
+			if got := llmDeclaredSurfaceWriteReason(node, node.LLMFields, node.Tools, tc.dflt, answersRoute(tc.route), unnamedRouteIsNoBound, catalogtest.AuthoredDefaults); got != tc.reason {
 				t.Errorf("the boundary class reads %q, want %q: %s", got, tc.reason, tc.why)
 			}
 			if got := isMutatingNodeCtx(agentNode("a", readOnly, "auto", nil), tc.dflt, answersRoute(tc.route), nil, false); got != tc.admission {
@@ -358,14 +359,14 @@ func TestAReferenceNothingAnswersStaysTheHostsToDecide(t *testing.T) {
 	const unset = "ITERION_TEST_UNSET_BACKEND"
 	t.Setenv(unset, "")
 	dialled := agentNode("a", []string{"read_file"}, "${"+unset+"}", nil)
-	reason := ToolSurfaceWriteReason(dialled, "claw", authoredDefaults)
+	reason := ToolSurfaceWriteReason(dialled, "claw", catalogtest.AuthoredDefaults)
 	if want := "backend ${" + unset + "} " + unresolvedReferenceClause; reason != want {
 		t.Errorf("ToolSurfaceWriteReason = %q, want %q: a reference nothing answers is the host's route to decide, never the workflow default's", reason, want)
 	}
 	// The same spelling with an authored default IS answered, and the node is
 	// read on claw's bound — the escape hatch an author has for the cell above.
 	dflt := agentNode("a", []string{"read_file"}, "${"+unset+":-claw}", nil)
-	if reason := ToolSurfaceWriteReason(dflt, "claude_code", authoredDefaults); reason != "" {
+	if reason := ToolSurfaceWriteReason(dflt, "claude_code", catalogtest.AuthoredDefaults); reason != "" {
 		t.Errorf("ToolSurfaceWriteReason = %q for a `${VAR:-claw}` node, want \"\": the authored default names the route, and claw bounds the node by its `tools:` list", reason)
 	}
 }
@@ -410,7 +411,7 @@ func TestAnAutoNodeReadsTheWorkflowDefaultOnBothQuestions(t *testing.T) {
 	} {
 		t.Run("default_backend "+tc.dflt, func(t *testing.T) {
 			auto := agentNode("a", readOnly, "auto", nil)
-			if got := ToolSurfaceWriteReason(auto, tc.dflt, authoredDefaults); got != tc.canWrite {
+			if got := ToolSurfaceWriteReason(auto, tc.dflt, catalogtest.AuthoredDefaults); got != tc.canWrite {
 				t.Errorf("ToolSurfaceWriteReason = %q, want %q: %s", got, tc.canWrite, tc.why)
 			}
 			if got := isMutatingNodeCtx(agentNode("a", readOnly, "auto", nil), tc.dflt, nil, nil, false); got != tc.admission {
@@ -474,15 +475,15 @@ func TestAReferenceAnsweredToAutoFallsThroughLikeTheWordItNames(t *testing.T) {
 		},
 	} {
 		t.Run("default_backend "+tc.dflt, func(t *testing.T) {
-			if got := ToolSurfaceWriteReason(agentNode("a", readOnly, dialled, nil), tc.dflt, authoredDefaults); got != tc.reason {
+			if got := ToolSurfaceWriteReason(agentNode("a", readOnly, dialled, nil), tc.dflt, catalogtest.AuthoredDefaults); got != tc.reason {
 				t.Errorf("ToolSurfaceWriteReason = %q, want %q: %s", got, tc.reason, tc.why)
 			}
 			// Read against the word the reference resolves to, on both
 			// questions and at dispatch: the rule is the fold, never the
 			// spelling that reaches it.
 			word := agentNode("a", readOnly, "auto", nil)
-			if got, want := ToolSurfaceWriteReason(agentNode("a", readOnly, dialled, nil), tc.dflt, authoredDefaults),
-				ToolSurfaceWriteReason(word, tc.dflt, authoredDefaults); got != want {
+			if got, want := ToolSurfaceWriteReason(agentNode("a", readOnly, dialled, nil), tc.dflt, catalogtest.AuthoredDefaults),
+				ToolSurfaceWriteReason(word, tc.dflt, catalogtest.AuthoredDefaults); got != want {
 				t.Errorf("the boundary class reads %q as %q and the `auto` it resolves to as %q", dialled, got, want)
 			}
 			if got, want := isMutatingNodeCtx(agentNode("a", readOnly, dialled, nil), tc.dflt, nil, nil, false),

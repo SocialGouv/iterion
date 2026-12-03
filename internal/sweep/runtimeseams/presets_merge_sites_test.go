@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/astexpr"
 	"github.com/SocialGouv/iterion/internal/sweepwalk"
 )
 
@@ -68,7 +69,7 @@ func TestEveryBundlePresetMergeSiteSaysWhereItsFindingsGo(t *testing.T) {
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
-			if !ok || calleeName(call) != "MergeBundlePresets" {
+			if !ok || astexpr.CalleeName(call) != "MergeBundlePresets" {
 				return true
 			}
 			found[rel] = true
@@ -107,16 +108,4 @@ func TestEveryBundlePresetMergeSiteSaysWhereItsFindingsGo(t *testing.T) {
 func isNilIdent(e ast.Expr) bool {
 	id, ok := e.(*ast.Ident)
 	return ok && id.Name == "nil"
-}
-
-// calleeName is the name a call spells for its function: the selector of a
-// qualified or method call, or the bare identifier.
-func calleeName(call *ast.CallExpr) string {
-	switch fun := call.Fun.(type) {
-	case *ast.SelectorExpr:
-		return fun.Sel.Name
-	case *ast.Ident:
-		return fun.Name
-	}
-	return ""
 }

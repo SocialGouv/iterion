@@ -4,6 +4,7 @@ import (
 	"sort"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/backend/toolcatalog"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 )
@@ -20,7 +21,7 @@ import (
 // of canonical tools, because a shell has many spellings (`bash`, `shell`,
 // `run_command`, …) and a denylist would enumerate them.
 func TestAssessmentAgentsHoldNoShell(t *testing.T) {
-	pr := parseBotUnit("assessment/main.bot")
+	pr := catalogtest.ParseBotUnit("assessment/main.bot")
 	if pr.File == nil {
 		t.Fatal("parse produced no File")
 	}
@@ -82,7 +83,7 @@ func TestAssessmentAgentsHoldNoShell(t *testing.T) {
 // under and the `yq` and `git` they call — packages it declares, flakes
 // included. This run reads the repository; it does not build it.
 func TestAssessmentDoesNotProvisionTheAssessedRepositorysToolchain(t *testing.T) {
-	pr := parseBotUnit("assessment/main.bot")
+	pr := catalogtest.ParseBotUnit("assessment/main.bot")
 	if pr.File == nil {
 		t.Fatal("parse produced no File")
 	}

@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 )
 
@@ -66,7 +67,7 @@ func TestADeclaredListIsNoBoundWhereTheRouteDropsIt(t *testing.T) {
 			LLMFields: ir.LLMFields{Backend: tc.backend},
 			Tools:     readOnly,
 		}
-		if got := ToolSurfaceCanWrite(node, tc.dflt, authoredDefaults); got != tc.canWrite {
+		if got := ToolSurfaceCanWrite(node, tc.dflt, catalogtest.AuthoredDefaults); got != tc.canWrite {
 			t.Errorf("backend=%q default=%q: ToolSurfaceCanWrite = %v, want %v — %s", tc.backend, tc.dflt, got, tc.canWrite, tc.why)
 		}
 		if got := isMutatingNodeWithBackend(node, tc.dflt, nil, nil); got != tc.mutating {
@@ -133,7 +134,7 @@ func TestThePreRunReadingDoesNotSeeTheRuntimesOwnAppends(t *testing.T) {
 			if !slices.Contains(held, tc.holds) {
 				t.Fatalf("the node holds %v, without %q: the append this row is about is gone, so the two sentences that name it must go too", held, tc.holds)
 			}
-			if got := ToolSurfaceWriteReason(tc.node, "", authoredDefaults); got != "" {
+			if got := ToolSurfaceWriteReason(tc.node, "", catalogtest.AuthoredDefaults); got != "" {
 				t.Errorf("the pre-run reading answers %q for a node whose %q comes from outside the IR: widening it is welcome, and it comes with the two sentences promising it does not read these fields (ToolSurfaceWriteReason's doc comment, docs/agents/bots/untrusted-input.md) and with the catalogue members the widening adds to the class",
 					got, tc.holds)
 			}

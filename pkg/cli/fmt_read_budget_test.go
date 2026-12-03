@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/clifixture"
 	"github.com/SocialGouv/iterion/pkg/dsl/author"
 	"github.com/SocialGouv/iterion/pkg/dsl/parser"
 )
@@ -46,7 +47,7 @@ func TestAPromptHoldingAJSONExampleConvertsAndReadsBack(t *testing.T) {
 	t.Setenv(parser.ReadBudgetEnv, "")
 	inTempWorkspace(t)
 	jp, _ := jsonPrinter()
-	bot := writeBot(t, "d/p.bot", jsonPromptBot(56_000))
+	bot := clifixture.WriteBot(t, "d/p.bot", jsonPromptBot(56_000))
 	if _, err := RunFmt(t.Context(), FmtOptions{Paths: []string{bot}, To: "yaml", Printer: jp}); err != nil {
 		t.Fatalf("fmt --to yaml of a bot whose prompt holds a JSON example: %v", err)
 	}
@@ -78,8 +79,8 @@ func TestForceOnATwinPastTheDecodeCeilingDecodesNothing(t *testing.T) {
 	t.Setenv(parser.ReadBudgetEnv, "")
 	inTempWorkspace(t)
 	jp, _ := jsonPrinter()
-	bot := writeBot(t, "d/x.bot", "dsl: 2\n\nagent hello:\n  model: \"m\"\n  system: \"Say hello.\"\n\nworkflow hello:\n  entry: hello\n\n  hello -> done\n")
-	writeBot(t, "d/x.bot.yaml", denseDocument(1_600_000))
+	bot := clifixture.WriteBot(t, "d/x.bot", "dsl: 2\n\nagent hello:\n  model: \"m\"\n  system: \"Say hello.\"\n\nworkflow hello:\n  entry: hello\n\n  hello -> done\n")
+	clifixture.WriteBot(t, "d/x.bot.yaml", denseDocument(1_600_000))
 	var res FmtResult
 	var err error
 	alloc := allocatedWhile(func() {
@@ -115,7 +116,7 @@ func TestADenseFrontmatterIsNotDecoded(t *testing.T) {
 		return "## ---\n## name: f\n## x: " + line + "\n## ---\n\ndsl: 2\n\nagent hello:\n  model: \"m\"\n  system: \"Say hello.\"\n\nworkflow hello:\n  entry: hello\n\n  hello -> done\n"
 	}
 	convert := func(path, src string) (FmtResult, uint64, error) {
-		writeBot(t, path, src)
+		clifixture.WriteBot(t, path, src)
 		if pr := parsertest.Parse(path, src); pr.ErrorCount != 0 || pr.Spent > 100 {
 			t.Fatalf("%s reads with %d errors, %d records spent: not the case under test", path, pr.ErrorCount, pr.Spent)
 		}
