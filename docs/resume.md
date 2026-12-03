@@ -1257,10 +1257,13 @@ stamped `unavailable` and parks at once.
 
 **How the answer finds its runner.** The server sends it on the run's warm
 subject, `iterion.warm.<run_id>`; the holder replies once the run is claimed
-and the answers recorded. No holder, a refusal or a timeout: the server asks
-the holder to let the run go and resumes it cold. The warm and the cold claim
-compare-and-set the same revision, so an answer is applied once and never
-lost. A continuation also re-asserts the delivery's capacity places (keys,
+and the answers recorded. No holder or a refusal: the server asks the holder to let
+the run go and resumes it cold — the pause the answer was read for, never a
+later one: a run claimed since (a review gate waiting again on the same
+interaction included) refuses the cold resume. A lost reply is attributed by
+the answer's receipt, which the continuation stamps on its `run_resumed`:
+found, the run continued; the pause untouched, it resumes cold; anything else
+is reported as an unknown outcome, never resumed a second time. A continuation also re-asserts the delivery's capacity places (keys,
 gateways) at its claim: a pause holds none of them, and one taken while it
 waited sends the answer down the cold path, which admits the run again.
 

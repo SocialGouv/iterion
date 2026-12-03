@@ -125,10 +125,13 @@ How the decision landed, where it had to choose:
   gates. It restores no scratch, opens no attempt (`run_resumed` carries
   `in_place`), and is bound to the run revision the answer was read at.
 - **A lost wake falls back cold at once**, not at the window's end. The answer
-  goes to the run's warm subject (`iterion.warm.<run_id>`). No holder, a
-  refusal or a timeout sends it down the cold path, after the holder is asked
-  to let the run go. The warm and cold claims compare-and-set the same
-  revision. The guarantee is unchanged, and the wait is shorter.
+  goes to the run's warm subject (`iterion.warm.<run_id>`). No holder or a
+  refusal sends it down the cold path, after the holder is asked to let the
+  run go, bound to the pause INSTANCE the answer was read for: a run claimed
+  since — every claim emits a `run_resumed`, and a review gate waits again on
+  the same interaction — refuses it. A lost reply is attributed by the
+  answer's receipt on the continuation's `run_resumed`; without it and with
+  the pause moved, the outcome is reported unknown, never resumed twice.
 - **The capacity a warm hold gives way to is the runner queue's.** ADR-176's
   `waiting_capacity` is not built, and its logical axes (team, org, key,
   gateway) are not held by a pause. The elected warm evictor parks the oldest

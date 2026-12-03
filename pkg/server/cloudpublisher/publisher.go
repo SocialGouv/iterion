@@ -4911,8 +4911,10 @@ func (p *Publisher) SubmitResume(ctx context.Context, spec runview.ResumeSpec, w
 	// have continued it — this answer's continuation or another's — and it
 	// may wait at another gate already. The answer resumes only the pause it
 	// was judged against, never a later one.
-	if judged != "" && (prior.Status != store.RunStatusPausedWaitingHuman || prior.Checkpoint == nil || prior.Checkpoint.InteractionID != judged) {
-		return fmt.Errorf("cloudpublisher: resume raced for %s — the run left the pause this answer was for (now %s) while its warm holder was asked; reload the run before answering again", spec.RunID, prior.Status)
+	if judged != nil {
+		if why := p.leftJudgedPause(ctx, prior, judged); why != nil {
+			return fmt.Errorf("cloudpublisher: resume raced for %s — %v, while its warm holder was asked; reload the run before answering again", spec.RunID, why)
+		}
 	}
 	if err := runtime.CheckApprovalReplay(prior); err != nil && !spec.Force {
 		return err

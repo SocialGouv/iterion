@@ -166,7 +166,9 @@ func (e *warmEvictor) pass(ctx context.Context) lease.PassVerdict {
 			continue
 		}
 		verdict.Succeeded()
+		var prev *warmEviction
 		if last, ok := e.pending[pool]; ok {
+			prev = &last
 			// One eviction at a time: the last one is landing while its
 			// hold reads live, and while its runner still holds the run's
 			// lease — its post-engine steps, then the fetch that takes the
@@ -196,6 +198,12 @@ func (e *warmEvictor) pass(ctx context.Context) lease.PassVerdict {
 		for _, h := range holds {
 			reply, err := e.send(ctx, h.RunID, queue.WarmCommand{Kind: queue.WarmPark, Reason: "evicted"},
 				store.LeaseIdentity{TenantID: h.TenantID, Pool: pool}, warmEvictParkTimeout)
+			if errors.Is(err, natsq.ErrWarmNoHolder) && prev != nil && prev.runID == h.RunID && prev.since.Equal(h.Hold.Since) && e.stillLocked(ctx, h.RunID) {
+				// The hold parked last heard its park — its subject is
+				// closed — and its runner is still banking: still landing.
+				e.pending[pool] = warmEviction{runID: h.RunID, since: h.Hold.Since, at: e.now()}
+				break
+			}
 			if errors.Is(err, natsq.ErrWarmNoHolder) || (err == nil && reply.Outcome == queue.WarmRefused) {
 				continue
 			}

@@ -413,3 +413,87 @@ func TestSubmitResume_theColdFallbackResumesOnlyTheJudgedPause(t *testing.T) {
 		}
 	})
 }
+
+// failingScanStore fails the nth ScanEvents call.
+type failingScanStore struct {
+	*store.FilesystemRunStore
+	mu    sync.Mutex
+	calls int
+	failN int
+}
+
+func (s *failingScanStore) ScanEvents(ctx context.Context, runID string, visit func(*store.Event) bool) error {
+	s.mu.Lock()
+	s.calls++
+	n := s.calls
+	s.mu.Unlock()
+	if n == s.failN {
+		return errors.New("store brownout")
+	}
+	return s.FilesystemRunStore.ScanEvents(ctx, runID, visit)
+}
+
+// A review gate waits again on the SAME interaction after a turn: the cold
+// fallback is bound to the pause INSTANCE (the claims seen when the answer
+// was read), so neither this answer's own continuation nor another answer's,
+// paused again on the same interaction, receives it a second time.
+func TestSubmitResume_aSameInteractionRepauseIsAnotherPause(t *testing.T) {
+	claimAndRepause := func(g *warmPublisherRig, t *testing.T, receipt string) {
+		if err := g.st.UpdateRunStatus(g.ctx, g.runID, store.RunStatusRunning, ""); err != nil {
+			t.Error(err)
+		}
+		if _, err := g.st.AppendEvent(g.ctx, g.runID, store.Event{Type: store.EventRunResumed, Data: map[string]any{"in_place": true, "receipt_id": receipt}}); err != nil {
+			t.Error(err)
+		}
+		if err := g.st.PauseRun(g.ctx, g.runID, &store.Checkpoint{NodeID: "gate", InteractionID: "i-1"}); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Run("this answer's continuation, after the check", func(t *testing.T) {
+		g := newWarmPublisherRig(t, true)
+		var receipt string
+		g.fake.answer = func(cmd queue.WarmCommand) (queue.WarmReply, error) {
+			receipt = cmd.ReceiptID
+			return queue.WarmReply{}, natsq.ErrWarmTimeout
+		}
+		g.fake.onPark = func() { claimAndRepause(g, t, receipt) }
+		if err := g.resume(t, runview.ResumeSpec{}); err == nil || len(g.published) != 0 {
+			t.Fatalf("SubmitResume: %v, published %d — the same answer applied twice", err, len(g.published))
+		}
+	})
+	t.Run("another answer's continuation, refused here", func(t *testing.T) {
+		g := newWarmPublisherRig(t, true)
+		g.fake.answer = func(queue.WarmCommand) (queue.WarmReply, error) {
+			claimAndRepause(g, t, "another-answer")
+			return queue.WarmReply{Outcome: queue.WarmRefused, Error: "the run moved"}, nil
+		}
+		if err := g.resume(t, runview.ResumeSpec{}); err == nil || len(g.published) != 0 {
+			t.Fatalf("SubmitResume: %v, published %d — an answer judged on turn N applied to turn N+1", err, len(g.published))
+		}
+	})
+}
+
+// A lost reply whose receipt cannot be read is an unknown outcome — never a
+// cold resume on the hope that nothing happened.
+func TestSubmitResume_anUnreadableReceiptIsAnUnknownOutcome(t *testing.T) {
+	g := newWarmPublisherRig(t, true)
+	fs := &failingScanStore{FilesystemRunStore: g.st, failN: 2}
+	g.p.store = fs
+	g.fake.answer = func(queue.WarmCommand) (queue.WarmReply, error) { return queue.WarmReply{}, natsq.ErrWarmTimeout }
+	if err := g.resume(t, runview.ResumeSpec{}); err == nil || len(g.published) != 0 {
+		t.Fatalf("SubmitResume: %v, published %d", err, len(g.published))
+	}
+}
+
+// A cold fallback that cannot count the run's claims refuses: it cannot tell
+// the judged pause from a later one.
+func TestSubmitResume_anUncountableFallbackRefuses(t *testing.T) {
+	g := newWarmPublisherRig(t, true)
+	g.p.store = &failingScanStore{FilesystemRunStore: g.st, failN: 2}
+	g.fake.answer = func(queue.WarmCommand) (queue.WarmReply, error) {
+		return queue.WarmReply{Outcome: queue.WarmRefused, Error: "busy"}, nil
+	}
+	if err := g.resume(t, runview.ResumeSpec{}); err == nil || len(g.published) != 0 {
+		t.Fatalf("SubmitResume: %v, published %d", err, len(g.published))
+	}
+}

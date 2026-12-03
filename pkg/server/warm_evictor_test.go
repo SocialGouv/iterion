@@ -245,3 +245,35 @@ func TestWarmEvictor_aLostParkIsAskedAgainPastTheBound(t *testing.T) {
 		t.Fatalf("asked %v, want the lost park asked again past the bound", got)
 	}
 }
+
+// A park its holder heard (its subject closed) while its runner still banks
+// past the bound is still landing: re-asked, it answers no holder under a held
+// lease, and the pool's next hold is NOT parked for the same waiting launch.
+func TestWarmEvictor_aSlowParkPastTheBoundIsStillLanding(t *testing.T) {
+	g := newEvictorRig(t)
+	g.hold("run-a-old", "", g.now.Add(-10*time.Minute))
+	g.hold("run-z-young", "", g.now.Add(-time.Minute))
+	g.backlog[""] = 1
+	heard := false
+	send := g.ev.send
+	g.ev.send = func(ctx context.Context, runID string, cmd queue.WarmCommand, id store.LeaseIdentity, to time.Duration) (queue.WarmReply, error) {
+		if _, err := send(ctx, runID, cmd, id, to); err != nil {
+			return queue.WarmReply{}, err
+		}
+		if runID == "run-a-old" && heard {
+			return queue.WarmReply{}, natsq.ErrWarmNoHolder
+		}
+		heard = true
+		return queue.WarmReply{Outcome: queue.WarmParked}, nil
+	}
+	g.ev.locked = func(_ context.Context, runID string) (bool, error) { return runID == "run-a-old", nil }
+	ctx := context.Background()
+	g.ev.pass(ctx)
+	g.now = g.now.Add(warmEvictLandBound + time.Second)
+	g.ev.pass(ctx)
+	for _, r := range g.parkedRuns() {
+		if r == "run-z-young" {
+			t.Fatalf("asked %v: a second runner freed for one waiting launch", g.parkedRuns())
+		}
+	}
+}

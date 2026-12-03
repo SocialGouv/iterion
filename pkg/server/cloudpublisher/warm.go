@@ -44,47 +44,63 @@ var (
 	warmPollEvery  = 250 * time.Millisecond
 )
 
+// warmJudged is the pause instance a warm answer was sent for: its
+// interaction, and how many claims the run had seen (run_resumed events) when
+// it was read. Every claim emits a run_resumed before any further pause, so a
+// count that moved means the run left this instance — even when it waits
+// again on the same interaction, as a review gate's next turn does.
+type warmJudged struct {
+	interaction string
+	resumed     int
+}
+
 // tryWarmResume answers a run held warm on its holder. handled true ends the
 // resume: nil when the run continued in place, an error when the answer's
 // outcome cannot be known. handled false leaves it to the cold path; judged,
-// when set, is the interaction the answer was sent for — the cold path then
-// resumes that pause or refuses, never one the run reached since.
-func (p *Publisher) tryWarmResume(ctx context.Context, spec runview.ResumeSpec) (handled bool, judged string, err error) {
+// when set, is the pause instance the answer was sent for — the cold path
+// then resumes that instance or refuses, never one the run reached since.
+func (p *Publisher) tryWarmResume(ctx context.Context, spec runview.ResumeSpec) (handled bool, judged *warmJudged, err error) {
 	if p.warmRun == nil || spec.Force || spec.Frozen != nil || spec.Automatic || spec.AcceptScratchLoss {
-		return false, "", nil
+		return false, nil, nil
 	}
 	prior, err := p.store.LoadRun(ctx, spec.RunID)
 	if err != nil || !prior.WarmHoldLive(time.Now()) {
-		return false, "", nil
+		return false, nil, nil
 	}
 	identity := store.LeaseIdentity{TenantID: prior.TenantID, Pool: prior.RunnerPool}
 	if !warmCarries(spec) {
 		// Resumed cold to carry what the warm path cannot: the holder lets
 		// the run go first, so the cold delivery meets no held lease.
 		p.letWarmGo(ctx, spec.RunID, identity)
-		return false, "", nil
+		return false, nil, nil
 	}
 	if spec.ExpectedStatus != "" && prior.Status != spec.ExpectedStatus {
-		return false, "", nil
+		return false, nil, nil
 	}
 	// The cold path's own checks before its claim, on the document the
 	// continuation binds to: a refusal leaves the run to the cold path,
 	// which refuses it in its own words.
 	if runtime.CheckApprovalReplay(prior) != nil || spec.ExpectOrigin.Verify(prior) != nil || runview.CheckResumeAdmitted(prior, spec.Admitted) != nil {
-		return false, "", nil
+		return false, nil, nil
 	}
 	exact, interaction := false, ""
 	if cp := prior.Checkpoint; cp != nil {
 		exact, interaction = len(cp.BackendPermissionInput) != 0, cp.InteractionID
 	}
 	if delegate.CheckApprovalAnswer(spec.Answers, exact, interaction) != nil {
-		return false, "", nil
+		return false, nil, nil
 	}
 	// A team moved to another runner pool resumes nowhere it launched: the
 	// cold path refuses it by name (a pool move is a new launch).
 	if p.resumePoolRefusal(ctx, prior) != nil {
-		return false, "", nil
+		return false, nil, nil
 	}
+	// The claims the run has seen, read before the answer can cause one.
+	resumed, err := p.resumedCount(ctx, spec.RunID)
+	if err != nil {
+		return false, nil, nil
+	}
+	judgedPause := &warmJudged{interaction: interaction, resumed: resumed}
 	// Every warm answer carries a receipt — the surface's, or one minted
 	// here — which the continuation stamps on its run_resumed: what tells
 	// this answer's continuation from any other when its reply is lost.
@@ -98,7 +114,7 @@ func (p *Publisher) tryWarmResume(ctx context.Context, spec runview.ResumeSpec) 
 	}, identity, warmAnswerTimeout)
 	if err == nil && reply.Outcome == queue.WarmContinued {
 		p.logger.Info("cloudpublisher: run %s continues in place on runner %s", spec.RunID, prior.WarmHold.RunnerID)
-		return true, "", nil
+		return true, nil, nil
 	}
 	// No reply the holder chose (a timeout, a transport error): the holder
 	// may have continued the run and lost its reply. Its receipt on a
@@ -107,13 +123,17 @@ func (p *Publisher) tryWarmResume(ctx context.Context, spec runview.ResumeSpec) 
 	// may even have paused again at another gate, which this answer must
 	// never reach.
 	if err != nil && !errors.Is(err, natsq.ErrWarmNoHolder) {
-		if applied, aerr := p.warmReceiptApplied(ctx, spec.RunID, receipt); aerr == nil && applied {
+		applied, aerr := p.warmReceiptApplied(ctx, spec.RunID, receipt)
+		if aerr != nil {
+			return true, nil, fmt.Errorf("cloudpublisher: run %s: the answer's outcome is unknown — its warm holder did not reply (%v) and its receipt could not be read (%v); reload the run before answering again", spec.RunID, err, aerr)
+		}
+		if applied {
 			p.logger.Warn("cloudpublisher: run %s: its warm holder's reply was lost (%v), and its run_resumed carries the answer's receipt — continued in place", spec.RunID, err)
-			return true, "", nil
+			return true, nil, nil
 		}
 		cur, lerr := p.store.LoadRun(ctx, spec.RunID)
-		if lerr != nil || cur.Status != store.RunStatusPausedWaitingHuman || cur.Checkpoint == nil || cur.Checkpoint.InteractionID != interaction {
-			return true, "", fmt.Errorf("cloudpublisher: run %s: the answer's outcome is unknown — its warm holder did not reply (%v) and the run left the pause this answer was for; reload the run before answering again", spec.RunID, err)
+		if lerr != nil || p.leftJudgedPause(ctx, cur, judgedPause) != nil {
+			return true, nil, fmt.Errorf("cloudpublisher: run %s: the answer's outcome is unknown — its warm holder did not reply (%v) and the run left the pause this answer was for; reload the run before answering again", spec.RunID, err)
 		}
 	}
 	why := reply.Error
@@ -124,7 +144,7 @@ func (p *Publisher) tryWarmResume(ctx context.Context, spec runview.ResumeSpec) 
 	if !errors.Is(err, natsq.ErrWarmNoHolder) {
 		p.letWarmGo(ctx, spec.RunID, identity)
 	}
-	return false, interaction, nil
+	return false, judgedPause, nil
 }
 
 // letWarmGo asks a run's warm holder to park it, so a cold resume's
@@ -134,6 +154,35 @@ func (p *Publisher) letWarmGo(ctx context.Context, runID string, identity store.
 	if _, err := p.warmRun(ctx, runID, queue.WarmCommand{Kind: queue.WarmPark, Reason: "cold_resume"}, identity, warmParkTimeout); err != nil && !errors.Is(err, natsq.ErrWarmNoHolder) {
 		p.logger.Warn("cloudpublisher: run %s: ask its warm holder to let it go: %v — the hold ends when the holder sees the run move", runID, err)
 	}
+}
+
+// resumedCount counts the run's claims: its run_resumed events.
+func (p *Publisher) resumedCount(ctx context.Context, runID string) (int, error) {
+	n := 0
+	err := p.store.ScanEvents(ctx, runID, func(ev *store.Event) bool {
+		if ev.Type == store.EventRunResumed {
+			n++
+		}
+		return true
+	})
+	return n, err
+}
+
+// leftJudgedPause says why r is no longer the pause instance j: another
+// status, another interaction, or a claim since j was read. Nil when r still
+// waits on it. A count it cannot read is a refusal, never a guess.
+func (p *Publisher) leftJudgedPause(ctx context.Context, r *store.Run, j *warmJudged) error {
+	if r.Status != store.RunStatusPausedWaitingHuman || r.Checkpoint == nil || r.Checkpoint.InteractionID != j.interaction {
+		return fmt.Errorf("the run is %s, no longer paused at the interaction the answer was for", r.Status)
+	}
+	n, err := p.resumedCount(ctx, r.ID)
+	if err != nil {
+		return fmt.Errorf("its claims could not be counted: %w", err)
+	}
+	if n != j.resumed {
+		return fmt.Errorf("the run was claimed since the answer was read (%d claim(s), %d before)", n, j.resumed)
+	}
+	return nil
 }
 
 // warmReceiptApplied reports whether a run_resumed of runID carries receipt.
