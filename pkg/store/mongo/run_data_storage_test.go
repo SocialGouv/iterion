@@ -6,22 +6,41 @@ import (
 	"testing"
 
 	"github.com/SocialGouv/iterion/pkg/store"
+	"github.com/SocialGouv/iterion/pkg/store/storetest"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
+// A snapshot claiming a protocol this build cannot take is refused before
+// any Mongo I/O (the Store has no client). Protocol 1 is no storage without
+// iterion_exact (ErrRunDataCapability); the iterion_exact build stores it, and
+// refuses this snapshot because it carries no birth
+// (store.CheckRunDataReplacement: ErrRunDataIdentityChanged). An unknown
+// protocol is refused in every build.
 func TestRunDataSnapshotProtocolRefusesBeforeMongoIO(t *testing.T) {
 	t.Parallel()
 	for _, protocol := range []store.RunDataProtocol{store.IncarnationRunData, -1, 2} {
 		want := store.ErrUnsupportedRunDataProtocol
 		if protocol == store.IncarnationRunData {
 			want = store.ErrRunDataCapability
+			if storetest.ProtocolOneStorage {
+				want = store.ErrRunDataIdentityChanged
+			}
 		}
 		if err := (&Store{}).SaveRun(t.Context(), &store.Run{ID: "r", DataProtocol: protocol}); !errors.Is(err, want) {
-			t.Fatalf("protocol %d: %v", protocol, err)
+			t.Fatalf("protocol %d: %v, want %v", protocol, err, want)
 		}
 	}
 }
 
+// A stored run document is read and replaced under its original birth only,
+// and a document claiming a protocol this build cannot serve unbound is
+// refused, unchanged, to every sidecar write and read, to the run's load and
+// to a replacement. Protocol 1 gets the refusal each build gives an unbound
+// context (storetest.UnboundProtocolOneRefusal), except the replacement in
+// the iterion_exact build: the historical snapshot claims protocol 0, and the
+// replacement identity check (store.CheckRunDataReplacement) refuses it
+// before any binding is compared. An unknown protocol is refused in every
+// build.
 func TestRunDataStoredProtocolRefusesMongoReadAndReplacement(t *testing.T) {
 	s, ctx := valueFormatMongo(t, true)
 	r, err := s.CreateRun(ctx, "r", "wf", nil)
@@ -62,9 +81,12 @@ func TestRunDataStoredProtocolRefusesMongoReadAndReplacement(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := store.ErrUnsupportedRunDataProtocol
+		want, replacement := store.ErrUnsupportedRunDataProtocol, store.ErrUnsupportedRunDataProtocol
 		if protocol == 1 {
-			want = store.ErrRunDataCapability
+			want, replacement = storetest.UnboundProtocolOneRefusal, storetest.UnboundProtocolOneRefusal
+			if storetest.ProtocolOneStorage {
+				replacement = store.ErrRunDataIdentityChanged
+			}
 		}
 		if err := s.WriteArtifact(ctx, &store.Artifact{RunID: r.ID, NodeID: "refused", Version: 1}); !errors.Is(err, want) {
 			t.Fatalf("sidecar write protocol %d: %v", protocol, err)
@@ -75,8 +97,8 @@ func TestRunDataStoredProtocolRefusesMongoReadAndReplacement(t *testing.T) {
 		if _, err = s.LoadRun(ctx, r.ID); !errors.Is(err, want) {
 			t.Fatalf("read protocol %d: %v", protocol, err)
 		}
-		if err = s.SaveRun(ctx, r); !errors.Is(err, want) {
-			t.Fatalf("replacement protocol %d: %v", protocol, err)
+		if err = s.SaveRun(ctx, r); !errors.Is(err, replacement) {
+			t.Fatalf("replacement protocol %d: %v, want %v", protocol, err, replacement)
 		}
 		raw, err := s.runs.FindOne(ctx, bson.M{"_id": r.ID}).Raw()
 		if err != nil {

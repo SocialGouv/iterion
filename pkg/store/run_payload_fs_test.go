@@ -12,6 +12,11 @@ import (
 	"time"
 )
 
+// Every opaque payload reader serves the run's bytes under its original
+// binding and refuses a stale one. Once run.json claims a protocol this build
+// cannot serve unbound, an unbound reader is refused before any payload:
+// protocol 1 with the refusal each build gives (unboundProtocolOneRefusal),
+// an unknown protocol with ErrUnsupportedRunDataProtocol.
 func TestOpaquePayloadReadersRetainOriginalBinding(t *testing.T) {
 	t.Parallel()
 	s, err := New(t.TempDir())
@@ -116,14 +121,14 @@ func TestOpaquePayloadReadersRetainOriginalBinding(t *testing.T) {
 	for _, tc := range []struct {
 		protocol string
 		want     error
-	}{{"1", ErrRunDataCapability}, {"99", ErrUnsupportedRunDataProtocol}} {
+	}{{"1", unboundProtocolOneRefusal}, {"99", ErrUnsupportedRunDataProtocol}} {
 		raw := []byte(`{"id":"r","birth_id":"` + run.BirthID + `","data_protocol":` + tc.protocol + `,"inputs":{"n":1e400}}`)
 		if err := os.WriteFile(s.runJSONPath(run.ID), raw, filePerm); err != nil {
 			t.Fatal(err)
 		}
 		for name, read := range readers {
 			if _, err := read(t.Context()); !errors.Is(err, tc.want) {
-				t.Fatalf("%s read protocol %s: %v", name, tc.protocol, err)
+				t.Fatalf("%s read protocol %s: %v, want %v", name, tc.protocol, err, tc.want)
 			}
 		}
 	}

@@ -35,6 +35,25 @@ var fsWriterFenceRefusals = map[string]struct {
 	"CreateRun":       {fs.ErrExist, "creates a historical run under an unused ID only"},
 }
 
+// writerFenceTaggedBirths are rows that create a run of their own under an
+// explicit protocol-1 binding instead of writing FenceRun. A build without
+// iterion_exact refuses them like every other row; the iterion_exact build
+// honours an explicit binding while the store births legacy
+// (docs/agents/engine/exact-qualification-lane.md), so there the row births
+// storetest.FenceBirthRun under protocol 1 and leaves FenceRun untouched.
+var writerFenceTaggedBirths = map[string]string{
+	"CreateRunWithValueFormat": "an explicit protocol-1 binding is honoured while the store births legacy",
+}
+
+// unboundRefusalReason names the gate that answers a mutator called without
+// the run's data binding, in this build.
+func unboundRefusalReason() string {
+	if storetest.ProtocolOneStorage {
+		return "the binding gate: the iterion_exact build stores protocol 1 under its original binding only"
+	}
+	return "the protocol-1 capability fence of a build without iterion_exact"
+}
+
 // fsWriterFenceGaps are filesystem rows that write through the fence today.
 // The test logs what each writes and fails once the row stops writing,
 // whatever it answers, so the record cannot outlive the gap.
@@ -163,11 +182,13 @@ func TestWriterFenceBirthPublication(t *testing.T) {
 }
 
 // TestWriterFenceFilesystemRefusesProtocolOne pins the filesystem writer
-// fence: every derived run-data mutator of FilesystemRunStore, called on a
-// run whose data binding claims protocol 1, answers ErrRunDataCapability and
-// leaves the store tree byte-identical. The rows must cover exactly the
-// derived mutator set minus its exemptions, so a new mutator fails here until
-// its row exists.
+// fence: every derived run-data mutator of FilesystemRunStore, called without
+// a data binding on a run whose header claims protocol 1, is refused and
+// leaves the store tree byte-identical. The refusal is the one each build
+// gives (storetest.UnboundProtocolOneRefusal): ErrRunDataCapability without
+// iterion_exact, ErrRunDataBindingRequired under it. The rows must cover
+// exactly the derived mutator set minus its exemptions, so a new mutator fails
+// here until its row exists.
 func TestWriterFenceFilesystemRefusesProtocolOne(t *testing.T) {
 	mutators, err := storetest.RunDataMutators(".", writerFenceImpls...)
 	if err != nil {
@@ -203,9 +224,13 @@ func TestWriterFenceFilesystemRefusesProtocolOne(t *testing.T) {
 			before := treeDigest(t, s.Root())
 			err := row.Call(ctx, s)
 			changed := diffDigest(before, treeDigest(t, s.Root()))
-			wantErr, why := store.ErrRunDataCapability, "the protocol-1 fence"
+			wantErr, why := storetest.UnboundProtocolOneRefusal, unboundRefusalReason()
 			if refusal, ok := fsWriterFenceRefusals[row.Name]; ok {
 				wantErr, why = refusal.err, refusal.reason
+			}
+			if birth, ok := writerFenceTaggedBirths[row.Name]; ok && storetest.ProtocolOneStorage {
+				requireFilesystemTaggedBirth(t, s, row.Name, birth, err, changed)
+				return
 			}
 			if gap, ok := fsWriterFenceGaps[row.Name]; ok {
 				if len(changed) == 0 {
@@ -224,25 +249,74 @@ func TestWriterFenceFilesystemRefusesProtocolOne(t *testing.T) {
 	}
 }
 
+// requireFilesystemTaggedBirth holds a writerFenceTaggedBirths row in the
+// iterion_exact build: the call succeeds, only adds paths named after
+// storetest.FenceBirthRun (its run directory and its write lock) and births
+// that run under protocol 1.
+func requireFilesystemTaggedBirth(t *testing.T, s *store.FilesystemRunStore, name, birth string, err error, changed []string) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("%s in the iterion_exact build = %v, want a protocol-1 birth (%s)", name, err, birth)
+	}
+	for _, c := range changed {
+		op, path, _ := strings.Cut(c, " ")
+		if op != "added" || !slices.Contains(strings.Split(path, string(filepath.Separator)), storetest.FenceBirthRun) {
+			t.Errorf("%s changed %s, outside the run it births", name, c)
+		}
+	}
+	header, err := s.ObserveRunDataHeader(t.Context(), storetest.FenceBirthRun)
+	if err != nil || header.Protocol != store.IncarnationRunData {
+		t.Fatalf("%s born header = %+v, %v; want protocol 1 (%s)", name, header, err, birth)
+	}
+}
+
 // TestWriterFenceFilesystemBoundDeleteRefusesProtocolOne: the DeleteRun gap
 // is the unbound path only. A delete carrying the run's data binding compares
-// the strict header under the run lock and meets the fence.
+// the strict header under the run lock and meets the fence. Without
+// iterion_exact the fence is the capability gate, and the delete is refused
+// with the tree unchanged. The iterion_exact build stores protocol 1, so a
+// delete bound to a stale birth of the run is refused with
+// ErrRunDataIdentityChanged, the tree unchanged, and the delete bound to the
+// run's own birth deletes it.
 func TestWriterFenceFilesystemBoundDeleteRefusesProtocolOne(t *testing.T) {
 	s, ctx := protocolOneFilesystemRun(t)
 	header, err := s.ObserveRunDataHeader(ctx, storetest.FenceRun)
 	if err != nil {
 		t.Fatal(err)
 	}
-	binding, err := store.CaptureRunDataBinding(header)
-	if err != nil {
-		t.Fatal(err)
+	bind := func(h store.RunDataHeader) context.Context {
+		t.Helper()
+		binding, err := store.CaptureRunDataBinding(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bound, err := store.WithRunDataBinding(ctx, binding)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bound
 	}
-	bound, err := store.WithRunDataBinding(ctx, binding)
-	if err != nil {
-		t.Fatal(err)
+	if storetest.ProtocolOneStorage {
+		stale := header
+		stale.BirthID += "-stale"
+		before := treeDigest(t, s.Root())
+		err = s.DeleteRun(bind(stale), storetest.FenceRun)
+		if changed := diffDigest(before, treeDigest(t, s.Root())); len(changed) > 0 {
+			t.Errorf("DeleteRun bound to a stale birth changed the store (err=%v):\n  %s", err, strings.Join(changed, "\n  "))
+		}
+		if !errors.Is(err, store.ErrRunDataIdentityChanged) {
+			t.Fatalf("DeleteRun of a protocol-1 run bound to a stale birth = %v, want %v", err, store.ErrRunDataIdentityChanged)
+		}
+		if err = s.DeleteRun(bind(header), storetest.FenceRun); err != nil {
+			t.Fatalf("bound DeleteRun of a protocol-1 run in the iterion_exact build = %v, want the run deleted", err)
+		}
+		if _, err = s.ObserveRunDataHeader(ctx, storetest.FenceRun); !errors.Is(err, store.ErrRunDeleted) && !errors.Is(err, store.ErrRunNotFound) {
+			t.Fatalf("header of the deleted protocol-1 run = %v, want the run deleted", err)
+		}
+		return
 	}
 	before := treeDigest(t, s.Root())
-	err = s.DeleteRun(bound, storetest.FenceRun)
+	err = s.DeleteRun(bind(header), storetest.FenceRun)
 	if changed := diffDigest(before, treeDigest(t, s.Root())); len(changed) > 0 {
 		t.Errorf("bound DeleteRun changed the store (err=%v):\n  %s", err, strings.Join(changed, "\n  "))
 	}
@@ -311,8 +385,8 @@ func TestWriterFenceFilesystemCrossRunWritersWriteProtocolOne(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			s, ctx := protocolOneFilesystemRun(t)
-			if _, err := s.AppendRunNote(ctx, storetest.FenceRun, store.RunNote{Body: "x"}); !errors.Is(err, store.ErrRunDataCapability) {
-				t.Fatalf("fixture premise: AppendRunNote on the protocol-1 run = %v, want %v", err, store.ErrRunDataCapability)
+			if _, err := s.AppendRunNote(ctx, storetest.FenceRun, store.RunNote{Body: "x"}); !errors.Is(err, storetest.UnboundProtocolOneRefusal) {
+				t.Fatalf("fixture premise: AppendRunNote on the protocol-1 run = %v, want %v (%s)", err, storetest.UnboundProtocolOneRefusal, unboundRefusalReason())
 			}
 			if tc.setup != nil {
 				if err := tc.setup(s); err != nil {

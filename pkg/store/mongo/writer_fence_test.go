@@ -32,13 +32,38 @@ var mongoWriterFenceRefusals = map[string]func(error) bool{
 	},
 }
 
+// mongoWriterFenceTaggedRefusals are rows the iterion_exact build refuses
+// with another class than the unbound refusal. Their snapshot claims
+// protocol 0 for the protocol-1 document: once protocol 1 is storage, the
+// replacement identity check (store.CheckRunDataReplacement) compares the two
+// protocols before any binding is.
+var mongoWriterFenceTaggedRefusals = map[string]struct {
+	err    error
+	reason string
+}{
+	"SaveParkedLaunchRun": {store.ErrRunDataIdentityChanged, "a protocol-0 snapshot cannot replace the protocol-1 document"},
+	"SaveRun":             {store.ErrRunDataIdentityChanged, "a protocol-0 snapshot cannot replace the protocol-1 document"},
+}
+
+// mongoWriterFenceTaggedBirths are rows that create a run of their own under
+// an explicit protocol-1 binding. A build without iterion_exact refuses them
+// like every other row; the iterion_exact build honours an explicit binding
+// while the store births legacy (docs/agents/engine/exact-qualification-lane.md),
+// so there the row births storetest.FenceBirthRun under protocol 1 and leaves
+// FenceRun untouched.
+var mongoWriterFenceTaggedBirths = map[string]string{
+	"CreateRunWithValueFormat": "an explicit protocol-1 binding is honoured while the store births legacy",
+}
+
 // TestWriterFenceMongoRefusesProtocolOne is the Mongo twin of
 // TestWriterFenceFilesystemRefusesProtocolOne: every derived run-data mutator
-// of Store, called on a run whose document claims data protocol 1, answers
-// ErrRunDataCapability and leaves every document of every collection, every
+// of Store, called without a data binding on a run whose document claims data
+// protocol 1, is refused and leaves every document of every collection, every
 // blob and the runner scratch tree byte-identical (so collection counts too).
-// The recorded gaps (storetest.WriterFenceMongoGaps) are logged and fail once
-// they hold. Gated on ITERION_TEST_MONGO_URI like the conformance suite.
+// The refusal is the one each build gives (storetest.UnboundProtocolOneRefusal,
+// and mongoWriterFenceTaggedRefusals under iterion_exact). The recorded gaps
+// (storetest.WriterFenceMongoGaps) are logged and fail once they hold. Gated
+// on ITERION_TEST_MONGO_URI like the conformance suite.
 func TestWriterFenceMongoRefusesProtocolOne(t *testing.T) {
 	if os.Getenv("ITERION_TEST_MONGO_URI") == "" {
 		t.Skip("ITERION_TEST_MONGO_URI not set; skipping the Mongo writer fence")
@@ -78,9 +103,17 @@ func TestWriterFenceMongoRefusesProtocolOne(t *testing.T) {
 		err := row.Call(ctx, s)
 		changed := diffMongoDigest(before, mongoDigest(t, s))
 		t.Run(row.Name, func(t *testing.T) {
-			match := func(err error) bool { return errors.Is(err, store.ErrRunDataCapability) }
+			want := storetest.UnboundProtocolOneRefusal
+			if refusal, ok := mongoWriterFenceTaggedRefusals[row.Name]; ok && storetest.ProtocolOneStorage {
+				want = refusal.err
+			}
+			match := func(err error) bool { return errors.Is(err, want) }
 			if refusal, ok := mongoWriterFenceRefusals[row.Name]; ok {
 				match = refusal
+			}
+			if birth, ok := mongoWriterFenceTaggedBirths[row.Name]; ok && storetest.ProtocolOneStorage {
+				requireMongoTaggedBirth(t, ctx, s, row.Name, birth, err, changed)
+				return
 			}
 			held := match(err) && len(changed) == 0
 			if gap, ok := storetest.WriterFenceMongoGaps[row.Name]; ok {
@@ -94,12 +127,34 @@ func TestWriterFenceMongoRefusesProtocolOne(t *testing.T) {
 				t.Errorf("%s changed the store before or despite the fence (err=%v):\n  %s", row.Name, err, strings.Join(changed, "\n  "))
 			}
 			if !match(err) {
-				t.Errorf("%s on a protocol-1 run = %v, want %v", row.Name, err, store.ErrRunDataCapability)
+				t.Errorf("%s on a protocol-1 run = %v, want %v", row.Name, err, want)
 			}
 		})
 		if len(changed) > 0 {
 			s, ctx = protocolOneMongoRun(t)
 		}
+	}
+}
+
+// requireMongoTaggedBirth holds a mongoWriterFenceTaggedBirths row in the
+// iterion_exact build: the call succeeds, only adds documents keyed by
+// storetest.FenceBirthRun and births that run under protocol 1.
+func requireMongoTaggedBirth(t *testing.T, ctx context.Context, s *Store, name, birth string, err error, changed []string) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("%s in the iterion_exact build = %v, want a protocol-1 birth (%s)", name, err, birth)
+	}
+	if len(changed) == 0 {
+		t.Fatalf("%s in the iterion_exact build changed nothing, want the birth of %s (%s)", name, storetest.FenceBirthRun, birth)
+	}
+	for _, c := range changed {
+		if !strings.HasPrefix(c, "added ") || !strings.HasSuffix(c, fmt.Sprintf(" %q", storetest.FenceBirthRun)) {
+			t.Errorf("%s changed %s, outside the run it births", name, c)
+		}
+	}
+	header, err := s.ObserveRunDataHeader(ctx, storetest.FenceBirthRun)
+	if err != nil || header.Protocol != store.IncarnationRunData {
+		t.Fatalf("%s born header = %+v, %v; want protocol 1 (%s)", name, header, err, birth)
 	}
 }
 
@@ -142,7 +197,7 @@ func TestWriterFenceMongoToolApprovalGapWritesProtocolOne(t *testing.T) {
 			before := mongoDigest(t, s)
 			wrote, err := tc.call(ctx, s)
 			changed := diffMongoDigest(before, mongoDigest(t, s))
-			if errors.Is(err, store.ErrRunDataCapability) && len(changed) == 0 {
+			if errors.Is(err, storetest.UnboundProtocolOneRefusal) && len(changed) == 0 {
 				t.Fatalf("%s now refuses the protocol-1 run: remove it from storetest.WriterFenceMongoGaps", tc.name)
 			}
 			if err != nil || !wrote || len(changed) == 0 {
@@ -167,8 +222,9 @@ var mongoWriterFenceCrossRunGaps = map[string]string{
 
 // TestWriterFenceMongoCrossRunWritersWriteProtocolOne gives each Mongo
 // cross-run gap its runtime twin on the protocol-1 fixture. PruneDeletionMarkers
-// is not a Mongo gap: its reap of an aged tombstone of the protocol-1 run
-// answers ErrRunDataCapability, unchanged.
+// is not a Mongo gap: its reap of an aged tombstone of the protocol-1 run is
+// refused unchanged, with the refusal each build gives an unbound context
+// (storetest.UnboundProtocolOneRefusal).
 func TestWriterFenceMongoCrossRunWritersWriteProtocolOne(t *testing.T) {
 	if os.Getenv("ITERION_TEST_MONGO_URI") == "" {
 		t.Skip("ITERION_TEST_MONGO_URI not set; skipping the Mongo writer fence")
@@ -232,8 +288,8 @@ func TestWriterFenceMongoCrossRunWritersWriteProtocolOne(t *testing.T) {
 			gap, recorded := mongoWriterFenceCrossRunGaps[name]
 			switch {
 			case !recorded:
-				if len(changed) > 0 || !errors.Is(err, store.ErrRunDataCapability) {
-					t.Fatalf("%s on the protocol-1 run = %v, changed %v; want %v and no change", name, err, changed, store.ErrRunDataCapability)
+				if len(changed) > 0 || !errors.Is(err, storetest.UnboundProtocolOneRefusal) {
+					t.Fatalf("%s on the protocol-1 run = %v, changed %v; want %v and no change", name, err, changed, storetest.UnboundProtocolOneRefusal)
 				}
 			case len(changed) == 0:
 				t.Fatalf("%s no longer writes the protocol-1 run (err=%v): remove it from mongoWriterFenceCrossRunGaps", name, err)

@@ -23,6 +23,10 @@ type WriterFenceRow struct {
 // FenceRun is the run every WriterFenceRow addresses.
 const FenceRun = "fenced"
 
+// FenceBirthRun is the unused run ID the CreateRunWithValueFormat row asks to
+// be born with an explicit protocol-1 binding.
+const FenceBirthRun = "new-protocol-one"
+
 func via[T any](s any) (T, error) {
 	v, ok := s.(T)
 	if !ok {
@@ -152,7 +156,7 @@ func WriterFenceRows() []WriterFenceRow {
 			return err
 		}),
 		row("CreateRunWithValueFormat", func(ctx context.Context, s store.RunValueFormatCreator) error {
-			_, err := s.CreateRunWithValueFormat(ctx, store.RunCreateSpec{ID: "new-protocol-one", WorkflowName: "wf", Format: store.LegacyValueFormat, DataProtocol: store.IncarnationRunData})
+			_, err := s.CreateRunWithValueFormat(ctx, store.RunCreateSpec{ID: FenceBirthRun, WorkflowName: "wf", Format: store.LegacyValueFormat, DataProtocol: store.IncarnationRunData})
 			return err
 		}),
 		row("DelayRunRetry", func(ctx context.Context, s store.RunRetryStore) error {
