@@ -19,7 +19,6 @@ import (
 	"github.com/SocialGouv/iterion/internal/detecttest"
 	"github.com/SocialGouv/iterion/internal/gittest"
 	"github.com/SocialGouv/iterion/internal/hometest"
-	"github.com/SocialGouv/iterion/internal/pricingtest"
 	"github.com/SocialGouv/iterion/internal/proctest"
 	"github.com/SocialGouv/iterion/pkg/cli"
 )
@@ -28,7 +27,9 @@ import (
 // needs, and returns its exit code for TestMain to pass to os.Exit.
 //
 // The binary links the CLI, its model specs and its pricing tier, so it runs
-// with no host provider and the static pricing table. `iterion run` takes
+// with no host provider; the static pricing table is the caller's to install,
+// with pricingtest.Isolate() as TestMain's first statement, where
+// internal/pricingtest's guard reads it. `iterion run` takes
 // its workspace from the process cwd, so a run with `worktree: auto` (the IR
 // default) registers its per-run worktree in that workspace's repository
 // while the store holding it lives under the test's t.TempDir() and is
@@ -36,11 +37,7 @@ import (
 // gained such an entry, and names the test that left it. The runs resolve
 // their stores from the iterion home, which hometest keeps off the
 // operator's, and no process a test started may outlive it.
-//
-// The pricing isolation holds for the rest of the process: there is no
-// restore before os.Exit.
 func RunIsolated(m *testing.M) int {
-	pricingtest.Isolate()
 	restoreProviders := detecttest.IsolateProviders()
 	code := hometest.Isolate(func() int {
 		return proctest.NoProcessLeaks(func() int { return gittest.NoWorktreeLeaks(m) })

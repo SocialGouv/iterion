@@ -5,13 +5,17 @@ import (
 	"testing"
 
 	"github.com/SocialGouv/iterion/internal/catalogtest"
+	"github.com/SocialGouv/iterion/internal/pricingtest"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 )
 
 // The contract slice runs read-only git in the checkout. The operator's
 // global and system git config must not reach it: an alias, a pager or an
-// fsmonitor configured there changes what git does and answers.
+// fsmonitor configured there changes what git does and answers. The shared
+// catalog helpers link the model resolver, and with it the live pricing
+// tiers: the binary runs on the static pricing table.
 func TestMain(m *testing.M) {
+	pricingtest.Isolate() // for the rest of the process: no restore before os.Exit
 	os.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	os.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
 	os.Exit(m.Run())

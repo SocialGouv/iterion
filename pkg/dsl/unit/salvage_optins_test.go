@@ -79,11 +79,13 @@ var salvageDoors = map[string][]string{
 }
 
 // testOnlyPackages are the test helpers that take a loader's or the parser's
-// answer as one value, panicking on a refusal: no package the module builds
-// for production depends on them.
+// answer as one value, panicking on a refusal, and the shared test helpers
+// built on them: no package the module builds for production depends on them.
 var testOnlyPackages = map[string]bool{
 	"github.com/SocialGouv/iterion/pkg/dsl/parser/parsertest": true,
 	"github.com/SocialGouv/iterion/pkg/dsl/unit/unittest":     true,
+	"github.com/SocialGouv/iterion/internal/catalogtest":      true,
+	"github.com/SocialGouv/iterion/internal/enginefixture":    true,
 }
 
 // theModule is the module, listed and type-checked once for this test

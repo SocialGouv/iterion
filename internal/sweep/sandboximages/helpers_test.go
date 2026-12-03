@@ -8,8 +8,13 @@ import (
 	"testing"
 
 	"github.com/SocialGouv/iterion/internal/catalogtest"
+	"github.com/SocialGouv/iterion/internal/pricingtest"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 )
+
+// The shared catalog helpers link the model resolver, and with it the live
+// pricing tiers: the binary runs on the static pricing table.
+func TestMain(m *testing.M) { os.Exit(pricingtest.Run(m.Run)) }
 
 // compilePlanPhaseBot compiles root/bots/<bot>/main.bot and fails the test on
 // any compile error.

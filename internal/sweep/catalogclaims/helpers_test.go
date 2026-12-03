@@ -1,9 +1,16 @@
 package catalogclaims
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/SocialGouv/iterion/internal/pricingtest"
 )
+
+// The shared catalog helpers link the model resolver, and with it the live
+// pricing tiers: the binary runs on the static pricing table.
+func TestMain(m *testing.M) { os.Exit(pricingtest.Run(m.Run)) }
 
 // pagesAReaderAndAModelRead is the page class the prose guards scan: every
 // bundle README, every verify skill, every bot source and every shared node

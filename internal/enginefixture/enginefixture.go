@@ -17,7 +17,6 @@ import (
 
 	"github.com/SocialGouv/iterion/internal/detecttest"
 	"github.com/SocialGouv/iterion/internal/hometest"
-	"github.com/SocialGouv/iterion/internal/pricingtest"
 	"github.com/SocialGouv/iterion/internal/proctest"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 	"github.com/SocialGouv/iterion/pkg/dsl/parser"
@@ -30,10 +29,10 @@ import (
 // os.Exit: the shells those nodes start and their children die with the test
 // that started them; plugins and scratch resolve from the iterion home,
 // which hometest keeps off the operator's; and no fixture may reach a host
-// provider. The pricing isolation holds for the rest of the process: there
-// is no restore before os.Exit.
+// provider. The static pricing table is the caller's to install, with
+// pricingtest.Isolate() as TestMain's first statement, where
+// internal/pricingtest's guard reads it.
 func RunIsolated(run func() int) int {
-	pricingtest.Isolate()
 	restoreProviders := detecttest.IsolateProviders()
 	code := hometest.Isolate(func() int { return proctest.NoProcessLeaks(run) })
 	restoreProviders()
