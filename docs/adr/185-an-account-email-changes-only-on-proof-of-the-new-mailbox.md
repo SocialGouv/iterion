@@ -100,6 +100,22 @@ Two risks follow:
 6. **No mail, no self-service change.** A deployment without a real mailer
    refuses the request (`email_delivery_unavailable`): the proof cannot
    exist. The super-admin path stays open.
+7. **The personal space follows the address** (jo, 2026-12-03). A
+   registration names the account's personal organization and team after
+   its address: the slug is the slugified address (or a `-N` variant a
+   collision chose), the name is the address itself when the account has no
+   name. Once a change is committed, by the link or by a super-admin,
+   `auth.Service.FollowAddressInPersonalSpace` rewrites whichever of the two
+   is still derived from an address the account held — the one it left or an
+   older one in its history, so a rename that failed at one change is made
+   at the next — into what the new address derives, so no left address stays
+   on what the account and the administrators read —
+   it matters most to someone who changes address because their name
+   changed. A slug or a name that is not the derived one was chosen and
+   stays; a personal space another account created is not touched. It runs
+   after the commit: a write that fails there does not undo the change, and
+   the `user.email_changed` audit line names what moved
+   (`personal_space_renamed`) and what did not (`personal_space_error`).
 
 ## Options considered
 
@@ -132,6 +148,9 @@ Two risks follow:
 - A run note written in the ≤15 minutes after a change carries the old
   address (the access token's claim). The history keeps it within the
   erasure's reach.
+- A script that names the personal team by its old slug (the
+  `X-Iterion-Team` header, `--team <slug>`) must use the new one. Ids do
+  not move: personal access tokens and the CLI's stored team keep working.
 
 ## Witnesses
 
@@ -139,5 +158,7 @@ Two risks follow:
 - `pkg/identity/user_patch_mongo_test.go` (the `$set`/`$addToSet` twin and
   the `IfEmail` filter).
 - `pkg/auth/email_change_test.go`.
+- `pkg/auth/personal_space_address_test.go`: the personal space moves with
+  the address where it is derived from it, and only there.
 - `pkg/server/email_change_routes_test.go`: the routes, the admin edit, and
   the erasure by every address held.

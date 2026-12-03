@@ -142,11 +142,14 @@ func (s *Server) handleAdminUpdateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	s.auditPlatform(r, "", "user.updated", "user", u.ID, meta)
 	if patch.Email != nil {
-		s.auditPlatform(r, "", "user.email_changed", "user", u.ID, map[string]any{
+		meta := map[string]any{
 			"email":          u.Email,
 			"previous_email": previousEmail,
 			"by":             "admin",
-		})
+		}
+		renamed, rerr := s.authSvc.FollowAddressInPersonalSpace(r.Context(), u.ID, previousEmail, u.Email)
+		withPersonalSpaceRename(meta, renamed, rerr)
+		s.auditPlatform(r, "", "user.email_changed", "user", u.ID, meta)
 		s.authSvc.NotifyEmailChangedByAdmin(r.Context(), previousEmail, u.Email)
 	}
 	// On admin-disable, every live refresh session and every personal access

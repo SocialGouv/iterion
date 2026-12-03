@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -120,6 +121,29 @@ func TestTheOwnerChangesTheAccountEmail(t *testing.T) {
 	if len(rows) != 1 || rows[0].TargetID != f.user.User.ID || rows[0].Meta["previous_email"] != fixtureEmail || rows[0].Meta["email"] != "moved@example.com" {
 		t.Fatalf("audit rows = %+v", rows)
 	}
+	assertPersonalSpaceFollowed(t, rows[0].Meta, "movedexamplecom")
+}
+
+// assertPersonalSpaceFollowed checks a user.email_changed audit line names
+// the personal organization and team that moved with the address (both
+// registered from it, so both derived), each to slug, and no failure.
+func assertPersonalSpaceFollowed(t *testing.T, meta map[string]any, slug string) {
+	t.Helper()
+	var lines []string
+	switch v := meta["personal_space_renamed"].(type) {
+	case []string:
+		lines = v
+	case []any:
+		for _, l := range v {
+			lines = append(lines, fmt.Sprint(l))
+		}
+	}
+	if len(lines) != 2 || !strings.Contains(lines[0], "-> "+slug) || !strings.Contains(lines[1], "-> "+slug) {
+		t.Fatalf("personal_space_renamed = %#v; want the org and the team moved to %s", meta["personal_space_renamed"], slug)
+	}
+	if e, ok := meta["personal_space_error"]; ok {
+		t.Fatalf("personal_space_error = %v", e)
+	}
 }
 
 // TestAPersonalAccessTokenChangesNoEmail: a personal access token is refused
@@ -211,6 +235,7 @@ func TestASuperAdminChangesAnEmailInOneWrite(t *testing.T) {
 	if len(rows) != 1 || rows[0].ActorID != admin.User.ID || rows[0].Meta["by"] != "admin" {
 		t.Fatalf("audit rows = %+v", rows)
 	}
+	assertPersonalSpaceFollowed(t, rows[0].Meta, "fixedexamplecom")
 	if _, err := f.svc.Login(context.Background(), "fixed@example.com", fixturePassword, "ua", "ip"); err != nil {
 		t.Fatalf("sign-in with the address the admin set: %v", err)
 	}
