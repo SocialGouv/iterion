@@ -79,3 +79,32 @@ of events would be a guess.
   - the default view totals every attempt;
   - the resume marker says cold or warm;
   - the pause form's copy follows the window.
+
+## Implementation notes (#4034)
+
+How the decision landed, where it had to choose:
+
+- **The cause sits in the attempt's snapshot**, the content-addressed record
+  that holds the attempt's provenance, and so in its digest; the run's attempt
+  index copies it. A pause records its time on the checkpoint
+  (`Checkpoint.PausedAt`, whole milliseconds), and the resume that closes the
+  gap reads it from there.
+- **The engine writes the cause where the attempt opens** (`markResumed`): an
+  answer names its gate; a claim from an operator's pause or cancel is an
+  operator resume; a recovery pause or a failure is a resume after failure. A
+  trigger that knows more names it (`WithResumeCause`, carried on the queue
+  message as `ResumeSpec.Cause`): the platform's scheduled retry is a capacity
+  retry; a launch delivery that reaches a run with resumable state is a
+  capacity retry when a capacity park left it waiting, a recovery otherwise.
+  The cause travels on `run_resumed` and into the attempt; no reader rebuilds
+  it.
+- **A warm continuation (ADR-183) opens no attempt**: its gap is on its
+  `run_resumed` (`in_place`, `paused_at`, `waited_ms`), whose cause says warm.
+- **The run view opens on the whole run**: its duration is the engine's
+  cumulative active clock. The attempt picker filters to one attempt,
+  labelled by its cause.
+- **The budget's scope is the run's**: a resume restores the spend from the
+  checkpoint, and each attempt re-reads the caps; the budget section says so.
+- **The timeline marks pauses and resumes in the conversation.** A cold
+  resume's restart is measured from its `run_resumed` to the first node that
+  starts again.
