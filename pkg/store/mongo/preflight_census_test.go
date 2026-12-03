@@ -242,12 +242,13 @@ func seedCensusFixture(t *testing.T, s *Store) {
 			t.Fatal(err)
 		}
 	}
+	ids := identity.NewMongoStore(s.db)
 	for _, o := range []identity.Org{
 		{ID: "org-a", Name: "A", CreatedAt: now},
 		{ID: "org-b", Name: "B", CreatedAt: now, Status: identity.TeamStatusPendingDeletion},
 	} {
-		if _, err := s.db.Collection("orgs").InsertOne(ctx, o); err != nil {
-			t.Fatal(err)
+		if _, err := ids.CreateOrg(ctx, o); err != nil {
+			t.Fatalf("create org %s: %v", o.ID, err)
 		}
 	}
 	for _, tm := range []identity.Team{
@@ -255,8 +256,8 @@ func seedCensusFixture(t *testing.T, s *Store) {
 		{ID: "team-legacy", Name: "Legacy", CreatedAt: now},
 		{ID: "team-orphan", Name: "Orphan", OrgID: "org-gone", CreatedAt: now},
 	} {
-		if _, err := s.db.Collection("teams").InsertOne(ctx, tm); err != nil {
-			t.Fatal(err)
+		if _, err := ids.CreateTeam(ctx, tm); err != nil {
+			t.Fatalf("create team %s: %v", tm.ID, err)
 		}
 	}
 	for _, sp := range []memSpaceDoc{
@@ -315,10 +316,28 @@ func seedRunPointers(t *testing.T, ctx context.Context, s *Store) {
 	if err := deliveries.Insert(ctx, webhooks.Delivery{ID: "delivery-none"}); err != nil {
 		t.Fatal(err)
 	}
-	for _, pair := range []intake.Pair{{ID: "pair-gone", TenantID: "team-a", RunID: "r17-gone-parent"}, {ID: "pair-none", TenantID: "team-a"}} {
-		if _, err := db.Collection("connector_pairs").InsertOne(ctx, pair); err != nil {
-			t.Fatal(err)
-		}
+	// Two pairs of one intake: one launched on a run whose document is
+	// gone, one still pending, its run blank.
+	pairs := intake.NewMongoStore(db)
+	in, _, err := pairs.Accept(ctx, intake.Intake{
+		TenantID: "team-a", ConnectionID: "conn", IngressID: "hook", TriggerID: "issue.changed",
+		DedupKey: "item-1", Event: []byte(`{"outputs":{},"payload":{}}`), ReceivedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("accept an intake: %v", err)
+	}
+	if err := pairs.WritePairs(ctx, []intake.Pair{intake.PairFor(in, "sub-launched", now)}); err != nil {
+		t.Fatalf("write a pair: %v", err)
+	}
+	claimedPairs, err := pairs.ClaimPairs(ctx, "census-test", now, time.Hour, 5)
+	if err != nil || len(claimedPairs) != 1 {
+		t.Fatalf("claim the pair: %v, %v", claimedPairs, err)
+	}
+	if err := pairs.MarkPairLaunched(ctx, claimedPairs[0].ID, claimedPairs[0].Generation, "r17-gone-parent", now); err != nil {
+		t.Fatalf("launch the pair: %v", err)
+	}
+	if err := pairs.WritePairs(ctx, []intake.Pair{intake.PairFor(in, "sub-pending", now)}); err != nil {
+		t.Fatalf("write a pending pair: %v", err)
 	}
 	watches := runwatch.NewMongoStore(db)
 	if err := watches.CreateWatch(ctx, runwatch.Watch{ID: "w1", TenantID: "team-a", TargetRunID: "r01-running", AssistantRunID: "r14-lost"}); err != nil {
