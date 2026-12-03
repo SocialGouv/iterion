@@ -313,6 +313,27 @@ func TestAnIdentityRefusalNothingConfirmsIsNeverAcked(t *testing.T) {
 		"recordBankFailure": {bound: true, historicalEvents: 1, run: func(t *testing.T, r *Runner, ctx context.Context, msg *queue.RunMessage, _ preconditionOutcome) {
 			r.recordBankFailure(ctx, msg, "bank refused: probe")
 		}},
+		// A bank branch pushed, and an attempt ref parked, on a run the bank
+		// cannot read to record it: the read failure goes on the run's
+		// timeline, the push stays done.
+		"pushBank": {bound: true, historicalEvents: 1, run: func(t *testing.T, r *Runner, ctx context.Context, msg *queue.RunMessage, _ preconditionOutcome) {
+			origin, work, _, head := bankOrigin(t)
+			msg.RepoURL = origin
+			r.pushBank(ctx, msg, work, head, "finished")
+			branch := "iterion/run-" + msg.RunID
+			if got := gitOut(t, origin, "rev-parse", "refs/heads/"+branch); got != head {
+				t.Fatalf("pushBank left %s at %q, want the delivery's head %s", branch, got, head)
+			}
+		}},
+		"bankAttemptRef": {bound: true, historicalEvents: 1, run: func(t *testing.T, r *Runner, ctx context.Context, msg *queue.RunMessage, _ preconditionOutcome) {
+			origin, work, base, head := bankOrigin(t)
+			msg.RepoURL = origin
+			r.bankAttemptRef(ctx, msg, work, base, runtime.WorkspaceIntegrity{}, "interrupted")
+			ref := "iterion/run-" + msg.RunID + "-parked-" + shortSHA(head)
+			if got := gitOut(t, origin, "rev-parse", "refs/heads/"+ref); got != head {
+				t.Fatalf("bankAttemptRef left %s at %q, want the delivery's head %s", ref, got, head)
+			}
+		}},
 	}
 	for _, protocol := range []store.RunDataProtocol{store.HistoricalRunData, store.IncarnationRunData} {
 		for name, c := range cases {
@@ -614,11 +635,31 @@ func TestAnUnconfirmedRefusalAtTheCapacityParkOnTheLastDeliveryIsFinal(t *testin
 	}
 }
 
+// bankOrigin is a bare origin holding no branch and a clone of it with two
+// commits, base and head, for a bank to push from.
+func bankOrigin(t *testing.T) (origin, work, base, head string) {
+	t.Helper()
+	tmp := t.TempDir()
+	origin = filepath.Join(tmp, "origin.git")
+	gitOut(t, tmp, "init", "--bare", origin)
+	work = filepath.Join(tmp, "clone")
+	gitOut(t, tmp, "clone", origin, work)
+	gitOut(t, work, "config", "user.email", "t@test.invalid")
+	gitOut(t, work, "config", "user.name", "t")
+	gitOut(t, work, "commit", "--allow-empty", "-m", "baseline")
+	base = gitOut(t, work, "rev-parse", "HEAD")
+	gitOut(t, work, "commit", "--allow-empty", "-m", "the run's work")
+	head = gitOut(t, work, "rev-parse", "HEAD")
+	return origin, work, base, head
+}
+
 // TestABankWritesNothingOnARunWhoseRebirthItCannotRuleOut: the run is born
 // again after the pickup, and the header read that would confirm it fails.
 // The refusal is unconfirmed, and no bank site writes on the timeline the ID
-// now holds; the attempt ref and the bank branch, the delivery's own work,
-// are still pushed.
+// now holds past its read of the run; the attempt ref and the bank branch,
+// the delivery's own work, are still pushed. pushBank's push, and the events
+// its retry loop records, come before that read: the origin here holds no
+// bank branch, so that loop records nothing.
 func TestABankWritesNothingOnARunWhoseRebirthItCannotRuleOut(t *testing.T) {
 	cases := map[string]struct {
 		pushed func(msg *queue.RunMessage, head string) string
@@ -645,17 +686,7 @@ func TestABankWritesNothingOnARunWhoseRebirthItCannotRuleOut(t *testing.T) {
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("ITERION_RUNNER_BANK_RETRY_DELAY", "0")
-			tmp := t.TempDir()
-			origin := filepath.Join(tmp, "origin.git")
-			gitOut(t, tmp, "init", "--bare", origin)
-			work := filepath.Join(tmp, "clone")
-			gitOut(t, tmp, "clone", origin, work)
-			gitOut(t, work, "config", "user.email", "t@test.invalid")
-			gitOut(t, work, "config", "user.name", "t")
-			gitOut(t, work, "commit", "--allow-empty", "-m", "baseline")
-			base := gitOut(t, work, "rev-parse", "HEAD")
-			gitOut(t, work, "commit", "--allow-empty", "-m", "the run's work")
-			head := gitOut(t, work, "rev-parse", "HEAD")
+			origin, work, base, head := bankOrigin(t)
 
 			const id = "run-bank-unconfirmed"
 			fs := pickupRun(t, id, store.RunStatusRunning, store.HistoricalRunData)
