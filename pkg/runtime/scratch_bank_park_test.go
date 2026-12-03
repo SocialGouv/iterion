@@ -18,6 +18,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/SocialGouv/iterion/internal/enginefixture"
 	"github.com/SocialGouv/iterion/pkg/backend/delegate"
 	"github.com/SocialGouv/iterion/pkg/backend/model"
 	"github.com/SocialGouv/iterion/pkg/backend/permission"
@@ -1745,7 +1746,7 @@ func TestNodeGateCanAsk(t *testing.T) {
 		{"ask on a tool node", schema + "tool lint:\n  command: \"true\"\n  output: empty\n  permission: ask\n\nworkflow child:\n  entry: lint\n  lint -> done\n", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := workflowHasPausingNode(compileBotText(t, tc.src)); got != tc.want {
+			if got := workflowHasPausingNode(enginefixture.CompileBotText(t, tc.src)); got != tc.want {
 				t.Fatalf("workflowHasPausingNode = %v, want %v", got, tc.want)
 			}
 		})

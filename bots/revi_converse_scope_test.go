@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/internal/gittest"
 	"github.com/SocialGouv/iterion/pkg/backend/model"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
@@ -56,7 +57,7 @@ func (a scopeAnchor) vars() map[string]any {
 // renderer: the run's vars, no input (the node reads vars only).
 func renderReviConverseScope(t *testing.T, vars map[string]any) string {
 	t.Helper()
-	wf := compileBotFile(t, filepath.Join(botsDir(t), "revi-converse", "main.bot"))
+	wf := catalogtest.CompileBotFile(t, filepath.Join(botsDir(t), "revi-converse", "main.bot"))
 	tn, ok := wf.Nodes["converse_scope"].(*ir.ToolNode)
 	if !ok || tn.Script == "" || tn.Language != "py" {
 		t.Fatalf("converse_scope is %T (language %q), want a python script tool node", wf.Nodes["converse_scope"], tn.Language)
@@ -240,7 +241,7 @@ func TestReviConverseScopeFactsMatchDiffPrecheck(t *testing.T) {
 	}
 	precheck := func(t *testing.T, ws, base string) map[string]any {
 		t.Helper()
-		wf := compileBotFile(t, filepath.Join(botsDir(t), "review-pr", "main.bot"))
+		wf := catalogtest.CompileBotFile(t, filepath.Join(botsDir(t), "review-pr", "main.bot"))
 		raw, ok := wf.Nodes["diff_precheck"]
 		if !ok {
 			t.Fatal("review-pr has no diff_precheck node")
@@ -519,7 +520,7 @@ func TestReviConverseScopeAnchorsArriveFromTheWebhookVars(t *testing.T) {
 		"thread_anchor_path", "thread_anchor_old_path", "thread_anchor_line",
 		"thread_anchor_old_line", "thread_anchor_side", "thread_anchor_commit",
 	}
-	src, err := botUnitSource(filepath.Join(botsDir(t), "revi-converse", "main.bot"))
+	src, err := catalogtest.BotUnitSource(filepath.Join(botsDir(t), "revi-converse", "main.bot"))
 	if err != nil {
 		t.Fatal(err)
 	}

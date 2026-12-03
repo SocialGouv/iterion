@@ -1,13 +1,14 @@
 package bots
 
 import (
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"strings"
 	"testing"
 )
 
 func TestCopilotUntitledAuthoringAndLaunchUseHostBoundTurns(t *testing.T) {
-	src := readCopilotContractFile(t, "copilot/main.bot")
-	system := copilotContractSection(t, src, "prompt copi_system:", "prompt copi_user:")
+	src := catalogtest.ReadCopilotContractFile(t, "copilot/main.bot")
+	system := catalogtest.CopilotContractSection(t, src, "prompt copi_system:", "prompt copi_user:")
 	requireCopilotContract(t, "Copi untitled authoring", system,
 		"For a new workflow, file:null is the intended unsaved buffer.",
 		"file:null is a valid new unsaved editor target. Do not emit bot.create merely because it has no path.",
@@ -31,7 +32,7 @@ func TestCopilotInstructionSourcesStayJourneyAgnostic(t *testing.T) {
 	}
 	var sources strings.Builder
 	for _, path := range paths {
-		raw, err := botUnitSource(path)
+		raw, err := catalogtest.BotUnitSource(path)
 		if err != nil {
 			t.Fatalf("read %s: %v", path, err)
 		}

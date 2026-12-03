@@ -5,11 +5,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/dsl/ast"
 )
 
 func TestCopilotReviewerUsesExternalFallbackOrder(t *testing.T) {
-	raw, err := botUnitSource("copilot/main.bot")
+	raw, err := catalogtest.BotUnitSource("copilot/main.bot")
 	if err != nil {
 		t.Fatalf("read copilot: %v", err)
 	}
@@ -64,10 +65,10 @@ func TestCopilotReviewerUsesExternalFallbackOrder(t *testing.T) {
 // must not ask the operator to orchestrate a second reviewer or choose a
 // technical route that the active evidence can settle.
 func TestCopilotReflectionPreventsDuplicateWorkerSearchForActiveEditorEdit(t *testing.T) {
-	src := readCopilotContractFile(t, "copilot/main.bot")
-	system := copilotContractSection(t, src, "prompt copi_system:", "prompt copi_user:")
-	reflect := copilotContractSection(t, src, "prompt reflect_system:", "prompt reflect_user:")
-	judge := copilotContractSection(t, src, "prompt judge_system:", "prompt judge_user:")
+	src := catalogtest.ReadCopilotContractFile(t, "copilot/main.bot")
+	system := catalogtest.CopilotContractSection(t, src, "prompt copi_system:", "prompt copi_user:")
+	reflect := catalogtest.CopilotContractSection(t, src, "prompt reflect_system:", "prompt reflect_user:")
+	judge := catalogtest.CopilotContractSection(t, src, "prompt judge_system:", "prompt judge_user:")
 	requireCopilotContract(t, "Copi reflection handoff", system,
 		"Set needs_reflection:true only for a material technical choice, dependent changes, uncertain diagnosis, or observed blocker that current evidence cannot resolve.",
 		"Resolve technical objections that repository, run evidence, validation, or the reviewer can settle",

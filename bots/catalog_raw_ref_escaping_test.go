@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 )
 
@@ -39,7 +40,7 @@ func TestCatalogToolCommandsDoNotOptOutOfShellEscaping(t *testing.T) {
 	paths := teamBotFiles(t)
 	for _, path := range paths {
 		bot := filepath.Dir(path)
-		pr := parseBotUnit(path)
+		pr := catalogtest.ParseBotUnit(path)
 		if pr.File == nil {
 			t.Logf("%s: not inspected (unparseable — the parse/compile test owns that)", path)
 			continue

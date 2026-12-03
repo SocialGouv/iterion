@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/bundle"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 )
@@ -124,7 +125,7 @@ func TestProducedNodesExist(t *testing.T) {
 func compileBot(t *testing.T, name string) *ir.Workflow {
 	t.Helper()
 	path := filepath.Join(botsDir(t), name, "main.bot")
-	pr := parseBotUnit(path)
+	pr := catalogtest.ParseBotUnit(path)
 	if pr.File == nil {
 		t.Errorf("%s: main.bot does not parse", name)
 		return nil

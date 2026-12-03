@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/backend/delegate"
 	"github.com/SocialGouv/iterion/pkg/backend/model"
 	"github.com/SocialGouv/iterion/pkg/backend/toolcatalog"
@@ -20,7 +21,7 @@ import (
 // them.
 func reviewPrWorkflow(t *testing.T) *ir.Workflow {
 	t.Helper()
-	cr := ir.Compile(parseBotUnit(filepath.Join("review-pr", "main.bot")).File)
+	cr := ir.Compile(catalogtest.ParseBotUnit(filepath.Join("review-pr", "main.bot")).File)
 	if cr.HasErrors() {
 		t.Fatalf("review-pr does not compile: %+v", cr.Diagnostics)
 	}

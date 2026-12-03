@@ -1,10 +1,13 @@
 package bots
 
-import "testing"
+import (
+	"github.com/SocialGouv/iterion/internal/catalogtest"
+	"testing"
+)
 
 func TestCopilotClosesCrossProjectHandoffWithHostBoundReceipt(t *testing.T) {
-	main := readCopilotContractFile(t, "copilot/main.bot")
-	system := copilotContractSection(t, main, "prompt copi_system:", "prompt copi_user:")
+	main := catalogtest.ReadCopilotContractFile(t, "copilot/main.bot")
+	system := catalogtest.CopilotContractSection(t, main, "prompt copi_system:", "prompt copi_user:")
 	requireCopilotContract(t, "Copi workspace handoff completion", system,
 		`workspace.handoff.complete {status: "completed"|"failed"`,
 		"must close that delegated task with exactly one",

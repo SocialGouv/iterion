@@ -3,13 +3,9 @@ package runtime
 import (
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 )
-
-// authoredDefaults reads no environment: `${VAR:-x}` resolves to x and a
-// bare `${VAR}` to "", which is how a catalog guard must read a backend so
-// its verdict does not depend on the host it runs on.
-func authoredDefaults(string) string { return "" }
 
 // A node that holds a shell is a writer whatever `readonly:` says: the codex
 // and pi delegates enforce readonly as a sandbox mode, claude_code never reads
@@ -24,7 +20,7 @@ func TestToolSurfaceCanWrite_IgnoresReadonlyWhereAdmissionHonoursIt(t *testing.T
 	// The REASON, not the bool: a claude_code route answers for this node too,
 	// so a bool assertion stays green with the declared-writer arm deleted and
 	// proves nothing about the shell the test is named for.
-	if got := ToolSurfaceWriteReason(shell, "", authoredDefaults); got != "tools: bash" {
+	if got := ToolSurfaceWriteReason(shell, "", catalogtest.AuthoredDefaults); got != "tools: bash" {
 		t.Errorf("a readonly agent holding bash can still write, and the shell is what decides: got %q, want %q", got, "tools: bash")
 	}
 	if isMutatingNode(shell) {
@@ -34,7 +30,7 @@ func TestToolSurfaceCanWrite_IgnoresReadonlyWhereAdmissionHonoursIt(t *testing.T
 		BaseNode:  ir.BaseNode{ID: "j"},
 		LLMFields: ir.LLMFields{Readonly: true, Backend: "claude_code"},
 	}
-	if !ToolSurfaceCanWrite(bare, "", authoredDefaults) {
+	if !ToolSurfaceCanWrite(bare, "", catalogtest.AuthoredDefaults) {
 		t.Error("a readonly judge with no tools on claude_code runs the full native toolset")
 	}
 	if isMutatingNode(bare) {
@@ -68,7 +64,7 @@ func TestToolSurfaceCanWrite_OmittedToolsFollowTheEffectiveBackend(t *testing.T)
 		{"auto", "claude_code", true},
 	} {
 		n := &ir.AgentNode{BaseNode: ir.BaseNode{ID: "a"}, LLMFields: ir.LLMFields{Backend: tc.backend}}
-		if got := ToolSurfaceCanWrite(n, tc.dflt, authoredDefaults); got != tc.want {
+		if got := ToolSurfaceCanWrite(n, tc.dflt, catalogtest.AuthoredDefaults); got != tc.want {
 			t.Errorf("backend=%q default=%q: got %v, want %v", tc.backend, tc.dflt, got, tc.want)
 		}
 	}
@@ -104,7 +100,7 @@ func TestToolSurfaceCanWrite_ClawFallbackReachingACLIBackend(t *testing.T) {
 			LLMFields: ir.LLMFields{Backend: "claw"},
 			Fallbacks: []ir.Fallback{{Name: "r", Backend: tc.route}},
 		}
-		if got := ToolSurfaceCanWrite(n, "", authoredDefaults); got != tc.want {
+		if got := ToolSurfaceCanWrite(n, "", catalogtest.AuthoredDefaults); got != tc.want {
 			t.Errorf("claw with fallback backend %q: got %v, want %v", tc.route, got, tc.want)
 		}
 	}
@@ -118,11 +114,11 @@ func TestToolSurfaceCanWrite_ClawFallbackReachingACLIBackend(t *testing.T) {
 func TestToolSurfaceCanWrite_DeclaredTools(t *testing.T) {
 	readOnly := []string{"read_file", "glob", "grep", "web_fetch", "git_diff", "git_status", "list_files", "search_codebase", "tree"}
 	n := &ir.AgentNode{BaseNode: ir.BaseNode{ID: "a"}, LLMFields: ir.LLMFields{Backend: "claw"}, Tools: readOnly}
-	if ToolSurfaceCanWrite(n, "", authoredDefaults) {
+	if ToolSurfaceCanWrite(n, "", catalogtest.AuthoredDefaults) {
 		t.Error("a claw node whose declared list is read-only cannot write: claw resolves its ToolDefs from the list")
 	}
 	onClaudeCode := &ir.AgentNode{BaseNode: ir.BaseNode{ID: "a"}, LLMFields: ir.LLMFields{Backend: "claude_code"}, Tools: readOnly}
-	if !ToolSurfaceCanWrite(onClaudeCode, "", authoredDefaults) {
+	if !ToolSurfaceCanWrite(onClaudeCode, "", catalogtest.AuthoredDefaults) {
 		t.Error("the same list on claude_code bounds nothing: it becomes --disallowedTools over a roster iterion does not own")
 	}
 	for _, name := range readOnly {
@@ -138,7 +134,7 @@ func TestToolSurfaceCanWrite_DeclaredTools(t *testing.T) {
 			t.Errorf("%s must not be read-only", name)
 		}
 		n := &ir.JudgeNode{BaseNode: ir.BaseNode{ID: "j"}, Tools: append([]string{"read_file"}, name)}
-		if got := ToolSurfaceWriteReason(n, "", authoredDefaults); got != "tools: "+name {
+		if got := ToolSurfaceWriteReason(n, "", catalogtest.AuthoredDefaults); got != "tools: "+name {
 			t.Errorf("a judge holding %s can act, and the declared name is what decides: got %q, want %q", name, got, "tools: "+name)
 		}
 	}
@@ -151,7 +147,7 @@ func TestToolSurfaceCanWrite_DeclaredTools(t *testing.T) {
 func TestToolSurfaceCanWrite_LookupDecidesATemplatedBackend(t *testing.T) {
 	const dial = "ITERION_TEST_SURFACE_BACKEND"
 	n := &ir.AgentNode{BaseNode: ir.BaseNode{ID: "a"}, LLMFields: ir.LLMFields{Backend: "${" + dial + ":-claude_code}"}}
-	if !ToolSurfaceCanWrite(n, "", authoredDefaults) {
+	if !ToolSurfaceCanWrite(n, "", catalogtest.AuthoredDefaults) {
 		t.Error("the authored default is claude_code: a writer")
 	}
 	clawOnHost := func(name string) string {
@@ -167,7 +163,7 @@ func TestToolSurfaceCanWrite_LookupDecidesATemplatedBackend(t *testing.T) {
 	if ToolSurfaceCanWrite(n, "", nil) {
 		t.Error("a nil lookup reads the process environment, where the dial says claw")
 	}
-	if !ToolSurfaceCanWrite(n, "", authoredDefaults) {
+	if !ToolSurfaceCanWrite(n, "", catalogtest.AuthoredDefaults) {
 		t.Error("the defaults-only lookup must not read the process environment")
 	}
 }
@@ -178,7 +174,7 @@ func TestToolSurfaceCanWrite_FullAccessAndNonLLMNodes(t *testing.T) {
 		LLMFields: ir.LLMFields{Backend: "codex", FullAccess: true},
 		Tools:     []string{"read_file"},
 	}
-	if !ToolSurfaceCanWrite(full, "", authoredDefaults) {
+	if !ToolSurfaceCanWrite(full, "", catalogtest.AuthoredDefaults) {
 		t.Error("full_access lifts the sandbox whatever the declared list says")
 	}
 	for _, n := range []ir.Node{
@@ -186,7 +182,7 @@ func TestToolSurfaceCanWrite_FullAccessAndNonLLMNodes(t *testing.T) {
 		&ir.SubbotNode{BaseNode: ir.BaseNode{ID: "s"}},
 		&ir.ComputeNode{BaseNode: ir.BaseNode{ID: "c"}},
 	} {
-		if ToolSurfaceCanWrite(n, "claude_code", authoredDefaults) {
+		if ToolSurfaceCanWrite(n, "claude_code", catalogtest.AuthoredDefaults) {
 			t.Errorf("%T is not an LLM node and has no prompt to bound", n)
 		}
 	}

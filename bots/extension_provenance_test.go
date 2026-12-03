@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 	gitlib "github.com/SocialGouv/iterion/pkg/git"
 )
@@ -191,7 +192,7 @@ else:
 // FAIL_NODE a forged `done` also produces.
 func TestModernizeProvenanceRefusalIsTerminalAndDeclaredFirst(t *testing.T) {
 	const rel = "modernize/main.bot"
-	pr := parseBotUnit(rel)
+	pr := catalogtest.ParseBotUnit(rel)
 	if pr.File == nil {
 		t.Fatal("main.bot does not parse")
 	}
@@ -839,7 +840,7 @@ func TestGoldenMasterExtendRestoreKeepsAMarkerGitDidNotHonour(t *testing.T) {
 // non-loop edge out of the gate must reach the restore.
 func TestGoldenMasterExtendRestoreIsOnEveryWayOut(t *testing.T) {
 	const rel = "golden-master/extend.bot"
-	pr := parseBotUnit(rel)
+	pr := catalogtest.ParseBotUnit(rel)
 	if pr.File == nil {
 		t.Fatal("extend.bot does not parse")
 	}

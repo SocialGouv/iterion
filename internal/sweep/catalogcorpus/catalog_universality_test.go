@@ -1,6 +1,7 @@
 package catalogcorpus
 
 import (
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -83,7 +84,7 @@ func TestCatalogBotsAreRepoAgnostic(t *testing.T) {
 
 	for _, botPath := range botPaths {
 		bot := filepath.Base(filepath.Dir(botPath))
-		data, err := botUnitSource(botPath)
+		data, err := catalogtest.BotUnitSource(botPath)
 		if err != nil {
 			t.Errorf("%s: read: %v", botPath, err)
 			continue
@@ -182,7 +183,7 @@ func TestCatalogBotsAreStackAgnostic(t *testing.T) {
 
 	for _, botPath := range botPaths {
 		bot := filepath.Base(filepath.Dir(botPath))
-		data, err := botUnitSource(botPath)
+		data, err := catalogtest.BotUnitSource(botPath)
 		if err != nil {
 			t.Errorf("%s: read: %v", botPath, err)
 			continue

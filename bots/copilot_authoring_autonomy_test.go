@@ -1,14 +1,15 @@
 package bots
 
 import (
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"strings"
 	"testing"
 )
 
 func TestCopilotOwnsRepairsInsideTheAuthoringPerimeter(t *testing.T) {
-	main := readCopilotContractFile(t, "copilot/main.bot")
-	system := copilotContractSection(t, main, "prompt copi_system:", "prompt copi_user:")
-	debug := readCopilotContractFile(t, "copilot/skills/iterion-run-debug.md")
+	main := catalogtest.ReadCopilotContractFile(t, "copilot/main.bot")
+	system := catalogtest.CopilotContractSection(t, main, "prompt copi_system:", "prompt copi_user:")
+	debug := catalogtest.ReadCopilotContractFile(t, "copilot/skills/iterion-run-debug.md")
 
 	// The kernel is the single owner of authority, host effects, and proposal
 	// shape. The run-debug skill keeps recovery procedure and points back to
@@ -49,7 +50,7 @@ func TestCopilotOwnsRepairsInsideTheAuthoringPerimeter(t *testing.T) {
 		}
 	}
 
-	reflectAgent := copilotContractSection(t, main, "agent reflect:", "judge judge:")
+	reflectAgent := catalogtest.CopilotContractSection(t, main, "agent reflect:", "judge judge:")
 	if !strings.Contains(reflectAgent, "session_slot: assistant_reflection") ||
 		!strings.Contains(reflectAgent, "model: \"${ITERION_COPILOT_REFLECTION_MODEL:-openai/gpt-6-sol}\"") {
 		t.Error("Copi reflection must retain its own persisted Sol session")
@@ -61,15 +62,15 @@ func TestCopilotOwnsRepairsInsideTheAuthoringPerimeter(t *testing.T) {
 		`permission: deny allow: ["Read(**)", "Glob", "workspace_grep", "ToolSearch", "TodoWrite", "Skill", "diagnostic_shell(iterion --help)"] ask: ["diagnostic_shell"]`,
 	)
 
-	dsl := readCopilotContractFile(t, "copilot/skills/iterion-dsl-authoring.md")
+	dsl := catalogtest.ReadCopilotContractFile(t, "copilot/skills/iterion-dsl-authoring.md")
 	if !strings.Contains(dsl, "C137 | a command reference is inside quotes") {
 		t.Error("Copi's DSL skill lost the C137 preflight regression guidance")
 	}
 }
 
 func TestCopilotTerraKeepsFinalRunActionsHostValid(t *testing.T) {
-	main := readCopilotContractFile(t, "copilot/main.bot")
-	system := copilotContractSection(t, main, "prompt copi_system:", "prompt copi_user:")
+	main := catalogtest.ReadCopilotContractFile(t, "copilot/main.bot")
+	system := catalogtest.CopilotContractSection(t, main, "prompt copi_system:", "prompt copi_user:")
 	requireCopilotContract(t, "Copi typed host actions", system,
 		"Closed catalogue:",
 		"run.watch {target_run_id",
@@ -82,9 +83,9 @@ func TestCopilotTerraKeepsFinalRunActionsHostValid(t *testing.T) {
 }
 
 func TestCopilotAdvisoryReviewKeepsLiveRunRepairBounded(t *testing.T) {
-	main := readCopilotContractFile(t, "copilot/main.bot")
-	system := copilotContractSection(t, main, "prompt copi_system:", "prompt copi_user:")
-	reflect := copilotContractSection(t, main, "prompt reflect_system:", "prompt reflect_user:")
+	main := catalogtest.ReadCopilotContractFile(t, "copilot/main.bot")
+	system := catalogtest.CopilotContractSection(t, main, "prompt copi_system:", "prompt copi_user:")
+	reflect := catalogtest.CopilotContractSection(t, main, "prompt reflect_system:", "prompt reflect_user:")
 
 	requireCopilotContract(t, "Copi advisory review", system,
 		"Review advice retained for Terra is advisory, not a new objective.",
@@ -102,8 +103,8 @@ func TestCopilotAdvisoryReviewKeepsLiveRunRepairBounded(t *testing.T) {
 }
 
 func TestCopilotManagerScopeBoundaryIsDurableAndBounded(t *testing.T) {
-	main := readCopilotContractFile(t, "copilot/main.bot")
-	system := copilotContractSection(t, main, "prompt copi_system:", "prompt copi_user:")
+	main := catalogtest.ReadCopilotContractFile(t, "copilot/main.bot")
+	system := catalogtest.CopilotContractSection(t, main, "prompt copi_system:", "prompt copi_user:")
 	requireCopilotContract(t, "Copi manager scope", system,
 		"Manager scope boundary",
 		"emitted_scope_exclusions",

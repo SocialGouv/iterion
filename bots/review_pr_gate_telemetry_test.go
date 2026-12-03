@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 )
 
@@ -17,7 +18,7 @@ import (
 // print an empty or a made-up merge row — its model, its harness, or the
 // effort it ran at (#3283).
 func TestReviewPRGateCarriesTheMergeTelemetryThrough(t *testing.T) {
-	wf := compileBotFile(t, filepath.Join(botsDir(t), "review-pr", "main.bot"))
+	wf := catalogtest.CompileBotFile(t, filepath.Join(botsDir(t), "review-pr", "main.bot"))
 	gate, ok := wf.Nodes["pr_gate"].(*ir.ComputeNode)
 	if !ok {
 		t.Fatalf("pr_gate is %T, want a compute node", wf.Nodes["pr_gate"])

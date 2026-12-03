@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 )
 
@@ -51,7 +52,7 @@ func TestEverySubbotChildSecretIsDeclaredByItsParent(t *testing.T) {
 	pairs, declaring := 0, 0
 	seen := map[string]bool{}
 	for _, path := range catalogWorkflowFiles(t) {
-		parent := compileBotFile(t, path)
+		parent := catalogtest.CompileBotFile(t, path)
 		ids := make([]string, 0, len(parent.Nodes))
 		for id := range parent.Nodes {
 			ids = append(ids, id)
@@ -67,7 +68,7 @@ func TestEverySubbotChildSecretIsDeclaredByItsParent(t *testing.T) {
 				t.Errorf("%s: subbot %q names %q, a source this guard cannot follow to a file — its child's secrets go unjudged; name the child relative to its parent", path, id, sb.Source)
 				continue
 			}
-			child := compileBotFile(t, filepath.Join(filepath.Dir(path), src))
+			child := catalogtest.CompileBotFile(t, filepath.Join(filepath.Dir(path), src))
 			pairs++
 			names := make([]string, 0, len(child.Secrets))
 			for name := range child.Secrets {

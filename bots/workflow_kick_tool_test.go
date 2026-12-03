@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/internal/gittest"
 	"github.com/SocialGouv/iterion/pkg/backend/model"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
@@ -64,7 +65,7 @@ func (k *kickStub) calls() ([]map[string]any, []string) {
 // in workDir, and returns its output.
 func runKick(t *testing.T, workDir string, launch map[string]any) map[string]any {
 	t.Helper()
-	pr := parseBotUnit("workflow-kick/main.bot")
+	pr := catalogtest.ParseBotUnit("workflow-kick/main.bot")
 	if pr.File == nil {
 		t.Fatal("parse produced no File")
 	}

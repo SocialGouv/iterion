@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/dsl/expr"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 )
@@ -22,7 +23,7 @@ import (
 // from the commit agent's own account of its work, and that each branch stamps
 // the verdict matching what it observed.
 func TestDepUpdateGuardVerdictRouting(t *testing.T) {
-	pr := parseBotUnit("dep-update-guard/main.bot")
+	pr := catalogtest.ParseBotUnit("dep-update-guard/main.bot")
 	if pr.File == nil {
 		t.Fatal("parse produced no File")
 	}
@@ -300,7 +301,7 @@ func TestDepUpdateGuardVerdictRouting(t *testing.T) {
 // its fix. Whatever align_probe re-measured on the fresh clone, the fix's
 // files are ones the bump never changed: the claim is not carried.
 func TestDepUpdateGuardLostAlignmentPredicate(t *testing.T) {
-	cr := ir.Compile(parseBotUnit("dep-update-guard/main.bot").File)
+	cr := ir.Compile(catalogtest.ParseBotUnit("dep-update-guard/main.bot").File)
 	if cr.Workflow == nil {
 		t.Fatal("compile produced no Workflow")
 	}

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 	"github.com/SocialGouv/iterion/pkg/dsl/unit"
 )
@@ -37,7 +38,7 @@ import (
 // exempt the whole recorded debt and admit new dead prose on it. So "shown"
 // is read, never assumed:
 //
-//   - an agent or a judge: `missingInputFields`, the ratchet's own reading —
+//   - an agent or a judge: `catalogtest.MissingInputFields`, the ratchet's own reading —
 //     the node's channels rendered through the real resolver with a marker
 //     per field, including the no-user-prompt case where the whole input is
 //     the user message;
@@ -123,7 +124,7 @@ func TestCatalogPromptProseNamesAnInputTheNodeShows(t *testing.T) {
 	sort.Strings(keys)
 	parts := make([]string, 0, len(keys))
 	for _, k := range keys {
-		parts = append(parts, k+"="+itoa(bodies[k]))
+		parts = append(parts, k+"="+strconv.Itoa(bodies[k]))
 	}
 	t.Logf("%d prompt bodies swept across %d workflows: %s", total, len(targets), strings.Join(parts, " "))
 }
@@ -348,8 +349,8 @@ func TestProseGuardCreditsTheEntryFloorOfAHumanNode(t *testing.T) {
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("dead prose refs = %v, want %v", got, want)
 	}
-	if counts[surfaceHumanInstructions] != 1 {
-		t.Errorf("the fixture's instructions body was walked %d times, want 1", counts[surfaceHumanInstructions])
+	if counts[catalogtest.SurfaceHumanInstructions] != 1 {
+		t.Errorf("the fixture's instructions body was walked %d times, want 1", counts[catalogtest.SurfaceHumanInstructions])
 	}
 }
 
@@ -445,9 +446,9 @@ func proseCarrier(w *ir.Workflow, id, field string, carried bool) string {
 // it only where a companion model runs, and warns (C313) where it does not.
 func proseReader(surface string, n ir.Node) string {
 	switch surface {
-	case surfaceHumanInstructions:
+	case catalogtest.SurfaceHumanInstructions:
 		return "the OPERATOR reads this text at the pause (no model runs on an `interaction: human` gate), beside the pause's inbound payload"
-	case surfaceHumanSystemPrompt:
+	case catalogtest.SurfaceHumanSystemPrompt:
 		hn, ok := n.(*ir.HumanNode)
 		if !ok {
 			return ""
@@ -496,80 +497,28 @@ func deadProseInputRefs(t *testing.T, w *ir.Workflow) ([]proseHit, map[string]in
 	counts := map[string]int{}
 	var hits []proseHit
 	for _, id := range ids {
-		surfaces := promptSurfacesOf(w, w.Nodes[id])
+		surfaces := catalogtest.PromptSurfacesOf(w, w.Nodes[id])
 		if len(surfaces) == 0 {
 			continue
 		}
 		carried := ir.NodeInputKeys(w, id)
 		for _, s := range surfaces {
-			counts[s.surface]++
+			counts[s.Surface]++
 			shown := inputsOnScreen(t, w, id, surfaces, s)
-			for _, field := range proseInputRefs(s.body) {
+			for _, field := range proseInputRefs(s.Body) {
 				if strings.HasPrefix(field, "_") || shown[field] {
 					continue
 				}
 				hits = append(hits, proseHit{
-					Node: id, Prompt: s.prompt, Surface: s.surface, Field: field, Carried: carried[field],
+					Node: id, Prompt: s.Prompt, Surface: s.Surface, Field: field, Carried: carried[field],
 					Carrier: proseCarrier(w, id, field, carried[field]),
-					Reader:  proseReader(s.surface, w.Nodes[id]),
+					Reader:  proseReader(s.Surface, w.Nodes[id]),
 					Remedy:  proseRemedy(w, id, field, carried[field]),
 				})
 			}
 		}
 	}
 	return hits, counts
-}
-
-// promptSurface is one prompt body the runtime resolves against a node's own
-// input, named as the mirror guard names it (catalog_input_mapping_test.go,
-// inputReadsOf).
-type promptSurface struct {
-	surface string
-	prompt  string
-	body    string
-	refs    []*ir.Ref
-}
-
-// A human node's two surfaces are named apart because their readers are:
-// humanReaderGetsWholeInput judges them one by one.
-const (
-	surfaceHumanInstructions = "human instructions"
-	surfaceHumanSystemPrompt = "human system prompt"
-)
-
-// promptSurfacesOf lists them. A tool's command, a compute node's
-// expressions and a human node's `review_url` are resolved against the same
-// input but are not prompts: no model reads them, so prose cannot live
-// there. The human INTERACTION prompt is left out for the reason the mirror
-// guard leaves it out — the runtime resolves the question map against the
-// run, not against this node's input.
-func promptSurfacesOf(w *ir.Workflow, n ir.Node) []promptSurface {
-	var out []promptSurface
-	add := func(surface, name string) {
-		if name == "" {
-			return
-		}
-		p := w.Prompts[name]
-		if p == nil {
-			return
-		}
-		out = append(out, promptSurface{surface: surface, prompt: name, body: p.Body, refs: p.TemplateRefs})
-	}
-	switch x := n.(type) {
-	case *ir.AgentNode:
-		add("agent system prompt", x.SystemPrompt)
-		add("agent user prompt", x.UserPrompt)
-	case *ir.JudgeNode:
-		add("judge system prompt", x.SystemPrompt)
-		add("judge user prompt", x.UserPrompt)
-	case *ir.RouterNode:
-		add("router system prompt", x.SystemPrompt)
-		add("router user prompt", x.UserPrompt)
-	case *ir.HumanNode:
-		add(surfaceHumanInstructions, x.Instructions)
-		add(surfaceHumanSystemPrompt, x.SystemPrompt)
-	}
-	return out
 }
 
 // inputsOnScreen is every name the reader of ONE surface has in front of
@@ -587,18 +536,18 @@ func promptSurfacesOf(w *ir.Workflow, n ir.Node) []promptSurface {
 // A human node has two readers, with disjoint bodies, and each is handed the
 // whole input beside its own body — bar a review gate's companion, which
 // reads its system prompt alone (humanReaderGetsWholeInput).
-func inputsOnScreen(t *testing.T, w *ir.Workflow, id string, surfaces []promptSurface, judged promptSurface) map[string]bool {
+func inputsOnScreen(t *testing.T, w *ir.Workflow, id string, surfaces []catalogtest.PromptSurface, judged catalogtest.PromptSurface) map[string]bool {
 	t.Helper()
 	node := w.Nodes[id]
 	// The bodies the judged surface's reader reads, and whether that reader
 	// also receives the whole input.
 	read, wholeInput := surfaces, false
 	if hn, isHuman := node.(*ir.HumanNode); isHuman {
-		read, wholeInput = []promptSurface{judged}, humanReaderGetsWholeInput(hn, judged.surface)
+		read, wholeInput = []catalogtest.PromptSurface{judged}, humanReaderGetsWholeInput(hn, judged.Surface)
 	}
 	on := map[string]bool{}
 	for _, s := range read {
-		for _, r := range s.refs {
+		for _, r := range s.Refs {
 			if r == nil || r.Kind == ir.RefInput || len(r.Path) == 0 {
 				continue
 			}
@@ -618,13 +567,13 @@ func inputsOnScreen(t *testing.T, w *ir.Workflow, id string, surfaces []promptSu
 		}
 	}
 
-	fields := inputFields(t, w, id, ir.NodeInputSchema(node))
+	fields := catalogtest.InputFields(t, w, id, ir.NodeInputSchema(node))
 	if wholeInput {
 		for _, f := range fields {
-			on[f.name] = true
+			on[f.Name] = true
 		}
 		// The ENTRY node's input also carries the run's own floor, which
-		// inputFields does not list: the vars that declare a DEFAULT (the
+		// catalogtest.InputFields does not list: the vars that declare a DEFAULT (the
 		// launch payload too, but nothing static can name it). A human node
 		// is the entry of two shipped examples, and what the floor seeds is
 		// in the questions the pause shows (pkg/runtime/engine_resolve.go,
@@ -644,7 +593,7 @@ func inputsOnScreen(t *testing.T, w *ir.Workflow, id string, surfaces []promptSu
 		return on
 	}
 	if _, isLLM := node.(ir.LLMNode); isLLM {
-		r, ok := missingInputFields(t, w, id)
+		r, ok := catalogtest.MissingInputFields(t, w, id)
 		if !ok {
 			// It declines a node whose input carries nothing, and this one
 			// carries fields: the two guards would be reading different
@@ -652,9 +601,9 @@ func inputsOnScreen(t *testing.T, w *ir.Workflow, id string, surfaces []promptSu
 			t.Fatalf("%s: the ratchet's reading declined a node whose input carries %d field(s)", id, len(fields))
 		}
 		for _, f := range fields {
-			on[f.name] = true
+			on[f.Name] = true
 		}
-		for _, m := range r.missing {
+		for _, m := range r.Missing {
 			delete(on, m)
 		}
 		return on
@@ -664,17 +613,17 @@ func inputsOnScreen(t *testing.T, w *ir.Workflow, id string, surfaces []promptSu
 	// buildUserMessage).
 	if r, isRouter := node.(*ir.RouterNode); isRouter && r.UserPrompt == "" {
 		for _, f := range fields {
-			on[f.name] = true
+			on[f.Name] = true
 		}
 		return on
 	}
 	var bodies []string
 	var refs []*ir.Ref
 	for _, s := range read {
-		bodies = append(bodies, s.body)
-		refs = append(refs, s.refs...)
+		bodies = append(bodies, s.Body)
+		refs = append(refs, s.Refs...)
 	}
-	for name := range renderedInputNames(fields, bodies, refs) {
+	for name := range catalogtest.RenderedInputNames(fields, bodies, refs) {
 		on[name] = true
 	}
 	return on
@@ -705,7 +654,7 @@ func inputsOnScreen(t *testing.T, w *ir.Workflow, id string, surfaces []promptSu
 // (`human`, `none`, `async`, `human_or_host`) nothing reads a system prompt,
 // so nothing is on screen there either.
 func humanReaderGetsWholeInput(hn *ir.HumanNode, surface string) bool {
-	if surface == surfaceHumanInstructions {
+	if surface == catalogtest.SurfaceHumanInstructions {
 		return true
 	}
 	return hn.Interaction == ir.InteractionLLM || hn.Interaction == ir.InteractionLLMOrHuman

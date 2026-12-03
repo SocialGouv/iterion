@@ -3,6 +3,7 @@ package cli_test
 import (
 	"context"
 	"fmt"
+	"github.com/SocialGouv/iterion/internal/clitest"
 	"github.com/SocialGouv/iterion/pkg/cli"
 	"github.com/SocialGouv/iterion/pkg/store"
 	"github.com/SocialGouv/iterion/pkg/store/storetest"
@@ -68,7 +69,7 @@ workflow main:
 					if _, e = os.Stat(logPath); !os.IsNotExist(e) {
 						t.Fatal("fixture has preexisting log", e)
 					}
-					p, _ := newTestPrinter(cli.OutputHuman)
+					p, _ := clitest.NewTestPrinter(cli.OutputHuman)
 					if resume {
 						r.Status = store.RunStatusPausedOperator
 						r.Checkpoint = &store.Checkpoint{NodeID: "r53_log_marker"}

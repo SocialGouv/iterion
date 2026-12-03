@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/internal/gittest"
 )
 
@@ -254,7 +255,7 @@ func TestVerifyRunNetDirtyGatePresentInAllCarriers(t *testing.T) {
 	for _, c := range netDirtyGateCarriers {
 		c := c
 		t.Run(c.rel, func(t *testing.T) {
-			src, err := botUnitSource(c.rel)
+			src, err := catalogtest.BotUnitSource(c.rel)
 			if err != nil {
 				t.Fatalf("read %s: %v", c.rel, err)
 			}

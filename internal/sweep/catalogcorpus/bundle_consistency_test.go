@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/bundle"
 	"github.com/SocialGouv/iterion/pkg/bundlelint"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
@@ -60,7 +61,7 @@ func TestCatalogBotsBundleConsistencyClean(t *testing.T) {
 			continue
 		}
 
-		pr := parseBotUnit(mainBot)
+		pr := catalogtest.ParseBotUnit(mainBot)
 		if pr.File == nil {
 			continue // parse failure is another test's job
 		}

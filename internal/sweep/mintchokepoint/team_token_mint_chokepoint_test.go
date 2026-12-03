@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/astexpr"
 	"github.com/SocialGouv/iterion/internal/sweepwalk"
 )
 
@@ -248,20 +249,6 @@ func verbHits(verb mintVerb, fun ast.Expr, aliases map[string]string) bool {
 	return false
 }
 
-// exprText renders an expression the way the source spells it, for the few
-// shapes this file compares ("auth.MintTeamToken", "*Service").
-func exprText(e ast.Expr) string {
-	switch v := e.(type) {
-	case *ast.Ident:
-		return v.Name
-	case *ast.SelectorExpr:
-		return exprText(v.X) + "." + v.Sel.Name
-	case *ast.StarExpr:
-		return "*" + exprText(v.X)
-	}
-	return ""
-}
-
 // parsedFile is one parsed non-test source file, with the file set its
 // positions are read by.
 type parsedFile struct {
@@ -315,11 +302,11 @@ func TestEveryTeamTokenMintPrimitiveDemandsTheVerdict(t *testing.T) {
 				if (p.recv == "") != (fn.Recv == nil) {
 					continue
 				}
-				if p.recv != "" && exprText(fn.Recv.List[0].Type) != p.recv {
+				if p.recv != "" && astexpr.Text(fn.Recv.List[0].Type) != p.recv {
 					continue
 				}
 				found = true
-				if fn.Type.Params == nil || len(fn.Type.Params.List) == 0 || exprText(fn.Type.Params.List[0].Type) != "context.Context" {
+				if fn.Type.Params == nil || len(fn.Type.Params.List) == 0 || astexpr.Text(fn.Type.Params.List[0].Type) != "context.Context" {
 					t.Errorf("%s does not take a context.Context first: the verdict travels in the context, so there is nothing to demand", p.verb)
 					continue
 				}

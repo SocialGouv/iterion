@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/dsl/expr"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 )
@@ -49,7 +50,7 @@ func TestReviewPRPublishCommandsRunCleanly(t *testing.T) {
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 not on PATH")
 	}
-	data, err := botUnitSource("review-pr/main.bot")
+	data, err := catalogtest.BotUnitSource("review-pr/main.bot")
 	if err != nil {
 		t.Fatalf("read review-pr/main.bot: %v", err)
 	}
@@ -179,7 +180,7 @@ urllib.request.urlopen = publish_test_transport`, 1)
 }
 
 func TestReviewPRPublishReceivesTheReviewEvidence(t *testing.T) {
-	parsed := parseBotUnit("review-pr/main.bot")
+	parsed := catalogtest.ParseBotUnit("review-pr/main.bot")
 	if parsed.File == nil {
 		t.Fatal("review-pr does not parse")
 	}

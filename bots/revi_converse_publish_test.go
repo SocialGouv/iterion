@@ -21,6 +21,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/backend/model"
 	"github.com/SocialGouv/iterion/pkg/backend/secretguard"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
@@ -91,7 +92,7 @@ func TestReviConversePublishesWithoutAModel(t *testing.T) {
 
 func reviConverseWorkflow(t *testing.T) *ir.Workflow {
 	t.Helper()
-	return compileBotFile(t, filepath.Join(botsDir(t), "revi-converse", "main.bot"))
+	return catalogtest.CompileBotFile(t, filepath.Join(botsDir(t), "revi-converse", "main.bot"))
 }
 
 // renderReviConversePublish renders publish_reply's script with the engine's

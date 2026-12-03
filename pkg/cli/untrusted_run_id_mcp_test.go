@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/clitest"
 	"github.com/SocialGouv/iterion/internal/envtrust"
 	"github.com/SocialGouv/iterion/pkg/cli"
 	"github.com/SocialGouv/iterion/pkg/store"
@@ -69,7 +70,7 @@ func TestRun_AnExistingForkRunIsRefusedBeforeItsCatalogBoots(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			p, _ := newTestPrinter(cli.OutputHuman)
+			p, _ := clitest.NewTestPrinter(cli.OutputHuman)
 			runErr := cli.RunRun(context.Background(), cli.RunOptions{
 				File:     path,
 				StoreDir: storeDir,

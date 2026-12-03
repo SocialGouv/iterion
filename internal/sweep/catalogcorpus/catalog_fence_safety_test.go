@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/internal/mdcode"
 	"github.com/SocialGouv/iterion/pkg/bundle"
 )
@@ -208,18 +209,18 @@ func TestTheGatesCodeReadingBreaksLinesWhereTheRendererDoes(t *testing.T) {
 // the shipped corpus. The recursive walk this replaces SkipDir'd a missing
 // examples/, and its one floor counted BOTH trees together — a rename that
 // stopped examples/ matching left this guard green over bots/ alone, which
-// still cleared the total. catalogRootFiles floors each root on its own. A
+// still cleared the total. catalogtest.CatalogRootFiles floors each root on its own. A
 // bundle nested one level deeper than today's flat layout is the routing
 // guard's business — TestEveryRoutableBotIsAShippedWorkflow forces its
 // workflows into the corpus or names them — so a manifest whose bundle
 // escapes these roots cannot escape that guard either.
 var (
-	bundleManifestRoot  = catalogRoot{"*/manifest.yaml", 30, "every bundle manifest under bots/"}
-	exampleManifestRoot = catalogRoot{"../examples/*/manifest.yaml", 2, "every example bundle's manifest"}
+	bundleManifestRoot  = catalogtest.CatalogRoot{Glob: "*/manifest.yaml", Least: 30, What: "every bundle manifest under bots/"}
+	exampleManifestRoot = catalogtest.CatalogRoot{Glob: "../examples/*/manifest.yaml", Least: 2, What: "every example bundle's manifest"}
 )
 
 func bundleManifests(t *testing.T) []string {
-	return append(catalogRootFiles(t, bundleManifestRoot), catalogRootFiles(t, exampleManifestRoot)...)
+	return append(catalogtest.CatalogRootFiles(t, bundleManifestRoot), catalogtest.CatalogRootFiles(t, exampleManifestRoot)...)
 }
 
 // TestBotManifestProseLeavesNoFenceOpen fails when a shipped bundle's

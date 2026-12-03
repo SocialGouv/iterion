@@ -171,3 +171,21 @@ func Extract(path, lang string) ([]Fence, error) {
 	}
 	return out, nil
 }
+
+// FirstEdgeSource returns the source node of the first edge line of a
+// `fragment:edges` fence body, for the synthetic `entry:` every reader that
+// assembles such a fence into a workflow declares; "_entry" when the body
+// carries no edge. One answer, so the docs harness and the profile sweep
+// compile the same program out of one fence.
+func FirstEdgeSource(body string) string {
+	for _, l := range strings.Split(body, "\n") {
+		s := strings.TrimSpace(l)
+		if s == "" || strings.HasPrefix(s, "#") {
+			continue
+		}
+		if i := strings.Index(s, "->"); i > 0 {
+			return strings.TrimSpace(s[:i])
+		}
+	}
+	return "_entry"
+}

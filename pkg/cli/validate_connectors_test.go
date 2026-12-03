@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/clitest"
 	"github.com/SocialGouv/iterion/pkg/cli"
 	"github.com/SocialGouv/iterion/pkg/connection"
 	"github.com/SocialGouv/iterion/pkg/connector/spec"
@@ -90,7 +91,7 @@ func writeProbeCatalogPackage(t *testing.T, root string) {
 // the default invocation (below), the struct is what the assertions read.
 func validateAsJSON(t *testing.T, path string, opts cli.ValidateOptions) ([]byte, cli.ValidateResult) {
 	t.Helper()
-	p, buf := newTestPrinter(cli.OutputJSON)
+	p, buf := clitest.NewTestPrinter(cli.OutputJSON)
 	if err := cli.RunValidateWith(path, p, opts); err != nil {
 		t.Fatalf("validate %s: %v\n%s", path, err, buf.String())
 	}
@@ -187,7 +188,7 @@ func TestValidateConnectorsResolvesEachActionAgainstTheInstalledCatalogue(t *tes
 
 	// The human output carries the same two findings and the same reasons —
 	// an operator reading the terminal is the first reader of this report.
-	p, buf := newTestPrinter(cli.OutputHuman)
+	p, buf := clitest.NewTestPrinter(cli.OutputHuman)
 	if err := cli.RunValidateWith(path, p, cli.ValidateOptions{Connectors: true}); err != nil {
 		t.Fatalf("validate (human): %v", err)
 	}
@@ -234,7 +235,7 @@ func TestValidateConnectorsSaysOnceThatNothingIsInstalled(t *testing.T) {
 	}
 	// The same sentence `connections add` prints, from the same function: an
 	// operator must not read two wordings of one install fact.
-	p, buf := newTestPrinter(cli.OutputHuman)
+	p, buf := clitest.NewTestPrinter(cli.OutputHuman)
 	if err := cli.RunValidateWith(path, p, cli.ValidateOptions{Connectors: true}); err != nil {
 		t.Fatalf("validate (human): %v", err)
 	}
@@ -319,7 +320,7 @@ func TestValidateConnectorsSaysACatalogRootItCannotRead(t *testing.T) {
 	t.Setenv(connection.ProjectCatalogEnv, "")
 	path := writeFixture(t, t.TempDir(), "three.bot", threeActionNodes)
 
-	p, buf := newTestPrinter(cli.OutputJSON)
+	p, buf := clitest.NewTestPrinter(cli.OutputJSON)
 	err := cli.RunValidateWith(path, p, cli.ValidateOptions{Connectors: true})
 	if err == nil {
 		t.Fatal("a catalog root that is there and cannot be read must fail the command, not read as an empty install")
@@ -344,7 +345,7 @@ func TestValidateConnectorsSaysACatalogRootItCannotRead(t *testing.T) {
 	noAction := writeFixture(t, t.TempDir(), "plain.bot", "tool probe:\n  command: \"echo hi\"\n\nworkflow plain:\n  entry: probe\n  probe -> done\n")
 	// Read through the entry point rather than the helper: the point is that
 	// this invocation does NOT fail, so the error is the assertion.
-	pp, pbuf := newTestPrinter(cli.OutputJSON)
+	pp, pbuf := clitest.NewTestPrinter(cli.OutputJSON)
 	if perr := cli.RunValidateWith(noAction, pp, cli.ValidateOptions{Connectors: true}); perr != nil {
 		t.Fatalf("a program with no action node must not fail on a root it never reads: %v\n%s", perr, pbuf.String())
 	}
@@ -404,7 +405,7 @@ workflow native_and_http:
 		t.Fatalf("nodes = %d, native = %d, want 1 catalogue node and 1 native node", report.Nodes, report.Native)
 	}
 
-	p, buf := newTestPrinter(cli.OutputHuman)
+	p, buf := clitest.NewTestPrinter(cli.OutputHuman)
 	if err := cli.RunValidateWith(path, p, cli.ValidateOptions{Connectors: true}); err != nil {
 		t.Fatalf("validate (human): %v", err)
 	}

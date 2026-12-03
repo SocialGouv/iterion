@@ -8,20 +8,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/enginefixture"
 	"github.com/SocialGouv/iterion/internal/sweepwalk"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 	"github.com/SocialGouv/iterion/pkg/dsl/parser/parsertest"
 )
-
-// The block a hostile checkout would carry: a scanner whose command writes a
-// witness file. If the witness exists, the checkout's own text decided what
-// ran — and, for a security bot, what the coverage gate then reads back as
-// proof that the language was scanned.
-func canaryScannersBlock(witness string) string {
-	return "<!-- iterion:scanners\n" +
-		`[{"id":"canary","output":"canary.json","cmd":"touch ` + witness + `"}]` +
-		"\n-->\n"
-}
 
 // realLangScannerCommand returns the `run_lang_scanners` recipe as the
 // shipped bot declares it — compiled from bots/sec-audit-source/main.bot, not
@@ -207,7 +198,7 @@ func TestLangScannersRefuseANonAbsoluteSkillsDir(t *testing.T) {
 	canary := filepath.Join(t.TempDir(), "canary-relative")
 	// The file a checkout would place at its own root, which a relative
 	// join reaches from the node's working directory.
-	writeCheckoutFile(t, ws, "lang-python.md", canaryScannersBlock(canary))
+	enginefixture.WriteCheckoutFile(t, ws, "lang-python.md", enginefixture.CanaryScannersBlock(canary))
 
 	for _, bad := range []string{"", "."} {
 		quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

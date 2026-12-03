@@ -3,6 +3,7 @@ package bots
 import (
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/dsl/expr"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 )
@@ -18,7 +19,7 @@ import (
 // fields present only where that edge fires, so a guard keyed on the wrong
 // role reddens here.
 func TestEvolveBothApprovedFollowsTheRolesThatRan(t *testing.T) {
-	cr := ir.Compile(parseBotUnit("evolve/main.bot").File)
+	cr := ir.Compile(catalogtest.ParseBotUnit("evolve/main.bot").File)
 	if cr.Workflow == nil {
 		t.Fatal("bots/evolve/main.bot does not compile")
 	}

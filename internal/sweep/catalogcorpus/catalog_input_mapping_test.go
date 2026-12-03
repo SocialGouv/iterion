@@ -4,6 +4,7 @@ import (
 	"github.com/SocialGouv/iterion/pkg/dsl/unit/unittest"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -96,7 +97,7 @@ func TestCatalogInputReadsAreMappedByAnIncomingEdge(t *testing.T) {
 	sort.Strings(keys)
 	parts := make([]string, 0, len(keys))
 	for _, k := range keys {
-		parts = append(parts, k+"="+itoa(counts[k]))
+		parts = append(parts, k+"="+strconv.Itoa(counts[k]))
 	}
 	t.Logf("%d {{input.*}} reads checked across %d workflows: %s", total, len(targets), strings.Join(parts, " "))
 }

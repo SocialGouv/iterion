@@ -158,7 +158,7 @@ Four facts shape what the primitive can be:
   not an operator choice: the bot cannot answer without it. Making it one
   turns "the bot works" into "the operator installed the right plugin",
   which is precisely the exception
-  [`operatorAttachedSkills`](../../internal/sweep/catalogcorpus/catalog_skill_refs_test.go) carves
+  [`catalogtest.OperatorAttachedSkills`](../../internal/catalogtest/catalogtest.go) carves
   out per entry, with its reason, against the rule that catalog bots are
   repo-agnostic. It also loses the pin: a plugin's skills are not
   addressed by the consuming bundle's version and content hash, so "which

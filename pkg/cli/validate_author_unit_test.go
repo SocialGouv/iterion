@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/clitest"
 	"github.com/SocialGouv/iterion/pkg/cli"
 )
 
@@ -13,7 +14,7 @@ import (
 func TestValidatePositionsADocumentsUnitFindingsOnTheDocument(t *testing.T) {
 	dir := t.TempDir()
 	doc := writeFixture(t, dir, "x.bot.yaml", "dsl: 2\nimports: [lib/missing.bot]\nprompts:\n  ask: Say hello.\nnodes:\n  - agent: a\n    model: m\n    system: ask\nworkflow:\n  name: w\n  entry: a\n  edges:\n    - a -> done\n")
-	res, out, _ := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+	res, out, _ := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 	for _, d := range res.Diagnostics {
 		if d.Code != "E046" {
 			continue

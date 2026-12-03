@@ -4,10 +4,8 @@ import (
 	"os"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
-	"github.com/SocialGouv/iterion/pkg/dsl/parser"
-	"github.com/SocialGouv/iterion/pkg/dsl/unit"
-	"github.com/SocialGouv/iterion/pkg/dsl/unit/unittest"
 )
 
 // The contract slice runs read-only git in the checkout. The operator's
@@ -19,18 +17,11 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// parseBotUnit parses a catalog bot as its UNIT — the file and the fragments
-// its imports reach — and returns what parser.Parse returns for a single file.
-func parseBotUnit(path string) *parser.ParseResult {
-	u := unittest.Whole(unit.LoadDir(path))
-	return &parser.ParseResult{File: u.Merged, Diagnostics: u.Diagnostics}
-}
-
 // toolCommand compiles the bot at path and returns the command of its tool
 // node named node.
 func toolCommand(t *testing.T, path, node string) string {
 	t.Helper()
-	pr := parseBotUnit(path)
+	pr := catalogtest.ParseBotUnit(path)
 	if pr.File == nil {
 		t.Fatalf("parse of %s produced no File", path)
 	}

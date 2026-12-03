@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 	"github.com/SocialGouv/iterion/pkg/store"
 )
@@ -19,11 +20,11 @@ import (
 // PERSISTENCE clause the coach enforces. (Compile errors are already
 // caught for every bot by TestCatalogBotsParseAndCompileClean.)
 //
-// The list is planPhaseBots: the seven ADR-058 campaign bots share the one
+// The list is catalogtest.PlanPhaseBots: the seven ADR-058 campaign bots share the one
 // `campaign` agent Persy watches. Adding a campaign bot means adding it
 // there so the coach is guarded for it too.
 func TestCampaignBotsPerseveranceCoach(t *testing.T) {
-	for _, bot := range planPhaseBots {
+	for _, bot := range catalogtest.PlanPhaseBots {
 		t.Run(bot, func(t *testing.T) {
 			wf := compileBot(t, bot)
 			if wf == nil {

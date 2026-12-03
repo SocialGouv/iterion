@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SocialGouv/iterion/internal/clitest"
 	"github.com/SocialGouv/iterion/internal/gittest"
 	"github.com/SocialGouv/iterion/internal/hometest"
 	"github.com/SocialGouv/iterion/pkg/cli"
@@ -109,12 +110,6 @@ func writeFixture(t *testing.T, dir, name, content string) string {
 	return p
 }
 
-// newTestPrinter creates a Printer with a buffer for capturing output.
-func newTestPrinter(format cli.OutputFormat) (*cli.Printer, *bytes.Buffer) {
-	buf := &bytes.Buffer{}
-	return &cli.Printer{W: buf, Format: format}, buf
-}
-
 // noSandbox is the run-level sandbox override for tests that exercise the run
 // plumbing rather than isolation.
 //
@@ -150,7 +145,7 @@ func TestValidate_Valid(t *testing.T) {
 	dir := t.TempDir()
 	path := writeFixture(t, dir, "test.bot", minimalWorkflow)
 
-	p, buf := newTestPrinter(cli.OutputHuman)
+	p, buf := clitest.NewTestPrinter(cli.OutputHuman)
 	err := cli.RunValidate(path, p)
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
@@ -169,7 +164,7 @@ func TestValidate_ValidJSON(t *testing.T) {
 	dir := t.TempDir()
 	path := writeFixture(t, dir, "test.bot", minimalWorkflow)
 
-	p, buf := newTestPrinter(cli.OutputJSON)
+	p, buf := clitest.NewTestPrinter(cli.OutputJSON)
 	err := cli.RunValidate(path, p)
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
@@ -191,7 +186,7 @@ func TestValidate_Invalid(t *testing.T) {
 	dir := t.TempDir()
 	path := writeFixture(t, dir, "bad.bot", "this is not valid iterion DSL")
 
-	p, _ := newTestPrinter(cli.OutputHuman)
+	p, _ := clitest.NewTestPrinter(cli.OutputHuman)
 	err := cli.RunValidate(path, p)
 	if err == nil {
 		t.Fatal("expected error for invalid file")
@@ -225,21 +220,21 @@ func assertPathNotFoundError(t *testing.T, err error, missingPath string) {
 }
 
 func TestValidate_FileNotFound(t *testing.T) {
-	p, _ := newTestPrinter(cli.OutputHuman)
+	p, _ := clitest.NewTestPrinter(cli.OutputHuman)
 	const missing = "/nonexistent/file.bot"
 	err := cli.RunValidate(missing, p)
 	assertPathNotFoundError(t, err, missing)
 }
 
 func TestDiagram_FileNotFound(t *testing.T) {
-	p, _ := newTestPrinter(cli.OutputHuman)
+	p, _ := clitest.NewTestPrinter(cli.OutputHuman)
 	const missing = "/nonexistent/file.bot"
 	err := cli.RunDiagram(cli.DiagramOptions{File: missing}, p)
 	assertPathNotFoundError(t, err, missing)
 }
 
 func TestRun_FileNotFound(t *testing.T) {
-	p, _ := newTestPrinter(cli.OutputHuman)
+	p, _ := clitest.NewTestPrinter(cli.OutputHuman)
 	const missing = "/nonexistent/file.bot"
 	err := cli.RunRun(context.Background(), cli.RunOptions{File: missing}, p)
 	assertPathNotFoundError(t, err, missing)
@@ -267,7 +262,7 @@ func TestRun_Success(t *testing.T) {
 	path := writeFixture(t, dir, "test.bot", minimalWorkflow)
 	storeDir := filepath.Join(dir, "store")
 
-	p, buf := newTestPrinter(cli.OutputHuman)
+	p, buf := clitest.NewTestPrinter(cli.OutputHuman)
 	err := cli.RunRun(context.Background(), cli.RunOptions{
 		File:     path,
 		StoreDir: storeDir,
@@ -301,7 +296,7 @@ func TestRun_SuccessJSON(t *testing.T) {
 	path := writeFixture(t, dir, "test.bot", minimalWorkflow)
 	storeDir := filepath.Join(dir, "store")
 
-	p, buf := newTestPrinter(cli.OutputJSON)
+	p, buf := clitest.NewTestPrinter(cli.OutputJSON)
 	err := cli.RunRun(context.Background(), cli.RunOptions{
 		File:     path,
 		StoreDir: storeDir,
@@ -328,7 +323,7 @@ func TestRun_WithVars(t *testing.T) {
 	path := writeFixture(t, dir, "test.bot", minimalWorkflow)
 	storeDir := filepath.Join(dir, "store")
 
-	p, _ := newTestPrinter(cli.OutputHuman)
+	p, _ := clitest.NewTestPrinter(cli.OutputHuman)
 	err := cli.RunRun(context.Background(), cli.RunOptions{
 		File:     path,
 		StoreDir: storeDir,
@@ -354,7 +349,7 @@ func TestRun_WithVars(t *testing.T) {
 }
 
 func TestRun_NoFile(t *testing.T) {
-	p, _ := newTestPrinter(cli.OutputHuman)
+	p, _ := clitest.NewTestPrinter(cli.OutputHuman)
 	err := cli.RunRun(context.Background(), cli.RunOptions{}, p)
 	if err == nil {
 		t.Fatal("expected error when no file provided")
@@ -388,7 +383,7 @@ func TestRun_HumanPause(t *testing.T) {
 	path := writeFixture(t, dir, "test.bot", humanWorkflow)
 	storeDir := filepath.Join(dir, "store")
 
-	p, buf := newTestPrinter(cli.OutputHuman)
+	p, buf := clitest.NewTestPrinter(cli.OutputHuman)
 	err := cli.RunRun(context.Background(), cli.RunOptions{
 		File:     path,
 		StoreDir: storeDir,
@@ -429,7 +424,7 @@ func TestInspect_ListRuns(t *testing.T) {
 	_, _ = s.CreateRun(context.Background(), "run-a", "wf1", nil)
 	_, _ = s.CreateRun(context.Background(), "run-b", "wf2", nil)
 
-	p, buf := newTestPrinter(cli.OutputHuman)
+	p, buf := clitest.NewTestPrinter(cli.OutputHuman)
 	err := cli.RunInspect(cli.InspectOptions{StoreDir: storeDir}, p)
 	if err != nil {
 		t.Fatal(err)
@@ -447,7 +442,7 @@ func TestInspect_ListRunsJSON(t *testing.T) {
 	s, _ := store.New(storeDir)
 	_, _ = s.CreateRun(context.Background(), "run-x", "wf1", nil)
 
-	p, buf := newTestPrinter(cli.OutputJSON)
+	p, buf := clitest.NewTestPrinter(cli.OutputJSON)
 	err := cli.RunInspect(cli.InspectOptions{StoreDir: storeDir}, p)
 	if err != nil {
 		t.Fatal(err)
@@ -468,7 +463,7 @@ func TestInspect_SingleRun(t *testing.T) {
 	s, _ := store.New(storeDir)
 	_, _ = s.CreateRun(context.Background(), "run-1", "my_workflow", map[string]any{"key": "val"})
 
-	p, buf := newTestPrinter(cli.OutputHuman)
+	p, buf := clitest.NewTestPrinter(cli.OutputHuman)
 	err := cli.RunInspect(cli.InspectOptions{StoreDir: storeDir, RunID: "run-1"}, p)
 	if err != nil {
 		t.Fatal(err)
@@ -517,7 +512,7 @@ func TestInspect_ServedHidesAliasDeclared(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	p, buf := newTestPrinter(cli.OutputHuman)
+	p, buf := clitest.NewTestPrinter(cli.OutputHuman)
 	if err := cli.RunInspect(cli.InspectOptions{StoreDir: storeDir, RunID: "run-served"}, p); err != nil {
 		t.Fatal(err)
 	}
@@ -554,7 +549,7 @@ func TestInspect_SingleRunJSON(t *testing.T) {
 	s, _ := store.New(storeDir)
 	_, _ = s.CreateRun(context.Background(), "run-json", "wf1", nil)
 
-	p, buf := newTestPrinter(cli.OutputJSON)
+	p, buf := clitest.NewTestPrinter(cli.OutputJSON)
 	err := cli.RunInspect(cli.InspectOptions{StoreDir: storeDir, RunID: "run-json"}, p)
 	if err != nil {
 		t.Fatal(err)
@@ -577,7 +572,7 @@ func TestInspect_WithEvents(t *testing.T) {
 	_, _ = s.AppendEvent(context.Background(), "run-ev", store.Event{Type: store.EventRunStarted})
 	_, _ = s.AppendEvent(context.Background(), "run-ev", store.Event{Type: store.EventNodeStarted, NodeID: "agent1"})
 
-	p, buf := newTestPrinter(cli.OutputHuman)
+	p, buf := clitest.NewTestPrinter(cli.OutputHuman)
 	err := cli.RunInspect(cli.InspectOptions{StoreDir: storeDir, RunID: "run-ev", Events: true}, p)
 	if err != nil {
 		t.Fatal(err)
@@ -597,7 +592,7 @@ func TestInspect_NotFound(t *testing.T) {
 	storeDir := filepath.Join(dir, "store")
 	_, _ = store.New(storeDir)
 
-	p, _ := newTestPrinter(cli.OutputHuman)
+	p, _ := clitest.NewTestPrinter(cli.OutputHuman)
 	err := cli.RunInspect(cli.InspectOptions{StoreDir: storeDir, RunID: "nonexistent"}, p)
 	if err == nil {
 		t.Fatal("expected error for missing run")
@@ -722,7 +717,7 @@ func TestInspect_RunningNodeSectionsIncludeLiveEvents(t *testing.T) {
 
 	assertSection := func(section cli.InspectSection, key string, wantType store.EventType) {
 		t.Helper()
-		p, buf := newTestPrinter(cli.OutputJSON)
+		p, buf := clitest.NewTestPrinter(cli.OutputJSON)
 		if err := cli.RunInspect(cli.InspectOptions{
 			StoreDir: storeDir,
 			RunID:    "run-live",
@@ -766,7 +761,7 @@ func TestInspect_RunningNodeSectionsIncludeLiveEvents(t *testing.T) {
 
 func TestInspect_NodeBasic_JSON(t *testing.T) {
 	storeDir, _ := seedSimpleRun(t, "run-node")
-	p, buf := newTestPrinter(cli.OutputJSON)
+	p, buf := clitest.NewTestPrinter(cli.OutputJSON)
 
 	err := cli.RunInspect(cli.InspectOptions{
 		StoreDir: storeDir,
@@ -808,7 +803,7 @@ func TestInspect_NodeBasic_JSON(t *testing.T) {
 
 func TestInspect_NodeBasic_Human(t *testing.T) {
 	storeDir, _ := seedSimpleRun(t, "run-h")
-	p, buf := newTestPrinter(cli.OutputHuman)
+	p, buf := clitest.NewTestPrinter(cli.OutputHuman)
 
 	err := cli.RunInspect(cli.InspectOptions{
 		StoreDir: storeDir,
@@ -841,7 +836,7 @@ func TestInspect_NodeWithBranchIter(t *testing.T) {
 
 	// Iter 0 must resolve.
 	iter0 := 0
-	p0, buf0 := newTestPrinter(cli.OutputJSON)
+	p0, buf0 := clitest.NewTestPrinter(cli.OutputJSON)
 	if err := cli.RunInspect(cli.InspectOptions{
 		StoreDir:  storeDir,
 		RunID:     "run-iter",
@@ -860,7 +855,7 @@ func TestInspect_NodeWithBranchIter(t *testing.T) {
 
 	// Iter 1 must resolve.
 	iter1 := 1
-	p1, buf1 := newTestPrinter(cli.OutputJSON)
+	p1, buf1 := clitest.NewTestPrinter(cli.OutputJSON)
 	if err := cli.RunInspect(cli.InspectOptions{
 		StoreDir:  storeDir,
 		RunID:     "run-iter",
@@ -877,7 +872,7 @@ func TestInspect_NodeWithBranchIter(t *testing.T) {
 		t.Errorf("iter 1 exec = %v", r1["execution_id"])
 	}
 	// Without --iteration, latest iteration should win.
-	pl, bufl := newTestPrinter(cli.OutputJSON)
+	pl, bufl := clitest.NewTestPrinter(cli.OutputJSON)
 	if err := cli.RunInspect(cli.InspectOptions{
 		StoreDir: storeDir,
 		RunID:    "run-iter",
@@ -896,7 +891,7 @@ func TestInspect_NodeWithBranchIter(t *testing.T) {
 
 func TestInspect_NodeUnknown(t *testing.T) {
 	storeDir, _ := seedSimpleRun(t, "run-unk")
-	p, _ := newTestPrinter(cli.OutputJSON)
+	p, _ := clitest.NewTestPrinter(cli.OutputJSON)
 	err := cli.RunInspect(cli.InspectOptions{
 		StoreDir: storeDir,
 		RunID:    "run-unk",
@@ -922,7 +917,7 @@ func TestInspect_NodeAmbiguousBranches(t *testing.T) {
 	_, _ = s.AppendEvent(context.Background(), "run-ambig", store.Event{Type: store.EventNodeStarted, NodeID: "n", BranchID: "b1", Data: map[string]any{"kind": "agent"}})
 	_, _ = s.AppendEvent(context.Background(), "run-ambig", store.Event{Type: store.EventNodeStarted, NodeID: "n", BranchID: "b2", Data: map[string]any{"kind": "agent"}})
 
-	p, _ := newTestPrinter(cli.OutputJSON)
+	p, _ := clitest.NewTestPrinter(cli.OutputJSON)
 	err := cli.RunInspect(cli.InspectOptions{
 		StoreDir: storeDir,
 		RunID:    "run-ambig",
@@ -939,7 +934,7 @@ func TestInspect_NodeAmbiguousBranches(t *testing.T) {
 	}
 
 	// With --branch the resolver succeeds.
-	p2, buf := newTestPrinter(cli.OutputJSON)
+	p2, buf := clitest.NewTestPrinter(cli.OutputJSON)
 	if err := cli.RunInspect(cli.InspectOptions{
 		StoreDir: storeDir,
 		RunID:    "run-ambig",
@@ -955,7 +950,7 @@ func TestInspect_NodeAmbiguousBranches(t *testing.T) {
 
 func TestInspect_NodeExecID(t *testing.T) {
 	storeDir, _ := seedSimpleRun(t, "run-execid")
-	p, buf := newTestPrinter(cli.OutputJSON)
+	p, buf := clitest.NewTestPrinter(cli.OutputJSON)
 	err := cli.RunInspect(cli.InspectOptions{
 		StoreDir:    storeDir,
 		RunID:       "run-execid",
@@ -975,7 +970,7 @@ func TestInspect_NodeExecID(t *testing.T) {
 
 func TestInspect_SectionTrace(t *testing.T) {
 	storeDir, _ := seedSimpleRun(t, "run-sec")
-	p, buf := newTestPrinter(cli.OutputJSON)
+	p, buf := clitest.NewTestPrinter(cli.OutputJSON)
 	if err := cli.RunInspect(cli.InspectOptions{
 		StoreDir: storeDir,
 		RunID:    "run-sec",
@@ -1010,7 +1005,7 @@ func TestInspect_SectionTrace(t *testing.T) {
 
 func TestInspect_SectionArtifactsIncludesBody(t *testing.T) {
 	storeDir, _ := seedSimpleRun(t, "run-art")
-	p, buf := newTestPrinter(cli.OutputJSON)
+	p, buf := clitest.NewTestPrinter(cli.OutputJSON)
 	if err := cli.RunInspect(cli.InspectOptions{
 		StoreDir: storeDir,
 		RunID:    "run-art",
@@ -1068,7 +1063,7 @@ func TestInspect_ArtifactsScopedToSelectedExecution(t *testing.T) {
 
 	assertArtifacts := func(name string, opts cli.InspectOptions, wantVersion float64, wantSummary string) {
 		t.Helper()
-		p, buf := newTestPrinter(cli.OutputJSON)
+		p, buf := clitest.NewTestPrinter(cli.OutputJSON)
 		if err := cli.RunInspect(opts, p); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -1147,7 +1142,7 @@ func TestInspect_NodeWithLogSlice(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	p, buf := newTestPrinter(cli.OutputJSON)
+	p, buf := clitest.NewTestPrinter(cli.OutputJSON)
 	if err := cli.RunInspect(cli.InspectOptions{
 		StoreDir: storeDir,
 		RunID:    "run-log",
@@ -1251,7 +1246,7 @@ func TestInspect_LogSliceNonUTCTimezone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	p, buf := newTestPrinter(cli.OutputJSON)
+	p, buf := clitest.NewTestPrinter(cli.OutputJSON)
 	if err := cli.RunInspect(cli.InspectOptions{
 		StoreDir: storeDir,
 		RunID:    "run-tz",
@@ -1311,7 +1306,7 @@ func TestInspect_LogSliceCrossesMidnight(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	p, buf := newTestPrinter(cli.OutputJSON)
+	p, buf := clitest.NewTestPrinter(cli.OutputJSON)
 	if err := cli.RunInspect(cli.InspectOptions{
 		StoreDir: storeDir,
 		RunID:    "run-midnight",
@@ -1343,7 +1338,7 @@ func TestInspect_LogSliceCrossesMidnight(t *testing.T) {
 
 func TestInspect_ListNodes(t *testing.T) {
 	storeDir, _ := seedSimpleRun(t, "run-list")
-	p, buf := newTestPrinter(cli.OutputJSON)
+	p, buf := clitest.NewTestPrinter(cli.OutputJSON)
 	if err := cli.RunInspect(cli.InspectOptions{
 		StoreDir:  storeDir,
 		RunID:     "run-list",
@@ -1399,7 +1394,7 @@ func TestInspect_FlagValidation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			p, _ := newTestPrinter(cli.OutputJSON)
+			p, _ := clitest.NewTestPrinter(cli.OutputJSON)
 			err := cli.RunInspect(tc.opts, p)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("err = %v, want substring %q", err, tc.want)
@@ -1416,7 +1411,7 @@ func TestInspect_LegacyPathUnchanged(t *testing.T) {
 	s, _ := store.New(storeDir)
 	_, _ = s.CreateRun(context.Background(), "run-legacy", "wf", nil)
 
-	p, buf := newTestPrinter(cli.OutputHuman)
+	p, buf := clitest.NewTestPrinter(cli.OutputHuman)
 	if err := cli.RunInspect(cli.InspectOptions{
 		StoreDir: storeDir,
 		RunID:    "run-legacy",
@@ -1445,7 +1440,7 @@ func TestResume_Success(t *testing.T) {
 	storeDir := filepath.Join(dir, "store")
 
 	// First, run the workflow to get it paused.
-	p1, _ := newTestPrinter(cli.OutputHuman)
+	p1, _ := clitest.NewTestPrinter(cli.OutputHuman)
 	err := cli.RunRun(context.Background(), cli.RunOptions{
 		File:     botPath,
 		StoreDir: storeDir,
@@ -1470,7 +1465,7 @@ func TestResume_Success(t *testing.T) {
 	os.WriteFile(answersPath, answersData, 0o644)
 
 	// Resume.
-	p2, buf := newTestPrinter(cli.OutputHuman)
+	p2, buf := clitest.NewTestPrinter(cli.OutputHuman)
 	err = cli.RunResumeWithFile(context.Background(), botPath, cli.ResumeOptions{
 		RunID:       "resume-test",
 		StoreDir:    storeDir,
@@ -1521,7 +1516,7 @@ workflow operator_resume:
 		"paused by operator",
 	)
 
-	p, _ := newTestPrinter(cli.OutputHuman)
+	p, _ := clitest.NewTestPrinter(cli.OutputHuman)
 	err := cli.RunResumeWithFile(
 		context.Background(),
 		botPath,
@@ -1556,7 +1551,7 @@ func TestResumeRestatesOnlyTheRequestedCodemodeQuota(t *testing.T) {
 	if err := st.SaveCheckpoint(ctx, id, &store.Checkpoint{NodeID: "done"}); err != nil {
 		t.Fatal(err)
 	}
-	p, _ := newTestPrinter(cli.OutputHuman)
+	p, _ := clitest.NewTestPrinter(cli.OutputHuman)
 	if err := cli.RunResumeWithFile(ctx, botPath, cli.ResumeOptions{RunID: id, StoreDir: storeDir,
 		CodemodeBounds: &ir.CodemodeBounds{StoreBytes: 800}}, p); err != nil {
 		t.Fatalf("resume: %v", err)
@@ -1577,7 +1572,7 @@ func TestResume_NotPaused(t *testing.T) {
 	s, _ := store.New(storeDir)
 	_, _ = s.CreateRun(context.Background(), "not-paused", "wf", nil)
 
-	p, _ := newTestPrinter(cli.OutputHuman)
+	p, _ := clitest.NewTestPrinter(cli.OutputHuman)
 	err := cli.RunResumeWithFile(context.Background(), botPath, cli.ResumeOptions{
 		RunID:    "not-paused",
 		StoreDir: storeDir,
@@ -1601,7 +1596,7 @@ func TestResume_NoAnswers(t *testing.T) {
 	_ = s.UpdateRunStatus(context.Background(), r.ID, store.RunStatusPausedWaitingHuman, "")
 	_ = s.SaveCheckpoint(context.Background(), r.ID, &store.Checkpoint{NodeID: "clarify", InteractionID: "int-1"})
 
-	p, _ := newTestPrinter(cli.OutputHuman)
+	p, _ := clitest.NewTestPrinter(cli.OutputHuman)
 	err := cli.RunResumeWithFile(context.Background(), botPath, cli.ResumeOptions{
 		RunID:    "no-answers",
 		StoreDir: storeDir,

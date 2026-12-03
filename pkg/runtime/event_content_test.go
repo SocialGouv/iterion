@@ -12,6 +12,7 @@ import (
 
 	"github.com/SocialGouv/iterion/pkg/claw/pkg/api"
 
+	"github.com/SocialGouv/iterion/internal/enginefixture"
 	"github.com/SocialGouv/iterion/pkg/backend/delegate"
 	"github.com/SocialGouv/iterion/pkg/backend/model"
 	"github.com/SocialGouv/iterion/pkg/backend/secretguard"
@@ -106,7 +107,7 @@ func TestPauseEventsKeepTheirIDAndExtras(t *testing.T) {
 		{"branch", humanGateBranchBot, "branch-run", "Check what the build read before approving."},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			wf := compileBotText(t, c.bot)
+			wf := enginefixture.CompileBotText(t, c.bot)
 			ws := t.TempDir()
 			if err := os.WriteFile(filepath.Join(ws, "creds.txt"), []byte("db_password: "+secret+"\n"), 0o600); err != nil {
 				t.Fatal(err)
@@ -157,7 +158,7 @@ func TestARoutersReasoningKeepsItsText(t *testing.T) {
 		{"multi", "agent join:\n  backend: claw\n  model: \"anthropic/claude-sonnet-4-6\"\n  user: work\n  await: wait_all\n\n", "  multi: true\n", "  lane_a -> join\n  lane_b -> join\n  join -> done\n", map[string]any{"selected_routes": []any{"lane_a", "lane_b"}, "reasoning": reasoning}, 3},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			wf := compileBotText(t, fmt.Sprintf(routerSecretBot, c.join, c.multi, c.edges))
+			wf := enginefixture.CompileBotText(t, fmt.Sprintf(routerSecretBot, c.join, c.multi, c.edges))
 			ws := t.TempDir()
 			guard := secretguard.New([]secretguard.Secret{{Name: "hook_key", Value: key}}, secretguard.DefaultConfig())
 			route, _ := json.Marshal(c.route)
@@ -206,7 +207,7 @@ func TestAnAsyncQuestionsEventKeepsTheQuestion(t *testing.T) {
 	const key = "hk-live-9f8e7d6c5b4a3210-FAKE"
 	for _, withGuard := range []bool{true, false} {
 		t.Run(fmt.Sprint("guard=", withGuard), func(t *testing.T) {
-			wf := compileBotText(t, strings.Replace(asyncAskBot, " {{secrets.hook_key}}", "", 1))
+			wf := enginefixture.CompileBotText(t, strings.Replace(asyncAskBot, " {{secrets.hook_key}}", "", 1))
 			ws := t.TempDir()
 			in, _ := json.Marshal(map[string]any{"question": "I read " + key + " in config.yml: rotate it?"})
 			mock := &askMock{scripts: [][]api.StreamEvent{askToolUse("t1", delegate.AskUserAsyncToolName, string(in)), asyncTextEvents("posted; carrying on")}}

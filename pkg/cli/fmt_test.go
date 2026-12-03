@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/clifixture"
 	"github.com/SocialGouv/iterion/pkg/dsl/unparse"
 )
 
@@ -34,17 +35,6 @@ workflow w:
   check -> done
 `
 
-func writeBot(t *testing.T, rel, body string) string {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(rel), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(rel, []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	return rel
-}
-
 func humanPrinter() (*Printer, *bytes.Buffer) {
 	var buf bytes.Buffer
 	return &Printer{Format: OutputHuman, W: &buf}, &buf
@@ -55,7 +45,7 @@ func humanPrinter() (*Printer, *bytes.Buffer) {
 // and after.
 func TestFmtWritesTheCanonicalTextOnce(t *testing.T) {
 	inTempWorkspace(t)
-	path := writeBot(t, "loose.bot", looseBot)
+	path := clifixture.WriteBot(t, "loose.bot", looseBot)
 	p, out := humanPrinter()
 	if _, err := RunFmt(t.Context(), FmtOptions{Paths: []string{path}, Check: true, Printer: p}); !errors.Is(err, ErrFmtWouldChange) {
 		t.Fatalf("--check on a loose file: %v\n%s", err, out.String())
@@ -93,9 +83,9 @@ func TestFmtWritesTheCanonicalTextOnce(t *testing.T) {
 func TestFmtRefusesWhatItCannotRewriteAndFormatsTheRest(t *testing.T) {
 	inTempWorkspace(t)
 	commentedText := strings.Replace(looseBot, "  model: \"m\"\n", "  ## the model\n  model: \"m\"\n", 1)
-	commented := writeBot(t, "c/commented.bot", commentedText)
-	broken := writeBot(t, "c/broken.bot", "agent :\n  model\n")
-	loose := writeBot(t, "c/loose.bot", looseBot)
+	commented := clifixture.WriteBot(t, "c/commented.bot", commentedText)
+	broken := clifixture.WriteBot(t, "c/broken.bot", "agent :\n  model\n")
+	loose := clifixture.WriteBot(t, "c/loose.bot", looseBot)
 	jp, out := jsonPrinter()
 	res, err := RunFmt(t.Context(), FmtOptions{Paths: []string{"c"}, Printer: jp})
 	if !errors.Is(err, ErrFmtRefused) {
@@ -134,8 +124,8 @@ func TestFmtRefusesWhatItCannotRewriteAndFormatsTheRest(t *testing.T) {
 // file and stays first.
 func TestFmtWalksABundleAndItsFragments(t *testing.T) {
 	inTempWorkspace(t)
-	main := writeBot(t, "b/main.bot", "## before the import: a leading comment\nimport \"lib/s.bot\"\n\n\nagent check:\n  model: \"m\"\n  output: verdict\n\nworkflow w:\n  worktree: none\n  sandbox: none\n  entry: check\n  check -> done\n")
-	frag := writeBot(t, "b/lib/s.bot", "\n\nschema verdict:\n  ok: bool\n")
+	main := clifixture.WriteBot(t, "b/main.bot", "## before the import: a leading comment\nimport \"lib/s.bot\"\n\n\nagent check:\n  model: \"m\"\n  output: verdict\n\nworkflow w:\n  worktree: none\n  sandbox: none\n  entry: check\n  check -> done\n")
+	frag := clifixture.WriteBot(t, "b/lib/s.bot", "\n\nschema verdict:\n  ok: bool\n")
 	res, err := RunFmt(t.Context(), FmtOptions{Paths: []string{"b"}})
 	if err != nil {
 		t.Fatalf("fmt: %v %+v", err, res)
@@ -164,7 +154,7 @@ func TestFmtRefusesAnArchive(t *testing.T) {
 	if _, err := RunFmt(t.Context(), FmtOptions{Paths: []string{"x.botz"}}); err == nil || !strings.Contains(err.Error(), "not a workflow file") {
 		t.Fatalf("naming an archive: %v", err)
 	}
-	writeBot(t, "w/one.bot", looseBot)
+	clifixture.WriteBot(t, "w/one.bot", looseBot)
 	if err := os.WriteFile("w/pkg.botz", buf.Bytes(), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -198,8 +188,8 @@ func TestFmtCheckRefusesToPassOnNoFileAtAll(t *testing.T) {
 // still an error.
 func TestFmtCheckAgainstABaseline(t *testing.T) {
 	inTempWorkspace(t)
-	good := writeBot(t, "c/good.bot", looseBot)
-	bad := writeBot(t, "c/bad.bot", "agent :\n  model\n")
+	good := clifixture.WriteBot(t, "c/good.bot", looseBot)
+	bad := clifixture.WriteBot(t, "c/bad.bot", "agent :\n  model\n")
 	baseline := filepath.Join(t.TempDir(), "refused")
 	write := func(lines ...string) {
 		if err := os.WriteFile(baseline, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {

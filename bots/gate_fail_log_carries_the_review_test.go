@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/dsl/expr"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 )
@@ -40,7 +41,7 @@ func TestGateFailLogCarriesTheReviewOnASkippedBuild(t *testing.T) {
 	}
 	var gates []gate
 	for _, rel := range mains {
-		pr := parseBotUnit(rel)
+		pr := catalogtest.ParseBotUnit(rel)
 		if pr.File == nil {
 			continue
 		}

@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/bundle"
 )
 
@@ -107,7 +108,7 @@ type catalogPersona struct {
 // examples/ is the operators' playground and stays free.
 func catalogPersonas(t *testing.T) []catalogPersona {
 	t.Helper()
-	manifests := catalogRootFiles(t, bundleManifestRoot)
+	manifests := catalogtest.CatalogRootFiles(t, bundleManifestRoot)
 	if !slices.Contains(manifests, filepath.Join("review-pr", bundle.ManifestFile)) {
 		t.Fatalf("the walk did not reach review-pr/%s; it found %v", bundle.ManifestFile, manifests)
 	}

@@ -5,11 +5,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/dsl/ast"
 )
 
 func TestCopilotPersistedAuthorsUseClawWithClaudeFallback(t *testing.T) {
-	raw, err := botUnitSource("copilot/main.bot")
+	raw, err := catalogtest.BotUnitSource("copilot/main.bot")
 	if err != nil {
 		t.Fatalf("read copilot: %v", err)
 	}

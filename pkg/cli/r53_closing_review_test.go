@@ -3,6 +3,7 @@ package cli_test
 import (
 	"context"
 	"errors"
+	"github.com/SocialGouv/iterion/internal/clitest"
 	"github.com/SocialGouv/iterion/pkg/cli"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 	"github.com/SocialGouv/iterion/pkg/store"
@@ -89,7 +90,7 @@ workflow operator_resume:
 		return n
 	}
 	before := count()
-	p, _ := newTestPrinter(cli.OutputHuman)
+	p, _ := clitest.NewTestPrinter(cli.OutputHuman)
 	opts := cli.ResumeOptions{RunID: r.ID, StoreDir: sd}
 	custom := &independentExternalExecutor{}
 	if external {

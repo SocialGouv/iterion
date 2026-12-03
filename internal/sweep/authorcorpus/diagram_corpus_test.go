@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/clifixture"
 	"github.com/SocialGouv/iterion/internal/sweepwalk"
 	"github.com/SocialGouv/iterion/pkg/cli"
 	"github.com/SocialGouv/iterion/pkg/dsl/author"
@@ -160,7 +161,7 @@ func TestTheDiagramOfADocumentIsTheDiagramOfItsBotOverTheCorpus(t *testing.T) {
 
 func TestAuthoringCorpusCopyOwnsItsRuntimeState(t *testing.T) {
 	src, dst := t.TempDir(), t.TempDir()
-	doc := writeBot(t, filepath.Join(src, "main.bot.yaml"), helloDocWith(""))
+	doc := clifixture.WriteBot(t, filepath.Join(src, "main.bot.yaml"), clifixture.HelloDocWith(""))
 	if result, err := cli.RunFmt(t.Context(), cli.FmtOptions{Paths: []string{doc}, To: "bot"}); err != nil {
 		t.Fatalf("prepare the source with the real formatter: %v (%v)", err, result.Refused)
 	}
@@ -173,7 +174,7 @@ func TestAuthoringCorpusCopyOwnsItsRuntimeState(t *testing.T) {
 		filepath.Join("fragments", ".iterion", "run", "host-only-state"),
 	}
 	for _, path := range private {
-		writeBot(t, filepath.Join(src, path), "source session state\n")
+		clifixture.WriteBot(t, filepath.Join(src, path), "source session state\n")
 	}
 	resources := map[string]string{
 		filepath.Join("prompts", "context.md"):              "author context\n",
@@ -181,7 +182,7 @@ func TestAuthoringCorpusCopyOwnsItsRuntimeState(t *testing.T) {
 		filepath.Join("assets", ".iterion-example", "data"): "an authored resource directory\n",
 	}
 	for path, body := range resources {
-		writeBot(t, filepath.Join(src, path), body)
+		clifixture.WriteBot(t, filepath.Join(src, path), body)
 	}
 	copyAuthoringCorpusForTest(t, src, dst)
 	if err := os.Remove(filepath.Join(dst, "main.bot")); err != nil {

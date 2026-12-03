@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/backend/model"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 )
@@ -21,28 +22,28 @@ import (
 // value and then over the node's prompts, with a delimited marker per var.
 // A launch carries no session, so nothing but these texts reaches the author.
 func TestEveryMissionVarThePlanNodeRendersReachesPlanRevise(t *testing.T) {
-	for _, bot := range planPhaseBots {
+	for _, bot := range catalogtest.PlanPhaseBots {
 		t.Run(bot, func(t *testing.T) {
-			wf := compileBotFile(t, filepath.Join(bot, "main.bot"))
+			wf := catalogtest.CompileBotFile(t, filepath.Join(bot, "main.bot"))
 
 			owed := missionVarsRenderedBy(t, wf, "plan")
 			if len(owed) == 0 {
 				t.Fatalf("%s: the plan node's own channels render no {{vars.*}} at all — this guard's subject is gone, or the prompt walk stopped seeing it", bot)
 			}
 
-			routes := incomingRoutes(wf, planRevisePromptNode)
+			routes := incomingRoutes(wf, catalogtest.PlanRevisePromptNode)
 			if len(routes) == 0 {
-				t.Fatalf("%s: no edge reaches %q — its input is built from the incoming `with` mappings, so the node would receive nothing", bot, planRevisePromptNode)
+				t.Fatalf("%s: no edge reaches %q — its input is built from the incoming `with` mappings, so the node would receive nothing", bot, catalogtest.PlanRevisePromptNode)
 			}
 
 			for _, e := range routes {
-				rendered := renderNodeChannels(t, wf, planRevisePromptNode, inputFromEdge(wf, e))
+				rendered := renderNodeChannels(t, wf, catalogtest.PlanRevisePromptNode, inputFromEdge(wf, e))
 				for _, name := range owed {
-					if strings.Contains(rendered, marker(name)) {
+					if strings.Contains(rendered, catalogtest.Marker(name)) {
 						continue
 					}
 					t.Errorf("%s: the plan node renders {{vars.%s}} but no channel of %q delivers it on the route %s — on a launch whose best-effort session did not survive, the author revises a plan whose mission it cannot see. Carry it in the edge's `mission_context` value and render {{input.mission_context}} in the node's own prompt (docs/agents/bots/input-reaches-the-model.md)",
-						bot, name, planRevisePromptNode, edgeRoute(e))
+						bot, name, catalogtest.PlanRevisePromptNode, edgeRoute(e))
 				}
 			}
 			t.Logf("%s: %d mission var(s) %v checked on %d route(s)", bot, len(owed), owed, len(routes))
@@ -102,7 +103,7 @@ func incomingRoutes(wf *ir.Workflow, nodeID string) []*ir.Edge {
 func inputFromEdge(wf *ir.Workflow, e *ir.Edge) map[string]any {
 	vars := make(map[string]any, len(wf.Vars))
 	for name := range wf.Vars {
-		vars[name] = marker(name)
+		vars[name] = catalogtest.Marker(name)
 	}
 	resolver := &model.TemplateResolver{Vars: vars}
 	input := make(map[string]any, len(e.With))

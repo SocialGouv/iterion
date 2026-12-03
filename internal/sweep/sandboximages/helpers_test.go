@@ -7,25 +7,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
-	"github.com/SocialGouv/iterion/pkg/dsl/parser"
-	"github.com/SocialGouv/iterion/pkg/dsl/unit"
-	"github.com/SocialGouv/iterion/pkg/dsl/unit/unittest"
 )
-
-// parseBotUnit parses a catalog bot as its UNIT — the file and the fragments
-// its imports reach — and returns what parser.Parse returns for a single file.
-func parseBotUnit(path string) *parser.ParseResult {
-	u := unittest.Whole(unit.LoadDir(path))
-	return &parser.ParseResult{File: u.Merged, Diagnostics: u.Diagnostics}
-}
 
 // compilePlanPhaseBot compiles root/bots/<bot>/main.bot and fails the test on
 // any compile error.
 func compilePlanPhaseBot(t *testing.T, root, bot string) *ir.Workflow {
 	t.Helper()
 	path := filepath.Join(root, "bots", bot, "main.bot")
-	cr := ir.Compile(parseBotUnit(path).File)
+	cr := ir.Compile(catalogtest.ParseBotUnit(path).File)
 	if cr.HasErrors() {
 		t.Fatalf("%s does not compile: %+v", path, cr.Diagnostics)
 	}

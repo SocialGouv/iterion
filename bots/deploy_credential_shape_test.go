@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 )
 
@@ -26,7 +27,7 @@ func TestDeployCredentialIsDeclaredTheSameEverywhere(t *testing.T) {
 	declaring := map[string]bool{}
 	for _, mainBot := range mainBots {
 		bot := filepath.Base(filepath.Dir(mainBot))
-		pr := parseBotUnit(mainBot)
+		pr := catalogtest.ParseBotUnit(mainBot)
 		if pr.File == nil {
 			continue // parse failure is another test's job
 		}

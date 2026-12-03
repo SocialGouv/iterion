@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/enginefixture"
 	"github.com/SocialGouv/iterion/pkg/store"
 )
 
@@ -47,7 +48,7 @@ func TestASimulationCrossingBoundDeclinesTheLoopAsItsOwn(t *testing.T) {
 	exec.on("check", never)
 	exec.on("assess", never)
 	s := tmpStore(t)
-	eng := New(compileBotText(t, crossingsLoopBot), s, exec, WithSimulation(Simulation{LoopCrossings: 2}))
+	eng := New(enginefixture.CompileBotText(t, crossingsLoopBot), s, exec, WithSimulation(Simulation{LoopCrossings: 2}))
 	err := eng.Run(context.Background(), "run-bound", nil)
 	if err == nil {
 		t.Fatal("a loop cut at the bound with no exit taken did not end the run")
@@ -94,7 +95,7 @@ func TestALoopCapTighterThanTheBoundStaysThePrograms(t *testing.T) {
 	exec.on("check", never)
 	exec.on("assess", never)
 	s := tmpStore(t)
-	eng := New(compileBotText(t, src), s, exec, WithSimulation(Simulation{LoopCrossings: 5}))
+	eng := New(enginefixture.CompileBotText(t, src), s, exec, WithSimulation(Simulation{LoopCrossings: 5}))
 	err := eng.Run(context.Background(), "run-cap", nil)
 	if err == nil {
 		t.Fatal("a spent loop with no exit finished the run")
@@ -116,7 +117,7 @@ func TestAProductionEngineHasNoCrossingBound(t *testing.T) {
 	exec.on("check", never)
 	exec.on("assess", never)
 	s := tmpStore(t)
-	eng := New(compileBotText(t, replaceLoopCap(crossingsLoopBot, "retry(20)", "retry(3)")), s, exec)
+	eng := New(enginefixture.CompileBotText(t, replaceLoopCap(crossingsLoopBot, "retry(20)", "retry(3)")), s, exec)
 	err := eng.Run(context.Background(), "run-prod", nil)
 	if err == nil {
 		t.Fatal("the run finished though the loop was spent with no exit")

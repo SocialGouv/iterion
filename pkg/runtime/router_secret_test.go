@@ -12,6 +12,7 @@ import (
 
 	"github.com/SocialGouv/iterion/pkg/claw/pkg/api"
 
+	"github.com/SocialGouv/iterion/internal/enginefixture"
 	"github.com/SocialGouv/iterion/pkg/backend/delegate"
 	"github.com/SocialGouv/iterion/pkg/backend/model"
 	"github.com/SocialGouv/iterion/pkg/backend/secretguard"
@@ -89,7 +90,7 @@ func TestARoutersReasoningIsScrubbedInTheEventLog(t *testing.T) {
 		{"multi", "agent join:\n  backend: claw\n  model: \"anthropic/claude-sonnet-4-6\"\n  user: work\n  await: wait_all\n\n", "  multi: true\n", "  lane_a -> join\n  lane_b -> join\n  join -> done\n", map[string]any{"selected_routes": []any{"lane_a", "lane_b"}, "reasoning": reasoning}, 3},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			wf := compileBotText(t, fmt.Sprintf(routerSecretBot, c.join, c.multi, c.edges))
+			wf := enginefixture.CompileBotText(t, fmt.Sprintf(routerSecretBot, c.join, c.multi, c.edges))
 			ws := t.TempDir()
 			guard := secretguard.New([]secretguard.Secret{{Name: "hook_key", Value: key}}, secretguard.DefaultConfig())
 			route, _ := json.Marshal(c.route)

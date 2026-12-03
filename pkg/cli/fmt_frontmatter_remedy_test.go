@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"github.com/SocialGouv/iterion/internal/clifixture"
 	"slices"
 	"strings"
 	"testing"
@@ -85,7 +86,7 @@ func TestAFrontmatterRefusalNoticeCarriesItsRemedy(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			bot := writeBot(t, "c/b.bot", tc.head+body)
+			bot := clifixture.WriteBot(t, "c/b.bot", tc.head+body)
 			jp, _ := jsonPrinter()
 			res, err := RunFmt(t.Context(), FmtOptions{Paths: []string{bot}, To: "yaml", Printer: jp})
 			if err != nil {
@@ -208,7 +209,7 @@ func TestAFrontmatterRefusalSaysWhichLinesItsNumberCounts(t *testing.T) {
 			if tc.body == "" {
 				tc.body = body
 			}
-			bot := writeBot(t, "ln/"+strings.ReplaceAll(name, " ", "_")+"/b.bot", tc.head+tc.body)
+			bot := clifixture.WriteBot(t, "ln/"+strings.ReplaceAll(name, " ", "_")+"/b.bot", tc.head+tc.body)
 			jp, _ := jsonPrinter()
 			res, err := RunFmt(t.Context(), FmtOptions{Paths: []string{bot}, To: "yaml", Printer: jp})
 			if err != nil {
@@ -278,7 +279,7 @@ func TestTheUnclosedFrontmatterNoticeNamesBothFenceSpellings(t *testing.T) {
 		"a single-hash fence never closed": "# ---\n# name: probe\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			bot := writeBot(t, "fence/"+strings.ReplaceAll(name, " ", "_")+"/b.bot", head+body)
+			bot := clifixture.WriteBot(t, "fence/"+strings.ReplaceAll(name, " ", "_")+"/b.bot", head+body)
 			jp, _ := jsonPrinter()
 			res, err := RunFmt(t.Context(), FmtOptions{Paths: []string{bot}, To: "yaml", Printer: jp})
 			if err != nil {

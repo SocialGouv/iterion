@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/astexpr"
 	"github.com/SocialGouv/iterion/pkg/auth"
 )
 
@@ -20,20 +21,6 @@ import (
 // non-test .go file of the module. What stays here reads this package alone:
 // the forge orchestrator built with its mint seam, and the OpenAPI table of
 // gated routes confronted with the registrations.
-
-// exprText renders an expression the way the source spells it, for the few
-// shapes this file compares ("auth.MintTeamToken", "forge.Orchestrator").
-func exprText(e ast.Expr) string {
-	switch v := e.(type) {
-	case *ast.Ident:
-		return v.Name
-	case *ast.SelectorExpr:
-		return exprText(v.X) + "." + v.Sel.Name
-	case *ast.StarExpr:
-		return "*" + exprText(v.X)
-	}
-	return ""
-}
 
 // routeRegistration is one s.mux.Handle("METHOD /pattern", …) of pkg/server,
 // reduced to what the OpenAPI confrontation reads: the pattern, the file,
@@ -54,7 +41,7 @@ func gateMintOf(e ast.Expr) string {
 		return ""
 	}
 	if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "gateDerivation" && len(call.Args) == 2 {
-		return exprText(call.Args[0])
+		return astexpr.Text(call.Args[0])
 	}
 	// gateInvitationMint asks gateDerivation for the mint the presented
 	// credential may make (invitationMint): the team token for a session, the
@@ -127,7 +114,7 @@ func patternText(e ast.Expr) string {
 	if b, ok := e.(*ast.BinaryExpr); ok {
 		return patternText(b.X) + "+" + patternText(b.Y)
 	}
-	if t := exprText(e); t != "" {
+	if t := astexpr.Text(e); t != "" {
 		return t
 	}
 	return "«a pattern this guard cannot render»"
@@ -155,7 +142,7 @@ func TestTheForgeOrchestratorIsBuiltWithTheMintChokepoint(t *testing.T) {
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
 			lit, ok := n.(*ast.CompositeLit)
-			if !ok || exprText(lit.Type) != "forge.Orchestrator" {
+			if !ok || astexpr.Text(lit.Type) != "forge.Orchestrator" {
 				return true
 			}
 			built++
@@ -165,8 +152,8 @@ func TestTheForgeOrchestratorIsBuiltWithTheMintChokepoint(t *testing.T) {
 				if !ok {
 					continue
 				}
-				if exprText(kv.Key) == "ApproveTeamTokenMint" {
-					wired = exprText(kv.Value)
+				if astexpr.Text(kv.Key) == "ApproveTeamTokenMint" {
+					wired = astexpr.Text(kv.Value)
 				}
 			}
 			if wired == "" || wired == "nil" {

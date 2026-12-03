@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/clifixture"
+	"github.com/SocialGouv/iterion/internal/clitest"
 	"github.com/SocialGouv/iterion/internal/sweepwalk"
 	"github.com/SocialGouv/iterion/pkg/cli"
 	"github.com/SocialGouv/iterion/pkg/dsl/ast"
@@ -65,7 +67,7 @@ func theProgramOfTheBot(t *testing.T, path string) *ir.CompileResult {
 // unit rooted at the .bot it stands for, merged and compiled.
 func theProgramOfTheDocument(t *testing.T, bot, doc string) *ir.CompileResult {
 	t.Helper()
-	src := mustReadFile(t, doc)
+	src := clifixture.MustReadFile(t, doc)
 	res := author.Parse(doc, src)
 	if res.HasErrors() {
 		t.Fatalf("the document %s does not read: %v", doc, res.Diagnostics)
@@ -95,18 +97,11 @@ func aPairOfItsOwn(t *testing.T, path string) (bot, doc, why string) {
 		}
 	}
 	bot = filepath.Join(dir, filepath.FromSlash(u.Main))
-	if out, err := runFmtTwin(t, cli.FmtOptions{Paths: []string{bot}, To: "yaml"}); err != nil {
-		return "", "", strings.ReplaceAll(firstLine(out), dir, "<dir>")
+	if out, err := clitest.RunFmtTwin(t, cli.FmtOptions{Paths: []string{bot}, To: "yaml"}); err != nil {
+		reason, _, _ := strings.Cut(out, "\n")
+		return "", "", strings.ReplaceAll(reason, dir, "<dir>")
 	}
 	return bot, bot + ".yaml", ""
-}
-
-// firstLine is the first line of a report, for a table of reasons.
-func firstLine(s string) string {
-	if i := strings.IndexByte(s, '\n'); i >= 0 {
-		return s[:i]
-	}
-	return s
 }
 
 // theEditsOfACorpusBot are the edits of a .bot this test holds E056
@@ -140,7 +135,7 @@ var theEditsOfACorpusBot = map[string]bool{
 // is a guard that cannot fail, which the caller reddens on.
 func editsOf(t *testing.T, path string) map[string][]byte {
 	t.Helper()
-	raw := mustReadFile(t, path)
+	raw := clifixture.MustReadFile(t, path)
 	edits := map[string][]byte{
 		"a comment line added": append([]byte("## a line no document has a form for\n"), raw...),
 	}
@@ -180,7 +175,7 @@ func editsOf(t *testing.T, path string) map[string][]byte {
 // file: such a text holds no program to edit.
 func parsedBot(t *testing.T, path string) *ast.File {
 	t.Helper()
-	pr := parsertest.Parse(path, string(mustReadFile(t, path)))
+	pr := parsertest.Parse(path, string(clifixture.MustReadFile(t, path)))
 	for _, d := range pr.Diagnostics {
 		if d.Severity == parser.SeverityError {
 			return nil
@@ -236,7 +231,7 @@ func TestE056IsSilentExactlyWhenTheTwoFilesAreOneProgram(t *testing.T) {
 				return
 			}
 			pairs++
-			canonical := mustReadFile(t, bot)
+			canonical := clifixture.MustReadFile(t, bot)
 			theDocuments := theProgramOfTheDocument(t, bot, doc)
 			edits := editsOf(t, path)
 			edits["the .bot the document writes"] = canonical
@@ -252,7 +247,7 @@ func TestE056IsSilentExactlyWhenTheTwoFilesAreOneProgram(t *testing.T) {
 				// The compiler's answer on the very pair on disk, and
 				// validate's.
 				want := ir.SameProgram(theDocuments, theProgramOfTheBot(t, bot))
-				res, out, _ := validateDocumentJSON(t, doc, cli.ValidateOptions{})
+				res, out, _ := clitest.ValidateDocumentJSON(t, doc, cli.ValidateOptions{})
 				// A preserving edit is asserted, never derived: an oracle
 				// grown sensitive to a comment or to a declaration's rank
 				// would flip `want` with it, and this loop would stay green
@@ -268,7 +263,7 @@ func TestE056IsSilentExactlyWhenTheTwoFilesAreOneProgram(t *testing.T) {
 				} else {
 					named++
 				}
-				switch said := hasDiagCode(res, "E056"); {
+				switch said := clitest.HasDiagCode(res, "E056"); {
 				case want == "" && said:
 					t.Fatalf("%s: E056 on a pair the compiler reads as one program:\n%s", edit, out)
 				case want != "" && !said:

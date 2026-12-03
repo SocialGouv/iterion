@@ -30,7 +30,7 @@ catalogue's own size, so a bot may be retired. Measured with that root narrowed
 to nothing and its floor dropped to 0: fourteen of the sixteen guards over the
 corpus stay green; the two that redden are the `bounded` census and the frozen
 class list, which names the five prompts that left. The floor is asserted where
-a root's files are produced (`catalogRootFiles`), so neither enumerator can
+a root's files are produced (`catalogtest.CatalogRootFiles`), so neither enumerator can
 hand a narrowed root on — a `-run` that selects a single guard included.
 
 That table of globs is not the same thing as what the engine ROUTES:

@@ -13,6 +13,7 @@ import (
 
 	"github.com/SocialGouv/iterion/pkg/claw/pkg/api"
 
+	"github.com/SocialGouv/iterion/internal/enginefixture"
 	"github.com/SocialGouv/iterion/pkg/backend/delegate"
 	"github.com/SocialGouv/iterion/pkg/backend/model"
 	"github.com/SocialGouv/iterion/pkg/backend/secretguard"
@@ -75,7 +76,7 @@ workflow w:
 // the checkpoint — keeps the placeholder.
 func TestAClawQuestionReachesTheStoreInPlaceholderForm(t *testing.T) {
 	const key = "hk-live-9f8e7d6c5b4a3210-FAKE"
-	wf := compileBotText(t, askBot)
+	wf := enginefixture.CompileBotText(t, askBot)
 	ws := t.TempDir()
 	guard := secretguard.New([]secretguard.Secret{{Name: "hook_key", Value: key}}, secretguard.DefaultConfig())
 	in, _ := json.Marshal(map[string]any{"question": "Is the hook key __ITERION_SECRET_hook_key__ still valid?"})
@@ -122,7 +123,7 @@ func TestAClawQuestionReachesTheStoreInPlaceholderForm(t *testing.T) {
 // observational sink, has it scrubbed.
 func TestAValueQuotedInAQuestionIsScrubbedInTheEventLog(t *testing.T) {
 	const key = "hk-live-9f8e7d6c5b4a3210-FAKE"
-	wf := compileBotText(t, askBot)
+	wf := enginefixture.CompileBotText(t, askBot)
 	ws := t.TempDir()
 	guard := secretguard.New([]secretguard.Secret{{Name: "hook_key", Value: key}}, secretguard.DefaultConfig())
 	in, _ := json.Marshal(map[string]any{"question": "I read hk-live-9f8e7d6c5b4a3210-FAKE in config.yml: rotate it?"})

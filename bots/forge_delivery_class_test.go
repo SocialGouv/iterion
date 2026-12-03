@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/internal/gittest"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 	"github.com/SocialGouv/iterion/pkg/treenoise"
@@ -317,7 +318,7 @@ func discoverForgePushers(t *testing.T) []forgePusher {
 	}
 	var found []forgePusher
 	for _, rel := range mains {
-		pr := parseBotUnit(rel)
+		pr := catalogtest.ParseBotUnit(rel)
 		if pr.File == nil {
 			continue
 		}

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/backend/model"
 	"github.com/SocialGouv/iterion/pkg/dsl/expr"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
@@ -30,7 +31,7 @@ const (
 )
 
 func TestCopilotTurnOnePostureReachesTheModel(t *testing.T) {
-	wf := compileBotFile(t, "copilot/main.bot")
+	wf := catalogtest.CompileBotFile(t, "copilot/main.bot")
 
 	// Jo's scenario, literally: a `mode=design` launch whose turn-1 rendered
 	// prompt carries `design`. Read on the USER prompt alone — copi_system
@@ -44,7 +45,7 @@ func TestCopilotTurnOnePostureReachesTheModel(t *testing.T) {
 	// And the anti-tautology: a value no prompt could carry on its own. This
 	// is the assertion that cannot be satisfied by the prompt's own prose,
 	// and it reads BOTH channels, since either would deliver.
-	sentinel := marker(copilotPostureField)
+	sentinel := catalogtest.Marker(copilotPostureField)
 	sys, usr := renderCopilotTurnOne(t, wf, sentinel)
 	if !strings.Contains(sys, sentinel) && !strings.Contains(usr, sentinel) {
 		t.Errorf("the launch posture does not reach %q on turn 1: neither of its own prompts renders the value the launch supplied. The seed, turn_state, the single edge and the prompt are the four stages — one of them drops it (docs/agents/bots/input-reaches-the-model.md)", copilotPostureNode)

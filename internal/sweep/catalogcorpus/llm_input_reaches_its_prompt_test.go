@@ -6,17 +6,13 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
-	"sort"
 	"strings"
 	"testing"
 
-	"github.com/SocialGouv/iterion/pkg/backend/model"
+	"github.com/SocialGouv/iterion/internal/catalogtest"
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 	"github.com/SocialGouv/iterion/pkg/dsl/parser"
-	"github.com/SocialGouv/iterion/pkg/dsl/types"
-	"github.com/SocialGouv/iterion/pkg/store"
 )
 
 // A value on an LLM node's input reaches the MODEL only if one of THAT node's
@@ -50,7 +46,7 @@ import (
 // verbatim today, this guard follows without an edit.
 //
 // What the renderer cannot know is the SHAPE a value has at runtime, so the
-// marker is given that shape (inputFields, markerInput). It follows how the
+// marker is given that shape (catalogtest.InputFields, catalogtest.MarkerInput). It follows how the
 // value arrives, not only what the schema declares: a mapping that passes a
 // value through keeps its type, any other delivers a string, and where routes
 // disagree the narrowest shape holds. A `file` value is
@@ -95,29 +91,6 @@ import (
 // docs/agents/bots/input-reaches-the-model.md.
 var unrenderedBaseline = map[string][]string{}
 
-// imagesReachModel reports whether a node's `images:` entries are delivered to
-// a model at all. Only the codex backend forwards them. The route read is the
-// one the source DECLARES, as the compiler reads it: the node's own
-// `backend:`, else the workflow's `default_backend:`, a `${X:-codex}` dial by
-// its default — and a `{{vars.x}}` declares nothing, since it leaves the route
-// to the launch, so it does not count as codex. A launch-time override (the
-// studio's backend picker, `--backend`) is the operator re-routing what the
-// source declared, out of scope like a preset fragment. A fallback onto
-// another backend drops the entries on that route, so it disqualifies the
-// channel too; a route naming no backend runs on the node's (a skip route
-// never names one — the compiler refuses it).
-func imagesReachModel(w *ir.Workflow, n ir.LLMNode) bool {
-	if ir.SourceNodeBackendName(n.GetLLMFields().Backend, w.DefaultBackend) != "codex" {
-		return false
-	}
-	for _, fb := range n.GetFallbacks() {
-		if strings.TrimSpace(fb.Backend) != "" && ir.SourceBackendName(fb.Backend) != "codex" {
-			return false
-		}
-	}
-	return true
-}
-
 // reviewGateInput reports whether a schema is a review gate's input — the
 // class #1598 paid for. It is named by the catalogue's convention: a schema
 // whose name carries the word `review` (`review_input`, `plan_review_input`,
@@ -125,290 +98,6 @@ func imagesReachModel(w *ir.Workflow, n ir.LLMNode) bool {
 // gate whose input schema is named otherwise escapes it.
 func reviewGateInput(schema string) bool {
 	return slices.Contains(strings.Split(schema, "_"), "review")
-}
-
-// marker is the value a field carries during the render. Delimited on both
-// sides, so the marker of `a` is not a substring of the marker of `ab`.
-func marker(field string) string { return "MARKER\u00b7" + field + "\u00b7MARKER" }
-
-var numericSegment = regexp.MustCompile(`^[0-9]+$`)
-
-// valueShape is how a value on a node's input can be walked at runtime.
-type valueShape int
-
-const (
-	// shapeText renders whole, and a sub-path on it stays verbatim.
-	shapeText valueShape = iota
-	// shapeData is walked by the node's own drills: what it holds is data.
-	shapeData
-	// shapeFile is the upload descriptor, with its fixed keys.
-	shapeFile
-)
-
-// declaredShape is the shape of a value that arrives typed as declared.
-func declaredShape(t types.FieldType) valueShape {
-	switch t {
-	case types.FieldTypeFile:
-		return shapeFile
-	case types.FieldTypeJSON:
-		return shapeData
-	}
-	return shapeText
-}
-
-// inputField is one value an LLM node's input carries.
-type inputField struct {
-	name string
-	// declared is false for a key an incoming edge maps onto the node that its
-	// input schema does not declare.
-	declared bool
-	shape    valueShape
-}
-
-// inputFields lists what a node's input carries: its input schema's fields,
-// then, sorted, every other key its incoming edges' `with` maps onto it.
-//
-// A value's shape follows how it ARRIVES. A mapping that is one whole
-// `{{…}}` passes the value through with its type, whatever the field
-// declares — a whole output reaches a `string` field as a map — while every
-// other mapping delivers a string (ir.MappingArrivesAsText, the runtime's own
-// resolveMapping decision). On the entry node the run's launch value is one
-// more route, typed as declared. Where several routes write one key the
-// NARROWEST shape is taken: the guard must hold on whichever route runs, so a
-// drill counts only when every route delivers a value it can walk. A key no
-// edge writes keeps its declared shape — whether it holds anything at all is
-// the read-side guard's question (TestCatalogInputReadsAreMappedByAnIncomingEdge).
-func inputFields(t *testing.T, w *ir.Workflow, node, schemaName string) []inputField {
-	t.Helper()
-	declared := map[string]types.FieldType{}
-	var names []string
-	if schemaName != "" {
-		s := w.Schemas[schemaName]
-		if s == nil {
-			t.Fatalf("%s: input schema %q is not in the compiled workflow — a clean compile refuses that (C002)", node, schemaName)
-		}
-		for _, f := range s.Fields {
-			if f == nil {
-				continue
-			}
-			if _, dup := declared[f.Name]; !dup {
-				declared[f.Name] = f.Type
-				names = append(names, f.Name)
-			}
-		}
-	}
-	mapped, text := map[string]bool{}, map[string]bool{}
-	var undeclared []string
-	for _, e := range w.Edges {
-		if e == nil || e.To != node {
-			continue
-		}
-		for _, dm := range e.With {
-			if dm == nil {
-				continue
-			}
-			if _, isDeclared := declared[dm.Key]; !isDeclared && !mapped[dm.Key] {
-				undeclared = append(undeclared, dm.Key)
-			}
-			mapped[dm.Key] = true
-			if ir.MappingArrivesAsText(dm) {
-				text[dm.Key] = true
-			}
-		}
-	}
-	sort.Strings(undeclared)
-	names = append(names, undeclared...)
-
-	fields := make([]inputField, 0, len(names))
-	for _, name := range names {
-		ft, isDeclared := declared[name]
-		launched := isDeclared && node == w.Entry
-		var shape valueShape
-		switch {
-		case !mapped[name]:
-			shape = declaredShape(ft)
-		case text[name] || (launched && declaredShape(ft) == shapeText):
-			shape = shapeText
-		case isDeclared && ft == types.FieldTypeFile:
-			shape = shapeFile
-		default:
-			shape = shapeData
-		}
-		fields = append(fields, inputField{name: name, declared: isDeclared, shape: shape})
-	}
-	return fields
-}
-
-// fileDescriptor is a `file` value as a gate upload delivers it — the
-// producers' own descriptor plus the `path` the runtime adds
-// (pkg/runtime/attachment_path.go) — each key carrying m. The other shape a
-// file value can take, a bare path string, renders whole and never drilled.
-func fileDescriptor(m string) map[string]any {
-	d := store.AttachmentRecord{}.AnswerDescriptor()
-	for k := range d {
-		d[k] = m
-	}
-	d["path"] = m
-	return d
-}
-
-// markerInput builds the input a node is rendered against: each field's
-// marker, in the field's shape. A file value is the upload descriptor, so a
-// drill renders exactly into the keys the descriptor has; a data value is
-// shaped from the node's own drills, so that each finds a map to walk; a text
-// value is the bare marker, and a sub-path on it stays verbatim.
-func markerInput(fields []inputField, refs []*ir.Ref) map[string]any {
-	input := map[string]any{}
-	drillable := map[string]bool{}
-	for _, f := range fields {
-		switch f.shape {
-		case shapeFile:
-			input[f.name] = fileDescriptor(marker(f.name))
-		case shapeData:
-			input[f.name] = marker(f.name)
-			drillable[f.name] = true
-		default:
-			input[f.name] = marker(f.name)
-		}
-	}
-	for _, ref := range refs {
-		if ref.Kind != ir.RefInput || len(ref.Path) < 2 || !drillable[ref.Path[0]] {
-			continue
-		}
-		name := ref.Path[0]
-		// A numeric segment is read as an array index, which the resolver
-		// never walks — it walks maps only — so the drill ends there. A json
-		// map keyed by digits would render it; where an index is the likely
-		// intent, the report beats the benefit of the doubt. A drill that ends
-		// at the field itself shapes nothing: the field keeps its marker, which
-		// a whole-value render of it then shows.
-		sub := ref.Path[1:]
-		for i, seg := range sub {
-			if numericSegment.MatchString(seg) {
-				sub = sub[:i]
-				break
-			}
-		}
-		if len(sub) == 0 {
-			continue
-		}
-		// Walk the value, turning each hop into a map; the leaf carries the
-		// marker. A leaf that is already a map is kept: rendering it whole
-		// still shows the marker inside it.
-		m, ok := input[name].(map[string]any)
-		if !ok {
-			m = map[string]any{}
-			input[name] = m
-		}
-		for i, seg := range sub {
-			if i == len(sub)-1 {
-				if _, isMap := m[seg].(map[string]any); !isMap {
-					m[seg] = marker(name)
-				}
-				break
-			}
-			next, isMap := m[seg].(map[string]any)
-			if !isMap {
-				next = map[string]any{}
-				m[seg] = next
-			}
-			m = next
-		}
-	}
-	return input
-}
-
-// nodeReading is what one LLM node's channels deliver of its input.
-type nodeReading struct {
-	schema string // the node's input schema; "" when it declares none
-	// missing are the input fields no channel delivers: schema fields in
-	// declaration order, then undeclared mapped keys.
-	missing []string
-	// undeclared marks the missing keys that are mapped onto the node but
-	// declared on no input schema of it.
-	undeclared map[string]bool
-}
-
-// missingInputFields is THE reading, shared by the catalogue sweep and the
-// fixtures below: for one node, the input fields none of its channels deliver
-// to the model, decided by rendering those channels with the real resolver.
-// ok is false for a node that is not an LLM node, or whose input carries
-// nothing the bot put there — no input schema, and no key mapped onto it.
-func missingInputFields(t *testing.T, w *ir.Workflow, node string) (r nodeReading, ok bool) {
-	t.Helper()
-	n, isLLM := w.Nodes[node].(ir.LLMNode)
-	if !isLLM {
-		return nodeReading{}, false
-	}
-	llm := n.GetLLMFields()
-	r.schema = n.GetSchemaFields().InputSchema
-	fields := inputFields(t, w, node, r.schema)
-	if len(fields) == 0 {
-		return nodeReading{}, false
-	}
-	// No user prompt: the whole input is serialized, every field arrives.
-	if llm.UserPrompt == "" {
-		return r, true
-	}
-
-	var bodies []string
-	var refs []*ir.Ref
-	for _, pn := range []string{llm.SystemPrompt, llm.UserPrompt} {
-		if p := w.Prompts[pn]; p != nil {
-			bodies = append(bodies, p.Body)
-			refs = append(refs, p.TemplateRefs...)
-		}
-	}
-	if imagesReachModel(w, n) {
-		for _, img := range llm.Images {
-			parsed, err := ir.ParseRefs(img)
-			if err != nil {
-				t.Fatalf("%s: images entry %q does not parse: %v", node, img, err)
-			}
-			bodies = append(bodies, img)
-			refs = append(refs, parsed...)
-		}
-	}
-
-	delivered := renderedInputNames(fields, bodies, refs)
-
-	for _, f := range fields {
-		if strings.HasPrefix(f.name, "_") || delivered[f.name] {
-			continue
-		}
-		r.missing = append(r.missing, f.name)
-		if !f.declared {
-			if r.undeclared == nil {
-				r.undeclared = map[string]bool{}
-			}
-			r.undeclared[f.name] = true
-		}
-	}
-	return r, true
-}
-
-// renderedInputNames is THE reading of "a channel of this node renders it",
-// shared by the ratchet above and by the prose guard
-// (prompt_prose_input_refs_test.go): render the given bodies through the real
-// resolver with a distinct marker as each field's value, and report the
-// fields whose marker comes out. Two guards asking the same question ask it
-// of the same renderer, so they cannot disagree about one field.
-func renderedInputNames(fields []inputField, bodies []string, refs []*ir.Ref) map[string]bool {
-	input := markerInput(fields, refs)
-	resolver := &model.TemplateResolver{}
-	var rendered strings.Builder
-	for _, b := range bodies {
-		rendered.WriteString(resolver.Resolve(b, input, nil))
-		rendered.WriteString("\n")
-	}
-	out := rendered.String()
-	delivered := make(map[string]bool, len(fields))
-	for _, f := range fields {
-		if strings.Contains(out, marker(f.name)) {
-			delivered[f.name] = true
-		}
-	}
-	return delivered
 }
 
 // siteKey names a node the way the baseline does: "<bot>/<node>" for a bot's
@@ -445,7 +134,7 @@ type sweepResult struct {
 	uninspected []string
 }
 
-// sweepFiles applies missingInputFields to every LLM node of every workflow
+// sweepFiles applies catalogtest.MissingInputFields to every LLM node of every workflow
 // file given — the catalogue's are catalogWorkflowFiles, the package's shared
 // discovery: sibling workflows, examples and operator scripts included. A file
 // that does not parse or compile cleanly is skipped and said — the
@@ -460,7 +149,7 @@ func sweepFiles(t *testing.T, paths []string) sweepResult {
 		schemaOf: map[string]string{}, kinds: map[string]int{},
 	}
 	for _, path := range paths {
-		pr := parseBotUnit(path)
+		pr := catalogtest.ParseBotUnit(path)
 		if pr.File == nil || parseHasErrors(pr) {
 			t.Logf("%s: not inspected (does not parse cleanly — the parse/compile test owns that)", path)
 			r.uninspected = append(r.uninspected, path)
@@ -478,7 +167,7 @@ func sweepFiles(t *testing.T, paths []string) sweepResult {
 		sibling := filepath.Base(path) != "main.bot" && !strings.HasPrefix(path, "..")
 
 		for _, name := range slices.Sorted(maps.Keys(w.Nodes)) {
-			reading, ok := missingInputFields(t, w, name)
+			reading, ok := catalogtest.MissingInputFields(t, w, name)
 			if !ok {
 				continue
 			}
@@ -488,13 +177,13 @@ func sweepFiles(t *testing.T, paths []string) sweepResult {
 				r.siblings++
 			}
 			key := siteKey(path, name)
-			r.schemaOf[key] = reading.schema
-			if reviewGateInput(reading.schema) {
+			r.schemaOf[key] = reading.Schema
+			if reviewGateInput(reading.Schema) {
 				r.reviewCarriers++
 			}
-			if len(reading.missing) > 0 {
-				r.missing[key] = reading.missing
-				r.undeclared[key] = reading.undeclared
+			if len(reading.Missing) > 0 {
+				r.missing[key] = reading.Missing
+				r.undeclared[key] = reading.Undeclared
 			}
 		}
 	}
@@ -548,7 +237,7 @@ func floorViolations(r sweepResult) []string {
 // baseline entries left unjudged because their own file was not inspected.
 func ratchetViolations(r sweepResult, baseline map[string][]string) (violations, kept []string) {
 	for _, key := range slices.Sorted(maps.Keys(r.missing)) {
-		allowed := toSet(baseline[key])
+		allowed := catalogtest.ToSet(baseline[key])
 		for _, field := range r.missing[key] {
 			if !allowed[field] {
 				violations = append(violations, regressionMessage(key, field, r.schemaOf[key], r.undeclared[key][field]))
@@ -562,7 +251,7 @@ func ratchetViolations(r sweepResult, baseline map[string][]string) (violations,
 			kept = append(kept, key)
 			continue
 		}
-		still := toSet(r.missing[key])
+		still := catalogtest.ToSet(r.missing[key])
 		for _, field := range baseline[key] {
 			if !still[field] {
 				violations = append(violations, fmt.Sprintf("%s: %q is baselined as unconsumed but no longer is "+
@@ -609,14 +298,6 @@ func regressionMessage(key, field, schema string, undeclared bool) string {
 	}
 }
 
-func toSet(xs []string) map[string]bool {
-	s := make(map[string]bool, len(xs))
-	for _, x := range xs {
-		s[x] = true
-	}
-	return s
-}
-
 func TestLLMInputFieldsReachTheirOwnPrompt(t *testing.T) {
 	r := sweepFiles(t, catalogWorkflowFiles(t))
 	if v := floorViolations(r); len(v) > 0 {
@@ -636,7 +317,7 @@ func TestLLMInputFieldsReachTheirOwnPrompt(t *testing.T) {
 
 // The guard is only as good as its reading of a node's channels, so the
 // reading is pinned on each runtime fact it rests on, against fixtures small
-// enough to see whole. Every case goes through missingInputFields — the
+// enough to see whole. Every case goes through catalogtest.MissingInputFields — the
 // sweep's own reading, not a copy of it.
 func TestLLMInputGuardReadsTheRuntimeRules(t *testing.T) {
 	cases := []struct {
@@ -1418,7 +1099,7 @@ workflow w:
 		},
 		{
 			// The resolver walks maps only, so an array index never renders,
-			// and a numeric segment is read as one (markerInput says why).
+			// and a numeric segment is read as one (catalogtest.MarkerInput says why).
 			name: "a numeric index into a json field does not render",
 			src: `schema in:
   items: json
@@ -1552,14 +1233,14 @@ workflow w:
 			if node == "" {
 				node = "one"
 			}
-			got, ok := missingInputFields(t, cr.Workflow, node)
+			got, ok := catalogtest.MissingInputFields(t, cr.Workflow, node)
 			if !ok {
 				t.Fatalf("fixture node %q is not an LLM node taking an input", node)
 			}
-			if strings.Join(got.missing, ",") != strings.Join(c.wantMiss, ",") {
-				t.Errorf("node %s: missing=%v, want %v", node, got.missing, c.wantMiss)
+			if strings.Join(got.Missing, ",") != strings.Join(c.wantMiss, ",") {
+				t.Errorf("node %s: missing=%v, want %v", node, got.Missing, c.wantMiss)
 			}
-			undeclared := slices.Sorted(maps.Keys(got.undeclared))
+			undeclared := slices.Sorted(maps.Keys(got.Undeclared))
 			if strings.Join(undeclared, ",") != strings.Join(c.wantUndeclared, ",") {
 				t.Errorf("node %s: undeclared=%v, want %v", node, undeclared, c.wantUndeclared)
 			}
@@ -1679,10 +1360,10 @@ workflow w:
 `)
 	// Each broken fixture must fail where it claims to, or it tests the
 	// other branch twice.
-	if !parseHasErrors(parseBotUnit(unparsable)) {
+	if !parseHasErrors(catalogtest.ParseBotUnit(unparsable)) {
 		t.Fatalf("%s parses cleanly — it no longer exercises the parse-failure branch", unparsable)
 	}
-	if pr := parseBotUnit(uncompilable); parseHasErrors(pr) || !ir.Compile(pr.File).HasErrors() {
+	if pr := catalogtest.ParseBotUnit(uncompilable); parseHasErrors(pr) || !ir.Compile(pr.File).HasErrors() {
 		t.Fatalf("%s must parse cleanly and fail to compile", uncompilable)
 	}
 
