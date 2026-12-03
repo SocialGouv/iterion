@@ -25,13 +25,19 @@ type preEngineVerdict struct {
 
 // refuseBeforeEngine returns the identical error. Delivery classification,
 // bundle cleanup and retry ownership remain with processOne. Only callers
-// that have not entered Engine.Run/Resume use this adapter. A cause saying
-// the run was born again under its ID since the pickup (incarnationChanged)
-// is not recorded: the run that reads now is not this delivery's, and the
-// refusal belongs to nobody on it.
+// that have not entered Engine.Run/Resume use this adapter. A cause refused
+// as another incarnation (identityRefused) is not recorded, and is returned
+// as confirmRebirth judges it: a run born again under its ID since the pickup
+// is not this delivery's, and the refusal belongs to nobody on it; a refusal
+// nothing confirms is transient, and the delivery is re-offered with the run
+// untouched.
 func (r *Runner) refuseBeforeEngine(ctx context.Context, msg *queue.RunMessage, phase string, cause error) error {
-	if incarnationChanged(cause) {
-		if r.cfg.Logger != nil && msg != nil {
+	if identityRefused(cause) {
+		if msg == nil {
+			return cause
+		}
+		cause = r.confirmRebirth(ctx, msg, cause)
+		if r.cfg.Logger != nil {
 			r.cfg.Logger.Warn("runner: run %s: pre-engine refusal %s not recorded: %v", msg.RunID, phase, cause)
 		}
 		return cause

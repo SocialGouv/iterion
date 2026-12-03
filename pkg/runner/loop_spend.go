@@ -175,6 +175,19 @@ func (r *Runner) markCredFingerprintsUsed(ctx context.Context, msg *queue.RunMes
 	}
 }
 
+// reportDeliveryPoolSpend reports the delivery's credential-pool lease from
+// an exit past its engine: through the capacity guard ctx carries
+// (capacityGuard.reportPoolSpend), which closes the lease of an attempt that
+// executed nothing (usage nil, a pre-flight refusal) with a zero outcome
+// unless interim; through recordPoolSpend otherwise.
+func (r *Runner) reportDeliveryPoolSpend(ctx context.Context, msg *queue.RunMessage, usage *metricsEmitter, execErr error, interim bool) {
+	if g := capacityGuardFrom(ctx); g != nil {
+		g.reportPoolSpend(usage, execErr, interim)
+		return
+	}
+	r.recordPoolSpend(msg, usage, execErr, interim)
+}
+
 // recordPoolSpend closes the run's credential-pool lease: it charges the
 // lending contributor's ledger, frees their concurrency slot, and reports
 // the two conditions that must change their availability.

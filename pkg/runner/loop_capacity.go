@@ -333,8 +333,8 @@ func (g *capacityGuard) notInTransit(ctx context.Context) (preconditionOutcome, 
 	lctx, cancel := g.storeCtx(ctx)
 	run, err := readRun(lctx, g.r.cfg.Store, g.msg.RunID)
 	cancel()
-	if incarnationChanged(err) {
-		return incarnationChangedOutcome(g.msg, err), false
+	if identityRefused(err) {
+		return g.r.rebirthOutcome(ctx, g.msg, err), false
 	}
 	if err != nil || run == nil {
 		return preconditionOutcome{
@@ -369,8 +369,21 @@ func (g *capacityGuard) notInTransit(ctx context.Context) (preconditionOutcome, 
 // on its last delivery — it never resumes unproven.
 func (g *capacityGuard) ledgerUnavailable(ctx context.Context, cause error) preconditionOutcome {
 	if g.lastDelivery() {
-		// The last delivery: parkLostPlace re-offers nothing.
-		status, _ := g.parkLostPlace(ctx, "")
+		// The last delivery: parkLostPlace re-offers only a run it cannot
+		// read as the one this delivery picked up (leaveToSuccessorOrReoffer),
+		// never a final write on it.
+		status, reoffer := g.parkLostPlace(ctx, "")
+		if reoffer {
+			return preconditionOutcome{
+				finalStatus: status,
+				op:          "nak-capacity-park-unread",
+				action:      actionNakDelayed,
+				delay:       capacityReassertNakDelay,
+				level:       logError,
+				logFmt:      "runner: run %s: the run-admission ledger could not prove its capacity places on the last permitted delivery (%v), and the park could not read the run (%s) — re-offering in %s, NOT resumed, its capacity transit kept",
+				logArgs:     []any{g.msg.RunID, cause, status, capacityReassertNakDelay},
+			}
+		}
 		g.closeUnexecutedPoolLease()
 		return preconditionOutcome{
 			finalStatus: status,
@@ -644,7 +657,8 @@ func freeCapacityParkSource(code store.FailureCode) bool {
 // transit as final with the cause said; a run that moved past the transit is
 // left to whoever moved it. The run is read under the binding the delivery's
 // pickup observed: a run born again under its ID since is left to the
-// successor's own delivery (leaveToSuccessor).
+// successor's own delivery, and a refusal nothing confirms is re-offered with
+// the transit kept, on the last delivery too (leaveToSuccessorOrReoffer).
 func (g *capacityGuard) parkLostPlace(ctx context.Context, lost string) (status string, reoffer bool) {
 	owned, _, _ := g.ownedTransit()
 	if owned.IsZero() {
@@ -668,8 +682,8 @@ func (g *capacityGuard) parkLostPlace(ctx context.Context, lost string) (status 
 	lctx, lcancel := g.storeCtx(ctx)
 	run, err := readRun(lctx, g.r.cfg.Store, g.msg.RunID)
 	lcancel()
-	if incarnationChanged(err) {
-		return g.leaveToSuccessor(err)
+	if identityRefused(err) {
+		return g.leaveToSuccessorOrReoffer(ctx, err)
 	}
 	if err != nil {
 		return g.parkStoreFailed(ctx, owned, "capacity_park_unreadable", fmt.Sprintf("%s, and the run could not be read to park it (%v)", what, err))
@@ -730,8 +744,8 @@ func (g *capacityGuard) parkLostPlace(ctx context.Context, lost string) (status 
 	}
 	if charge {
 		after, rerr := readRun(sctx, g.r.cfg.Store, g.msg.RunID)
-		if incarnationChanged(rerr) {
-			return g.leaveToSuccessor(rerr)
+		if identityRefused(rerr) {
+			return g.leaveToSuccessorOrReoffer(ctx, rerr)
 		}
 		if rerr != nil {
 			return g.parkStoreFailed(ctx, owned, "capacity_park_unreadable", fmt.Sprintf("%s, its charged park was refused, and the run could not be re-read to tell a spent budget from a move (%v)", what, rerr))
@@ -749,14 +763,23 @@ func (g *capacityGuard) parkLostPlace(ctx context.Context, lost string) (status 
 	return "capacity_place_lost_moved", false
 }
 
-// leaveToSuccessor is the park's answer to a run born again under its ID since
-// the delivery's pickup observed it (incarnationChanged): the transit this
-// delivery wrote was on the run it picked up, which no longer exists, so
-// nothing is parked, ended or re-offered, and the delivery is dropped — the
-// successor carries its own delivery.
-func (g *capacityGuard) leaveToSuccessor(cause error) (string, bool) {
+// leaveToSuccessorOrReoffer is the park's answer to a read of the run refused
+// as another incarnation (identityRefused), as confirmRebirth judges it. A
+// run born again under its ID since the delivery's pickup observed it: the
+// transit this delivery wrote was on the run it picked up, which no longer
+// exists, so nothing is parked, ended or re-offered, and the delivery is
+// dropped — the successor carries its own delivery. A refusal nothing
+// confirms is transient: nothing is parked or ended, the transit stays this
+// delivery's, and the delivery is re-offered — on its last delivery too,
+// never a final write on a run the park cannot read.
+func (g *capacityGuard) leaveToSuccessorOrReoffer(ctx context.Context, cause error) (string, bool) {
+	cause = g.r.confirmRebirth(ctx, g.msg, cause)
+	if !incarnationChanged(cause) {
+		g.logger.Warn("runner: run %s: %v — NOT parking it, its capacity transit kept, re-offered", g.msg.RunID, cause)
+		return "capacity_place_lost_identity_unconfirmed", true
+	}
 	g.disown()
-	g.logger.Warn("runner: run %s was deleted and born again under its ID since this delivery picked it up (%v) — NOT parking it: the successor carries its own delivery", g.msg.RunID, cause)
+	g.logger.Warn("runner: run %s: %v — NOT parking it: a successor carries its own delivery", g.msg.RunID, cause)
 	return "capacity_place_lost_incarnation_changed", false
 }
 

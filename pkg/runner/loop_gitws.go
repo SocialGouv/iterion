@@ -1104,12 +1104,15 @@ func (r *Runner) bankAttemptRef(parent context.Context, msg *queue.RunMessage, w
 	rctx, rcancel := context.WithTimeout(ctx, parkDocReadTimeout)
 	run, lerr := readRun(store.WithIdentity(rctx, msg.TenantID, msg.OwnerID), r.cfg.Store, msg.RunID)
 	rcancel()
-	if incarnationChanged(lerr) {
-		// The run this delivery picked up was deleted and born again under
-		// its ID: its work parks nowhere, and nothing lands on the
-		// successor's timeline.
-		r.cfg.Logger.Warn("runner: run %s: NOT parking (%s) — the run was born again under its ID since this delivery picked it up: %v", msg.RunID, cause, lerr)
-		return
+	if identityRefused(lerr) {
+		// A rebirth confirmed (confirmRebirth): the run this delivery picked
+		// up is gone, its work parks nowhere, and nothing lands on the
+		// successor's timeline. A refusal nothing confirms is a read failure
+		// like any other: the park goes on.
+		if lerr = r.confirmRebirth(ctx, msg, lerr); incarnationChanged(lerr) {
+			r.cfg.Logger.Warn("runner: run %s: NOT parking (%s): %v", msg.RunID, cause, lerr)
+			return
+		}
 	}
 	if lerr == nil && run != nil && run.Status == store.RunStatusCancelled {
 		r.cfg.Logger.Warn("runner: run %s: NOT parking (%s) — the run doc reads cancelled; the operator refused the work.", msg.RunID, cause)
@@ -1238,9 +1241,11 @@ func (r *Runner) pushBank(ctx context.Context, msg *queue.RunMessage, workDir, h
 	lctx, lcancel := bankStoreCtx(ctx, msg)
 	run, lerr := readRun(lctx, r.cfg.Store, msg.RunID)
 	lcancel()
-	if incarnationChanged(lerr) {
-		r.cfg.Logger.Error("runner: run %s: bank: branch %s pushed, NOT recorded — the run was born again under its ID since this delivery picked it up: %v", msg.RunID, branch, lerr)
-		return
+	if identityRefused(lerr) {
+		if lerr = r.confirmRebirth(ctx, msg, lerr); incarnationChanged(lerr) {
+			r.cfg.Logger.Error("runner: run %s: bank: branch %s pushed, NOT recorded: %v", msg.RunID, branch, lerr)
+			return
+		}
 	}
 	if lerr != nil || run == nil {
 		r.cfg.Logger.Error("runner: run %s: bank: load run to record branch: %v", msg.RunID, lerr)
@@ -1545,9 +1550,11 @@ func (r *Runner) recordBankFailure(ctx context.Context, msg *queue.RunMessage, c
 	lctx, lcancel := bankStoreCtx(ctx, msg)
 	run, lerr := readRun(lctx, r.cfg.Store, msg.RunID)
 	lcancel()
-	if incarnationChanged(lerr) {
-		r.cfg.Logger.Error("runner: run %s: bank refusal NOT recorded — the run was born again under its ID since this delivery picked it up: %v", msg.RunID, lerr)
-		return
+	if identityRefused(lerr) {
+		if lerr = r.confirmRebirth(ctx, msg, lerr); incarnationChanged(lerr) {
+			r.cfg.Logger.Error("runner: run %s: bank refusal NOT recorded: %v", msg.RunID, lerr)
+			return
+		}
 	}
 	if lerr != nil || run == nil {
 		// The refusal is often the ONLY information the run leaves (an

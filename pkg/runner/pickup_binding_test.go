@@ -138,8 +138,8 @@ func TestTheDeliveryRefusesARunBornAgainAfterItsPickup(t *testing.T) {
 		},
 		"spendResumeIntent": func(t *testing.T, r *Runner, ctx context.Context, msg *queue.RunMessage, _ preconditionOutcome) {
 			msg.Resume = &queue.ResumeSpec{CodemodeQuota: &queue.CodemodeQuotaPatch{QueuedAt: time.Now()}}
-			if err := r.spendResumeIntent(ctx, msg, iterlog.Nop()); !errors.Is(err, store.ErrRunDataIdentityChanged) {
-				t.Fatalf("spendResumeIntent = %v, want ErrRunDataIdentityChanged", err)
+			if err := r.spendResumeIntent(ctx, msg, iterlog.Nop()); !incarnationChanged(err) {
+				t.Fatalf("spendResumeIntent = %v, want a confirmed rebirth", err)
 			}
 		},
 		"executeHoldingLease": func(t *testing.T, r *Runner, ctx context.Context, msg *queue.RunMessage, pre preconditionOutcome) {
@@ -148,6 +148,9 @@ func TestTheDeliveryRefusesARunBornAgainAfterItsPickup(t *testing.T) {
 			err := r.executeHoldingLease(runCtx, runCancel, msg, pre.preRun, nil, nopProgress{}, nil)
 			if !errors.Is(err, store.ErrRunDataIdentityChanged) || !stoppedAttempt(err) {
 				t.Fatalf("executeHoldingLease = %v, want ErrRunDataIdentityChanged, a stopped attempt", err)
+			}
+			if out := r.stoppedAttemptOutcome(ctx, msg, err, 1); out.action != actionAck || out.finalStatus != incarnationChangedStatus {
+				t.Fatalf("the stopped attempt's disposition = %+v, want the delivery dropped as incarnation_changed", out)
 			}
 		},
 		"buildExecutor": func(t *testing.T, r *Runner, ctx context.Context, msg *queue.RunMessage, pre preconditionOutcome) {
@@ -170,13 +173,13 @@ func TestTheDeliveryRefusesARunBornAgainAfterItsPickup(t *testing.T) {
 		"restoreBankedChain": func(t *testing.T, r *Runner, ctx context.Context, msg *queue.RunMessage, _ preconditionOutcome) {
 			msg.Resume = &queue.ResumeSpec{}
 			base, err := r.restoreBankedChain(store.WithIdentity(ctx, msg.TenantID, msg.OwnerID), msg, t.TempDir(), "", nil)
-			if !errors.Is(err, store.ErrRunDataIdentityChanged) || !stoppedAttempt(err) || base != "" {
+			if !incarnationChanged(err) || !stoppedAttempt(err) || base != "" {
 				t.Fatalf("restoreBankedChain = (%q, %v), want ErrRunDataIdentityChanged, a stopped attempt: the restore stops the attempt", base, err)
 			}
 		},
 		"readFinalizationRun": func(t *testing.T, r *Runner, ctx context.Context, msg *queue.RunMessage, _ preconditionOutcome) {
 			run, err := r.readFinalizationRun(ctx, msg)
-			if !errors.Is(err, store.ErrRunDataIdentityChanged) || !stoppedAttempt(err) || run != nil {
+			if !incarnationChanged(err) || !stoppedAttempt(err) || run != nil {
 				t.Fatalf("readFinalizationRun = (%+v, %v), want ErrRunDataIdentityChanged, a stopped attempt: the engine never starts on the successor", run, err)
 			}
 		},
@@ -190,6 +193,24 @@ func TestTheDeliveryRefusesARunBornAgainAfterItsPickup(t *testing.T) {
 			}
 			if owned, _, _ := g.ownedTransit(); !owned.IsZero() {
 				t.Fatalf("the guard still owns a transit (%v) on a run that no longer exists", owned)
+			}
+		},
+		"refuseBeforeEngine": func(t *testing.T, r *Runner, ctx context.Context, msg *queue.RunMessage, _ preconditionOutcome) {
+			_, read := readRun(ctx, r.cfg.Store, msg.RunID)
+			err := r.refuseBeforeEngine(ctx, msg, "workflow", read)
+			if out := r.stoppedAttemptOutcome(ctx, msg, err, 1); !incarnationChanged(err) || out.action != actionAck || out.finalStatus != incarnationChangedStatus {
+				t.Fatalf("refuseBeforeEngine = %v, disposed as %+v, want a confirmed rebirth dropped as incarnation_changed", err, out)
+			}
+		},
+		"bornAgainAfterEngine": func(t *testing.T, r *Runner, ctx context.Context, msg *queue.RunMessage, _ preconditionOutcome) {
+			if born := r.bornAgainAfterEngine(ctx, msg, iterlog.Nop()); !incarnationChanged(born) {
+				t.Fatalf("bornAgainAfterEngine = %v, want a confirmed rebirth", born)
+			}
+		},
+		"notInTransit": func(t *testing.T, r *Runner, ctx context.Context, msg *queue.RunMessage, _ preconditionOutcome) {
+			g := &capacityGuard{r: r, msg: msg, delivered: 1, maxDeliver: 3, logger: iterlog.Nop()}
+			if out, proceed := g.notInTransit(ctx); proceed || out.action != actionAck || out.finalStatus != incarnationChangedStatus {
+				t.Fatalf("notInTransit = (%+v, proceed %v), want the delivery dropped as incarnation_changed", out, proceed)
 			}
 		},
 		"readRun": func(t *testing.T, r *Runner, ctx context.Context, msg *queue.RunMessage, _ preconditionOutcome) {
