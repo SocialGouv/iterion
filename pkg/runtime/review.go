@@ -181,7 +181,13 @@ func (e *Engine) resumeReviewGate(ctx context.Context, r *store.Run, cp *store.C
 		}
 
 		// Otherwise keep the dialogue going — re-pause with the full thread.
-		return e.pauseReviewGate(rs, nodeID, hn, companion, turns)
+		// The resume ends on that pause as every other resume does: with
+		// ErrRunPaused, which its caller reads as "waits again" (the warm
+		// holder keeps the sandbox, a runner acknowledges a paused run).
+		if err := e.pauseReviewGate(rs, nodeID, hn, companion, turns); err != nil {
+			return err
+		}
+		return ErrRunPaused
 	}
 }
 

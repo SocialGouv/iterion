@@ -270,17 +270,17 @@ func TestWarmHold_anAnswerInTheWindowContinuesInPlace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	released, finished := int64(-1), int64(-1)
+	released, resumed := int64(-1), int64(-1)
 	for _, ev := range evs {
 		switch ev.Type {
 		case store.EventRunWarmReleased:
 			released = ev.Seq
-		case store.EventRunFinished:
-			finished = ev.Seq
+		case store.EventRunResumed:
+			resumed = ev.Seq
 		}
 	}
-	if released < 0 || finished < 0 || released > finished {
-		t.Fatalf("run_warm_released at seq %d, run_finished at %d: the release must come at the claim, before the run's end", released, finished)
+	if released < 0 || resumed < 0 || released > resumed {
+		t.Fatalf("run_warm_released at seq %d, the continuation's run_resumed at %d: the release must come at the claim, before the continuation's own events", released, resumed)
 	}
 }
 
