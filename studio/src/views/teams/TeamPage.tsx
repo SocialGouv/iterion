@@ -53,6 +53,7 @@ import AuditTab from "./tabs/AuditTab";
 import CredPoolTab from "./tabs/CredPoolTab";
 import MemoryTab from "./tabs/MemoryTab";
 import RoutingPolicySection from "@/views/orgs/RoutingPolicySection";
+import RunPolicySection from "@/components/shared/RunPolicySection";
 import PoolSection from "@/views/orgs/PoolSection";
 import { getTeamRoutingPolicy, putTeamRoutingPolicy } from "@/api/orgGovernance";
 
@@ -61,7 +62,7 @@ import { getTeamRoutingPolicy, putTeamRoutingPolicy } from "@/api/orgGovernance"
 // resources: who can access this team, its API keys, audit and memory. The
 // integration surfaces (forges, webhooks, secrets, bot bindings, model
 // providers) moved to their own top-level destination (/integrations).
-type Tab = "members" | "api-keys" | "cred-pool" | "audit" | "memory" | "routing" | "pool";
+type Tab = "members" | "api-keys" | "cred-pool" | "audit" | "memory" | "routing" | "run-policy" | "pool";
 
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: "members", label: "Team access" },
@@ -70,6 +71,7 @@ const TABS: Array<{ id: Tab; label: string }> = [
   { id: "audit", label: "Audit log" },
   { id: "memory", label: "Memory" },
   { id: "routing", label: "Routing policy" },
+  { id: "run-policy", label: "Run policy" },
   { id: "pool", label: "Key pool" },
 ];
 
@@ -199,6 +201,9 @@ export default function TeamPage() {
               getPolicy={getTeamRoutingPolicy}
               putPolicy={putTeamRoutingPolicy}
             />
+          )}
+          {tab === "run-policy" && (
+            <RunPolicySection level={{ scope: "team", teamID: team.teamID }} canManage={canManage} />
           )}
           {tab === "pool" && <PoolSection scope="team" id={team.teamID} canManage={canManage} />}
         </main>

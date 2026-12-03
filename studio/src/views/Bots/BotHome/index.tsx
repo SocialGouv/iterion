@@ -19,6 +19,8 @@ import AddToRepoDrawer from "@/views/addToRepo/AddToRepoDrawer";
 
 import UploadBotDialog from "../UploadBotDialog";
 import ActionsRow from "./ActionsRow";
+import RunPolicySection from "@/components/shared/RunPolicySection";
+import { useCanManageTeam } from "@/hooks/useCanManageTeam";
 import AutomationsCard from "./AutomationsCard";
 import { ConfigSharesCard } from "./ConfigSharesCard";
 import IdentityHeader from "./IdentityHeader";
@@ -114,6 +116,7 @@ function BotHome({ entry }: { entry: BotEntryWithSchema }) {
   // where it is wired (repositories, triggers, secrets). Local mode keeps
   // the page as it is.
   const hub = serverInfo?.mode === "cloud" && !!teamID;
+  const canManageTeam = useCanManageTeam(teamID);
   const setupQuery = useBotSetup(hub ? teamID : "", entry.name);
   const queryClient = useQueryClient();
   // A test run starting or settling changes what the page reads from the
@@ -186,6 +189,7 @@ function BotHome({ entry }: { entry: BotEntryWithSchema }) {
       <RecentRunsCard botName={entry.name} />
       {serverInfo?.mode === "cloud" && !hub && <SecretBindingsCard botName={entry.name} />}
       {serverInfo?.config_shares_enabled && <ConfigSharesCard entry={entry} />}
+      {hub && <RunPolicySection level={{ scope: "bot", teamID, bot: entry.name }} canManage={canManageTeam} />}
       {hub && <AddToRepoDrawer mode="bot-first" teamID={teamID} bot={entry} />}
       {hub && (
         <UploadBotDialog
