@@ -1638,9 +1638,10 @@ func (f *gtForge) graphql(w http.ResponseWriter, r *http.Request, raw []byte) {
 		f.t.Errorf("the bot used a merge queue the base does not have: %s", q.Query)
 		gtGraphQLError(w, "no merge queue")
 	case strings.Contains(q.Query, "statusCheckRollup"):
+		nodes := f.rollup(f.head)
 		data(map[string]any{"repository": map[string]any{"pullRequest": map[string]any{"commits": map[string]any{
 			"nodes": []any{map[string]any{"commit": map[string]any{"oid": f.head, "statusCheckRollup": map[string]any{
-				"contexts": map[string]any{"pageInfo": map[string]any{"hasNextPage": false}, "nodes": f.rollup(f.head)}}}}}}}}})
+				"contexts": map[string]any{"totalCount": len(nodes), "pageInfo": map[string]any{"hasNextPage": false}, "nodes": nodes}}}}}}}}})
 	case strings.Contains(q.Query, "mergeQueue("):
 		data(map[string]any{"repository": map[string]any{"mergeQueue": nil}})
 	case strings.Contains(q.Query, "reviews("):

@@ -571,7 +571,7 @@ func (g gateReads) serve(t *testing.T, w http.ResponseWriter, r *http.Request) b
 			answer := map[string]any{"data": map[string]any{"repository": map[string]any{
 				"pullRequest": map[string]any{"commits": map[string]any{"nodes": []any{map[string]any{"commit": map[string]any{
 					"oid": g.head, "statusCheckRollup": map[string]any{"contexts": map[string]any{
-						"pageInfo": map[string]any{"hasNextPage": false}, "nodes": nodes}}}}}}}}}}
+						"totalCount": len(nodes), "pageInfo": map[string]any{"hasNextPage": false}, "nodes": nodes}}}}}}}}}}
 			if g.rollupForbidden {
 				answer["errors"] = []map[string]any{{"type": "FORBIDDEN", "message": "Resource not accessible by integration",
 					"path": []any{"repository", "pullRequest", "commits", "nodes", 0, "commit", "statusCheckRollup", "contexts", "nodes", 0, "checkSuite"}}}

@@ -156,7 +156,12 @@ func TestDepUpdateGuardArmAutomerge(t *testing.T) {
 				rollup.reads++
 				var sc any
 				if nodes != nil {
-					sc = map[string]any{"contexts": map[string]any{
+					// totalCount counts every context, past this page too.
+					total := len(nodes)
+					if rollup.hasNext {
+						total++
+					}
+					sc = map[string]any{"contexts": map[string]any{"totalCount": total,
 						"pageInfo": map[string]any{"hasNextPage": rollup.hasNext}, "nodes": nodes}}
 				}
 				answer := map[string]any{"data": map[string]any{"repository": map[string]any{
