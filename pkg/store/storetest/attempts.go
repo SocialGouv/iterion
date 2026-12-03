@@ -39,6 +39,8 @@ func AttemptSnapshots(t *testing.T, st store.RunStore) {
 	source.Source.Files["prompts/large.md"] = "changed"
 	source.WorkflowHash = "new"
 	source.Budget.MaxTokens = 200
+	pausedAt := time.Now().UTC().Add(-time.Minute).Truncate(time.Millisecond)
+	source.Cause = &store.AttemptCause{Kind: store.AttemptResumedAfterAnswer, NodeID: "approval", InteractionID: "i-1", PausedAt: &pausedAt}
 	second, err := snapshots.RecordAttempt(ctx, "attempts", source)
 	if err != nil {
 		t.Fatal(err)
@@ -66,6 +68,13 @@ func AttemptSnapshots(t *testing.T, st store.RunStore) {
 	}
 	if len(run.Attempts) != 2 || run.Attempts[0].ID != first.ID || run.Attempts[1].ID != second.ID {
 		t.Fatalf("attempt index: %+v", run.Attempts)
+	}
+	// The cause (ADR-184) travels into the index as the producer wrote it.
+	if run.Attempts[0].Cause != nil {
+		t.Fatalf("an attempt recorded without a cause reads one back: %+v", run.Attempts[0].Cause)
+	}
+	if c := run.Attempts[1].Cause; c == nil || c.Kind != store.AttemptResumedAfterAnswer || c.NodeID != "approval" || c.InteractionID != "i-1" || c.PausedAt == nil || !c.PausedAt.Equal(pausedAt) {
+		t.Fatalf("the attempt index's cause did not round-trip: wrote %+v, read %+v", source.Cause, c)
 	}
 	if _, err := snapshots.LoadAttempt(ctx, "attempts", "../escape"); err == nil {
 		t.Fatal("accepts traversal instead of digest")

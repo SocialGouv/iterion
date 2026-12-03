@@ -141,6 +141,26 @@ func profileEvent(ctx context.Context, src any) (Event, error) {
 				}
 				m["budget"] = budget
 			}
+			if c := v.Cause; c != nil {
+				cause := map[string]any{"kind": string(c.Kind)}
+				if c.NodeID != "" {
+					cause["node_id"] = c.NodeID
+				}
+				if c.InteractionID != "" {
+					cause["interaction_id"] = c.InteractionID
+				}
+				if c.PausedAt != nil {
+					paused, err := exactEventTime(*c.PausedAt)
+					if err != nil {
+						return Event{}, err
+					}
+					cause["paused_at"] = paused
+				}
+				if c.Warm {
+					cause["warm"] = true
+				}
+				m["cause"] = cause
+			}
 			normalized = m
 		default:
 			return Event{}, fmt.Errorf("attempt requires RunAttempt value or native object")

@@ -143,7 +143,9 @@ func TestExactRecordActualModelHooks(t *testing.T) {
 	}
 }
 func TestExactRecordOwnedAttemptProfile(t *testing.T) {
-	attempt := store.RunAttempt{ID: "digest", StartedAt: instant, WorkflowHash: "workflow", Budget: &store.RunBudget{MaxTokens: 9007199254740993, MaxDuration: "1h"}}
+	pausedAt := instant.Add(-time.Minute)
+	attempt := store.RunAttempt{ID: "digest", StartedAt: instant, WorkflowHash: "workflow", Budget: &store.RunBudget{MaxTokens: 9007199254740993, MaxDuration: "1h"},
+		Cause: &store.AttemptCause{Kind: store.AttemptResumedAfterAnswer, NodeID: "approval", InteractionID: "i-1", PausedAt: &pausedAt}}
 	for _, kind := range []store.EventType{store.EventRunStarted, store.EventRunResumed} {
 		e := store.Event{Type: kind, Seq: 0, Timestamp: instant, Data: map[string]any{"attempt": attempt}}
 		if _, err := valuecodec.EncodeValue(t.Context(), e.Data); !errors.Is(err, valuecodec.ErrUnsupportedValue) {
@@ -171,12 +173,16 @@ func TestExactRecordOwnedAttemptProfile(t *testing.T) {
 			if len(snap.Run.Attempts) != 1 || snap.Run.Attempts[0].ID != "digest" || snap.Run.Attempts[0].Budget.MaxTokens != 9007199254740993 {
 				t.Fatalf("snapshot attempt lost: %#v", snap)
 			}
+			// The cause (ADR-184) crosses the owned projection intact.
+			if c := snap.Run.Attempts[0].Cause; c == nil || c.Kind != store.AttemptResumedAfterAnswer || c.NodeID != "approval" || c.InteractionID != "i-1" || c.PausedAt == nil || !c.PausedAt.Equal(pausedAt) {
+				t.Fatalf("snapshot attempt cause lost: %+v", c)
+			}
 			t.Logf("%s %s actual snapshot consumes normalized attempt", kind, transport)
 		}
 	}
 }
 func TestExactRecordAttemptProfileRefusal(t *testing.T) {
-	if reflect.TypeFor[store.RunAttempt]().NumField() != 4 || reflect.TypeFor[store.RunBudget]().NumField() != 6 {
+	if reflect.TypeFor[store.RunAttempt]().NumField() != 5 || reflect.TypeFor[store.RunBudget]().NumField() != 6 || reflect.TypeFor[store.AttemptCause]().NumField() != 5 {
 		t.Fatal("owned projection must be reviewed for new fields")
 	}
 	for _, bad := range []store.RunAttempt{{ID: string([]byte{255}), StartedAt: instant}, {ID: "ok", StartedAt: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)}, {ID: "ok", StartedAt: instant, Budget: &store.RunBudget{MaxDuration: string([]byte{255})}}} {
@@ -229,7 +235,7 @@ func TestExactRecordAttemptProjectionFields(t *testing.T) {
 	for _, c := range []struct {
 		typ   reflect.Type
 		names []string
-	}{{reflect.TypeFor[store.RunAttempt](), []string{"ID", "StartedAt", "WorkflowHash", "Budget"}}, {reflect.TypeFor[store.RunBudget](), []string{"MaxCostUSD", "MaxTokens", "WarnTokens", "MaxIterations", "MaxDuration", "MaxParallelBranches"}}} {
+	}{{reflect.TypeFor[store.RunAttempt](), []string{"ID", "StartedAt", "WorkflowHash", "Budget", "Cause"}}, {reflect.TypeFor[store.RunBudget](), []string{"MaxCostUSD", "MaxTokens", "WarnTokens", "MaxIterations", "MaxDuration", "MaxParallelBranches"}}, {reflect.TypeFor[store.AttemptCause](), []string{"Kind", "NodeID", "InteractionID", "PausedAt", "Warm"}}} {
 		var names []string
 		for i := 0; i < c.typ.NumField(); i++ {
 			names = append(names, c.typ.Field(i).Name)

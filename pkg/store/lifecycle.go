@@ -452,6 +452,13 @@ func (s RunStatus) CanReclaimResumePauseHandoff() bool {
 // IsFinalSuccess: the run completed its workflow (reached a done node).
 func (s RunStatus) IsFinalSuccess() bool { return s == RunStatusFinished }
 
+// IsOperatorStopped reports a run an operator stopped — paused or
+// cancelled: an explicit resume continues it as an operator resume
+// (ADR-184).
+func (s RunStatus) IsOperatorStopped() bool {
+	return s == RunStatusPausedOperator || s == RunStatusCancelled
+}
+
 // IsFinalFailure: the run failed with no automatic path forward — only
 // an explicit operator action (rewind, fresh launch) touches it again.
 func (s RunStatus) IsFinalFailure() bool { return s == RunStatusFailed }

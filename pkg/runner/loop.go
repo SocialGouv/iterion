@@ -4390,10 +4390,10 @@ func deliveryResumeCause(spec *queue.ResumeSpec) store.AttemptCauseKind {
 	if spec.Cause != "" {
 		return spec.Cause
 	}
-	switch spec.PriorStatus {
-	case store.RunStatusPausedOperator, store.RunStatusCancelled:
+	if spec.PriorStatus.IsOperatorStopped() {
 		return store.AttemptOperatorResume
-	case store.RunStatusFailedResumable:
+	}
+	if spec.PriorStatus == store.RunStatusFailedResumable {
 		return store.AttemptResumedAfterFailure
 	}
 	return ""

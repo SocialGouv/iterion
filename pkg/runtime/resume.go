@@ -2153,12 +2153,10 @@ func answerCause(cp *store.Checkpoint) store.AttemptCause {
 // flipped there by its trigger, which names the cause (WithResumeCause);
 // without one it reads as a failure resume.
 func failureResumeCause(status store.RunStatus) store.AttemptCause {
-	switch status {
-	case store.RunStatusPausedOperator, store.RunStatusCancelled:
+	if status.IsOperatorStopped() {
 		return store.AttemptCause{Kind: store.AttemptOperatorResume}
-	default:
-		return store.AttemptCause{Kind: store.AttemptResumedAfterFailure}
 	}
+	return store.AttemptCause{Kind: store.AttemptResumedAfterFailure}
 }
 
 // consumePausePointer clears the interaction evidence off the persisted
@@ -4331,7 +4329,9 @@ func (e *Engine) doPause(rs *runState, nodeID string, questions map[string]any, 
 
 	// Atomically save checkpoint and set status to paused in a single write.
 	cp := buildCheckpoint(rs, nodeID)
-	pausedAt := time.Now().UTC()
+	// Whole milliseconds: what every store keeps, so the time a resume
+	// reads back is the one the pause wrote.
+	pausedAt := time.Now().UTC().Truncate(time.Millisecond)
 	cp.PausedAt = &pausedAt
 	cp.InteractionID = interactionID
 	cp.InteractionQuestions = questions
