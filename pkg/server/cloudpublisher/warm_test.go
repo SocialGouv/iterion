@@ -643,11 +643,15 @@ func TestSubmitResume_aLateHoldClearDoesNotCostTheAnswer(t *testing.T) {
 	for _, c := range []struct {
 		name      string
 		claim     bool
+		spec      runview.ResumeSpec
 		wantFlip  bool
 		wantFlips int
 	}{
-		{"the hold cleared late", false, true, 2},
-		{"a claim raced the flip", true, false, 1},
+		{"the hold cleared late", false, runview.ResumeSpec{}, true, 2},
+		{"a claim raced the flip", true, runview.ResumeSpec{}, false, 1},
+		// An answer that restates an override goes cold from the start: the
+		// holder is told to let the run go, and clears its hold just as late.
+		{"an override resumed cold, the hold cleared late", false, runview.ResumeSpec{Budget: &ir.BudgetOverrides{UnlimitedWorkflow: true}}, true, 2},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			g := newWarmPublisherRig(t, true)
@@ -680,7 +684,7 @@ func TestSubmitResume_aLateHoldClearDoesNotCostTheAnswer(t *testing.T) {
 			g.fake.answer = func(queue.WarmCommand) (queue.WarmReply, error) {
 				return queue.WarmReply{Outcome: queue.WarmRefused, Error: "busy"}, nil
 			}
-			err := g.resume(t, runview.ResumeSpec{})
+			err := g.resume(t, c.spec)
 			if c.wantFlip && (err != nil || len(g.published) != 1) {
 				t.Fatalf("SubmitResume: %v, published %d — the answer lost to the holder's own write", err, len(g.published))
 			}

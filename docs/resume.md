@@ -1232,12 +1232,16 @@ being parked at once:
   cold, as a new attempt.
 - **Capacity comes first.** When a pool's runner queue holds a delivery nobody
   can take, the server's warm evictor parks the pool's oldest warm hold.
+- A delivery with a deadline (`RunMessage.TimeoutSec`) parks its pause at
+  once: a continuation would inherit a deadline the human's wait spent, where
+  a cold resume's delivery starts a fresh one.
 - A draining runner parks its holds at once; a cancel ends the hold as a
   cancel; a rewind parks the hold first, and answers 409 when the park does not
   land within 60 s.
 - `run_warm_held` and `run_warm_released` (`outcome`: continued, expired,
   evicted, drained, superseded, cancelled, refused) mark the hold on the
-  timeline; the run document's `warm_hold` records it (since, until, node,
+  timeline — a continued hold is released at the continuation's claim, so its
+  `held_ms` is the wait alone; the run document's `warm_hold` records it (since, until, node,
   runner, pool) while it is live.
 
 Only a pause the run reached at a `human` node stays warm. An agent's

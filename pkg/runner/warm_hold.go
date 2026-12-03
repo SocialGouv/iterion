@@ -34,10 +34,6 @@ import (
 // it within this bound even when no park request reached the runner.
 var warmPollInterval = 2 * time.Second
 
-// warmDeadlineMargin keeps a hold clear of the delivery's own deadline
-// (`--timeout`): the park, then the post-engine steps, must fit before it.
-const warmDeadlineMargin = time.Minute
-
 // warmTransport is the runner's end of the warm subject.
 type warmTransport interface {
 	SubscribeWarm(ctx context.Context, runID string, admitted store.LeaseIdentity, handler func(queue.WarmCommand, func(queue.WarmReply))) (func(), error)
@@ -84,10 +80,16 @@ func (h *warmHold) take() (*runtime.HeldSandbox, time.Duration) {
 	return s, w
 }
 
-// warmWindow is how long the run may stay warm now: its policy's window,
-// within the delivery's deadline; 0 when it may not.
+// warmWindow is how long the run may stay warm now: its policy's window; 0
+// when it may not. A delivery with a deadline (RunMessage.TimeoutSec) parks
+// at once: its continuation would inherit a deadline the human's wait spent,
+// where a cold resume's delivery starts a fresh one.
 func (r *Runner) warmWindow(ctx context.Context, msg *queue.RunMessage) time.Duration {
 	if r.warmTransport == nil || store.AsWarmHoldStore(r.cfg.Store) == nil || r.draining.Load() {
+		return 0
+	}
+	if _, ok := ctx.Deadline(); ok {
+		r.cfg.Logger.Info("runner: run %s: its delivery has a deadline — its pause is parked at once, so an answer resumes it on a fresh one", msg.RunID)
 		return 0
 	}
 	lctx, cancel := context.WithTimeout(store.WithIdentity(context.WithoutCancel(ctx), msg.TenantID, msg.OwnerID), 5*time.Second)
@@ -101,11 +103,6 @@ func (r *Runner) warmWindow(ctx context.Context, msg *queue.RunMessage) time.Dur
 	if err != nil {
 		r.cfg.Logger.Warn("runner: %v — parked at once", err)
 		return 0
-	}
-	if dl, ok := ctx.Deadline(); ok {
-		if left := time.Until(dl) - warmDeadlineMargin; left < window {
-			window = left
-		}
 	}
 	return window
 }
@@ -296,7 +293,12 @@ func (r *Runner) continueWarm(ctx context.Context, msg *queue.RunMessage, hold *
 			// resume queued meanwhile.
 			runtime.WithExpectedResumeStatus(store.RunStatusPausedWaitingHuman),
 			runtime.WithResumeReceiptID(cmd.ReceiptID),
-			runtime.WithOnResumeClaimed(func() { close(claimed) }),
+			// The hold ends at the claim: its held_ms covers the wait
+			// alone, and its release precedes the continuation's events.
+			runtime.WithOnResumeClaimed(func() {
+				close(claimed)
+				r.releaseWarm(context.WithoutCancel(ctx), msg, since, warmContinued)
+			}),
 		}
 		// The delivery's places (keys, gateways): re-asserted at the
 		// continuation's claim — a pause holds none of them.
@@ -310,7 +312,6 @@ func (r *Runner) continueWarm(ctx context.Context, msg *queue.RunMessage, hold *
 		select {
 		case <-claimed:
 			didClaim = true
-			r.releaseWarm(context.WithoutCancel(ctx), msg, since, warmContinued)
 		default:
 			// Refused before its claim: nothing was written, the run still
 			// waits — the server resumes it cold. The held sandbox, never

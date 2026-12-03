@@ -264,6 +264,24 @@ func TestWarmHold_anAnswerInTheWindowContinuesInPlace(t *testing.T) {
 	if got := g.released(); len(got) != 1 || got[0] != warmContinued {
 		t.Fatalf("released %v, want [continued]", got)
 	}
+	// The hold ends at the claim: its release precedes the continuation's
+	// own events, and its held_ms covers the wait alone.
+	evs, err = g.st.LoadEvents(context.Background(), g.msg.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	released, finished := int64(-1), int64(-1)
+	for _, ev := range evs {
+		switch ev.Type {
+		case store.EventRunWarmReleased:
+			released = ev.Seq
+		case store.EventRunFinished:
+			finished = ev.Seq
+		}
+	}
+	if released < 0 || finished < 0 || released > finished {
+		t.Fatalf("run_warm_released at seq %d, run_finished at %d: the release must come at the claim, before the run's end", released, finished)
+	}
 }
 
 // Past the window the run is parked exactly as a pause was: the delivery
@@ -430,22 +448,23 @@ func TestWarmHold_aCancelEndsTheDeliveryCancelled(t *testing.T) {
 	}
 }
 
-// A hold never outlives the delivery's own deadline: the window shrinks to
-// leave the park and the post-engine steps their margin before it.
-func TestWarmHold_theDeliveryDeadlineBoundsTheWindow(t *testing.T) {
+// A delivery with a deadline parks its pause at once: a continuation would
+// inherit the deadline the human's wait spent, where a cold resume's delivery
+// starts a fresh one. Nothing is held.
+func TestWarmHold_aDeliveryWithADeadlineParksAtOnce(t *testing.T) {
 	g := newWarmRig(t, "run-warm-deadline", "15m")
-	ctx, cancel := context.WithTimeout(context.Background(), warmDeadlineMargin+time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
 	defer cancel()
-	done := g.start(ctx)
-	g.awaitHeld()
+	if err := g.wait(g.start(ctx)); !errors.Is(err, runtime.ErrRunPaused) {
+		t.Fatalf("delivery: %v, want ErrRunPaused", err)
+	}
 	r := g.run()
-	if r.WarmHold == nil || r.WarmHold.Until.After(time.Now().Add(time.Minute+time.Second)) {
-		t.Fatalf("hold %+v, want it ended a margin before the delivery's deadline, not at 15m", r.WarmHold)
+	if r.Status != store.RunStatusPausedWaitingHuman || r.WarmHold != nil {
+		t.Fatalf("run %s hold %+v, want paused without a hold", r.Status, r.WarmHold)
 	}
-	if reply, err := g.fake.send(t, g.msg.RunID, queue.WarmCommand{Kind: queue.WarmPark}); err != nil || reply.Outcome != queue.WarmParked {
-		t.Fatalf("park: %+v %v", reply, err)
+	if got := g.released(); len(got) != 0 {
+		t.Fatalf("released %v, want nothing held", got)
 	}
-	g.wait(done)
 }
 
 // A cancel that reaches the run only through its document — the server

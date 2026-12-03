@@ -77,11 +77,18 @@ func (p *Publisher) tryWarmResume(ctx context.Context, spec runview.ResumeSpec) 
 		return false, nil, nil
 	}
 	identity := store.LeaseIdentity{TenantID: prior.TenantID, Pool: prior.RunnerPool}
+	exact, interaction := false, ""
+	if cp := prior.Checkpoint; cp != nil {
+		exact, interaction = len(cp.BackendPermissionInput) != 0, cp.InteractionID
+	}
+	judgedPause := &warmJudged{interaction: interaction, pauseSeq: prior.WarmHold.PauseSeq}
 	if !warmCarries(spec) {
 		// Resumed cold to carry what the warm path cannot: the holder lets
-		// the run go first, so the cold delivery meets no held lease.
+		// the run go first, so the cold delivery meets no held lease. Its
+		// park clears the hold after this returns, so the cold flip is bound
+		// to this pause too, and retried past that clear.
 		p.letWarmGo(ctx, spec.RunID, identity)
-		return false, nil, nil
+		return false, judgedPause, nil
 	}
 	if spec.ExpectedStatus != "" && prior.Status != spec.ExpectedStatus {
 		return false, nil, nil
@@ -92,10 +99,6 @@ func (p *Publisher) tryWarmResume(ctx context.Context, spec runview.ResumeSpec) 
 	if runtime.CheckApprovalReplay(prior) != nil || spec.ExpectOrigin.Verify(prior) != nil || runview.CheckResumeAdmitted(prior, spec.Admitted) != nil {
 		return false, nil, nil
 	}
-	exact, interaction := false, ""
-	if cp := prior.Checkpoint; cp != nil {
-		exact, interaction = len(cp.BackendPermissionInput) != 0, cp.InteractionID
-	}
 	if delegate.CheckApprovalAnswer(spec.Answers, exact, interaction) != nil {
 		return false, nil, nil
 	}
@@ -104,7 +107,6 @@ func (p *Publisher) tryWarmResume(ctx context.Context, spec runview.ResumeSpec) 
 	if p.resumePoolRefusal(ctx, prior) != nil {
 		return false, nil, nil
 	}
-	judgedPause := &warmJudged{interaction: interaction, pauseSeq: prior.WarmHold.PauseSeq}
 	// Every warm answer carries a receipt — the surface's, or one minted
 	// here — which the continuation stamps on its run_resumed: what tells
 	// this answer's continuation from any other when its reply is lost.
