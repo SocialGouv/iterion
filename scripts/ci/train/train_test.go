@@ -14,21 +14,83 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/SocialGouv/iterion/pkg/git"
 )
 
 // isolateGit points every git the test runs at a config of its own: an
-// identity, no signing, no system or user config — and a HOME it owns.
+// identity, no signing, no system or user config, no automatic maintenance
+// — and a HOME it owns.
+//
+// A train test's git runs through gitRunner, production code that leaves
+// maintenance on, so pkg/git's guard on the git call sites of test files
+// never sees it. Since git 2.48 a commit or a fetch — and the receive-pack
+// behind a push to the fixture's bare origin — ends by detaching
+// `git maintenance run --auto`, which outlives the command and races the
+// removal of the test's TempDir. The refusal is written in this file, not
+// passed as `-c`: a push over the local transport drops command-line config
+// before it starts the receiving side, and the global config file reaches it.
 func isolateGit(t *testing.T) {
 	t.Helper()
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "gitconfig")
-	body := "[user]\n\tname = train-test\n\temail = train-test@example.com\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n"
+	body := "[user]\n\tname = train-test\n\temail = train-test@example.com\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n" + noAutoMaintenanceConfig(t)
 	if err := os.WriteFile(cfg, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("HOME", dir)
+}
+
+// noAutoMaintenanceConfig renders git.NoAutoMaintenance's `-c key=value`
+// pairs as config-file sections, so the file refuses exactly what the
+// command-line chokepoint refuses.
+func noAutoMaintenanceConfig(t *testing.T) string {
+	t.Helper()
+	args := git.NoAutoMaintenance()
+	if len(args) == 0 || len(args)%2 != 0 {
+		t.Fatalf("git.NoAutoMaintenance() = %q, want `-c key=value` pairs", args)
+	}
+	var b strings.Builder
+	for i := 0; i < len(args); i += 2 {
+		key, value, hasValue := strings.Cut(args[i+1], "=")
+		section, name, hasSection := strings.Cut(key, ".")
+		if args[i] != "-c" || !hasValue || !hasSection || strings.Contains(name, ".") {
+			t.Fatalf("git.NoAutoMaintenance() pair %q %q is not `-c section.key=value`", args[i], args[i+1])
+		}
+		fmt.Fprintf(&b, "[%s]\n\t%s = %s\n", section, name, value)
+	}
+	return b.String()
+}
+
+// The fixture's gestures — a commit, a push and the receive-pack behind it
+// in the bare origin, a clone and a fetch on the train's side — start no
+// automatic maintenance. git's own trace is the witness: it logs every
+// process a command starts before the command returns, detached or not.
+func TestFixtureGitStartsNoAutoMaintenance(t *testing.T) {
+	trace := filepath.Join(t.TempDir(), "git.trace")
+	t.Setenv("GIT_TRACE", trace)
+	f := newFixture(t, map[string]string{"a.txt": "a\n"})
+	f.pr(1, map[string]string{"b.txt": "b\n"})
+	tree := filepath.Join(f.root, "tree")
+	mustGit(t, f.seed, "clone", "--quiet", f.origin, tree)
+	mustGit(t, tree, "fetch", "--quiet", "origin", "pr-1")
+	raw, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatalf("git's trace: %v — the witness is blind, its silence proves nothing", err)
+	}
+	log := string(raw)
+	for _, gesture := range []string{"built-in: git commit", "built-in: git receive-pack", "built-in: git fetch"} {
+		if !strings.Contains(log, gesture) {
+			t.Fatalf("git's trace never saw %q: the witness is blind, its silence proves nothing", gesture)
+		}
+	}
+	for _, line := range strings.Split(log, "\n") {
+		if strings.Contains(line, "maintenance run") || strings.Contains(line, "gc --auto") {
+			t.Fatalf("a fixture gesture started automatic maintenance, which outlives it and races the TempDir's removal:\n%s", strings.TrimSpace(line))
+		}
+	}
 }
 
 func mustGit(t *testing.T, dir string, args ...string) string {
