@@ -103,7 +103,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev \
             libsoup-3.0-dev libfuse2 patchelf desktop-file-utils dpkg-dev \
-            librsvg2-common gtk-update-icon-cache wget xxd
+            librsvg2-common gtk-update-icon-cache wget xxd squashfs-tools zstd
 
       - name: Install AppImage tooling
         if: matrix.package == 'appimage'
@@ -453,6 +453,19 @@ jobs:
             exit 1
           fi
 
+      # No desktop artefact carries the Exact build tag (ADR-181 D1). Every
+      # step that signs, uploads or releases is immediately preceded by the
+      # artifact probe over the paths that step ships: it opens each package
+      # (zip, AppImage, .deb, tarball, NSIS installer), reads the buildinfo
+      # of every Go binary inside, a universal binary slice by slice, and
+      # fails the job on the tag. internal/ciguard
+      # (exact_release_source_test.go) pins each pair.
+      - name: Probe the artefacts before signing them
+        shell: bash
+        env:
+          ARTIFACT_NAME: ${{ matrix.artifact_name }}
+        run: sh scripts/ci/exact-tag-probe.sh --payload ${ARTIFACT_NAME}*
+
       - name: Sign artefacts (Ed25519)
         env:
           UPDATER_ED25519_PRIVATE: ${{ secrets.UPDATER_ED25519_PRIVATE }}
@@ -461,6 +474,10 @@ jobs:
         run: |
           shopt -s nullglob
           ./scripts/desktop/sign-release.sh ${ARTIFACT_NAME}*
+
+      - name: Probe what the artifact uploads
+        shell: bash
+        run: sh scripts/ci/exact-tag-probe.sh --payload ${{ matrix.artifact_name }}*
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -492,6 +509,19 @@ jobs:
           path: artefacts
           merge-multiple: true
 
+      # The probe reads Go buildinfo with `go version -m` and opens the
+      # packages it is handed: AppImages with unsquashfs, NSIS installers
+      # with 7z, .deb with ar and tar (zstd members), zips with unzip.
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Install the probe's package readers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y squashfs-tools p7zip-full zstd binutils unzip
+
       - name: Verify updater signing secret
         env:
           UPDATER_ED25519_PRIVATE: ${{ secrets.UPDATER_ED25519_PRIVATE }}
@@ -502,11 +532,21 @@ jobs:
             exit 1
           fi
 
+      # The manifest signs what the build jobs uploaded: probed again here,
+      # at the last boundary, whatever job uploaded it.
+      - name: Probe the artefacts before the manifest signs them
+        shell: bash
+        run: sh scripts/ci/exact-tag-probe.sh --payload artefacts
+
       - name: Generate manifest
         env:
           UPDATER_ED25519_PRIVATE: ${{ secrets.UPDATER_ED25519_PRIVATE }}
           VERSION: ${{ github.ref_name }}
         run: ./scripts/desktop/generate-manifest.sh artefacts
+
+      - name: Probe what the release attaches
+        shell: bash
+        run: sh scripts/ci/exact-tag-probe.sh --payload artefacts/iterion-desktop-*
 
       - name: Attach artefacts to release
         uses: softprops/action-gh-release@3d0d9888cb7fd7b750713d6e236d1fcb99157228 # v3.0.2

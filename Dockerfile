@@ -293,3 +293,19 @@ ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/iterion"]
 # Helm chart server.command / runner.command override this for the
 # runner pool. Override at `docker run` time for ad-hoc CLI use.
 CMD ["server", "--port", "4891", "--bind", "0.0.0.0"]
+
+# No Go binary this image ships carries the Exact build tag (ADR-181 D1).
+# The exact-tag-probe stage reads the buildinfo of every Go binary in the
+# runtime stage, however it got there, and fails the build when one was
+# built with the tag; the image this file builds is the last stage, made only
+# once the probe passed, with the probe's report. internal/ciguard's
+# exact_release_* tests pin this block in every Dockerfile an image workflow
+# builds and run its command over fixture trees.
+FROM --platform=$BUILDPLATFORM golang:1.27-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS exact-tag-probe
+WORKDIR /exact-tag-probe
+RUN --mount=type=bind,from=runtime,target=/image \
+    GOTOOLCHAIN=local go version -m /image > go-binaries && \
+    awk -F '\t' 'function flush() { if (bin != "") print bin "\t" tags } !/^\t/ { flush(); bin = $0; tags = "-tags=" } $2 == "build" && $3 ~ /^-tags=/ { tags = $3; if ($3 ~ /iterion_exact/) { print "exact-tag-probe: " bin " refused, built with " $3 > "/dev/stderr"; bad = 1 } } END { flush(); exit bad }' go-binaries > report
+
+FROM runtime
+COPY --from=exact-tag-probe /exact-tag-probe/report /usr/share/iterion/exact-tag-probe.txt
