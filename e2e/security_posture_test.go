@@ -115,7 +115,19 @@ func (w *ypWorld) serve(rw http.ResponseWriter, r *http.Request) {
 		src, _ := body["source"].(string)
 		switch body["kind"] {
 		case "analyses":
-			list := w.analyses
+			// The server's default lookback is 30 days.
+			since := time.Now().Add(-30 * 24 * time.Hour)
+			if cs, _ := body["created_since"].(string); cs != "" {
+				if t, err := time.Parse(time.RFC3339, cs); err == nil {
+					since = t
+				}
+			}
+			list := []map[string]any{}
+			for _, an := range w.analyses {
+				if c, err := time.Parse(time.RFC3339, an["created_at"].(string)); err == nil && !c.Before(since) {
+					list = append(list, an)
+				}
+			}
 			if list == nil {
 				list = []map[string]any{} // the server always answers a list
 			}
@@ -619,10 +631,24 @@ func TestSecurityPosture_AnEscalationIsFiledOnce(t *testing.T) {
 	t.Run("board", func(t *testing.T) {
 		w := newYPWorld(t)
 		w.open["code_scanning"] = alerts
-		w.board = []map[string]any{{"title": "filed elsewhere", "body": "…\n\n<!-- yellow-card:code_scanning:2 -->"}}
+		w.board = []map[string]any{{"title": "filed elsewhere", "body": "…\n\n<!-- yellow-card:acme/widgets:code_scanning:2 -->"}}
 		w.posture(nil, classifyAs(map[string][2]string{"code_scanning:2": {"unknown", ""}}))
 		if len(w.board) != 1 {
 			t.Fatalf("board = %v, want the existing issue only", w.board)
+		}
+	})
+	t.Run("another repository", func(t *testing.T) {
+		// Two repositories of one team share its board; the same alert
+		// number in each is two escalations.
+		a := newYPWorld(t)
+		a.open["code_scanning"] = alerts
+		a.posture(nil, classifyAs(map[string][2]string{"code_scanning:2": {"unknown", ""}}))
+		b := newYPWorld(t)
+		b.open["code_scanning"] = alerts
+		b.board = a.board
+		b.posture(map[string]any{"repo": "acme/gadgets"}, classifyAs(map[string][2]string{"code_scanning:2": {"unknown", ""}}))
+		if len(b.board) != 2 {
+			t.Fatalf("board = %v, want acme/gadgets' escalation filed beside acme/widgets'", b.board)
 		}
 	})
 	t.Run("state", func(t *testing.T) {
@@ -829,5 +855,85 @@ func TestSecurityPosture_AChannelPastItsLimitIsStale(t *testing.T) {
 	w.posture(map[string]any{"expected_channels": []any{map[string]any{"tool": "Trivy"}}}, nil)
 	if body, _ := w.issues[0]["body"].(string); !strings.Contains(body, "| Trivy | * | stale (14 d) |") {
 		t.Fatalf("a 14.5-day-old channel at a 14-day limit is not stale:\n%s", body)
+	}
+}
+
+// Bounded round (codex) and Revi round 2 on #4054.
+
+// A second worker of the SAME run (a duplicated delivery) is refused the
+// live lease, and an effect is fenced on the lease: a run whose branch moved
+// sends no dismissal.
+func TestSecurityPosture_TheLeaseFencesEveryEffect(t *testing.T) {
+	w := newYPWorld(t)
+	w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "tests/a.js")}
+	w.posture(nil, classifyAs(nil))
+	w.run++
+	v := w.vars(map[string]any{"security_alerts_mode": "enforce"})
+	for _, id := range []string{"preflight", "load_state", "lease", "collect", "delta"} {
+		w.node(id, v, nil)
+	}
+	w.node("merge_triage", v, map[string]any{"classifications": []any{}})
+	other := w.vars(map[string]any{"scratch_dir": t.TempDir()}) // same run id, another worker
+	w.node("preflight", other, nil)
+	w.node("load_state", other, nil)
+	if out := w.node("lease", other, nil); out["code"] != "LEASE_LOST" {
+		t.Fatalf("a second worker of the same run took the live lease: %v", out)
+	}
+	seed := t.TempDir() // the branch moves under the first worker
+	gittest.Run(t, seed, "init", "-q")
+	gittest.Run(t, seed, "fetch", "-q", w.origin, "iterion/state/security-posture")
+	gittest.Run(t, seed, "checkout", "-q", "FETCH_HEAD")
+	gittest.Run(t, seed, "commit", "-q", "--allow-empty", "-m", "moved")
+	gittest.Run(t, seed, "push", "-q", "--force", w.origin, "HEAD:refs/heads/iterion/state/security-posture")
+	if out := w.node("dismiss", v, nil); out["code"] != "LEASE_LOST" || len(w.dismissed) != 0 {
+		t.Fatalf("dismiss after the branch moved = %v, %d request(s): want LEASE_LOST and nothing sent", out, len(w.dismissed))
+	}
+}
+
+// An untyped 5xx after the request left is an unknown outcome: unconfirmed,
+// never resent.
+func TestSecurityPosture_AnUntypedServerErrorIsAnUnknownOutcome(t *testing.T) {
+	w := newYPWorld(t)
+	w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "tests/a.js")}
+	w.posture(nil, classifyAs(nil))
+	w.dismissAns = func([]map[string]any) (int, map[string]any) { return 502, map[string]any{} }
+	w.posture(map[string]any{"security_alerts_mode": "enforce"}, nil)
+	w.dismissAns = nil
+	w.posture(map[string]any{"security_alerts_mode": "enforce"}, nil)
+	if len(w.dismissed) != 1 {
+		t.Fatalf("%d dismiss requests, want 1: an untyped 502 is an unknown outcome, never resent", len(w.dismissed))
+	}
+}
+
+// A record of the right keys but the wrong types is corrupt, refused before
+// the lease.
+func TestSecurityPosture_AWronglyTypedRecordIsRefusedBeforeTheLease(t *testing.T) {
+	w := newYPWorld(t)
+	seed := t.TempDir()
+	gittest.Run(t, seed, "init", "-q", "-b", "s")
+	st := `{"schema_version":1,"cursor":"","alerts":{"code_scanning:1":{"source":[],"number":1,"fingerprint":"x"}},"classifications":{},"proposals":{},"dismissed":{},"unconfirmed":{},"escalated":{},"runs":[]}`
+	if err := os.WriteFile(filepath.Join(seed, "state.json"), []byte(st), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Run(t, seed, "add", "state.json")
+	gittest.Run(t, seed, "commit", "-q", "-m", "Yellow Card: state")
+	gittest.Run(t, seed, "push", "-q", w.origin, "HEAD:refs/heads/iterion/state/security-posture")
+	if out := w.posture(nil, nil); out["load_state"]["code"] != "STATE_CORRUPT" || out["lease"] != nil {
+		t.Fatalf("a mistyped record = %v, want STATE_CORRUPT before the lease", out["load_state"])
+	}
+}
+
+// The analyses are read far enough back to see a channel inside a long
+// limit; a malformed expected channel is reported, never a crash.
+func TestSecurityPosture_ChannelsReadBackTheirLimitAndRefuseBadEntries(t *testing.T) {
+	w := newYPWorld(t)
+	w.analyses = []map[string]any{{"tool": "Trivy", "category": "fs", "created_at": time.Now().UTC().Add(-40 * 24 * time.Hour).Format(time.RFC3339)}}
+	out := w.posture(map[string]any{"stale_after_days": 90, "expected_channels": []any{map[string]any{"tool": "Trivy"}, "govulncheck"}}, nil)
+	if out["save_state"]["outcome"] != "done" {
+		t.Fatalf("run = %v, want done", out)
+	}
+	body, _ := w.issues[0]["body"].(string)
+	if !strings.Contains(body, "| Trivy | * | fresh |") || !strings.Contains(body, "invalid channel entry") {
+		t.Fatalf("channel table: want the 40-day-old Trivy fresh at a 90-day limit and the bad entry named:\n%s", body)
 	}
 }
