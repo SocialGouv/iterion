@@ -34,11 +34,13 @@ import (
 // unnoticed, and no allowlist entry outlives the phrase it excused.
 //
 // A page is read with markdown emphasis and code spans dropped (`*`, `__`,
-// `` ` ``), a link read as its text, blockquote markers stripped, a word
-// hyphenated across a line break joined, the hyphen variants (U+2010, U+2011)
-// read as `-`, every arrow spelling (⇄, ⟷, <->, <=>, &harr;) read as a
-// tight `↔`, its whitespace collapsed and its case folded: a phrase wrapped
-// over two lines, set in bold or linked is still the phrase.
+// a `_` not set between two letters or digits, `` ` ``, `<code>`), an escaped
+// `\_` read as `_`, a link read as its text, blockquote markers stripped, a
+// word hyphenated across a line break joined, the hyphen variants (U+2010,
+// U+2011) read as `-`, the arrow spellings ⇄, ⟷, <->, <=>, &harr;, &#8596;
+// and &#x2194; read as a `↔` with no space around it (a no-break space
+// included), its whitespace collapsed and its case folded: a phrase wrapped
+// over two lines, set in bold or italics or linked is still the phrase.
 
 // retiredHarnessPhrases are the phrases, in their normalized form, and what
 // each taught.
@@ -48,7 +50,7 @@ var retiredHarnessPhrases = []struct{ phrase, taught string }{
 	{"parity doctrine", "the claw ↔ claude_code parity doctrine by its name"},
 	{"claw↔claude_code", "claw and claude_code as a pair of peers"},
 	{"claude_code↔claw", "claw and claude_code as a pair of peers"},
-	{"parity rule", "the claw ↔ claude_code parity rule as a rule still in force"},
+	{"parity rule above", "the claw ↔ claude_code parity rule as a rule still in force"},
 	{"open parity gaps", "the unwired cells of the bridges as gaps to wire"},
 	{"claude_code | recommended", "a CLI delegate as the recommended backend"},
 	{"in-process twin", "claw as the twin of a CLI delegate"},
@@ -73,12 +75,15 @@ var retiredHarnessAllowlist = map[string]string{
 var retiredHarnessRoots = []string{"docs", "skills", "README.md", "AGENTS.md", "CLAUDE.md", "SKILL.md"}
 
 var (
-	retiredHarnessEmphasis = strings.NewReplacer("`", "", "*", "", "__", "",
+	retiredHarnessEmphasis = strings.NewReplacer("`", "", "*", "", "__", "", "\\_", "_",
+		"<code>", "", "</code>", "",
 		"\u2010", "-", "\u2011", "-",
-		"⇄", "↔", "⟷", "↔", "<->", "↔", "<=>", "↔", "&harr;", "↔")
-	retiredHarnessLink      = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
-	retiredHarnessArrow     = regexp.MustCompile(`\s*↔\s*`)
-	retiredHarnessWordBreak = regexp.MustCompile(`[\pL\pN]-$`)
+		"⇄", "↔", "⟷", "↔", "<->", "↔", "<=>", "↔", "&harr;", "↔", "&#8596;", "↔", "&#x2194;", "↔")
+	retiredHarnessOpenUnderscore  = regexp.MustCompile(`(^|[^\pL\pN])_+`)
+	retiredHarnessCloseUnderscore = regexp.MustCompile(`_+([^\pL\pN]|$)`)
+	retiredHarnessLink            = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
+	retiredHarnessArrow           = regexp.MustCompile(`[\s\p{Zs}]*↔[\s\p{Zs}]*`)
+	retiredHarnessWordBreak       = regexp.MustCompile(`[\pL\pN]-$`)
 )
 
 // retiredHarnessNormalize folds a page into the form the phrases are written
@@ -88,6 +93,8 @@ func retiredHarnessNormalize(md string) string {
 	prevBroken := false
 	for _, line := range strings.Split(strings.ReplaceAll(md, "\r\n", "\n"), "\n") {
 		line = retiredHarnessEmphasis.Replace(strings.TrimLeft(strings.TrimSpace(line), "> "))
+		line = retiredHarnessOpenUnderscore.ReplaceAllString(line, "$1")
+		line = retiredHarnessCloseUnderscore.ReplaceAllString(line, "$1")
 		if !prevBroken {
 			b.WriteByte(' ')
 		}
@@ -180,6 +187,13 @@ func TestNoTeachingPageTeachesTheRetiredHarnessDoctrine(t *testing.T) {
 		"claw <=> claude_code are peers",
 		"claw &harr; claude_code are peers",
 		"claw ⟷ claude_code are peers",
+		"claw\u00a0↔\u00a0claude_code are peers",
+		"claw &#8596; claude_code are peers",
+		"claw &#x2194; claude_code are peers",
+		"claw ↔ claude\\_code are peers",
+		"<code>claw</code> ↔ <code>claude_code</code> are peers",
+		"| `claude_code` | _recommended_ |",
+		"_claw_ ↔ _claude_code_ are peers",
 		"__claw__ ↔ __claude_code__ are peers",
 		"[claw](backends.md) ↔ [claude_code](backends.md) are peers",
 		"they are feature-\nparitary",
@@ -197,6 +211,9 @@ func TestNoTeachingPageTeachesTheRetiredHarnessDoctrine(t *testing.T) {
 	}
 	if got := retiredHarnessHits("`claw` is the only harness; `claude_code` is a frozen bridge."); len(got) != 0 {
 		t.Fatalf("the doctrine ADR-178 states reads as the retired one: %q", got)
+	}
+	if got := retiredHarnessHits("The parity\nrule survives the freeze in that form: nothing works silently on one backend\nonly."); len(got) != 0 {
+		t.Fatalf("the parity rule ADR-178 keeps in force reads as the retired one: %q", got)
 	}
 
 	used := map[string]bool{}
@@ -389,7 +406,7 @@ func TestNoDocFenceContinuesASessionTheBackendDoesNotServe(t *testing.T) {
 			refusals, n := retiredHarnessContinuityRefusals(pr.File)
 			pinned += n
 			for _, r := range refusals {
-				t.Errorf("%s:%d: %s — that node runs a fresh session; show the pattern on a backend that serves it, or hand the reader what it needs through the upstream output", page, f.Line, r)
+				t.Errorf("%s:%d: %s — that node runs a fresh session; on claw, hand the reader what it needs through the upstream output, or show the pattern on the claude_code bridge with a note saying so", page, f.Line, r)
 			}
 		}
 	}
