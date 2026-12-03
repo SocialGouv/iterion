@@ -435,3 +435,62 @@ func keys(m map[int]bool) []int {
 	}
 	return out
 }
+
+// Stop joins the runs before the events tailers their streams released: a
+// tailer whose final append waits on a run lock must not spend the budget
+// the runs' join needs. Here the append waits 3 s on the lock, the run needs
+// 300 ms after its cancel, and Stop has 1.5 s: the run is joined, and the
+// tailer, past the budget, is logged rather than awaited.
+func TestStopJoinsItsRunsBeforeItsReleasedTailers(t *testing.T) {
+	svc, native, dir := newLiveEventsService(t, WithAlerts(AlertSettings{StallTimeout: time.Minute}))
+	ctx := t.Context()
+	if err := seedOriginRun(ctx, native, "r", "A", store.LegacyValueFormat, store.RunStatusRunning, 1); err != nil {
+		t.Fatal(err)
+	}
+	budgetEvent(t, native, "r", "tokens")
+	lock, err := store.AcquireFileLock(filepath.Join(dir, ".run-write-locks", "r"), "the test holds r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	unlock := func() { once.Do(func() { _ = lock.Unlock() }) }
+	t.Cleanup(unlock)
+
+	ambient := ownedFrames(t, eventTailerFrame, tailerForwardFrame)
+	rel, err := svc.ensureEventSource(t.Context(), "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if blocked := without(awaitFrames(t, 10*time.Second, ambient, eventTailerFrame, runLockRetryFrame), ambient); len(blocked) == 0 {
+		t.Fatal("premise: tailer not blocked in the run_health append")
+	}
+	rel() // the last holder: the tailer is signalled, its append still pending
+
+	// An in-process run that needs 300 ms after its cancel to checkpoint.
+	runCtx, err := svc.manager.Register(context.Background(), "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runEnded := make(chan time.Time, 1)
+	go func() {
+		<-runCtx.Done()
+		time.Sleep(300 * time.Millisecond)
+		svc.manager.Deregister("x")
+		runEnded <- time.Now()
+	}()
+	// The append is slow, not stuck: the lock goes 3 s later.
+	go func() { time.Sleep(3 * time.Second); unlock() }()
+
+	stopCtx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	svc.Stop(stopCtx)
+	returned := time.Now()
+	select {
+	case ended := <-runEnded:
+		t.Logf("run x joined: ended %v after Stop began; Stop returned after %v", ended.Sub(start), returned.Sub(start))
+	default:
+		t.Errorf("Stop returned after %v with in-process run x (300 ms to checkpoint after cancel) NOT joined: manager.Stop got an already-expired ctx", returned.Sub(start))
+		<-runEnded
+	}
+}

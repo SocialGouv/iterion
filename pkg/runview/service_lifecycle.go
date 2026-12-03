@@ -547,6 +547,12 @@ func watchDetachedExit(s *Service, runID string, pid int, done chan struct{}, lo
 // promise loudly rather than hanging the caller.
 func (s *Service) StopBackground(ctx context.Context) {
 	s.stopBackground(ctx, true)
+	// The feeds and streams ended above released their events tailers: a
+	// tailer they were the last holder of is signalled now, and its final
+	// drain, alert writes included, completes before StopBackground returns.
+	// Stop does not come through here: it joins every tailer last, after the
+	// runs, so this join never spends the budget the runs' join needs.
+	s.joinSignalledEventTailers(ctx)
 }
 
 // stopBackground is StopBackground; liveEvents false leaves the live event
@@ -564,11 +570,6 @@ func (s *Service) stopBackground(ctx context.Context, liveEvents bool) {
 	}
 	if liveEvents {
 		s.stopLiveEvents(ctx)
-		// The feeds and streams ended above released their events tailers:
-		// a tailer they were the last holder of is signalled now, and its
-		// final drain, alert writes included, completes before
-		// StopBackground returns.
-		s.joinSignalledEventTailers(ctx)
 	}
 	s.stopPeriodicReconcile(ctx)
 	// Queued pipelines stay persisted as queued docs and are recovered by the
@@ -588,7 +589,7 @@ func (s *Service) stopBackground(ctx context.Context, liveEvents bool) {
 // publishes EventRunInterrupted and flips each in-flight run to
 // failed_resumable so the next server boot can offer one-click resume.
 func (s *Service) Stop(ctx context.Context) {
-	s.StopBackground(ctx)
+	s.stopBackground(ctx, true)
 	s.manager.Stop(ctx)
 	s.stopEventTailers(ctx)
 }
