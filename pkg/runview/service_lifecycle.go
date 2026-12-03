@@ -529,9 +529,11 @@ func watchDetachedExit(s *Service, runID string, pid int, done chan struct{}, lo
 // runstream.ErrSourceClosed, not a terminal completion), within ctx, then ends
 // every PERIODIC worker the service owns — the orphan reconcile ticker, the
 // pipeline scheduler, the alert manager's stall poll — and leaves the
-// in-flight runs strictly alone, the events tailers that bridge them
-// included: those end at their run's exit, or at Stop or Drain, which join
-// them.
+// in-flight runs strictly alone. An events tailer whose last holder was one
+// of those feeds or streams ends with it and is joined within ctx; any other
+// events tailer — a detached run's own, or one another holder keeps — runs
+// on, and ends with its run or its last holder, or at Stop or Drain, which
+// join it.
 //
 // It exists for the caller that REPLACES a service without draining it (the
 // studio's project hot-swap): the engines that already captured this service
@@ -562,6 +564,11 @@ func (s *Service) stopBackground(ctx context.Context, liveEvents bool) {
 	}
 	if liveEvents {
 		s.stopLiveEvents(ctx)
+		// The feeds and streams ended above released their events tailers:
+		// a tailer they were the last holder of is signalled now, and its
+		// final drain, alert writes included, completes before
+		// StopBackground returns.
+		s.joinSignalledEventTailers(ctx)
 	}
 	s.stopPeriodicReconcile(ctx)
 	// Queued pipelines stay persisted as queued docs and are recovered by the

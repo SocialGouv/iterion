@@ -28,7 +28,7 @@ import (
 // A stopped service starts no tailer: the call returns errEventTailersStopped
 // and runs nothing, release included.
 func startEventSource(s *Service, runID string, done <-chan struct{}, release func()) error {
-	return s.eventTailers.start(func(stop <-chan struct{}) {
+	return s.eventTailers.start(done, func(stop <-chan struct{}) {
 		tailEventSource(s, runID, done, stop, release)
 	})
 }
@@ -109,11 +109,31 @@ type eventTailerSet struct {
 	stopped bool
 	stopCh  chan struct{}
 	wg      sync.WaitGroup
+	// live holds every tailer still running, keyed by its own entry.
+	live map[*eventTailer]struct{}
+}
+
+// eventTailer is one tailer of the set: signal is its own end signal (the
+// caller's done), ended closes once its goroutine returned.
+type eventTailer struct {
+	signal <-chan struct{}
+	ended  chan struct{}
+}
+
+// admitting returns errEventTailersStopped once the set stopped, nil before.
+func (e *eventTailerSet) admitting() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.stopped {
+		return errEventTailersStopped
+	}
+	return nil
 }
 
 // start runs fn on a goroutine the set joins at stop; fn receives the set's
-// stop channel. A stopped set runs nothing and returns errEventTailersStopped.
-func (e *eventTailerSet) start(fn func(stop <-chan struct{})) error {
+// stop channel, signal is the tailer's own end signal. A stopped set runs
+// nothing and returns errEventTailersStopped.
+func (e *eventTailerSet) start(signal <-chan struct{}, fn func(stop <-chan struct{})) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.stopped {
@@ -122,12 +142,52 @@ func (e *eventTailerSet) start(fn func(stop <-chan struct{})) error {
 	if e.stopCh == nil {
 		e.stopCh = make(chan struct{})
 	}
+	if e.live == nil {
+		e.live = make(map[*eventTailer]struct{})
+	}
 	stop := e.stopCh
+	t := &eventTailer{signal: signal, ended: make(chan struct{})}
+	e.live[t] = struct{}{}
 	e.wg.Add(1)
 	go func() {
 		defer e.wg.Done()
+		defer func() {
+			e.mu.Lock()
+			delete(e.live, t)
+			e.mu.Unlock()
+			close(t.ended)
+		}()
 		fn(stop)
 	}()
+	return nil
+}
+
+// joinSignalled joins, within ctx, every tailer whose own end signal already
+// closed; the tailers whose signal is still open keep running. A deadline is
+// returned, never hidden.
+func (e *eventTailerSet) joinSignalled(ctx context.Context) error {
+	e.mu.Lock()
+	var ended []<-chan struct{}
+	for t := range e.live {
+		select {
+		case <-t.signal:
+			ended = append(ended, t.ended)
+		default:
+		}
+	}
+	e.mu.Unlock()
+	for _, c := range ended {
+		select {
+		case <-c:
+		case <-ctx.Done():
+			// Prefer a completed join if cancellation raced it.
+			select {
+			case <-c:
+			default:
+				return fmt.Errorf("runview: signalled event tailers not joined: %w", ctx.Err())
+			}
+		}
+	}
 	return nil
 }
 
@@ -168,6 +228,15 @@ func (e *eventTailerSet) stop(ctx context.Context) error {
 func (s *Service) stopEventTailers(ctx context.Context) {
 	if err := s.eventTailers.stop(ctx); err != nil {
 		s.logger.Warn("events tailers: shutdown cleanup not joined: %v", err)
+	}
+}
+
+// joinSignalledEventTailers joins the service's events tailers whose own end
+// signal closed — those its subscribers released — and leaves the others
+// running; a join deadline is reported, not hidden.
+func (s *Service) joinSignalledEventTailers(ctx context.Context) {
+	if err := s.eventTailers.joinSignalled(ctx); err != nil {
+		s.logger.Warn("events tailers: released tailers not joined: %v", err)
 	}
 }
 

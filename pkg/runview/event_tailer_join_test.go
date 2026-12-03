@@ -2,6 +2,7 @@ package runview
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -11,17 +12,20 @@ import (
 	"time"
 
 	"github.com/SocialGouv/iterion/internal/goroutinetest"
+	"github.com/SocialGouv/iterion/pkg/runview/runstream"
 	"github.com/SocialGouv/iterion/pkg/store"
 )
 
 // The frames of an events tailer's goroutines: the tailer itself, its end
 // forwarder, the store's lock retry its alert's run_health append blocks in,
-// and the join a teardown parks in while a tailer still runs.
+// and the joins a teardown parks in while a tailer still runs (Stop and Drain
+// join every tailer, StopBackground the ones its streams released).
 const (
-	eventTailerFrame     = "runview.tailEventSource"
-	tailerForwardFrame   = "runview.forwardTailerEnd"
-	runLockRetryFrame    = "store.acquireFileLockRetry"
-	eventTailerJoinFrame = "runview.(*eventTailerSet).stop"
+	eventTailerFrame        = "runview.tailEventSource"
+	tailerForwardFrame      = "runview.forwardTailerEnd"
+	runLockRetryFrame       = "store.acquireFileLockRetry"
+	eventTailerJoinFrame    = "runview.(*eventTailerSet).stop"
+	releasedTailerJoinFrame = "runview.(*eventTailerSet).joinSignalled"
 )
 
 // An events tailer is the service's to join: its alert path appends the
@@ -30,19 +34,44 @@ const (
 // tailer is held inside the write (the test owns the run's write lock), so a
 // teardown that only signals its tailers returns while the append still
 // waits: the verdict reads the order directly instead of racing a cleanup.
+//
+// StopBackground leaves a run's tailer to its holders, but a tailer whose
+// last holder is a live stream ends with that stream, which StopBackground
+// ends: that tailer is joined before StopBackground returns.
 func TestTeardownJoinsTheEventsTailerBeforeReturning(t *testing.T) {
+	// holdByEnsure is a holder that never releases: the teardown alone ends
+	// the tailer.
+	holdByEnsure := func(t *testing.T, svc *Service) {
+		if _, err := svc.ensureEventSource(t.Context(), "r"); err != nil {
+			t.Fatalf("ensureEventSource: %v", err)
+		}
+	}
+	// holdByLiveStream is a live event stream: the tailer's last holder is
+	// the stream StopBackground ends.
+	holdByLiveStream := func(t *testing.T, svc *Service) {
+		sub, err := runstream.SubscribeEventsCursor(boundOriginCtx(t, svc, "r"), svc.StreamSource(), "r", runstream.EventCursor{Seq: 0, After: true})
+		if err != nil {
+			t.Fatalf("subscribe run r's live events: %v", err)
+		}
+		t.Cleanup(func() { _ = sub.Close() })
+	}
 	for _, tc := range []struct {
-		name     string
-		teardown func(*Service, context.Context)
+		name      string
+		teardown  func(*Service, context.Context)
+		hold      func(*testing.T, *Service)
+		joinFrame string
 	}{
-		{"Stop", (*Service).Stop},
-		{"Drain", (*Service).Drain},
+		{"Stop", (*Service).Stop, holdByEnsure, eventTailerJoinFrame},
+		{"Drain", (*Service).Drain, holdByEnsure, eventTailerJoinFrame},
+		{"StopBackground", (*Service).StopBackground, holdByLiveStream, releasedTailerJoinFrame},
 	} {
-		t.Run(tc.name, func(t *testing.T) { assertTeardownJoinsEventsTailer(t, tc.name, tc.teardown) })
+		t.Run(tc.name, func(t *testing.T) {
+			assertTeardownJoinsEventsTailer(t, tc.name, tc.teardown, tc.hold, tc.joinFrame)
+		})
 	}
 }
 
-func assertTeardownJoinsEventsTailer(t *testing.T, name string, teardown func(*Service, context.Context)) {
+func assertTeardownJoinsEventsTailer(t *testing.T, name string, teardown func(*Service, context.Context), hold func(*testing.T, *Service), joinFrame string) {
 	svc, native, dir := newLiveEventsService(t, WithAlerts(AlertSettings{StallTimeout: time.Minute}))
 	ctx := t.Context()
 	if err := seedOriginRun(ctx, native, "r", "A", store.LegacyValueFormat, store.RunStatusRunning, 1); err != nil {
@@ -71,10 +100,7 @@ func assertTeardownJoinsEventsTailer(t *testing.T, name string, teardown func(*S
 	// Goroutine ids are never reused: whatever carries a tailer frame now is
 	// not this test's tailer, and stays out of the verdict.
 	ambient := ownedFrames(t, eventTailerFrame, tailerForwardFrame)
-	// A holder that never releases: the teardown alone ends this tailer.
-	if _, err := svc.ensureEventSource(ctx, "r"); err != nil {
-		t.Fatalf("ensureEventSource: %v", err)
-	}
+	hold(t, svc)
 	blocked := without(awaitFrames(t, 10*time.Second, ambient, eventTailerFrame, runLockRetryFrame), ambient)
 	if len(blocked) == 0 {
 		t.Fatalf("premise: no events tailer is blocked in run r's run_health append\n%s", goroutinetest.Dump())
@@ -101,7 +127,7 @@ func assertTeardownJoinsEventsTailer(t *testing.T, name string, teardown func(*S
 			t.Fatalf("%s returned while its events tailer was still blocked in run r's run_health append (tailer goroutines %v)", name, keys(blocked))
 		default:
 		}
-		if len(goroutinetest.Carrying(t, eventTailerJoinFrame)) > 0 {
+		if len(goroutinetest.Carrying(t, joinFrame)) > 0 {
 			break
 		}
 		if !time.Now().Before(deadline) {
@@ -144,6 +170,161 @@ func assertTeardownJoinsEventsTailer(t *testing.T, name string, teardown func(*S
 			t.Fatalf("the store root changed after %s returned:\nbefore %v\nafter  %v", name, before, after)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// A stopped service bridges nothing: once Stop returned, no events tailer
+// starts — the caller gets errEventTailersStopped — whether the run is new or
+// was held before the stop, and whether alerts are on or off. Each subtest
+// isolates one guard: startEventSource reaches the set's own admission, the
+// ensureEventSource ones reach ensureEventSource's.
+func TestAStoppedServiceStartsNoEventsTailer(t *testing.T) {
+	stop := func(t *testing.T, svc *Service) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		svc.Stop(ctx)
+	}
+	assertNoTailerStarted := func(t *testing.T, ambient map[int]bool) {
+		t.Helper()
+		if started := without(ownedFrames(t, eventTailerFrame, tailerForwardFrame), ambient); len(started) > 0 {
+			t.Fatalf("events tailer goroutines %v started after Stop\n%s", keys(started), goroutinetest.Dump())
+		}
+	}
+
+	t.Run("startEventSource", func(t *testing.T) {
+		svc, native, _ := newLiveEventsService(t)
+		if err := seedOriginRun(t.Context(), native, "r", "A", store.LegacyValueFormat, store.RunStatusRunning, 1); err != nil {
+			t.Fatal(err)
+		}
+		stop(t, svc)
+		ambient := ownedFrames(t, eventTailerFrame, tailerForwardFrame)
+		released := false
+		done := make(chan struct{})
+		defer close(done)
+		err := startEventSource(svc, "r", done, func() { released = true })
+		if !errors.Is(err, errEventTailersStopped) {
+			t.Fatalf("startEventSource after Stop: err = %v, want errEventTailersStopped", err)
+		}
+		if released {
+			t.Fatal("startEventSource after Stop ran the caller's release; the refusal leaves it to the caller")
+		}
+		assertNoTailerStarted(t, ambient)
+	})
+
+	for _, tc := range []struct {
+		name     string
+		alerts   bool
+		heldRun  bool
+		ensureOf string
+	}{
+		{"ensureEventSource/held run, alerts on", true, true, "r"},
+		{"ensureEventSource/new run, alerts on", true, false, "r2"},
+		{"ensureEventSource/held run, alerts off", false, true, "r"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var opts []ServiceOption
+			if tc.alerts {
+				opts = append(opts, WithAlerts(AlertSettings{StallTimeout: time.Minute}))
+			}
+			svc, native, _ := newLiveEventsService(t, opts...)
+			for _, id := range []string{"r", "r2"} {
+				if err := seedOriginRun(t.Context(), native, id, "A", store.LegacyValueFormat, store.RunStatusRunning, 1); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.heldRun {
+				// A holder that never releases: run r keeps its handle
+				// through the stop.
+				if _, err := svc.ensureEventSource(t.Context(), "r"); err != nil {
+					t.Fatalf("ensureEventSource before Stop: %v", err)
+				}
+			}
+			stop(t, svc)
+			ambient := ownedFrames(t, eventTailerFrame, tailerForwardFrame)
+			rel, err := svc.ensureEventSource(t.Context(), tc.ensureOf)
+			if rel != nil {
+				rel()
+			}
+			if !errors.Is(err, errEventTailersStopped) {
+				t.Fatalf("ensureEventSource(%s) after Stop: err = %v, want errEventTailersStopped", tc.ensureOf, err)
+			}
+			assertNoTailerStarted(t, ambient)
+		})
+	}
+}
+
+// A detached producer's alert bail ends with its tailer, final drain
+// included: closing the run's done signals the tailer, and the bail stays
+// held until the tailer's last alert — its run_health append — is written.
+// The test holds run r's write lock, so the append is pending when done
+// closes.
+func TestADetachedProducersAlertBailOutlivesItsTailersFinalDrain(t *testing.T) {
+	svc, native, dir := newLiveEventsService(t, WithAlerts(AlertSettings{StallTimeout: time.Minute}))
+	ctx := t.Context()
+	if err := seedOriginRun(ctx, native, "r", "A", store.LegacyValueFormat, store.RunStatusRunning, 1); err != nil {
+		t.Fatal(err)
+	}
+	budgetEvent(t, native, "r", "tokens")
+	lock, err := store.AcquireFileLock(filepath.Join(dir, ".run-write-locks", "r"), "test holds run r's write lock")
+	if err != nil {
+		t.Fatalf("hold run r's write lock: %v", err)
+	}
+	var unlockOnce sync.Once
+	unlock := func() {
+		unlockOnce.Do(func() {
+			if err := lock.Unlock(); err != nil {
+				t.Errorf("release run r's write lock: %v", err)
+			}
+		})
+	}
+	// Registered after the service's own Stop cleanup, so it runs first.
+	t.Cleanup(unlock)
+
+	ambient := ownedFrames(t, eventTailerFrame, tailerForwardFrame)
+	done := make(chan struct{})
+	startObservedEventSource(svc, "r", done, store.TeamBlind(context.Background()))
+	if blocked := without(awaitFrames(t, 10*time.Second, ambient, eventTailerFrame, runLockRetryFrame), ambient); len(blocked) == 0 {
+		t.Fatalf("premise: no events tailer is blocked in run r's run_health append\n%s", goroutinetest.Dump())
+	}
+	if _, held := svc.alertManager.Observation("r"); !held {
+		t.Fatal("premise: the producer holds no alert bail for run r")
+	}
+
+	close(done)
+	// The tailer's append is pending for as long as the test holds the
+	// lock: a bail released in that window was released before the
+	// tailer's final drain.
+	window := time.Now().Add(time.Second)
+	for time.Now().Before(window) {
+		if _, held := svc.alertManager.Observation("r"); !held {
+			t.Fatalf("the producer's alert bail was released while its tailer's run_health append was still pending\n%s", goroutinetest.Dump())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	unlock()
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		if _, held := svc.alertManager.Observation("r"); !held {
+			break
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatalf("the producer's alert bail outlived its ended tailer\n%s", goroutinetest.Dump())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	evs, err := native.LoadEvents(store.WithoutTenantFilter(context.Background()), "r")
+	if err != nil {
+		t.Fatalf("LoadEvents: %v", err)
+	}
+	health := 0
+	for _, ev := range evs {
+		if ev.Type == store.EventRunHealth {
+			health++
+		}
+	}
+	if health != 1 {
+		t.Fatalf("run_health rows when the bail was released = %d, want the budget alert's one", health)
 	}
 }
 
