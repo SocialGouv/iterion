@@ -297,7 +297,15 @@ func (w *ypWorld) node(id string, vars, inputs map[string]any) map[string]any {
 	c.Env = append(gittest.Env(), "__ITERION_SECRET_forge_publish_token__="+tok)
 	var stdout, stderr strings.Builder
 	c.Stdout, c.Stderr = &stdout, &stderr
-	if err := c.Run(); err != nil {
+	err := c.Run()
+	// The node's process is over; the handler that served it may not be. A
+	// hijacked dismissal closes the connection from inside serve, so the
+	// process ends before that goroutine releases w.mu. Taking the lock here
+	// orders what the handlers accessed under it before the next field the
+	// test writes: the test writes the world's fields with no lock.
+	w.mu.Lock()
+	w.mu.Unlock() //nolint:staticcheck // an empty critical section is the barrier
+	if err != nil {
 		w.t.Fatalf("node %s failed: %v\nstderr: %s", id, err, stderr.String())
 	}
 	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
