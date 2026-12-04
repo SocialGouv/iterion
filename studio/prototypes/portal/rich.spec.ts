@@ -150,3 +150,20 @@ test("édition de composition JSON sans nouvelle registry et refus sans effet", 
   await expect(page.getByRole("heading", { name: "Configuration éditoriale", exact: true })).toBeVisible();
   await expect(page.getByText("Journal des commandes (0)", { exact: true })).toBeVisible();
 });
+test("une erreur de rendu de spec reste réparable sans perdre le brouillon", async ({ page }) => {
+  await page.goto("/?suite=rich&variant=json");
+  await page.getByLabel("Nom du bot", { exact: true }).fill("Brouillon à préserver");
+  await page.getByText("Explorer la composition JSON", { exact: true }).click();
+  const editor = page.getByLabel("Spécification JSON", { exact: true });
+  const original = await editor.inputValue();
+  const malformed = JSON.parse(original);
+  malformed.elements["mission-fields"].repeat = { statePath: "/draft/name" };
+  await editor.fill(JSON.stringify(malformed));
+  await page.getByRole("button", { name: "Appliquer la composition", exact: true }).click();
+  await expect(page.getByLabel("Nom du bot", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Diffusion du rapport", exact: true })).toBeVisible();
+  await expect(editor).toBeVisible();
+  await editor.fill(original);
+  await page.getByRole("button", { name: "Appliquer la composition", exact: true }).click();
+  await expect(page.getByLabel("Nom du bot", { exact: true })).toHaveValue("Brouillon à préserver");
+});

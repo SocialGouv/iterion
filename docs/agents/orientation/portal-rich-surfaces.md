@@ -102,8 +102,8 @@ Ce surcoût inclut aussi l’éditeur de spec et sa validation : ce n’est pas 
 poids pur de la bibliothèque, ni une latence CPU ou réseau. Les lignes
 non vides, parfois longues, ne servent pas à conclure sur l’effort.
 
-`prototype:portal:check` exécute le typecheck, le lint et **29 tests** : les
-16 du premier lot, 11 parcours riches navigateur et 2 tests de contrats
+`prototype:portal:check` exécute le typecheck, le lint et **30 tests** : les
+16 du premier lot, 12 parcours riches navigateur et 2 tests de contrats
 modèle/spec. Les captures des deux pages sont dans les résultats Playwright.
 La revue locale a confronté ces preuves et leurs limites ; le résultat du
 gate global est consigné séparément dans la PR.
@@ -118,6 +118,13 @@ ou héritées, cycles, watchers et chaînages de commandes. Les graphes acycliqu
 avec références partagées restent admis. La revue a fait rougir deux cas :
 référence `constructor`, puis liste `request → confirm` sur un clic. Les
 correctifs ont été retestés. `catalog.validate` seul ne prouve pas ce contrat.
+
+Une spec structurellement valide peut encore provoquer une erreur de rendu
+(par exemple répéter une chaîne au lieu d’un tableau). json-render contient
+déjà cette erreur au composant concerné : ce bloc disparaît, sans alerte
+visible par défaut, mais le reste de la page et l’éditeur restent accessibles.
+Le test répare la spec et retrouve le brouillon intact grâce à la récupération
+native de la bibliothèque. Aucun second mécanisme de récupération n’a été ajouté.
 
 ## Limites et prochaine intégration utile
 
