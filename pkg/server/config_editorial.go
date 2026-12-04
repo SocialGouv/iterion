@@ -26,6 +26,7 @@ import (
 var editorialAssistantSource string
 
 const editorialAssistantBot = "config-editorial-assistant"
+const editorialAssistantWorkflow = "config_editorial_assistant"
 
 type editorialInput struct {
 	Operation string `json:"operation"`
@@ -161,8 +162,10 @@ func (s *Server) handleEditorialList(w http.ResponseWriter, r *http.Request) {
 	}
 	// The existing listing discovers IDs only. Every turn is freshly observed
 	// below, under its data binding, before its provenance or payload is used.
-	records, err := s.runs.ListCtx(ctx, runview.ListFilter{Limit: limit, Match: func(run *store.Run) bool {
-		return run != nil && run.TenantID == sh.TenantID && run.OwnerID == caller.UserID && run.BotID == editorialAssistantBot && run.Inputs["share_id"] == sh.ID && run.Inputs["scope_digest"] == editorialScope(sh)
+	// Push the fixed workflow to indexed stores before the Go-only grant filter.
+	scope := editorialScope(sh)
+	records, err := s.runs.ListCtx(ctx, runview.ListFilter{Limit: limit, Workflow: editorialAssistantWorkflow, Match: func(run *store.Run) bool {
+		return run != nil && run.TenantID == sh.TenantID && run.OwnerID == caller.UserID && run.BotID == editorialAssistantBot && run.Inputs["share_id"] == sh.ID && run.Inputs["scope_digest"] == scope
 	}})
 	if err != nil {
 		httpError(w, 503, "conversation unavailable")

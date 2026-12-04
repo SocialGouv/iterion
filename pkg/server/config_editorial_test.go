@@ -30,12 +30,28 @@ type editorialTestPublisher struct {
 	calls int
 }
 
+// Capture the indexed store boundary through the real HTTP route. The empty
+// window represents a team with no assistant runs, even if it has other bots.
+type editorialWindowProbe struct {
+	store.RunStore
+	window store.RunWindow
+	tenant string
+}
+
+func (p *editorialWindowProbe) Unwrap() store.RunStore { return p.RunStore }
+
+func (p *editorialWindowProbe) ListRunWindow(ctx context.Context, w store.RunWindow) ([]*store.Run, []store.SkippedRun, error) {
+	p.window = w
+	p.tenant, _ = store.TenantFromContext(ctx)
+	return nil, nil, nil
+}
+
 func (p *editorialTestPublisher) SubmitLaunch(ctx context.Context, id string, spec runview.LaunchSpec, wf *ir.Workflow, _ *runview.CompiledSource) (runview.LaunchSubmission, error) {
 	p.calls++
 	if wf.Permission != "deny" || len(wf.PermissionAllow) != 0 || wf.AutoMemory != "off" || spec.AmbientContext != "none" || spec.RepoURL != "" || spec.ProjectPath != "" || spec.Permission != "deny" {
 		p.t.Fatal("assistant isolation lost")
 	}
-	if spec.Source != editorialAssistantSource || len(wf.Nodes) != 3 || wf.Nodes["editorial"] == nil || wf.Nodes["done"] == nil {
+	if spec.Source != editorialAssistantSource || wf.Name != editorialAssistantWorkflow || len(wf.Nodes) != 3 || wf.Nodes["editorial"] == nil || wf.Nodes["done"] == nil {
 		p.t.Fatal("not the sealed single-agent program")
 	}
 	inputs := map[string]any{}
@@ -116,6 +132,14 @@ func TestEditorialConversationHTTP(t *testing.T) {
 	}
 	call("POST", "/api/auth/login", map[string]string{"email": "editorial@example.test", "password": "editorial-test-password-9"}, 200)
 	const base = "/api/teams/t1/config-editor/shares/vigie/editorial"
+	indexed := &editorialWindowProbe{RunStore: rs}
+	scanService := s.runs
+	s.runs = newTestRunviewService(t, "", runview.WithStore(indexed))
+	call("GET", base, nil, 200)
+	if indexed.window.Workflow != editorialAssistantWorkflow || indexed.tenant != "t1" {
+		t.Fatalf("indexed listing must narrow before loading: workflow=%q tenant=%q", indexed.window.Workflow, indexed.tenant)
+	}
+	s.runs = scanService
 	current, _ := file.read()
 	request := editorialInput{Operation: "propose", SHA: current.SHA, Draft: "Initiale", Message: "Plus concret", RequestID: "request-0001"}
 	launch := func(input editorialInput) string {

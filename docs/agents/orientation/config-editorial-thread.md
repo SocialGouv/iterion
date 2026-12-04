@@ -63,6 +63,13 @@ anciens tours indisponibles dans ce fil, sans supprimer les runs de la console
 opérateur. La compatibilité d’historique entre versions reste à traiter avant
 une généralisation du parcours.
 
+La lecture demande le workflow fixe de l’assistant à l’index cloud avant le
+filtre compte/partage en mémoire ; elle ne charge pas les autres workflows de
+l’équipe à chaque rafraîchissement. L’historique de ce workflow reste chargé
+avant le filtre compte/partage et la limite de 50. Le store filesystem conserve
+son scan de métadonnées existant : ce pilote ne garantit pas un coût constant sur une
+installation locale contenant beaucoup de runs.
+
 En local, la création du run conserve maintenant l’équipe, le propriétaire et
 le BotID, comme en cloud. Une exécution inline en attente conserve aussi son
 programme, ses overrides et son routage/financement à travers un redémarrage.
@@ -104,8 +111,9 @@ utilisateur n'a encore été mesuré.
 - `editorialThread.test.tsx` : API à cookies, parcours, satellites, reprise,
   approbation unique, aperçu invalidé, conflit et révocation.
 - `configEditorJson.test.tsx` garde la couverture de l'éditeur antérieur.
-- Revue du plan de même famille ; revue inter-familles indisponible dans cette
-  session. Les preuves supplémentaires et résiduels sont consignés dans la PR.
+- Revue du plan de même famille ; revue de plan inter-familles indisponible.
+  La revue distante du code par Revi (Claude) complète la boucle locale.
+  Les preuves supplémentaires et résiduels sont consignés dans la PR.
 
 ### Qualification avec un modèle réel
 
