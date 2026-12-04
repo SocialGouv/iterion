@@ -1,22 +1,27 @@
 import type { ExecutionState, RunAttempt, RunEvent, RunSummary, WireWorkflow } from "@/api/runs";
 import { buildExecutionsAt } from "./snapshotReducer";
 
-// WHOLE_RUN selects every attempt: one run, one story (ADR-184). It is the
-// run view's default; its workflow is the latest attempt's, and its metrics
-// total the whole run. null selects the latest attempt alone.
+// WHOLE_RUN is the run view's default (ADR-184, point 2): the totals — cost,
+// tokens, duration — cover every attempt. The conversation, the workflow and
+// the executions stay the latest attempt's: a conversation is one attempt's,
+// with one workflow and one set of message identities. null selects the
+// latest attempt alone, with its own totals.
 export const WHOLE_RUN = "all";
+
+type AttemptScope = ReturnType<typeof scopeOneAttempt>;
 
 // A boundary belongs to the attempt it opens. Sequence wins over timestamps,
 // including two resumes inside one millisecond. Legacy streams still have
 // boundaries even though their historical source cannot be reconstructed.
-export function scopeAttempt(events: RunEvent[], attempts: RunAttempt[], selectedID: string | null) {
+export function scopeAttempt(events: RunEvent[], attempts: RunAttempt[], selectedID: string | null): AttemptScope {
   if (selectedID === WHOLE_RUN) {
-    return { attempt: attempts[attempts.length - 1], events, startSeq: undefined as number | undefined,
-      endSeq: undefined as number | undefined, start: undefined as string | undefined, end: undefined as string | undefined,
-      // The key follows the newest attempt: its workflow (labels, canvas) is
-      // refetched when a resume opens one, which may run a new source.
-      isCurrent: true, whole: true, key: `${WHOLE_RUN}:${attempts[attempts.length - 1]?.id ?? ""}` };
+    const latest = scopeOneAttempt(events, attempts, null);
+    return { ...latest, whole: true, allEvents: events, key: `${WHOLE_RUN}:${latest.attempt?.id ?? ""}` };
   }
+  return scopeOneAttempt(events, attempts, selectedID);
+}
+
+function scopeOneAttempt(events: RunEvent[], attempts: RunAttempt[], selectedID: string | null) {
   const attempt = attempts.find((a) => a.id === selectedID) ?? attempts[attempts.length - 1];
   const index = attempt ? attempts.indexOf(attempt) : -1;
   const next = index >= 0 ? attempts[index + 1] : undefined;
@@ -35,7 +40,7 @@ export function scopeAttempt(events: RunEvent[], attempts: RunAttempt[], selecte
     (endSeq !== undefined ? e.seq < endSeq : !end || compareInstants(e.timestamp, end) < 0),
   );
   return { attempt, events: scoped, startSeq, endSeq, start, end,
-    isCurrent: !next, whole: false, key: attempt?.id ?? `legacy:${startSeq ?? -1}` };
+    isCurrent: !next, whole: false, allEvents: null as RunEvent[] | null, key: attempt?.id ?? `legacy:${startSeq ?? -1}` };
 }
 
 export function attemptExecutions(scope: ReturnType<typeof scopeAttempt>, live: Map<string, ExecutionState>): Map<string, ExecutionState> {

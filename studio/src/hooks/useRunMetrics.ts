@@ -57,9 +57,11 @@ export interface RunMetrics extends EventDrivenMetrics {
 }
 
 export function useEventDrivenMetrics(): EventDrivenMetrics {
-  const { events, executionsById } = useRunAttempt();
+  const { events, allEvents, executionsById } = useRunAttempt();
+  // The whole run (ADR-184): cost and tokens total every attempt.
+  const scoped = allEvents ?? events;
 
-  return useMemo(() => computeEventDrivenMetrics(events, executionsById), [events, executionsById]);
+  return useMemo(() => computeEventDrivenMetrics(scoped, executionsById), [scoped, events, executionsById]);
 }
 
 export function computeEventDrivenMetrics(events: RunEvent[], executionsById: Map<string, ExecutionState>): EventDrivenMetrics {
@@ -191,9 +193,12 @@ export function useRunMetrics(nowMs: number): RunMetrics {
       // The whole run (ADR-184): the engine's active clock is cumulative over
       // every attempt, so its latest sample is the run's total, extrapolated
       // while the run is running.
+      // Every attempt's events: the clock is cumulative, so its latest
+      // sample anywhere in the run is the run's.
+      const all = scope.allEvents ?? scope.events;
       let clock: (typeof scope.events)[number] | undefined;
-      for (let i = scope.events.length - 1; i >= 0; i--) {
-        if ((scope.events[i]?.active_ms ?? 0) > 0) { clock = scope.events[i]; break; }
+      for (let i = all.length - 1; i >= 0; i--) {
+        if ((all[i]?.active_ms ?? 0) > 0) { clock = all[i]; break; }
       }
       const running = snapshot?.run.status === "running";
       let total = Math.max(base, clock?.active_ms ?? 0);
@@ -201,7 +206,7 @@ export function useRunMetrics(nowMs: number): RunMetrics {
       // The header's anchor counts only when it postdates the last pause or
       // resume: an older snapshot would count the pause as active time.
       let lastGapMs = -Infinity;
-      for (const e of scope.events) {
+      for (const e of all) {
         if (e.type === "run_paused" || e.type === "run_resumed") lastGapMs = Math.max(lastGapMs, Date.parse(e.timestamp));
       }
       if (running && anchorMs !== null && anchorMs >= lastGapMs) total = Math.max(total, base + Math.max(0, nowMs - anchorMs));

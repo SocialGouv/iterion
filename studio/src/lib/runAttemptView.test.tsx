@@ -119,3 +119,27 @@ it("never counts a pause through a stale header anchor", () => {
   const { result } = renderHook(() => useRunMetrics(Date.parse(iso(3610000))));
   expect(result.current.durationMs).toBeLessThan(60000);
 });
+
+// ADR-184 point 2: the run view's cost and tokens total every attempt by
+// default; one attempt selected, they are that attempt's. Mutation: total
+// the latest attempt's events only, and the whole run reads cost 2.
+it("totals cost and tokens over every attempt by default", async () => {
+  const first = { id: "a", started_at: iso(0) } as RunAttempt;
+  const second = { id: "b", started_at: iso(100000) } as RunAttempt;
+  const meter = (seq: number, type: string, node_id: string, data: Record<string, unknown>, at: number) =>
+    ({ run_id: "r", seq, type, node_id, timestamp: iso(at), data }) as RunEvent;
+  runStore.getState().applySnapshot(snapshot([first]));
+  runStore.getState().applyEventsBatch([
+    meter(4, "node_finished", "work", { output: { _tokens: 10, _cost_usd: 1 } }, 1000),
+    meter(5, "run_resumed", "", { attempt: second, cause: { kind: "resumed_after_failure" } }, 100000),
+    meter(6, "node_finished", "work", { output: { _tokens: 20, _cost_usd: 2 } }, 101000),
+  ] as RunEvent[]);
+  const whole = renderHook(() => useRunMetrics(Date.parse(iso(105000))));
+  expect(whole.result.current.costUsd).toBe(3);
+  expect(whole.result.current.totalTokens).toBe(30);
+  whole.unmount();
+  runStore.getState().setSelectedAttemptID("a");
+  const one = renderHook(() => useRunMetrics(Date.parse(iso(105000))));
+  expect(one.result.current.costUsd).toBe(1);
+  expect(one.result.current.totalTokens).toBe(10);
+});
