@@ -398,6 +398,8 @@ has been qualified for code review.
 For Pliage/Scaleway, the intended deployment default is DeepSeek v4.1 Flash;
 GLM 5.4 belongs on Z.ai. These are deployment choices, not bot literals.
 `revi-converse/converse_agent` follows the same contract since 0.3.0.
+The [gateway policy example](../../pkg/server/cloudpublisher/testdata/revi_gateway_routing.json)
+covers all roles and supervisors explicitly.
 
 The supervisor ids remain `supervisor:pacer` (alternate pass) and
 `supervisor:pacer_gpt` (primary/glance pass) for existing routing compatibility.

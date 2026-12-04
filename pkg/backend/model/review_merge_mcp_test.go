@@ -72,9 +72,14 @@ func TestReviewPrGPTMergeWithRepositoryMCP(t *testing.T) {
 	if err := tool.RegisterClawBoardTools(reg, &tool.BoardConfig{Store: board, Capabilities: boardops.AllCapabilities()}); err != nil {
 		t.Fatal(err)
 	}
+	overrides, err := ParseModelOverrides([]string{"converge=openai/gpt-6-sol"}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	e := &ClawExecutor{
-		toolRegistry: reg,
-		logger:       iterlog.Nop(),
+		modelOverrides: overrides,
+		toolRegistry:   reg,
+		logger:         iterlog.Nop(),
 		mcpManager: mcp.NewManager(map[string]*mcp.ServerConfig{
 			"repo_probe": {Command: "/not-started"},
 		}, mcp.WithStartPolicy(mcp.StartAllServers)),

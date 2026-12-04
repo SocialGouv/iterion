@@ -167,11 +167,10 @@ func reviSupervisorSpecs(wf *ir.Workflow, view model.RouteView) []supervise.Spec
 	return supervise.SpecsFromWorkflow(wf, view.DecidedVars(), view.Overrides, iterlog.Nop())
 }
 
-// TestReviShippedBots_DefaultLaunchReadsWhatOriginMainRead pins the default
+// TestReviShippedBots_DefaultLaunchInheritsModels pins the default
 // launch — no routing policy, no override row — of both shipped Revi bots,
-// every reader, to the golden generated on origin/main before the routing
-// cells learned their route-scoped and supervisor selectors.
-func TestReviShippedBots_DefaultLaunchReadsWhatOriginMainRead(t *testing.T) {
+// every reader, to the committed model-agnostic default-walk golden.
+func TestReviShippedBots_DefaultLaunchInheritsModels(t *testing.T) {
 	got := map[string]reviWalkSnapshot{}
 	for _, bot := range reviBots {
 		freezeCatalogBotDials(t, bot)
@@ -197,16 +196,25 @@ func TestReviShippedBots_DefaultLaunchReadsWhatOriginMainRead(t *testing.T) {
 	if string(want) != string(raw) {
 		t.Fatalf("the default launch of the shipped Revi bots no longer reads what the golden records — a route change must be a reviewed diff (-update-revi-walk-golden).\n--- want (%s)\n%s\n--- got\n%s", golden, want, raw)
 	}
-	// The golden is a statement about real routes, not an empty file.
-	if w := got["review-pr"].Walk; !slices.Contains(w.Providers, "anthropic") || !slices.Contains(w.Providers, "zai") {
-		t.Fatalf("review-pr's default walk names %v — the golden fixture is not reading the shipped bot", w.Providers)
+	// No authored vendor/model/fallback is smuggled into the neutral default.
+	for _, bot := range reviBots {
+		want := len(reviPrimarySites[bot]) + len(reviRescueAndSupervisorSites[bot])
+		if len(got[bot].CallSites) != want {
+			t.Fatalf("%s: %d call sites, want %d", bot, len(got[bot].CallSites), want)
+		}
+		for _, site := range got[bot].CallSites {
+			if site.Model != "" || site.Kind == model.SiteFallback {
+				t.Errorf("%s/%s imposes a model or rescue: %+v", bot, site.ID, site)
+			}
+		}
 	}
+
 }
 
 // reviGatewayRoutingFixture holds the routing block a product writes on its
 // forge integration (PATCH /api/teams/{id}/forge/repo-bots/{integration_id},
 // `routing`) — or on its team's routing policy — so that every LLM site of
-// the shipped Revi pair, the pacers and the GLM rescues included, runs on
+// the shipped Revi pair, including its pacers, runs on
 // claw against the team's own gateway model. Each node cell fixes the three
 // fields the walk reads (backend, provider, model): the provider cell
 // replaces the slot's own `provider:` hint, so no authored route is read on
@@ -264,11 +272,11 @@ var reviPrimarySites = map[string][]string{
 	"revi-converse": {"converse_agent"},
 }
 
-// reviRescueAndSupervisorSites are each bot's other LLM sites: the GLM
-// rescues and the pacers.
+// reviRescueAndSupervisorSites are each bot's other LLM sites. The neutral
+// defaults retain the pacers but no vendor-specific rescues.
 var reviRescueAndSupervisorSites = map[string][]string{
-	"review-pr":     {"reviewer_alternate#glm", "supervisor:pacer", "supervisor:pacer_gpt"},
-	"revi-converse": {"converse_agent#glm"},
+	"review-pr":     {"supervisor:pacer", "supervisor:pacer_gpt"},
+	"revi-converse": {},
 }
 
 // reviGatewayPolicy is the block above as a launch resolves it at level
@@ -464,9 +472,8 @@ func TestReviShippedBots_AnIntegrationPinBeatsATeamWideStarDefault(t *testing.T)
 	}
 }
 
-// TestReviShippedBots_EveryNodeTheCellsMoveToClawDeclaresItsTools reads, on
-// the bots this repo ships, every site the block moves onto claw from the
-// backend its default launch runs it on. An undeclared `tools:` list means
+// TestReviShippedBots_EveryRoutedClawNodeDeclaresItsTools reads, on
+// the bots this repo ships, every primary site the block routes through claw. An undeclared `tools:` list means
 // the full native toolset on a CLI backend and NO tool on claw (the
 // compiler's claw⇄CLI inversion, C176), so such a node keeps its work only if
 // it declares its list: revi-converse's converse_agent, moved off
@@ -490,7 +497,7 @@ func TestReviShippedBots_AnIntegrationPinBeatsATeamWideStarDefault(t *testing.T)
 // owes the surface too. A node that dodges the judgment anyway is refused
 // by type at the claw backend itself (model's inert-grant refusal) — wired
 // or typed-refused, never silent.
-func TestReviShippedBots_EveryNodeTheCellsMoveToClawDeclaresItsTools(t *testing.T) {
+func TestReviShippedBots_EveryRoutedClawNodeDeclaresItsTools(t *testing.T) {
 	pol := reviGatewayPolicy(t, llmroute.SourceWebhook)
 	for _, bot := range reviBots {
 		t.Run(bot, func(t *testing.T) {
@@ -508,9 +515,6 @@ func TestReviShippedBots_EveryNodeTheCellsMoveToClawDeclaresItsTools(t *testing.
 				written, ok := defaultBackend[s.ID]
 				if !ok {
 					t.Errorf("site %q is read under the cells and not on the default launch: the check cannot tell what it was written for", s.ID)
-					continue
-				}
-				if written == "claw" {
 					continue
 				}
 				judged++
@@ -538,8 +542,8 @@ func TestReviShippedBots_EveryNodeTheCellsMoveToClawDeclaresItsTools(t *testing.
 					t.Errorf("site %q runs on %s by default and on claw under the cells, but its tool_max_steps is %d — claw bounds the loop at %d when the node names no more", s.ID, written, steps, model.DefaultClawToolMaxSteps)
 				}
 			}
-			if judged == 0 {
-				t.Fatal("no site moved onto claw: the check judged nothing")
+			if judged != len(reviPrimarySites[bot]) {
+				t.Fatalf("checked %d claw nodes, want every primary site", judged)
 			}
 		})
 	}

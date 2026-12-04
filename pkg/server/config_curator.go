@@ -23,6 +23,14 @@ func (s *Server) allowCuratorRequest(w http.ResponseWriter, r *http.Request, id 
 	if len(parts) >= 5 && parts[0] == "api" && parts[1] == "teams" && parts[3] == "config-editor" && parts[4] == "shares" {
 		return true
 	}
+	// Account credentials keep their existing derivation and ownership gates.
+	// In particular, do not insert an unrelated team read before PAT minting.
+	if len(parts) >= 3 && parts[0] == "api" && parts[1] == "me" {
+		switch parts[2] {
+		case "tokens", "password", "email", "sessions", "sso", "maintenance":
+			return true
+		}
+	}
 	teamID := id.TeamID
 	if len(parts) >= 3 && parts[0] == "api" && parts[1] == "teams" {
 		teamID = parts[2]

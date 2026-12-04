@@ -148,6 +148,26 @@ func testEditorialConversationHTTP(t *testing.T, role identity.Role) {
 			call("GET", path, nil, 403)
 		}
 		call("GET", "/api/auth/me", nil, 200)
+		// Account credentials do not turn the curator into an operator.
+		var minted struct {
+			Token string `json:"token"`
+		}
+		if err := json.Unmarshal(call("POST", "/api/me/tokens", map[string]any{"name": "curator fixture", "expires_in_days": 1}, 201), &minted); err != nil || minted.Token == "" {
+			t.Fatal("mint curator credential")
+		}
+		for path, want := range map[string]int{"/api/teams/t1/config-editor/shares": 200, "/api/runs": 403, "/api/bots": 403} {
+			req, _ := http.NewRequest("GET", f.srv.URL+path, nil)
+			req.Header.Set("Authorization", "Bearer "+minted.Token)
+			res, err := (&http.Client{}).Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = res.Body.Close()
+			if res.StatusCode != want {
+				t.Fatalf("curator PAT %s: %d want %d", path, res.StatusCode, want)
+			}
+		}
+
 	}
 	const base = "/api/teams/t1/config-editor/shares/vigie/editorial"
 	indexed := &editorialWindowProbe{RunStore: rs}
