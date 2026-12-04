@@ -2,6 +2,7 @@
 
 | Leaf | Read it when |
 |---|---|
+| [portal-rich-surfaces.md](portal-rich-surfaces.md) | Bot configuration and standing-team dashboard: native Studio primitives versus json-render, runtime composition, evolution and proof limits. |
 | [portal-prototype.md](portal-prototype.md) | Native portal P0: executed comparison of Studio components, assistant-ui and json-render, with reuse decisions and proof limits. |
 | [graphify.md](graphify.md) | The operator-local knowledge graph — what it serves, and its measured value for agents (none over grep and the map). |
 

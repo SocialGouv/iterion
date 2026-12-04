@@ -32,3 +32,30 @@ body { background: var(--color-surface-0); color: var(--color-fg-default); font-
 .p0-shell summary { cursor: pointer; padding: 10px 0; }
 .p0-shell li { overflow-wrap: anywhere; padding: 4px 0; }
 @media (max-width: 760px) { .p0-shell { padding: 20px 14px; } .workspace { grid-template-columns: 1fr; } .workspace aside { border-left: 0; padding-left: 0; border-top: 1px solid var(--color-border-subtle); padding-top: 20px; } }
+.rich-shell { max-width: 1280px; }
+.back-link { display: inline-block; margin-top: 14px; color: var(--color-accent-text); }
+.rich-toolbar, .rich-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rich-toolbar { justify-content: space-between; margin: 24px 0 16px; }
+.rich-toolbar [aria-pressed=true] { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.rich-stack { display: grid; gap: 20px; }
+.rich-fields, .rich-filters, .rich-metrics { display: grid; gap: 18px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.rich-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.rich-field { display: grid; align-content: start; gap: 7px; min-width: 0; }
+.rich-field label { font-size: 14px; font-weight: 500; }
+.rich-field small { min-height: 18px; color: var(--color-fg-muted); }
+.rich-field .field-error { color: var(--color-danger-fg); }
+.rich-panel { min-width: 0; }
+.rich-panel p { margin-bottom: 12px; overflow-wrap: anywhere; }
+.rich-panel td p { margin-bottom: 0; }
+.rich-panel table { min-width: 700px; }
+.rich-panel td { vertical-align: middle; }
+.rich-filters { margin-bottom: 18px; }
+.rich-metric { display: grid; gap: 8px; }
+.rich-metric span, .agent-role { color: var(--color-fg-muted); }
+.rich-metric strong { font-size: 28px; font-weight: 600; }
+.agent-role { display: block; font-size: 12px; margin-top: 4px; }
+.rich-feedback { min-height: 50px; padding: 12px 0; }
+.rich-feedback [role=status] { font-size: 13px; color: var(--color-fg-muted); }
+.rich-probes, .spec-editor { border-top: 1px solid var(--color-border-subtle); margin-top: 28px; padding-top: 10px; }
+.spec-editor textarea { width: 100%; font-family: var(--font-mono); margin: 8px 0; }
+@media (max-width: 760px) { .rich-fields, .rich-filters { grid-template-columns: 1fr; } .rich-metrics { gap: 8px; } .rich-metric { padding: 10px; } .rich-metric strong { font-size: 22px; } .rich-metric span { font-size: 12px; } }

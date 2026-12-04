@@ -22,6 +22,7 @@ function App() {
   const [probe, setProbe] = useState(false);
   return <main className="p0-shell">
     <header><span className="eyebrow">iterion / prototype P0</span><h1>Une veille, quatre assemblages</h1><p>Banc UI déterministe · aucun LLM, téléversement serveur ni stockage durable. Le fichier est sélectionné localement ; la synthèse est une fixture.</p></header>
+    <a href="/?suite=rich&variant=json">Explorer les pages de configuration et de suivi d’équipe →</a>
     <nav aria-label="Assemblages">{[ ["native", "Iterion"], ["assistant", "assistant-ui + iterion"], ["json", "iterion + json-render"], ["combined", "assistant-ui + json-render"] ].map(([key, label]) =>
       <a key={key} href={`/?variant=${key}`} aria-current={variant === key ? "page" : undefined}>{label}</a>)}
     </nav>

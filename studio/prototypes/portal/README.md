@@ -1,6 +1,9 @@
 # Portail P0 — banc comparatif
 
 Prototype expérimental pour [#4103](https://github.com/SocialGouv/iterion/issues/4103).
+Le [lot riche](../../../docs/agents/orientation/portal-rich-surfaces.md) ajoute
+une configuration de bot et un tableau d’équipe à `/?suite=rich&variant=json`
+(ou `variant=native`). Le sélecteur conserve les données entre les renderers.
 Le [bilan et la décision](../../../docs/agents/orientation/portal-prototype.md)
 distinguent ce qui est exécuté de ce qui reste à intégrer.
 
@@ -28,6 +31,7 @@ un double de test partagé, **pas** un nouveau harness ou une API de portail.
 devbox run -- corepack pnpm -C studio exec playwright install chromium
 devbox run -- corepack pnpm -C studio prototype:portal:check
 devbox run -- corepack pnpm -C studio prototype:portal:measure
+devbox run -- corepack pnpm -C studio prototype:portal:measure --rich
 ```
 
 `prototype:portal:check` exécute le typecheck propre au prototype, son lint et
@@ -43,7 +47,14 @@ affichage ni des incréments mesurés dans le Studio de production.
 Les dépendances sont épinglées en devDependencies ; aucun import dans
 l’application de production. Pas de proxy API dans le serveur du banc.
 `PORTAL_VARIANT=native|assistant|json|combined` fixe un build à une variante ;
-le mode par défaut `all` sert la comparaison interactive.
+le mode par défaut `all` sert la comparaison interactive. `PORTAL_SURFACE`
+sépare `simple`, `rich` ou `all` ; les mesures fixent ce paramètre pour exclure
+l’autre parcours. Les builds riches utilisent seulement `native` et `json`.
+
+Dans le lot riche : modifier les champs, injecter un conflit, trier les agents,
+demander puis confirmer une action, injecter une mise à jour ou une révocation.
+« Explorer la composition JSON » permet de modifier la présentation à chaud ;
+les données et commandes restent détenues par le même driver de simulation.
 
 ## Limites intentionnelles
 

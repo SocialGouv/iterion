@@ -5,6 +5,10 @@ suite à la [proposition d’epic](https://github.com/SocialGouv/iterion/issues/
 Le [banc et ses commandes](../../../studio/prototypes/portal/README.md) sont
 isolés du point d’entrée de production.
 
+Ce bilan décrit le premier parcours simple (mesures au commit `a90501376`).
+L’[approfondissement sur deux pages riches](portal-rich-surfaces.md) compare
+ensuite la configuration d’un bot et le suivi d’une équipe permanente.
+
 ## Décision proposée
 
 **Réemployer d’abord les composants Studio pour le premier portail.** Le
