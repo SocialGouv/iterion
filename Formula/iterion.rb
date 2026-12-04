@@ -1,28 +1,28 @@
 class Iterion < Formula
   desc "Build, run and orchestrate agentic AI workflows, from readable .bot files"
   homepage "https://github.com/SocialGouv/iterion"
-  version "7.49.0"
+  version "7.50.0"
   license "MIT"
 
   on_macos do
     on_arm do
       url "https://github.com/SocialGouv/iterion/releases/download/v#{version}/iterion-darwin-arm64"
-      sha256 "379d797bbfa639f5bcca72c8e9bb2cb24e5adcc00760006096526b8bf2ab1d77"
+      sha256 "e99828ec40f064dae26ee39b7293d0fbd8113f3f33c2dc84721c907b5f4b6463"
     end
     on_intel do
       url "https://github.com/SocialGouv/iterion/releases/download/v#{version}/iterion-darwin-amd64"
-      sha256 "811f64871f5d16a6486c247704c7d6b015a30ad4e9a248714dea4504d15befdf"
+      sha256 "ae400b899e8c01e26e1d3d0a3d17c6e111dea3f774245fd41e4d441a17fc5b47"
     end
   end
 
   on_linux do
     on_arm do
       url "https://github.com/SocialGouv/iterion/releases/download/v#{version}/iterion-linux-arm64"
-      sha256 "0a950906cd39a6de4b2a5b2daf8b2749199a07f1c36dabf85e829cf68f012320"
+      sha256 "608260f2a1b56be25901f9b74e73d5e05318cf4d70162f5f7b64dfd3a24eb896"
     end
     on_intel do
       url "https://github.com/SocialGouv/iterion/releases/download/v#{version}/iterion-linux-amd64"
-      sha256 "fdda3be1c6098b8c7fba906ca230d0ce7ebd67cd4a704ab42c8d1a7ad4f715d2"
+      sha256 "e8090368037057661ea23a892b9cd7f47f916cb94370e35dc785ff4c95c7af2d"
     end
   end
 
