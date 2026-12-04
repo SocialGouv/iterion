@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 
@@ -84,5 +85,124 @@ func TestCuratorNavigationWithoutOrgMembership(t *testing.T) {
 	memberships, err := s.authStore().ListOrgMembershipsByUser(ctx, id.UserID)
 	if err != nil || len(memberships) != 0 {
 		t.Fatal("navigation must not create org membership")
+	}
+}
+
+func TestCuratorOrgAdminRunReads(t *testing.T) {
+	s, _ := newRunScopeServer(t)
+	id := caller("u-orgadmin", "tenant-A")
+	id.Role = identity.RoleConfigCurator
+	before, _, _ := scoped(t, s, "GET", "/api/runs/run-1", id)
+	if before != 200 {
+		t.Fatalf("before curator grant: %d", before)
+	}
+	if err := s.authStore().UpsertMembership(context.Background(), identity.Membership{UserID: id.UserID, TeamID: "tenant-A", Role: identity.RoleConfigCurator}); err != nil {
+		t.Fatal(err)
+	}
+	after, _, _ := scoped(t, s, "GET", "/api/runs/run-1", id)
+	t.Logf("independent org-admin before curator grant=%d after=%d", before, after)
+	if after != 200 {
+		t.Fatalf("curator grant removed independent org-admin run-read permission: %d", after)
+	}
+}
+
+func TestCuratorByIDBoundaries(t *testing.T) {
+	for _, orgAdmin := range []bool{false, true} {
+		s, _ := newRunScopeServer(t)
+		user := "u-member-a"
+		if orgAdmin {
+			user = "u-orgadmin"
+		}
+		if err := s.authStore().UpsertMembership(context.Background(), identity.Membership{UserID: user, TeamID: "tenant-A", Role: identity.RoleConfigCurator}); err != nil {
+			t.Fatal(err)
+		}
+		id := caller(user, "tenant-A")
+		id.Role = identity.RoleConfigCurator
+		code, _, _ := scoped(t, s, "GET", "/api/runs/run-1", id)
+		want := 404
+		if orgAdmin {
+			want = 200
+		}
+		if code != want {
+			t.Errorf("orgAdmin=%v got %d want %d", orgAdmin, code, want)
+		}
+		// Even an independently authorized reader must not gain mutations.
+		code, _, _ = scoped(t, s, "POST", "/api/runs/run-1/cancel", id)
+		if code == 200 {
+			t.Fatal("curator read lineage unexpectedly mutates run")
+		}
+		id.TeamPin = "tenant-B"
+		code, _, _ = scoped(t, s, "GET", "/api/runs/run-1", id)
+		if code != 404 {
+			t.Fatalf("cross-team pin bypass: %d", code)
+		}
+	}
+}
+
+func TestCuratorOrgAdminHTTP(t *testing.T) {
+	s, _ := newRunScopeServer(t)
+	ts := fullStack(t, s)
+	id := caller("u-orgadmin", "tenant-A")
+	id.Role = identity.RoleAdmin
+	tok, _, err := s.signer.IssueAccess(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func() int {
+		req, _ := http.NewRequest("GET", ts.URL+"/api/runs/run-1", nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		return res.StatusCode
+	}
+	before := get()
+	if before != 200 {
+		t.Fatalf("before=%d", before)
+	}
+	if err = s.authStore().UpsertMembership(context.Background(), identity.Membership{UserID: id.UserID, TeamID: "tenant-A", Role: identity.RoleConfigCurator}); err != nil {
+		t.Fatal(err)
+	}
+	after := get()
+	t.Logf("HTTP GET /api/runs/run-1 before=%d after=%d", before, after)
+	if after != 200 {
+		t.Fatalf("independent org-admin lost run read: %d", after)
+	}
+}
+
+func TestCuratorOrgSharedDoesNotGrantRunRead(t *testing.T) {
+	s, _ := newRunScopeServer(t)
+	ctx := context.Background()
+	org := identity.RunVisibilityOrg
+	if _, err := s.authStore().PatchTeam(ctx, "tenant-A", identity.TeamPatch{RunVisibility: &org}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.authStore().UpsertMembership(ctx, identity.Membership{UserID: "u-member-a", TeamID: "tenant-A", Role: identity.RoleConfigCurator}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.authStore().UpsertOrgMembership(ctx, identity.OrgMembership{UserID: "u-member-a", OrgID: "org-1", Role: identity.OrgRoleMember}); err != nil {
+		t.Fatal(err)
+	}
+	id := caller("u-member-a", "tenant-A")
+	id.Role = identity.RoleConfigCurator
+	if code, _, _ := scoped(t, s, "GET", "/api/runs/run-1", id); code != 404 {
+		t.Fatalf("curator org-member rides org-shared: %d", code)
+	}
+	// The independent grant is read live and loses its reach when downgraded.
+	if err := s.authStore().UpsertMembership(ctx, identity.Membership{UserID: "u-orgadmin", TeamID: "tenant-A", Role: identity.RoleConfigCurator}); err != nil {
+		t.Fatal(err)
+	}
+	id = caller("u-orgadmin", "tenant-A")
+	id.Role = identity.RoleConfigCurator
+	if code, _, _ := scoped(t, s, "GET", "/api/runs/run-1", id); code != 200 {
+		t.Fatalf("org-admin read refused: %d", code)
+	}
+	if err := s.authStore().UpsertOrgMembership(ctx, identity.OrgMembership{UserID: "u-orgadmin", OrgID: "org-1", Role: identity.OrgRoleMember}); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := scoped(t, s, "GET", "/api/runs/run-1", id); code != 404 {
+		t.Fatalf("downgraded curator still reads: %d", code)
 	}
 }

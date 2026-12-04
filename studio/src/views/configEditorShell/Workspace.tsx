@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocation, useSearch } from "wouter";
 
 import { errorMessage } from "@/lib/errorHints";
@@ -33,32 +33,27 @@ export function Workspace({
 
   const [shares, setShares] = useState<EditorShare[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
     setError(null);
-    try {
-      const list = await listEditorShares(teamID);
+    listEditorShares(teamID).then(list => {
+      if (cancelled) return;
       setShares(list);
-      // Auto-select the first share so the editor isn't an empty right pane.
-      setSelectedId((cur) => shareParam ?? cur ?? list.find(s => s.bot_id === initialQuery)?.id ?? list[0]?.id ?? null);
-      // Surface the bot-declared editor branding to the shell header — only
-      // when all shares are one bot; a multi-bot team gets the generic shell
-      // title (the per-bot branding then lives in the group headers).
-      const oneBot = new Set(list.map((s) => s.bot_id)).size <= 1;
+      const oneBot = new Set(list.map(s => s.bot_id)).size <= 1;
       onBranding?.({
         title: oneBot ? list[0]?.editor_title : undefined,
         description: oneBot ? list[0]?.editor_description : undefined,
       });
-    } catch (err) {
+    }).catch(err => {
+      if (cancelled) return;
       setShares([]);
       setError(errorMessage(err));
-    }
-  }, [teamID, onBranding, initialQuery, shareParam]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+    });
+    return () => { cancelled = true; };
+  }, [teamID, onBranding, retry]);
+  // The URL owns selection; a late list response cannot navigate the editor.
+  const selectedId = shareParam ?? shares?.find(s => s.bot_id === initialQuery)?.id ?? shares?.[0]?.id ?? null;
 
   if (shares === null && !error) {
     return (
@@ -127,7 +122,7 @@ export function Workspace({
         <InlineBanner tone="danger" layout="inline" title="Couldn't load config-shares">
           {error}
           <div className="mt-2">
-            <Button variant="secondary" size="sm" onClick={() => void load()}>
+            <Button variant="secondary" size="sm" onClick={() => setRetry(value => value + 1)}>
               Try again
             </Button>
           </div>
@@ -147,7 +142,6 @@ export function Workspace({
             shares={shares}
             selectedId={selectedId}
             onSelect={(id) => {
-              setSelectedId(id);
               const params = new URLSearchParams(search);
               params.set("share", id);
               navigate(`${location}?${params}`);
