@@ -10,229 +10,51 @@
 
 dsl: 2
 
-## THE merge step: one node, on the trunk, whatever the topology ran. It
-## reads `outputs.merge_reviews` — the collector that folds whichever
-## reviewers fired, per role — so a single review and a paired one reach the
-## same merge with no branching. Its route is the catalogue's literal
-## (claw + an `openai/…` model); a deployment that serves this step another
-## way re-targets the node through an llmroute cell (ADR-129/ADR-169), never
-## through a bot var: a `backend:` written as a var stays UNDECIDED to the
-## compiler, which disarms the C176/C177 screens that say what the node may
-## DO (#1389: 92 refusals down to 23).
+## Roles inherit their model from Iterion routing. An absent model uses
+## the existing Claw resolution; no vendor or paid rescue is imposed here.
+## Configure reviewer, reviewer_glance, reviewer_alternate and converge in
+## the team/bot/integration routing policy. The glance tier still lowers
+## effort; a cheaper model is an optional routing choice.
 agent converge:
-  ## Convergence consumes the reviewers' outputs, not repository services.
-  ## Inheriting a repo's MCP set also makes claw reject the host board
-  ## tools below as inactive. Keep the capability-granted board surface
-  ## and file tools without starting unrelated repository MCP servers.
   mcp:
     inherit: false
-  ## The merge model this bundle documents. Backend, model and provider
-  ## decide one route and move TOGETHER: a routing cell that re-targets
-  ## this node names all three, or the slot lands somewhere nobody chose.
-  model: "openai/gpt-6-sol"
-  ## Explicit pin: an `openai/…` id only resolves via claw (the
-  ## auto-resolver would send it to claude_code, which does not know the
-  ## prefix, and the schema validator fails).
   backend: "claw"
-  ## No `provider:` hint, like the reviewer: on claw the model's `openai/`
-  ## prefix IS the route, while a hint would describe an Anthropic route
-  ## this node does not take to the credential walk and to the wire-reach
-  ## check (model.AnthropicWireRoutes).
   output: emit_output
-  ## The hand-off reads a publication by NODE id (manifest
-  ## `fallback_nodes`), so the name is this bundle's own alias for the
-  ## merged set.
   publish: review_findings
   system: emit_system
   user: emit_user
-  ## The node's WHOLE surface on claw (#3283 S9): `read_file` loads the
-  ## iterion-board
-  ## skill, `write_file` writes the report under `report_path` (it creates
-  ## parent dirs), `glob` is how claw lists a directory. The board tools
-  ## ride the capability append on top, under the `mcp__iterion_board__`
-  ## names the prompt calls.
   tools: [read_file, write_file, glob]
-  ## The same three, and reached here only because the `tools:` list above
-  ## is non-empty: the board MCP append is gated on an
-  ## already-restricted surface (model.assembleEffectiveTools), so on claw
-  ## the capability without the list would grant nothing.
   capabilities: [board.read, board.create, board.label]
-  ## claw bounds a declared tool loop at 5 steps when the node names no
-  ## number (claw_backend), while the audit tier lets this step file 40
-  ## board issues before it writes the report: at the default the merge
-  ## would stop mid-publication.
   tool_max_steps: 60
-  ## The published run table prints the effort this node was dispatched at
-  ## (its `_reasoning_effort_applied`, carried through pr_gate), so a
-  ## routing cell over the merge step shows as what it is.
   reasoning_effort: medium
-  ## One firing, after both reviewer branches have settled.
   await: wait_all
-  ## No rescue route, like the reviewer: a GLM route belongs to
-  ## claude_code (it carries a `provider:` hint, which claw reads nowhere),
-  ## and a deployment without a usable OpenAI route re-targets the node
-  ## with a routing cell instead.
 
 judge reviewer_alternate:
-  ## No ambient MCP (#3283 S6): the platform's plugin servers ride every
-  ## tooled node by doctrine, ~20k tokens of schemas per request that none
-  ## of this node's steps ever calls (measured 2026-11-13: $0.19-0.44 a run,
-  ## zero mcp_* calls). The declared `tools:` list below is already the
-  ## whole surface on claw; the opt-out keeps it that way on every route.
   mcp:
     inherit: false
-  model: "claude-opus-5-5"
-  backend: "claude_code"
-  ## The `anthropic` hint is LOAD-BEARING, not decorative: the wire's
-  ## credential order (secrets.AnthropicWireSlotOrder) puts facade keys
-  ## (zai, moonshot) FIRST, and a z.ai key takes the wire as the run's
-  ## DEFAULT whenever the forfait is skipped — the publisher skips a
-  ## forfait whose window is closed (forfaitWindowClosed: a provider
-  ## refusal, or an operator usage cap, soft or hard) and falls through to
-  ## the next tier. Unpinned, this node would then send
-  ## its claude id to the z.ai facade, which ACCEPTS it and serves GLM in
-  ## silence, under the claude label, with the GLM route below never
-  ## firing. Pinned, the primary spends the sealed Anthropic credential,
-  ## else the runner's ambient Anthropic auth, else fails "Not logged in"
-  ## and the route takes it, stamped `_fallback_used` and `glm-5.4`.
-  ## The hint forces Anthropic-direct: the anthropic key if sealed, else
-  ## the claude_code forfait — skipping the facade branches entirely
-  ## (selectedAnthropicCredEnvForCLI). An operator who wants the slot on
-  ## z.ai deliberately writes a routing cell (`provider: zai`), without
-  ## re-releasing the bot.
-  provider: "anthropic"
+  backend: "claw"
   output: review_output
   system: review_system
   user: review_user_claude
-  ## `readonly:` is a SCHEDULING declaration — the node mutates no
-  ## workspace file, which is what lets a paired run fan both reviewers onto one
-  ## worktree — and a tool boundary, with the lever each backend has:
-  ## codex an OS sandbox, pi a readers-only tool list, claude_code the
-  ## withholding of the file-writing tools whatever this node's `tools:`
-  ## list says (here it declares none at all), plus the pair that moves
-  ## the worktree; claw, opencode and cliagent do not read the flag at
-  ## all, so there the `tools:` list is the only bound. It is not a
-  ## sandbox on claude_code either: the native shell stays, so the
-  ## prompt and the output schema still carry the rest.
-  ## The list is REQUIRED, not decorative: on claw an empty `tools:` list
-  ## is no tools at all — the slot dispatched with tool_count 0, could not
-  ## run one git command, and filled the output schema with a stub whose
-  ## `summary` said "placeholder" while the publish step greened the gate
-  ## (probed live on the vao pool, SocialGouv/iterion#2705). The four read
-  ## tools are the review's whole surface: the diff commands the prompt
-  ## mandates run on `bash`, the rest reads. On claude_code the same list
-  ## costs --disallowedTools and takes Task/WebFetch/Skill off this node —
-  ## a price the list carries on the CLI routes, and one a
-  ## reviewer that must read a diff pays gladly.
   tools: [bash, read_file, glob, grep]
-  ## 60, not the primary reviewer's 30: on claude_code this bound is NEW (the slot
-  ## shipped uncapped) and the miss path is a soft stop — a truncated but
-  ## valid review. Headroom until a live turn count says otherwise.
   tool_max_steps: 60
   reasoning_effort: high
   readonly: true
-  fallbacks:
-    ## GLM, the claude family's other server, when the Anthropic route
-    ## pinned above cannot serve. Without it the operator's only recourse
-    ## was to point the GPT slot's model at GLM — spending the
-    ## cross-family check to buy capacity, on the bot whose product IS
-    ## that check.
-    ##
-    ## No `backend:` on purpose: the route stays on claude_code, which is
-    ## the ONE backend that honours a provider hint
-    ## (providerFallbackEligible). `provider: zai` then forces the z.ai
-    ## facade — ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN from the run's
-    ## zai credential — even when Anthropic credentials are present.
-    ## Routing this to claw instead would read the hint nowhere, resolve
-    ## `anthropic/…` back to the credential that just failed, and cross a
-    ## backend boundary that costs this node an explicit tools: list —
-    ## which on claude_code is NOT inert, it installs --disallowedTools
-    ## and takes Task/WebFetch/Skill off the PRIMARY path. The hint keeps
-    ## the whole thing on one backend. (claw DOES reach GLM its own way —
-    ## model `anthropic/glm-5.4`, provider read from the spec prefix, as
-    ## the bundle README documents — that is just not this route.)
-    ##
-    ## What each trigger is FOR — the primary is forced Anthropic-direct,
-    ## so every one of these is a failure OF THAT ROUTE (a sealed z.ai
-    ## key plays no part in it):
-    ##   usage_window — the forfait's usage window is spent. The
-    ##     production case: the weekly cap diverts the review to GLM
-    ##     instead of parking it.
-    ##   auth        — the Anthropic credential present but rejected or
-    ##     expired: it still takes precedence, so the CLI uses it and
-    ##     401s. Not in the default trigger set, named here on purpose:
-    ##     the shipped default sends auth to a human because re-auth is
-    ##     usually the cure, and parking the review gate while a second
-    ##     credentialed route is DECLARED is the limitation, not the
-    ##     safety. (AuthFailedRecipe still catches what the chain cannot
-    ##     serve — the chain is tried first, not bypassed.) An instance
-    ##     with ONLY a z.ai key lands here too: the forced-Anthropic
-    ##     primary has no Anthropic channel, fails auth, and this route
-    ##     takes it.
-    ##   unavailable — the resolved credential cannot reach the model.
-    ## With NO credential at all the route has none either, and the run
-    ## fails loudly, which is correct.
-    ## Nothing is silent: `_backend`/`_model` name what served and the
-    ## published review's run table carries them.
-    ##
-    ## An account entitled to a different GLM id — or one z.ai renames —
-    ## repoints it with a routing cell on `reviewer_alternate#glm`,
-    ## without re-releasing the bot.
-    glm:
-      model: "glm-5.4"
-      provider: "zai"
-      on: [usage_window, auth, unavailable]
-      metered: true
 
 judge reviewer:
-  ## No ambient MCP (#3283 S6), like the claude reviewer: on this node's
-  ## default claw route the ambient splice would hang ~20k tokens of MCP
-  ## schemas beside the four declared tools — none of them ever called.
   mcp:
     inherit: false
-  model: "openai/gpt-6-astra"
-  ## Explicit backend pin: "openai/gpt-6-astra" only resolves via claw.
-  ## Without it the auto-resolver routes through claude_code, which
-  ## doesn't recognise openai/* models and the schema validator fails.
-  ## An instance points this reviewer at whatever its credentials serve
-  ## with a routing cell, and backend, model AND provider move together,
-  ## or the slot lands on a route nobody chose. The glance tier is its own
-  ## node (reviewer_glance) and takes its own cell, so a remedy writes both:
-  ##   claude family: backend claude_code, model claude-opus-5-5, provider
-  ##     anthropic (without the hint a z.ai key holding the wire answers
-  ##     the claude id with GLM — see reviewer_alternate);
-  ##   GLM: backend claude_code, model glm-5.4, provider zai.
-  ## No `provider:` hint here: on claw the model's `openai/` prefix is the
-  ## route.
   backend: "claw"
   output: review_output
   system: review_system
   user: review_user_gpt
-  ## Read-only toolset only (no write_file / file_edit): the claw
-  ## reviewer can run git + read the workspace but has no structured
-  ## path to edit it.
   tools: [bash, read_file, glob, grep]
   tool_max_steps: 30
   reasoning_effort: high
 
-## GLANCE-TIER reviewers (#685). `reasoning_effort:` takes a level or a
-## quoted `${ENV_VAR:-default}` string, so a `{{vars.x}}` there is a
-## COMPILE error (C027). A node's `model:` is not that shape: routing fields
-## resolve `{{vars.x}}` first and the environment form after, on EVERY
-## backend. These nodes are picked by the SAME `topology` router that
-## already picks the family, never by a new engine branch. Same
-## prompts/schema/read-only posture as their full-strength counterpart,
-## and only topology's edges decide which of the two tiers ever runs.
-## Per-integration since ADR-129: an `overrides` cell's `effort` on the
-## routing policy re-targets this tier's reasoning effort per forge
-## integration, with no bot release and no process-environment dial.
 judge reviewer_glance:
-  ## No ambient MCP, like reviewer (#3283 S6).
   mcp:
     inherit: false
-  model: "openai/gpt-6-luna"
-  ## Same route shape as reviewer (see there), re-targeted by its own
-  ## routing cell.
   backend: "claw"
   output: review_output
   system: review_system
@@ -842,7 +664,7 @@ for f in findings:
     cross = str(f.get('reviewers') or '') == 'both'
     fid = finding_id(f)
     finding_ids.append(fid)
-    header = fid + ' [' + sev + (' / cross-confirmed' if cross else '') + '] ' + str(f.get('title') or '')
+    header = fid + ' [' + sev + (' / agreed by both reviewers' if cross else '') + '] ' + str(f.get('title') or '')
     body = header + nl + nl + str(f.get('detail') or '')
     sketch = str(f.get('suggestion') or '').strip()
     if sketch:
@@ -887,7 +709,7 @@ else:
     else:
         summary = ['**Revi — aucun problème détecté dans le périmètre revu.**']
 if recovered_from_reviewers:
-    summary.extend(['', chr(9888) + ' Revue dégradée : findings récupérés des reviewers ; seuil, limite et accord entre modèles non appliqués.'])
+    summary.extend(['', chr(9888) + ' Revue dégradée : findings récupérés des reviewers ; seuil, limite et accord entre relecteurs non appliqués.'])
 elif findings_parse_failed:
     summary.extend(['', chr(9888) + ' Findings illisibles, aucun repli disponible : gate bloquée. Relancer la revue.'])
 if restored_from_reviewers:
@@ -1079,7 +901,7 @@ if ticket_unverified:
 paired = str(os.environ.get('REVIEW_MODE', '')).strip().lower() == 'paired'
 if paired:
     cross_n = len([f for f in findings if isinstance(f, dict) and str(f.get('reviewers') or '') == 'both'])
-    summary.extend(['Revue à deux relecteurs ; ' + str(cross_n) + ' finding(s) cross-confirmed by both reviewers.', ''])
+    summary.extend(['Revue à deux relecteurs ; ' + str(cross_n) + ' finding(s) reported by both reviewers.', ''])
 else:
     summary.extend(['Revue simple (un seul relecteur).', ''])
 fixer_hint = str(os.environ.get('FIXER_HINT', '')).strip()

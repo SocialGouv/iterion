@@ -1,5 +1,5 @@
 ## ─────────────────────────────────────────────────────────────────
-## review_pr — "Revi", a read-only cross-family code reviewer.
+## review_pr — "Revi", a read-only model-agnostic code reviewer.
 ##
 ## Revi reviews the changes on the current branch and PUBLISHES the
 ## findings — it never edits, fixes, or commits code. That mutation
@@ -28,8 +28,8 @@
 ##     ├─ single, glance tier          -> reviewer_glance (cheaper model)
 ##     └─ paired (review_mode=paired, or audit tier which forces it)
 ##                       -> fan (fan_out_all)
-##                            ├─ reviewer            (claw + openai/*, read-only)
-##                            └─ reviewer_alternate  (claude_code)
+##                            ├─ reviewer            (claw, routed model, read-only)
+##                            └─ reviewer_alternate  (claw, routed second opinion)
 ##   reviewer* -> merge_reviews -> converge    (await: wait_all)
 ##                 board + markdown report
 ##   converge -> pr_gate   (deterministic: was a pr_url given?)
@@ -479,7 +479,7 @@ prompt pacer_policy:
 ## single "wrap up now" steering message the reviewer picks up at its
 ## next turn. It never judges code and never adds findings. Cost is
 ## bounded by design: ≤12 evals per pacer on a 6m cooldown, on the model
-## each declares — so ≤24 over the two coordinators on a cross-family
+## each resolves — so ≤24 over the two coordinators on a paired
 ## review, where both watch sets arm (`review_tier: audit`, or `--var
 ## review_mode=paired`). A window that still exists when spend nears the
 ## wall: with 4 evals on 5m the coordinator refused every wake ("eval
@@ -489,17 +489,11 @@ prompt pacer_policy:
 ## samples (plus budget_warning), so it fires WHILE the review runs —
 ## the cooldown wakes cover pacing between samples.
 ##
-## ONE PACER PER FAMILY (#2467): a supervisor's `model:` is resolved per
-## declaration, so a single pacer watching both reviewers has one route —
-## and on a run whose reviewer is served by another family, that route was
-## the Anthropic wire. Split, each pacer rides the family it watches, and a
-## coordinator evaluates nothing unless one of ITS watched nodes is active
-## (supervise.Coordinator.armed): the other family's pacer spends nothing,
-## which is also what keeps the usage-cap pre-flight from parking the run
-## for it (runner.preflightSupervisors).
+## One pacer per review role. Model selection belongs to deployment routing;
+## gateway routes need explicit supervisor selectors. Node wildcards do not
+## configure these supervisors. Each only evaluates while its watched role runs.
 supervisor pacer:
   watches: [reviewer_alternate]
-  model: "anthropic/claude-opus-5-5"
   system: pacer_policy
   cooldown: "6m"
   max_evals: 12
@@ -509,14 +503,10 @@ supervisor pacer:
   ## and is silent by the time spend nears the real wall.
   monitors: ["cost_gt=32"]
 
-## The same pacer on the GPT family — same policy prompt by name, same
-## cooldown, budget and trigger; only the route differs, and each pacer
-## takes its own routing cell (`review-pr/supervisor:pacer_gpt` here,
-## `review-pr/supervisor:pacer` for the claude one). The model is this
-## bundle's OpenAI supervisor spec, the merge twin's.
+## Primary-review pacer; keep the historical id for stored routing policies.
+## Configure review-pr/supervisor:pacer_gpt independently of the reviewer.
 supervisor pacer_gpt:
   watches: [reviewer]
-  model: "openai/gpt-6-sol"
   system: pacer_policy
   cooldown: "6m"
   max_evals: 12
@@ -627,7 +617,7 @@ workflow review_pr:
   fan -> reviewer
 
   ## Converge on emit (await: wait_all). emit reads outputs.merge_reviews
-  ## (normalised per role, `claude_*` / `gpt_*` by family) directly, so the
+  ## (legacy transport keys: `claude_*` alternate / `gpt_*` primary) directly, so the
   ## edges carry no data mapping.
   reviewer_alternate -> merge_reviews
 

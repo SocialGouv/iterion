@@ -1,7 +1,9 @@
 name: review-pr
 display_name: Revi
 icon: 🔎
-version: 0.12.0
+version: 0.13.0
+## 0.13.0 — model-agnostic roles on claw; inherit deployment routing.
+## No authored provider pin or GLM fallback. See README migration guidance.
 ## 0.11.2 — the merge step reads the reviewers, not the repository:
 ## `emit_system` says its evidence is the reviewers' output, that
 ## `read_file` and `glob` serve the board skill and its own report, and that

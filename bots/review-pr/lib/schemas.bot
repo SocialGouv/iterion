@@ -3,10 +3,10 @@
 dsl: 2
 
 schema review_output:
-  ## family is enum-constrained so a hallucinated third value fails
-  ## structured-output validation (triggering the retry path) instead
-  ## of silently breaking the cross-family agreement signal.
-  family: string [enum: "claude", "gpt"]
+  ## Legacy field name: identifies the review ROLE, never the served vendor.
+  ## Engine telemetry records the actual model. Internal claude_*/gpt_*
+  ## collector fields remain transport aliases for alternate/primary.
+  family: string [enum: "alternate", "primary"]
   ## findings is a free-form JSON array of finding objects (the schema
   ## DSL has no object-array type); the per-object shape is specified
   ## in review_system. emit reads it as JSON.
