@@ -17,7 +17,9 @@ Les opérateurs disposent d'un retour vers le partage exact dans le Studio,
 et l'éditeur de configuration propose l'entrée inverse « Mes veilles ».
 La sélection vient de l'URL : une réponse de liste tardive ne doit pas la
 réécrire ni effacer le brouillon. Une unique équipe éligible reste sélectionnable
-quand l'équipe active n'autorise pas ce parcours.
+quand l'équipe active n'autorise pas ce parcours. Le sélecteur inclut aussi
+les équipes où le rôle est viewer ou member : les choisir ramène au Studio,
+sans lire leurs configurations ni étendre les droits du portail.
 
 Le nouveau rôle **Responsable de veille** (`config_curator`) ouvre ce portail
 à la connexion. Il permet de lire et modifier les configurations partagées

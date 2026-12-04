@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useLocation, useSearch } from "wouter";
 
 import { listEditorShares, type EditorShare } from "@/api/configEditor";
-import { canEditConfigShares, hasOrgRole, useAuth } from "@/auth/AuthContext";
+import { canEditConfigShares, hasOrgRole, hasRole, useAuth } from "@/auth/AuthContext";
 import { BrandWordmark, Button, Card, InlineBanner, Spinner } from "@/components/ui";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { managesTeam } from "@/hooks/useTenantSubject";
@@ -27,13 +27,14 @@ export default function VigiePortal() {
   const [switchError, setSwitchError] = useState<string | null>(null);
   const [switching, setSwitching] = useState(false);
   const eligible = orgs.flatMap(org => org.teams.filter(team => hasOrgRole(org.org_role || null, "admin") || canEditConfigShares(team.role, !!user?.is_super_admin)));
+  const selectable = orgs.flatMap(org => org.teams).filter(team => eligible.some(item => item.team_id === team.team_id) || hasRole(team.role, "viewer"));
   const operator = managesTeam(orgs, !!user?.is_super_admin, activeTeamID ?? "");
   const mismatch = requestedTeam !== activeTeamID;
   async function switchTo(team: string, preserveShare = false) {
     setSwitchError(null); setSwitching(true);
     try {
       await selectTeam(team);
-      navigate(veillePath(team, preserveShare ? shareID ?? undefined : undefined));
+      navigate(eligible.some(item => item.team_id === team) ? veillePath(team, preserveShare ? shareID ?? undefined : undefined) : "/");
     } catch (error) { setSwitchError(errorMessage(error)); }
     finally { setSwitching(false); }
   }
@@ -41,8 +42,8 @@ export default function VigiePortal() {
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle px-4 py-3 sm:px-6">
       <div className="flex items-center gap-3"><BrandWordmark /><span className="text-sm font-medium">Mes veilles</span></div>
       <div className="flex flex-wrap items-center gap-3">
-        {eligible.length > 1 || (eligible.length === 1 && eligible[0]?.team_id !== activeTeamID) ? <label className="text-sm">Équipe <select aria-label="Équipe" disabled={switching} value={eligible.some(team => team.team_id === activeTeamID) ? activeTeamID ?? "" : ""} onChange={event => void switchTo(event.target.value)} className="rounded border border-border-control bg-surface-1 p-2">
-          <option value="" disabled>Choisir une équipe</option>{eligible.map(team => <option key={team.team_id} value={team.team_id}>{team.team_name}</option>)}
+        {selectable.length > 1 || (selectable.length === 1 && selectable[0]?.team_id !== activeTeamID) ? <label className="text-sm">Équipe <select aria-label="Équipe" disabled={switching} value={selectable.some(team => team.team_id === activeTeamID) ? activeTeamID ?? "" : ""} onChange={event => void switchTo(event.target.value)} className="rounded border border-border-control bg-surface-1 p-2">
+          <option value="" disabled>Choisir une équipe</option>{selectable.map(team => <option key={team.team_id} value={team.team_id}>{team.team_name}</option>)}
         </select></label> : <span className="text-sm text-fg-muted">{activeTeam?.team_name}</span>}
         <ThemeToggle /><Button variant="secondary" size="sm" onClick={() => void signOut()}>Se déconnecter</Button>
       </div>

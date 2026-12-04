@@ -102,7 +102,7 @@ it("offers the sole eligible team when the active team cannot edit shares", () =
   window.history.replaceState(null, "", "/veilles");
   render(<VigiePortal />);
   expect(listEditorShares).not.toHaveBeenCalled();
-  expect((screen.getByRole("combobox", { name: "Équipe" }) as HTMLSelectElement).value).toBe("");
+  expect((screen.getByRole("combobox", { name: "Équipe" }) as HTMLSelectElement).value).toBe("t1");
   fireEvent.change(screen.getByRole("combobox", { name: "Équipe" }), { target: { value: "t2" } });
   expect(state.selectTeam).toHaveBeenCalledWith("t2");
 });
