@@ -34,24 +34,18 @@ func (e *Engine) recordAttempt(ctx context.Context, runID string, data map[strin
 }
 
 // attemptCause is the cause of the attempt an event opens: a launch's, or
-// the one its run_resumed carries (markResumed).
-func attemptCause(typ store.EventType, data map[string]any) *store.AttemptCause {
+// the one markResumed holds for the resume (pendingAttemptCause). It is read
+// there, and not off the event's data, which is scrubbed on its way out: a
+// durable record keeps the producer's cause, ids included.
+func (e *Engine) attemptCause(typ store.EventType) *store.AttemptCause {
 	if typ == store.EventRunStarted {
 		return &store.AttemptCause{Kind: store.AttemptStarted}
 	}
-	raw, ok := data[resumeCauseKey].(map[string]any)
-	if !ok {
-		return nil
+	if typ == store.EventRunResumed && e.pendingAttemptCause != nil {
+		c := *e.pendingAttemptCause
+		return &c
 	}
-	b, err := json.Marshal(raw)
-	if err != nil {
-		return nil
-	}
-	var c store.AttemptCause
-	if json.Unmarshal(b, &c) != nil || c.Kind == "" {
-		return nil
-	}
-	return &c
+	return nil
 }
 
 // attemptCauseData is c in the JSON shape event data carries.

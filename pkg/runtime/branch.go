@@ -644,6 +644,9 @@ func (e *Engine) pauseBranchAtHuman(parent, branchRS *runState, branchID, nodeID
 	cp.Parallel = ps
 	cp.InteractionID = interactionID
 	cp.InteractionQuestions = questions
+	// Whole milliseconds, as every pause: the resume's cause reads it back.
+	pausedAt := time.Now().UTC().Truncate(time.Millisecond)
+	cp.PausedAt = &pausedAt
 	if err := e.store.PauseRun(parent.ctx, parent.runID, cp); err != nil {
 		return fmt.Errorf("runtime: pause branch: %w", err)
 	}

@@ -2132,6 +2132,11 @@ func (e *Engine) markResumed(ctx context.Context, runID string, data map[string]
 		return err
 	}
 	out[resumeCauseKey] = causeData
+	// The attempt's cause is the producer's, never the copy the event data
+	// carries: that one is scrubbed on its way out (a node or interaction id
+	// may hold a registered value), and a durable record keeps the real one.
+	e.pendingAttemptCause = &cause
+	defer func() { e.pendingAttemptCause = nil }()
 	return e.emit(ctx, runID, store.EventRunResumed, "", e.inPlaceResumedData(out))
 }
 
@@ -2140,10 +2145,12 @@ func (e *Engine) markResumed(ctx context.Context, runID string, data map[string]
 const resumeCauseKey = "cause"
 
 // answerCause is the cause of a resume a human answer drives at cp's gate.
+// A parallel checkpoint is anchored on its router for the resume; the gate
+// the human answers is its pending node (Checkpoint.PausedNodeID).
 func answerCause(cp *store.Checkpoint) store.AttemptCause {
 	c := store.AttemptCause{Kind: store.AttemptResumedAfterAnswer}
 	if cp != nil {
-		c.NodeID, c.InteractionID, c.PausedAt = cp.NodeID, cp.InteractionID, cp.PausedAt
+		c.NodeID, c.InteractionID, c.PausedAt = cp.PausedNodeID(), cp.InteractionID, cp.PausedAt
 	}
 	return c
 }
@@ -2152,11 +2159,16 @@ func answerCause(cp *store.Checkpoint) store.AttemptCause {
 // operator's pause or cancel, or a failure. A run claimed queued was
 // flipped there by its trigger, which names the cause (WithResumeCause);
 // without one it reads as a failure resume.
-func failureResumeCause(status store.RunStatus) store.AttemptCause {
+func failureResumeCause(status store.RunStatus, cp *store.Checkpoint) store.AttemptCause {
+	c := store.AttemptCause{Kind: store.AttemptResumedAfterFailure}
 	if status.IsOperatorStopped() {
-		return store.AttemptCause{Kind: store.AttemptOperatorResume}
+		c.Kind = store.AttemptOperatorResume
 	}
-	return store.AttemptCause{Kind: store.AttemptResumedAfterFailure}
+	// The gap an operator's pause closed: the pause recorded its time.
+	if c.Kind == store.AttemptOperatorResume && cp != nil {
+		c.PausedAt = cp.PausedAt
+	}
+	return c
 }
 
 // consumePausePointer clears the interaction evidence off the persisted
@@ -2714,7 +2726,7 @@ func (e *Engine) claimForFailureResume(ctx context.Context, run *store.Run, cp *
 	if cp == nil {
 		resumeData["from_entry"] = true
 	}
-	return e.markResumed(ctx, runID, resumeData, failureResumeCause(run.Status))
+	return e.markResumed(ctx, runID, resumeData, failureResumeCause(run.Status, cp))
 }
 
 // restoreResumeWorkspace re-establishes the per-run working environment on

@@ -3354,22 +3354,9 @@ func (r *Runner) executeRun(ctx context.Context, msg *queue.RunMessage, usageOut
 	// loss, its codemode quota, its queued attempt, its receipt — applies to
 	// the engine this delivery starts, never to a warm continuation of the
 	// run (ADR-183), which is the human's next answer, not this delivery.
-	var deliveryResumeOpts []runtime.EngineOption
-	if msg.Resume != nil && msg.Resume.Force {
-		// Force-resume must be applied at engine construction so the
-		// hash-mismatch guard in pkg/runtime/resume.go reads the flag.
-		// This was previously dropped on the floor.
-		deliveryResumeOpts = append(deliveryResumeOpts, runtime.WithForceResume(true))
-	}
-	if msg.Resume != nil && msg.Resume.AcceptScratchLoss {
-		deliveryResumeOpts = append(deliveryResumeOpts, runtime.WithAcceptScratchLoss(true))
-	}
-	if kind := deliveryResumeCause(msg.Resume); kind != "" {
-		deliveryResumeOpts = append(deliveryResumeOpts, runtime.WithResumeCause(kind))
-	}
+	deliveryResumeOpts := deliveryResumeOptions(msg.Resume, r.recordRunnerBuildOnResume(ctx, msg))
 	if msg.Resume != nil {
 		if quota := msg.Resume.CodemodeQuota; quota != nil {
-			deliveryResumeOpts = append(deliveryResumeOpts, runtime.WithOnResumeClaimed(func() { r.recordRunnerBuild(ctx, msg, nil) }))
 			deliveryResumeOpts = append(deliveryResumeOpts, runtime.WithResumeCodemodeQueuedAt(quota.QueuedAt))
 			if !msg.Resume.CodemodeQuotaSpent {
 				deliveryResumeOpts = append(deliveryResumeOpts, runtime.WithResumeCodemodeQuota(store.CodemodeScratchLimits{Entries: quota.Entries, Bytes: quota.Bytes}))
@@ -4380,9 +4367,11 @@ func stoppedAttempt(err error) bool {
 
 // deliveryResumeCause is why this delivery resumes its run (ADR-184): the
 // cause its trigger named, else the status the publisher's claim moved the
-// run from — a run queued from an operator's pause or cancel is an operator
-// resume, one queued from a failure a resume after failure. Empty leaves it
-// to the claim path (an answer names its gate there).
+// run from. Empty leaves it to the claim path, which knows better what it
+// does: an operator's pause or cancel is an operator resume, but a run that
+// failed is resumed for as many reasons as there are triggers — a capacity
+// park, a lost runner, a failure — and the claim path sees whether it
+// replays an answered gate.
 func deliveryResumeCause(spec *queue.ResumeSpec) store.AttemptCauseKind {
 	if spec == nil {
 		return ""
@@ -4392,9 +4381,6 @@ func deliveryResumeCause(spec *queue.ResumeSpec) store.AttemptCauseKind {
 	}
 	if spec.PriorStatus.IsOperatorStopped() {
 		return store.AttemptOperatorResume
-	}
-	if spec.PriorStatus == store.RunStatusFailedResumable {
-		return store.AttemptResumedAfterFailure
 	}
 	return ""
 }
@@ -4412,4 +4398,35 @@ func redeliveredLaunchCause(run *store.Run) store.AttemptCauseKind {
 		}
 	}
 	return store.AttemptRecovered
+}
+
+// recordRunnerBuildOnResume is the delivery's claim callback: the runner's
+// build is recorded on the run for the attempt this delivery opens.
+func (r *Runner) recordRunnerBuildOnResume(ctx context.Context, msg *queue.RunMessage) func() {
+	return func() { r.recordRunnerBuild(ctx, msg, nil) }
+}
+
+// deliveryResumeOptions are the engine options of the resume this delivery
+// starts: its --force (at construction, so the hash-mismatch guard reads
+// it), its consent to a scratch's loss, and its cause (ADR-184) — the
+// trigger's own, else what the status it moved from says. They never reach a
+// warm continuation of the run (ADR-183), which is the human's next answer.
+func deliveryResumeOptions(spec *queue.ResumeSpec, onClaimed func()) []runtime.EngineOption {
+	if spec == nil {
+		return nil
+	}
+	var opts []runtime.EngineOption
+	if spec.Force {
+		opts = append(opts, runtime.WithForceResume(true))
+	}
+	if spec.AcceptScratchLoss {
+		opts = append(opts, runtime.WithAcceptScratchLoss(true))
+	}
+	if kind := deliveryResumeCause(spec); kind != "" {
+		opts = append(opts, runtime.WithResumeCause(kind))
+	}
+	if spec.CodemodeQuota != nil {
+		opts = append(opts, runtime.WithOnResumeClaimed(onClaimed))
+	}
+	return opts
 }

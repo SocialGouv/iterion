@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
@@ -148,5 +149,130 @@ func TestAttemptCause_aClaimFromStatusNamesTheOperatorOrTheFailure(t *testing.T)
 	}
 	if c := lastAttemptCause(t, s, "run-cause-failure"); c == nil || c.Kind != store.AttemptResumedAfterFailure {
 		t.Fatalf("failure resume attempt cause %+v, want resumed_after_failure", c)
+	}
+}
+
+// A human gate inside a parallel branch pauses the whole run. Its checkpoint
+// is anchored on the router for the resume; the cause names the gate the
+// human answers, and when the run paused there.
+func TestAttemptCause_aBranchGateNamesItsGateAndItsPause(t *testing.T) {
+	t.Setenv("ITERION_MODE", "local")
+	wf := branchFirstHumanLoopWorkflow()
+	x := newStubExecutor()
+	x.on("entry", func(map[string]any) (map[string]any, error) {
+		return map[string]any{"items": []any{map[string]any{"id": "only"}}}, nil
+	})
+	x.on("work", func(input map[string]any) (map[string]any, error) { return map[string]any{"id": input["id"]}, nil })
+	x.on("judge", func(input map[string]any) (map[string]any, error) {
+		return map[string]any{"id": input["id"], "again": false}, nil
+	})
+	x.on("collect", func(map[string]any) (map[string]any, error) { return map[string]any{"ok": true}, nil })
+	s := tmpStore(t)
+	const runID = "run-cause-branch"
+	if err := New(wf, s, x).Run(context.Background(), runID, nil); !errors.Is(err, ErrRunPaused) {
+		t.Fatalf("Run: %v, want a pause", err)
+	}
+	paused := mustLoadRun(t, s, runID)
+	if paused.Checkpoint == nil || paused.Checkpoint.Parallel == nil || paused.Checkpoint.PausedAt == nil {
+		t.Fatalf("the branch gate's pause recorded no time: %+v", paused.Checkpoint)
+	}
+	if err := New(wf, s, x).Resume(context.Background(), runID, map[string]any{"approved": true}); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	c := lastAttemptCause(t, s, runID)
+	if c == nil || c.Kind != store.AttemptResumedAfterAnswer || c.NodeID != paused.Checkpoint.Parallel.PendingNodeID || c.NodeID == paused.Checkpoint.NodeID {
+		t.Fatalf("branch gate cause %+v, want the pending gate %q, not the router %q", c, paused.Checkpoint.Parallel.PendingNodeID, paused.Checkpoint.NodeID)
+	}
+	if c.PausedAt == nil || !c.PausedAt.Equal(*paused.Checkpoint.PausedAt) {
+		t.Fatalf("branch gate cause paused_at %v, want the pause's %v", c.PausedAt, paused.Checkpoint.PausedAt)
+	}
+}
+
+// An operator resume carries the gap it closed: the operator's pause
+// recorded its time.
+func TestAttemptCause_anOperatorResumeCarriesItsGap(t *testing.T) {
+	t.Setenv("ITERION_MODE", "local")
+	wf := &ir.Workflow{
+		Name:  "cause_operator_gap",
+		Entry: "step1",
+		Nodes: map[string]ir.Node{
+			"step1": &ir.AgentNode{BaseNode: ir.BaseNode{ID: "step1"}},
+			"step2": &ir.AgentNode{BaseNode: ir.BaseNode{ID: "step2"}},
+			"done":  &ir.DoneNode{BaseNode: ir.BaseNode{ID: "done"}},
+		},
+		Edges:   []*ir.Edge{{From: "step1", To: "step2"}, {From: "step2", To: "done"}},
+		Schemas: map[string]*ir.Schema{}, Prompts: map[string]*ir.Prompt{}, Vars: map[string]*ir.Var{}, Loops: map[string]*ir.Loop{},
+	}
+	pauseCh := make(chan struct{})
+	x := newStubExecutor()
+	x.on("step1", func(map[string]any) (map[string]any, error) { close(pauseCh); return map[string]any{"ok": true}, nil })
+	x.on("step2", func(map[string]any) (map[string]any, error) { return map[string]any{"ok": true}, nil })
+	s := tmpStore(t)
+	const runID = "run-cause-operator-gap"
+	if err := New(wf, s, x, WithPauseSignal(pauseCh)).Run(context.Background(), runID, nil); !errors.Is(err, ErrRunPausedOperator) {
+		t.Fatalf("Run: %v, want an operator pause", err)
+	}
+	paused := mustLoadRun(t, s, runID)
+	if paused.Checkpoint == nil || paused.Checkpoint.PausedAt == nil {
+		t.Fatalf("the operator pause recorded no time: %+v", paused.Checkpoint)
+	}
+	if err := New(wf, s, x).Resume(context.Background(), runID, nil); err != nil {
+		t.Fatalf("operator resume: %v", err)
+	}
+	c := lastAttemptCause(t, s, runID)
+	if c == nil || c.Kind != store.AttemptOperatorResume {
+		t.Fatalf("operator resume cause %+v, want operator_resume", c)
+	}
+	if c.PausedAt == nil || !c.PausedAt.Equal(*paused.Checkpoint.PausedAt) {
+		t.Fatalf("operator resume paused_at %v, want the pause's %v", c.PausedAt, paused.Checkpoint.PausedAt)
+	}
+}
+
+// redactingExecutor redacts a registered value the way a secret guard does:
+// a known-value substring replacement, over the event data it scrubs.
+type redactingExecutor struct{ *stubExecutor }
+
+func (x redactingExecutor) ScrubOutput(m map[string]any) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		switch t := v.(type) {
+		case string:
+			out[k] = strings.ReplaceAll(t, "gate", "[REDACTED]")
+		case map[string]any:
+			out[k] = x.ScrubOutput(t)
+		default:
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// The event's data is scrubbed on its way out, and so is the cause it
+// carries. The attempt is a durable record: it keeps the producer's cause,
+// its gate's name included.
+func TestAttemptCause_theAttemptKeepsTheCauseTheEventRedacts(t *testing.T) {
+	t.Setenv("ITERION_MODE", "local")
+	wf := &ir.Workflow{
+		Name: "cause_scrub", Entry: "gate",
+		Nodes: map[string]ir.Node{
+			"gate": &ir.HumanNode{BaseNode: ir.BaseNode{ID: "gate"}, InteractionFields: ir.InteractionFields{Interaction: ir.InteractionHuman}},
+			"done": &ir.DoneNode{BaseNode: ir.BaseNode{ID: "done"}},
+		},
+		Edges: []*ir.Edge{{From: "gate", To: "done"}},
+	}
+	s := tmpStore(t)
+	x := redactingExecutor{newStubExecutor()}
+	if err := New(wf, s, x).Run(context.Background(), "run-cause-scrub", nil); !errors.Is(err, ErrRunPaused) {
+		t.Fatalf("Run: %v", err)
+	}
+	if err := New(wf, s, x).Resume(context.Background(), "run-cause-scrub", map[string]any{"ok": true}); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	if c := lastAttemptCause(t, s, "run-cause-scrub"); c == nil || c.NodeID != "gate" || strings.Contains(c.InteractionID, "REDACTED") {
+		t.Fatalf("the durable attempt's cause was redacted: %+v", c)
+	}
+	resumed := eventsOf(t, s, "run-cause-scrub", store.EventRunResumed)
+	if ev, _ := resumed[len(resumed)-1].Data[resumeCauseKey].(map[string]any); ev == nil || ev["node_id"] != "[REDACTED]" {
+		t.Fatalf("the event's cause was not scrubbed on its way out: %v", resumed[len(resumed)-1].Data[resumeCauseKey])
 	}
 }
