@@ -702,18 +702,26 @@ func NewSince(head, base []Broken) []Broken {
 	return out
 }
 
-// indentWidth is a line's leading indentation in columns, a tab advancing to
-// the next multiple of four.
+// indentWidth is a line's leading indentation in columns.
 func indentWidth(line string) int {
-	w := 0
-	for _, r := range line {
+	return columnsOf(0, leadingSpace(line))
+}
+
+// leadingSpace is a line's leading run of spaces and tabs.
+func leadingSpace(line string) string {
+	return line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+}
+
+// columnsOf is the column a run of spaces and tabs ends on, given the column
+// it starts from: a tab advances to the next multiple of four from THERE.
+func columnsOf(from int, space string) int {
+	w := from
+	for _, r := range space {
 		switch r {
 		case ' ':
 			w++
 		case '\t':
 			w += 4 - w%4
-		default:
-			return w
 		}
 	}
 	return w
@@ -744,7 +752,7 @@ func (l *listState) advance(line string, isHeading bool) {
 			for len(l.cols) > 0 && l.top() > at {
 				l.cols = l.cols[:len(l.cols)-1]
 			}
-			l.cols = append(l.cols, at+len(m[2])+indentWidth(m[3]))
+			l.cols = append(l.cols, listContentColumn(at, m[2], m[3]))
 			l.lazy = !isHeading
 			return
 		}
@@ -757,6 +765,20 @@ func (l *listState) advance(line string, isHeading bool) {
 		}
 	}
 	l.lazy = len(l.cols) > 0 && !isHeading
+}
+
+// listContentColumn is the content column of a list item: the column the
+// marker's text starts on. The padding after the marker is measured from
+// where it starts, so a tab advances from after the marker, not from the
+// margin; and five or more spaces after the marker are a single one, as
+// CommonMark reads them (the rest belongs to the item's first block).
+func listContentColumn(at int, marker, padding string) int {
+	// Spaces only, five or more: one of indentation, the rest is the item's
+	// own content (a code block, or an indented paragraph).
+	if !strings.Contains(padding, "\t") && len(padding) >= 5 {
+		padding = padding[:1]
+	}
+	return columnsOf(at+len(marker), padding)
 }
 
 // top is the innermost item's content column, 0 outside a list.

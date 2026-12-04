@@ -241,6 +241,49 @@ func TestParseIndentedCodeBlockCarriesNoAnchor(t *testing.T) {
 	}
 }
 
+// A list item's content column is where CommonMark puts it: the padding after
+// the marker counts from the marker, a tab from the column it starts on, and
+// five spaces or more are one. A heading is read inside the item up to three
+// columns past that column, and as code four past it.
+func TestParseListContentColumnFollowsCommonMark(t *testing.T) {
+	cases := map[string]struct {
+		lines      []string
+		wantAnchor string
+	}{
+		"tab after a bullet marker": {
+			lines:      []string{"-\tstep", "", "\t## In the item"},
+			wantAnchor: "in-the-item",
+		},
+		"tab after an ordered marker": {
+			lines:      []string{"1.\tstep", "", "    ## In the item"},
+			wantAnchor: "in-the-item",
+		},
+		"five spaces are one of indentation": {
+			lines:      []string{"-     five", "", "    ## In the item"},
+			wantAnchor: "in-the-item",
+		},
+		"five spaces, a heading past the item is code": {
+			lines:      []string{"-     five", "", "      ## Code"},
+			wantAnchor: "",
+		},
+		"spec: two past a one-space item is code": {
+			lines:      []string{" -    one", "", "     two", "", "  ## In the item"},
+			wantAnchor: "in-the-item",
+		},
+	}
+	for name, c := range cases {
+		doc := Parse("t.md", []byte(strings.Join(c.lines, "\n")+"\n"))
+		if got := doc.Anchors[c.wantAnchor]; c.wantAnchor != "" && !got {
+			t.Errorf("%s: anchor %q missing from %v", name, c.wantAnchor, doc.Anchors)
+		}
+		for a := range doc.Anchors {
+			if c.wantAnchor == "" || a != c.wantAnchor {
+				t.Errorf("%s: anchor %q is not a heading GitHub renders: %v", name, a, doc.Anchors)
+			}
+		}
+	}
+}
+
 func TestParseHeadingAndAnchorForms(t *testing.T) {
 	src := strings.Join([]string{
 		"## <a name=\"tiers\"></a>Review tiers — glance / guard / audit",
@@ -277,12 +320,25 @@ func TestParseHeadingAndAnchorForms(t *testing.T) {
 		"wrapped at the margin",
 		"",
 		"    ## After a lazy line",
+		"",
+		"-\tstep",
+		"",
+		"\t## After a tab padded item",
+		"",
+		"1.\tstep",
+		"",
+		"    ## After an ordered tab item",
+		"",
+		"-     five",
+		"",
+		"    ## After five spaces",
 	}, "\n")
 	doc := Parse("t.md", []byte(src))
 	for _, want := range []string{
 		"tiers", "review-tiers--glance--guard--audit", "explicit", "setext-title",
 		"html-heading", "quoted-heading", "dup", "dup-1", "dup-2", "indented-in-a-list",
 		"under-a-numbered-step", "back-in-the-outer-item", "after-a-lazy-line",
+		"after-a-tab-padded-item", "after-an-ordered-tab-item", "after-five-spaces",
 	} {
 		if !doc.Anchors[want] {
 			t.Errorf("anchor %q missing from %v", want, doc.Anchors)
