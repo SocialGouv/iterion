@@ -122,7 +122,8 @@ externes nécessiteront leur propre preuve avant de devenir une surface produit.
 La revue amont de même famille GPT a conduit à séparer les deux axes,
 réemployer des composants purs plutôt que prétendre monter tout Studio,
 signaler la sélection locale du fichier, et ajouter des commandes propres au
-prototype : le typecheck/lint standard ciblent `src` et ignorent ce répertoire.
+prototype : le typecheck et les tests unitaires standard ciblent `src` ;
+le lint découvre les deux configs et chacune fixe sa racine explicitement.
 Le test des brouillons est distinct de celui du transcript. Les recommandations
 ont été adoptées ; pas de remplacement silencieux d’une preuve serveur par UI.
 La revue croisée entre familles prescrite par le dépôt n’était pas disponible
@@ -132,7 +133,8 @@ sur cet axe.
 Défauts du banc corrigés pendant l’exécution : enfants vides requis par la
 validation du catalogue json-render, styles Tailwind des composants hors de
 la racine Vite à inclure explicitement, lint des scripts `.mjs`, signalement
-du refus dans l’adaptateur assistant-ui. Ces constats
+du refus dans l’adaptateur assistant-ui, racines explicites du parser ESLint
+pour éviter l’ambiguïté entre les deux configs. Ces constats
 décrivent le raccordement, pas des défauts démontrés des bibliothèques.
 
 Les résultats bruts sont reproductibles avec `prototype:portal:check` et
