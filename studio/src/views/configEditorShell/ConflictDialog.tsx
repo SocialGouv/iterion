@@ -12,6 +12,8 @@ export function ConflictDialog({
   fields,
   yours,
   server,
+  busy = false,
+  readOnly = false,
   onCancel,
   onOverwrite,
   onAdoptServer,
@@ -19,6 +21,8 @@ export function ConflictDialog({
   fields: EditableField[];
   yours: Draft;
   server: Draft;
+  busy?: boolean;
+  readOnly?: boolean;
   onCancel: () => void;
   onOverwrite: () => void;
   onAdoptServer: () => void;
@@ -32,7 +36,7 @@ export function ConflictDialog({
     <Dialog
       open
       onOpenChange={(v) => {
-        if (!v) onCancel();
+        if (!v && !busy) onCancel();
       }}
       title="This config changed on the server"
       description="Someone else edited the file after you opened it. Review the differences below and choose how to proceed — no automatic retry."
@@ -40,13 +44,13 @@ export function ConflictDialog({
       stack="confirm"
       footer={
         <>
-          <Button variant="ghost" size="sm" onClick={onCancel}>
+          <Button variant="ghost" size="sm" disabled={busy} onClick={onCancel}>
             Keep editing
           </Button>
-          <Button variant="secondary" size="sm" onClick={onAdoptServer}>
+          <Button variant="secondary" size="sm" disabled={busy} onClick={onAdoptServer}>
             Use the server version
           </Button>
-          <Button variant="danger" size="sm" onClick={onOverwrite}>
+          <Button variant="danger" size="sm" disabled={busy || readOnly} onClick={onOverwrite}>
             Overwrite with mine
           </Button>
         </>

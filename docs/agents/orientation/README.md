@@ -10,3 +10,4 @@ Exact questions (where, impact, path) go to `iterion map` and the committed
 indexes — [../../repo-map-and-graph.md](../../repo-map-and-graph.md). The
 shape of the code — roles, seams, composition roots, guards, style — is
 [../../code-architecture.md](../../code-architecture.md).
+- [config-json-pilot.md](config-json-pilot.md) — Vigie : composition JSON dans le vrai config-editor, droits/révisions/commandes réutilisés et frontière des preuves.

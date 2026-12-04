@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { errorMessage } from "@/lib/errorHints";
+import { ApiError } from "@/api/client";
 import {
   getEditorConfig,
   patchEditorConfig,
@@ -8,20 +9,23 @@ import {
   type EditorShare,
 } from "@/api/configEditor";
 import { Button, Card, EmptyState, InlineBanner, Spinner } from "@/components/ui";
+import { ErrorBoundary } from "@/components/shared/ErrorBoundary";
 
 import {
   buildPatch,
   fieldChanged,
   initDraft,
-  walkEditableFields,
+  grantedFields,
   type Draft,
   type EditableField,
   type FieldValue,
 } from "./fieldModel";
 import { CadenceCard } from "./CadenceCard";
 import { RecentRunsCard } from "./RecentRunsCard";
-import { StringField, ArrayField } from "./ShareFields";
+import { NativeShareFields } from "./ShareFields";
 import { ConflictDialog } from "./ConflictDialog";
+
+const JsonShareFields = lazy(() => import("./JsonShareFields"));
 
 // ---------------------------------------------------------------------------
 // ShareEditor — load one share's projected config, edit its fields, save.
@@ -33,7 +37,7 @@ export type SaveStatus =
   | { kind: "saved"; changed: number }
   | { kind: "error"; message: string };
 
-export function ShareEditor({ teamID, share }: { teamID: string; share: EditorShare }) {
+export function ShareEditor({ teamID, share, surface = "native" }: { teamID: string; share: EditorShare; surface?: "native" | "json" }) {
   const [meta, setMeta] = useState<EditorConfigResponse | null>(null);
   const [fields, setFields] = useState<EditableField[]>([]);
   const [baseline, setBaseline] = useState<Draft>({});
@@ -41,17 +45,19 @@ export function ShareEditor({ teamID, share }: { teamID: string; share: EditorSh
   const [sha, setSha] = useState("");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [accessDenied, setAccessDenied] = useState(false);
   const [status, setStatus] = useState<SaveStatus>({ kind: "idle" });
   const [conflict, setConflict] = useState<{ serverDraft: Draft; serverSha: string } | null>(
     null,
   );
   const bootRef = useRef(false);
+  const saveInFlight = useRef(false);
 
   const bootstrap = useCallback(async () => {
     setLoadError(null);
     try {
       const cfg = await getEditorConfig(teamID, share.id);
-      const fs = walkEditableFields(cfg.config);
+      const fs = grantedFields(cfg.config, cfg.allowed_paths);
       const d = initDraft(fs, cfg.config);
       setMeta(cfg);
       setFields(fs);
@@ -69,32 +75,48 @@ export function ShareEditor({ teamID, share }: { teamID: string; share: EditorSh
     void bootstrap();
   }, [bootstrap]);
 
-  const readOnly = meta?.read_only ?? share.read_only;
+  const readOnly = accessDenied || (meta?.read_only ?? share.read_only);
   const dirty = useMemo(
     () => fields.some((f) => fieldChanged(f, draft, baseline)),
     [fields, draft, baseline],
   );
 
   const setField = useCallback((path: string, value: FieldValue) => {
+    if (readOnly || saveInFlight.current || !fields.some((field) => field.path === path)) return;
     setDraft((prev) => ({ ...prev, [path]: value }));
     setStatus({ kind: "idle" });
-  }, []);
+  }, [readOnly, fields]);
 
   const onSave = useCallback(
-    async (forcedSha?: string) => {
-      if (readOnly) return;
+    async (resolution?: { serverSha: string; serverDraft: Draft }) => {
+      if (readOnly || saveInFlight.current) return;
       const patch = buildPatch(fields, draft, baseline);
       if (Object.keys(patch).length === 0) return;
+      saveInFlight.current = true;
       setSaving(true);
       setStatus({ kind: "idle" });
       try {
         const result = await patchEditorConfig(teamID, share.id, {
-          sha: forcedSha ?? sha,
+          sha: resolution?.serverSha ?? sha,
           patch,
         });
         if (result.kind === "conflict") {
+          const currentFields = grantedFields(result.config, result.allowed_paths);
+          const serverDraft = initDraft(currentFields, result.config);
+          const retainedDraft = { ...serverDraft };
+          const retainedBaseline = { ...serverDraft };
+          for (const field of currentFields) {
+            if (fields.some(previous => previous.path === field.path && previous.kind === field.kind)) {
+              retainedDraft[field.path] = draft[field.path]!;
+              retainedBaseline[field.path] = baseline[field.path]!;
+            }
+          }
+          setMeta(result);
+          setFields(currentFields);
+          setDraft(retainedDraft);
+          setBaseline(retainedBaseline);
           setConflict({
-            serverDraft: initDraft(fields, result.config),
+            serverDraft,
             serverSha: result.sha,
           });
           setStatus({
@@ -107,13 +129,24 @@ export function ShareEditor({ teamID, share }: { teamID: string; share: EditorSh
           setStatus({ kind: "error", message: result.message });
           return;
         }
-        setBaseline({ ...draft });
+        // A sparse overwrite only replaces locally changed leaves. Keep the
+        // server's concurrent edits to every other leaf in the accepted view.
+        const accepted = resolution ? { ...resolution.serverDraft } : { ...draft };
+        if (resolution) {
+          for (const field of fields) {
+            if (fieldChanged(field, draft, baseline)) accepted[field.path] = draft[field.path]!;
+          }
+        }
+        setDraft(accepted);
+        setBaseline(accepted);
         setSha(result.sha);
         setStatus({ kind: "saved", changed: result.changed.length });
         setConflict(null);
       } catch (err) {
+        if (err instanceof ApiError && (err.status === 403 || err.status === 404)) setAccessDenied(true);
         setStatus({ kind: "error", message: errorMessage(err) });
       } finally {
+        saveInFlight.current = false;
         setSaving(false);
       }
     },
@@ -148,6 +181,7 @@ export function ShareEditor({ teamID, share }: { teamID: string; share: EditorSh
     );
   }
 
+  const nativeFields = <NativeShareFields fields={fields} draft={draft} disabled={readOnly || saving} onChange={setField} />;
   return (
     <div className="flex flex-col gap-3">
       <InlineBanner
@@ -174,32 +208,23 @@ export function ShareEditor({ teamID, share }: { teamID: string; share: EditorSh
       {fields.length === 0 ? (
         <Card>
           <EmptyState
-            title="Nothing to edit yet"
-            message={`This ${
+            title={meta.allowed_paths ? "Nothing to edit yet" : "Permission details unavailable"}
+            message={!meta.allowed_paths ? "The server did not return writable-field permissions. Ask an administrator to update the server before editing this share." : `This ${
               share.category ? `"${share.category}" ` : ""
             }section isn't set up in the config file yet, so there are no fields to edit. Ask an administrator to add it.`}
           />
         </Card>
+      ) : surface === "json" ? (
+        <ErrorBoundary area="Config fields" fallback={<>
+          <InlineBanner tone="warning" layout="inline" title="Standard presentation restored">Your draft is preserved. You can continue editing below.</InlineBanner>
+          {nativeFields}
+        </>}>
+          <Suspense fallback={<Spinner />}>
+            <JsonShareFields fields={fields} draft={draft} disabled={readOnly || saving} onChange={setField} />
+          </Suspense>
+        </ErrorBoundary>
       ) : (
-        fields.map((f) =>
-          f.kind === "string" ? (
-            <StringField
-              key={f.path}
-              field={f}
-              value={draft[f.path] as string}
-              disabled={readOnly}
-              onChange={(v) => setField(f.path, v)}
-            />
-          ) : (
-            <ArrayField
-              key={f.path}
-              field={f}
-              value={draft[f.path] as string[]}
-              disabled={readOnly}
-              onChange={(v) => setField(f.path, v)}
-            />
-          ),
-        )
+        nativeFields
       )}
 
       {fields.length > 0 && (
@@ -237,9 +262,12 @@ export function ShareEditor({ teamID, share }: { teamID: string; share: EditorSh
           fields={fields}
           yours={draft}
           server={conflict.serverDraft}
-          onCancel={() => setConflict(null)}
-          onOverwrite={() => void onSave(conflict.serverSha)}
+          busy={saving}
+          readOnly={readOnly || !dirty}
+          onCancel={() => { if (!saveInFlight.current) setConflict(null); }}
+          onOverwrite={() => void onSave(conflict)}
           onAdoptServer={() => {
+            if (saveInFlight.current) return;
             setDraft(conflict.serverDraft);
             setBaseline(conflict.serverDraft);
             setSha(conflict.serverSha);

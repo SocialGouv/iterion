@@ -38,7 +38,8 @@ export interface EditorShare {
 }
 
 // EditorConfigResponse mirrors GET .../shares/{sid}/config. `config` is the
-// file projected to the editable-field set only; `sha` is the
+// file projected to the visible-field set; allowed_paths distinguishes the
+// writable subset. `sha` is the
 // optimistic-concurrency token that must be echoed back on PATCH.
 export interface EditorConfigResponse {
   config: Record<string, unknown>;
@@ -48,6 +49,8 @@ export interface EditorConfigResponse {
   category: string;
   config_path: string;
   read_only: boolean;
+  /** Absent on older servers: render no writable fields (fail closed). */
+  allowed_paths?: string[];
 }
 
 // EditorPatchInput is the PATCH body: the base sha the edit was made against
@@ -66,7 +69,7 @@ export interface EditorPatchInput {
 //   - "not_editable"— 400; a field in the patch is off the editable list.
 export type EditorPatchResult =
   | { kind: "ok"; sha: string; changed: string[] }
-  | { kind: "conflict"; config: Record<string, unknown>; sha: string }
+  | ({ kind: "conflict" } & EditorConfigResponse)
   | { kind: "not_editable"; message: string };
 
 function teamBase(teamID: string): string {
@@ -115,7 +118,7 @@ export async function patchEditorConfig(
   } catch (err) {
     if (err instanceof ApiError && err.status === 409) {
       const fresh = await getEditorConfig(teamID, shareID);
-      return { kind: "conflict", config: fresh.config, sha: fresh.sha };
+      return { ...fresh, kind: "conflict" };
     }
     if (err instanceof ApiError && err.status === 400) {
       return { kind: "not_editable", message: err.message };
