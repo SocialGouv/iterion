@@ -3,6 +3,18 @@
 Generated from Conventional Commits at each release. Older majors are archived
 under [docs/changelog/](https://github.com/SocialGouv/iterion/tree/main/docs/changelog).
 
+## [7.49.0](https://github.com/SocialGouv/iterion/compare/v7.48.0...v7.49.0) (2026-12-04)
+
+### Features
+
+* **studio:** améliorer la consigne Vigie dans un fil éditorial ([#4109](https://github.com/SocialGouv/iterion/issues/4109)) ([2394d62](https://github.com/SocialGouv/iterion/commit/2394d62e884045fbc2302837b81bbd9e0c3ea724)), references [#4107](https://github.com/SocialGouv/iterion/issues/4107)
+
+    <details><summary>why</summary>
+
+    Reuse scoped config edits and ordinary runs for proposal, comparison, illustrative preview and approval of the exact reviewed draft. Keep manual editing and fold source, cadence, activity and revision context into satellites. Preserve local run provenance and queued inline programs across restarts.
+
+    </details>
+
 ## [7.48.0](https://github.com/SocialGouv/iterion/compare/v7.47.0...v7.48.0) (2026-12-04)
 
 ### Features
