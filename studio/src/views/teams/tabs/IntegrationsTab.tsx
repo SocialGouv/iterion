@@ -224,7 +224,7 @@ export default function IntegrationsTab({
               const conn = connections.find((c) => c.id === i.connection_id);
               return (
                 <li key={i.id} className="flex flex-wrap items-center gap-2 px-3 py-2">
-                  <Link href={repoDetailPath(i)} aria-label={`Settings for ${i.repo_full_name}`} className="min-w-0 flex-1 break-all text-sm font-medium text-accent-text hover:underline">
+                  <Link href={repoDetailPath(i)} aria-label={`Settings for ${i.repo_full_name}`} className="min-w-0 flex-1 break-all text-sm font-medium text-accent-text underline">
                     {i.repo_full_name}
                   </Link>
                   <span className="text-caption text-fg-muted">
