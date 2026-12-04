@@ -10,11 +10,17 @@
     "test": "vitest run",
     "test:a11y:target-size": "playwright test --config playwright.a11y.config.ts",
     "lint": "eslint .",
-    "lint:fix": "eslint . --fix"
+    "lint:fix": "eslint . --fix",
+    "prototype:portal": "vite --config prototypes/portal/vite.config.ts",
+    "prototype:portal:check": "tsc -p prototypes/portal/tsconfig.json && eslint --config prototypes/portal/eslint.config.mjs prototypes/portal && playwright test --config prototypes/portal/playwright.config.ts",
+    "prototype:portal:measure": "node prototypes/portal/measure.mjs",
+    "pilot:config:check": "tsc -p prototypes/config-pilot/tsconfig.json && eslint --config prototypes/portal/eslint.config.mjs prototypes/config-pilot && playwright test --config prototypes/config-pilot/playwright.config.ts"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.0",
     "@fontsource-variable/geist-mono": "^5.3.0",
+    "@json-render/core": "0.23.2",
+    "@json-render/react": "0.23.2",
     "@lobehub/icons": "^5.16.0",
     "@monaco-editor/react": "^4.0.0",
     "@radix-ui/react-dialog": "^1.1.23",
@@ -39,9 +45,11 @@
     "rehype-highlight": "^7.0.2",
     "remark-gfm": "^4.0.1",
     "wouter": "^3.10.0",
+    "zod": "4.6.7",
     "zustand": "^5.0.15"
   },
   "devDependencies": {
+    "@assistant-ui/react": "0.15.38",
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.62.1",
     "@tailwindcss/vite": "^4.3.3",

@@ -30,6 +30,8 @@ export default tseslint.config(
       reactRefresh.configs.vite,
     ],
     languageOptions: {
+      // Multiple ESLint configs coexist with the isolated portal prototype.
+      parserOptions: { tsconfigRootDir: import.meta.dirname },
       ecmaVersion: 2022,
       sourceType: "module",
       globals: { ...globals.browser, ...globals.es2022 },

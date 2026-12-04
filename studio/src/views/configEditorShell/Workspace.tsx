@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useSearch } from "wouter";
 
 import { errorMessage } from "@/lib/errorHints";
 import { listEditorShares, type EditorShare } from "@/api/configEditor";
@@ -24,6 +25,10 @@ export function Workspace({
   // user arrived from that bot's page).
   initialQuery?: string;
 }) {
+  const search = useSearch();
+  const pilot = new URLSearchParams(search).get("surface") === "json";
+  const [preferNative, setPreferNative] = useState(false);
+  const surface = pilot && !preferNative ? "json" : "native";
   const [shares, setShares] = useState<EditorShare[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -103,6 +108,13 @@ export function Workspace({
         </p>
       </div>
 
+      {pilot && (
+        <div className="flex gap-2" role="group" aria-label="Presentation">
+          <Button variant="secondary" aria-pressed={preferNative} onClick={() => setPreferNative(true)}>Standard presentation</Button>
+          <Button variant="secondary" aria-pressed={!preferNative} onClick={() => setPreferNative(false)}>Pilot presentation</Button>
+        </div>
+      )}
+
       {error && (
         <InlineBanner tone="danger" layout="inline" title="Couldn't load config-shares">
           {error}
@@ -131,7 +143,7 @@ export function Workspace({
           />
           <div className="min-w-0">
             {selected ? (
-              <ShareEditor key={selected.id} teamID={teamID} share={selected} />
+              <ShareEditor key={`${teamID}:${selected.id}`} teamID={teamID} share={selected} surface={surface} />
             ) : (
               <Card>
                 <EmptyState message="Select a config-share on the left to edit it." />

@@ -140,6 +140,8 @@ var catalogHostAllowlist = map[string]string{
 	"pi.dev":                "the public site of an execution backend named in an ADR",
 
 	// Public documentation of the tools and platforms this project uses.
+	"www.assistant-ui.com":       "the public documentation of the UI library compared in the portal P0 report",
+	"json-render.dev":            "the public documentation of the UI renderer compared in the portal P0 report",
 	"docs.ovhcloud.com":          "OVH's public documentation, cited by the gitops-warden platform skill",
 	"go.dev":                     "the Go project's public site",
 	"kubernetes.io":              "the public Kubernetes documentation",

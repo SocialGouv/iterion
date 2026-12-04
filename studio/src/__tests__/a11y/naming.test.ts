@@ -167,7 +167,6 @@ const PRIMITIVE_LEDGER: LedgerRow[] = [
   { path: "/src/views/Triggers/ScheduleDialogs.tsx", sites: 5, why: WHY.BARE },
   { path: "/src/views/account/ApiKeys.tsx", sites: 4, why: WHY.BARE },
   { path: "/src/views/account/SharedQuota.tsx", sites: 6, why: WHY.BARE },
-  { path: "/src/views/configEditorShell/ShareFields.tsx", sites: 1, why: WHY.BARE },
   { path: "/src/views/integrations/wizard/connect/CreateGitHubAppCard.tsx", sites: 1, why: WHY.BARE },
   { path: "/src/views/integrations/wizard/connect/PatFallback.tsx", sites: 1, why: WHY.BARE },
   { path: "/src/views/plugins/PluginConfigForm.tsx", sites: 2, why: WHY.BARE },

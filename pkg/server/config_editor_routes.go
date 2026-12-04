@@ -197,6 +197,7 @@ func (s *Server) handleConfigEditorGet(w http.ResponseWriter, r *http.Request) {
 		"config": proj, "sha": sha,
 		"bot_id": sh.BotID, "label": sh.Label, "category": sh.Category,
 		"config_path": sh.ConfigPath, "read_only": sh.ReadOnly,
+		"allowed_paths": sh.AllowedPaths,
 	})
 }
 

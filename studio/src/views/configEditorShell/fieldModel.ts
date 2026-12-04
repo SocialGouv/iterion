@@ -23,9 +23,8 @@ function isStringArray(v: unknown): v is string[] {
 // walkEditableFields does a stable depth-first walk of the projection,
 // collecting every string leaf and every (all-string) array leaf. Nested
 // objects are recursed; numbers/booleans/null and arrays-of-objects are
-// skipped (nothing to render an input for). The server has already projected
-// `config` down to the editable surface, so in practice every leaf here is
-// something the PATCH accepts.
+// skipped (nothing to render an input for). This walks VISIBLE leaves; the
+// caller must intersect with the server's allowed_paths before editing.
 export function walkEditableFields(
   config: Record<string, unknown>,
   prefix: string[] = [],
@@ -55,6 +54,10 @@ function fieldAt(path: string[], kind: FieldKind): EditableField {
     parentLabel: parent.join(" › "),
     kind,
   };
+}
+
+export function grantedFields(config: Record<string, unknown>, allowedPaths?: string[]): EditableField[] {
+  return walkEditableFields(config).filter(field => allowedPaths?.includes(field.path));
 }
 
 function getPath(obj: Record<string, unknown>, path: string): unknown {

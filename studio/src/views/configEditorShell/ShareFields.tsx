@@ -1,6 +1,19 @@
 import { Button, Card, FieldLabel, Input, Textarea } from "@/components/ui";
 
-import type { EditableField } from "./fieldModel";
+import type { Draft, EditableField, FieldValue } from "./fieldModel";
+
+export function NativeShareFields({ fields, draft, disabled, onChange }: {
+  fields: EditableField[];
+  draft: Draft;
+  disabled: boolean;
+  onChange: (path: string, value: FieldValue) => void;
+}) {
+  return <>{fields.map(field => field.kind === "string" ? (
+    <StringField key={field.path} field={field} value={draft[field.path] as string} disabled={disabled} onChange={value => onChange(field.path, value)} />
+  ) : (
+    <ArrayField key={field.path} field={field} value={draft[field.path] as string[]} disabled={disabled} onChange={value => onChange(field.path, value)} />
+  ))}</>;
+}
 
 const httpUrlPattern = /^https?:\/\/\S+$/i;
 
@@ -24,6 +37,7 @@ export function StringField({
     <Card>
       <FieldLabel help={field.parentLabel || undefined}>{field.leaf}</FieldLabel>
       <Textarea
+        aria-label={`${field.parentLabel ? field.parentLabel + " › " : ""}${field.leaf}`}
         value={value}
         disabled={disabled}
         onChange={(e) => onChange(e.target.value)}

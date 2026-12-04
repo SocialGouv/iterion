@@ -1,0 +1,61 @@
+@import "../../src/app.css";
+@source "../../src";
+@source ".";
+
+body { background: var(--color-surface-0); color: var(--color-fg-default); font-family: var(--font-sans); }
+.p0-shell { max-width: 1160px; margin: auto; padding: 32px 24px; }
+.p0-shell h1 { font-size: 30px; font-weight: 600; margin: 6px 0 12px; }
+.p0-shell h2 { font-size: 17px; font-weight: 600; margin: 0 0 12px; }
+.eyebrow, .note, .p0-shell dt { color: var(--color-fg-muted); }
+.eyebrow { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; }
+.p0-shell header p { max-width: 780px; color: var(--color-fg-muted); }
+.p0-shell nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 24px 0; }
+.p0-shell nav a { border: 1px solid var(--color-border-control); border-radius: 6px; padding: 10px 12px; }
+.p0-shell nav a[aria-current] { background: var(--color-accent-soft); }
+.workspace { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 32px; }
+.mission-panel, .workspace aside { min-width: 0; }
+.workspace aside { border-left: 1px solid var(--color-border-subtle); padding-left: 24px; }
+.workspace dd { margin: 2px 0 16px; overflow-wrap: anywhere; }
+.phase { padding: 12px 0; color: var(--color-accent-text); }
+.transcript, .surface-fields { display: grid; gap: 12px; }
+.composer { display: grid; gap: 8px; margin-top: 16px; }
+.composer textarea { min-height: 80px; width: 100%; background: var(--color-surface-1); border: 1px solid var(--color-border-control); border-radius: 6px; padding: 10px; }
+.composer button { justify-self: start; padding: 8px 12px; border: 1px solid var(--color-border-control); border-radius: 6px; background: var(--color-accent-soft); }
+.composer button:disabled { opacity: .5; }
+.user-message { padding: 12px; background: var(--color-accent-soft); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.aui-message { padding: 12px; border-bottom: 1px solid var(--color-border-subtle); }
+.surface { margin-top: 24px; }
+.field-label { display: grid; gap: 8px; }
+.probe-controls { display: grid; gap: 8px; margin-bottom: 16px; }
+.note { font-size: 13px; margin: 16px 0; }
+.p0-shell [role=alert] { color: var(--color-danger-fg); margin: 12px 0; }
+.p0-shell summary { cursor: pointer; padding: 10px 0; }
+.p0-shell li { overflow-wrap: anywhere; padding: 4px 0; }
+@media (max-width: 760px) { .p0-shell { padding: 20px 14px; } .workspace { grid-template-columns: 1fr; } .workspace aside { border-left: 0; padding-left: 0; border-top: 1px solid var(--color-border-subtle); padding-top: 20px; } }
+.rich-shell { max-width: 1280px; }
+.back-link { display: inline-block; margin-top: 14px; color: var(--color-accent-text); }
+.rich-toolbar, .rich-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rich-toolbar { justify-content: space-between; margin: 24px 0 16px; }
+.rich-toolbar [aria-pressed=true] { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.rich-stack { display: grid; gap: 20px; }
+.rich-fields, .rich-filters, .rich-metrics { display: grid; gap: 18px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.rich-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.rich-field { display: grid; align-content: start; gap: 7px; min-width: 0; }
+.rich-field label { font-size: 14px; font-weight: 500; }
+.rich-field small { min-height: 18px; color: var(--color-fg-muted); }
+.rich-field .field-error { color: var(--color-danger-fg); }
+.rich-panel { min-width: 0; }
+.rich-panel p { margin-bottom: 12px; overflow-wrap: anywhere; }
+.rich-panel td p { margin-bottom: 0; }
+.rich-panel table { min-width: 700px; }
+.rich-panel td { vertical-align: middle; }
+.rich-filters { margin-bottom: 18px; }
+.rich-metric { display: grid; gap: 8px; }
+.rich-metric span, .agent-role { color: var(--color-fg-muted); }
+.rich-metric strong { font-size: 28px; font-weight: 600; }
+.agent-role { display: block; font-size: 12px; margin-top: 4px; }
+.rich-feedback { min-height: 50px; padding: 12px 0; }
+.rich-feedback [role=status] { font-size: 13px; color: var(--color-fg-muted); }
+.rich-probes, .spec-editor { border-top: 1px solid var(--color-border-subtle); margin-top: 28px; padding-top: 10px; }
+.spec-editor textarea { width: 100%; font-family: var(--font-mono); margin: 8px 0; }
+@media (max-width: 760px) { .rich-fields, .rich-filters { grid-template-columns: 1fr; } .rich-metrics { gap: 8px; } .rich-metric { padding: 10px; } .rich-metric strong { font-size: 22px; } .rich-metric span { font-size: 12px; } }
