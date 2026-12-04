@@ -23,6 +23,7 @@ import {
 import { CadenceCard } from "./CadenceCard";
 import { RecentRunsCard } from "./RecentRunsCard";
 import { NativeShareFields } from "./ShareFields";
+import { EditorialThread } from "./EditorialThread";
 import { ConflictDialog } from "./ConflictDialog";
 
 const JsonShareFields = lazy(() => import("./JsonShareFields"));
@@ -37,7 +38,7 @@ export type SaveStatus =
   | { kind: "saved"; changed: number }
   | { kind: "error"; message: string };
 
-export function ShareEditor({ teamID, share, surface = "native" }: { teamID: string; share: EditorShare; surface?: "native" | "json" }) {
+export function ShareEditor({ teamID, share, surface = "native" }: { teamID: string; share: EditorShare; surface?: "native" | "json" | "conversation" }) {
   const [meta, setMeta] = useState<EditorConfigResponse | null>(null);
   const [fields, setFields] = useState<EditableField[]>([]);
   const [baseline, setBaseline] = useState<Draft>({});
@@ -53,7 +54,7 @@ export function ShareEditor({ teamID, share, surface = "native" }: { teamID: str
   const bootRef = useRef(false);
   const saveInFlight = useRef(false);
 
-  const bootstrap = useCallback(async () => {
+  const bootstrap = useCallback(async (preserveDraft = false) => {
     setLoadError(null);
     try {
       const cfg = await getEditorConfig(teamID, share.id);
@@ -62,12 +63,21 @@ export function ShareEditor({ teamID, share, surface = "native" }: { teamID: str
       setMeta(cfg);
       setFields(fs);
       setBaseline(d);
-      setDraft(d);
+      const retained = { ...d };
+      if (preserveDraft) {
+        for (const field of fs) {
+          if (fields.some(previous => previous.path === field.path && previous.kind === field.kind) && fieldChanged(field, draft, baseline)) retained[field.path] = draft[field.path]!;
+        }
+      }
+      setDraft(retained);
       setSha(cfg.sha);
+      return true;
     } catch (err) {
+      if (preserveDraft) throw err;
       setLoadError(errorMessage(err));
+      return false;
     }
-  }, [teamID, share.id]);
+  }, [teamID, share.id, fields, draft, baseline]);
 
   useEffect(() => {
     if (bootRef.current) return;
@@ -181,9 +191,27 @@ export function ShareEditor({ teamID, share, surface = "native" }: { teamID: str
     );
   }
 
+  const editorialField = fields.find(f => f.path === `categories.${share.category}.editorial` && f.kind === "string");
+  const conversation = surface === "conversation" && editorialField;
+  const otherDirty = fields.some(f => f !== editorialField && fieldChanged(f, draft, baseline));
   const nativeFields = <NativeShareFields fields={fields} draft={draft} disabled={readOnly || saving} onChange={setField} />;
   return (
     <div className="flex flex-col gap-3">
+      {conversation ? <>
+        <EditorialThread teamID={teamID} shareID={share.id} sha={sha}
+          baseline={baseline[editorialField.path] as string} draft={draft[editorialField.path] as string}
+          readOnly={readOnly || saving || otherDirty} onChange={value => setField(editorialField.path, value)}
+          onReload={async () => { if (!await bootstrap(true)) throw new Error("Configuration unavailable"); }} />
+        {otherDirty && <InlineBanner tone="warning" title="Autres modifications en attente">Enregistrez ou annulez les modifications de sources dans la configuration manuelle avant de poursuivre.</InlineBanner>}
+        <aside aria-label="Vues complémentaires" className="flex flex-col gap-3">
+          <details className="rounded border border-border-subtle p-3"><summary className="cursor-pointer font-medium">Sources de cette veille</summary>
+            <div className="mt-3"><NativeShareFields fields={fields.filter(f => f !== editorialField)} draft={baseline} disabled onChange={() => {}} /></div>
+          </details>
+          <details className="rounded border border-border-subtle p-3"><summary className="cursor-pointer font-medium">Cadence</summary><div className="mt-3"><CadenceCard teamID={teamID} share={share} readOnly={readOnly} /></div></details>
+          <details className="rounded border border-border-subtle p-3"><summary className="cursor-pointer font-medium">Activité de la veille</summary><div className="mt-3"><RecentRunsCard teamID={teamID} share={share} /></div></details>
+          <details className="rounded border border-border-subtle p-3"><summary className="cursor-pointer font-medium">Configuration de référence</summary><p className="mt-2 text-sm">{share.category} · {meta.config_path} · révision {sha.slice(0, 12)}</p><p className="mt-2 whitespace-pre-wrap text-sm">{baseline[editorialField.path] as string}</p></details>
+        </aside>
+      </> : <>
       <InlineBanner
         tone="info"
         layout="inline"
@@ -257,6 +285,7 @@ export function ShareEditor({ teamID, share, surface = "native" }: { teamID: str
         </div>
       )}
 
+      </>}
       {conflict && (
         <ConflictDialog
           fields={fields}

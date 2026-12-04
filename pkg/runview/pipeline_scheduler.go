@@ -34,6 +34,13 @@ func (s *Service) enqueuePipeline(parent context.Context, runID string, spec Lau
 			// server restarts before a slot frees.
 			s.logger.Warn("runview: persist queued pipeline %s: %v (queue entry is memory-only — lost on server restart)", runID, err)
 		} else {
+			// Inline host workflows have no file to reopen after a restart. Keep
+			// their source and the already-resolved model/funding choices with the
+			// queued run, just as the cloud publication does.
+			created.WorkflowSource = spec.Source
+			created.LLMRoutePolicy = spec.LLMRoutePolicy
+			created.PoolAttachment = spec.PoolAttachment
+			created.LaunchModelOverrides = RunModelOverrides(spec.ModelOverrides)
 			created.Name = store.GenerateRunName(spec.FilePath + ":" + runID)
 			created.ExecutionContext = spec.ExecutionContext.Clone()
 			if err := s.store.SaveRun(parent, created); err != nil {
@@ -124,7 +131,7 @@ func (s *Service) startQueuedRun(it queuedItem) {
 // queued docs) by a previous process lifetime, re-enqueuing them oldest-
 // first so FIFO order survives a restart. Only ROOT queued docs occupy a
 // slot. The in-memory launch spec is reconstructed minimally from the doc
-// (file path + inputs); non-persisted launch overrides (backend,
+// (file path or inline source + inputs + model/funding choices); other launch overrides (backend,
 // merge-into, branch-name, compress, permission) are not recovered — a
 // documented V1 limitation. No-op when the cap is disabled.
 func (s *Service) rebuildPipelineQueue() {
@@ -158,6 +165,10 @@ func (s *Service) rebuildPipelineQueue() {
 			spec: LaunchSpec{
 				RunID:            id,
 				FilePath:         r.FilePath,
+				Source:           r.WorkflowSource,
+				LLMRoutePolicy:   r.LLMRoutePolicy,
+				PoolAttachment:   r.PoolAttachment,
+				ModelOverrides:   ModelOverrideEntriesFromRun(r.LaunchModelOverrides),
 				BotID:            r.BotID,
 				Vars:             inputsToVars(r.Inputs),
 				ExecutionContext: r.ExecutionContext.Clone(),

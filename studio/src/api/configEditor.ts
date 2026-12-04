@@ -191,3 +191,40 @@ export function listEditorShareRuns(teamID: string, shareID: string): Promise<Ed
     return r.runs ?? [];
   });
 }
+
+export interface EditorialContext {
+  operation: "propose" | "preview";
+  sha: string;
+  baseline: string;
+  draft: string;
+  message: string;
+  sample: string;
+  parent_id?: string;
+  request_id: string;
+}
+export interface EditorialResult {
+  explanation: string;
+  editorial: string;
+  before: string;
+  after: string;
+}
+export interface EditorialTurn {
+  id: string;
+  status: string;
+  created_at: string;
+  context: EditorialContext;
+  result?: EditorialResult;
+  approved_sha?: string;
+}
+function editorialBase(teamID: string, shareID: string) {
+  return `${teamBase(teamID)}/shares/${encodeURIComponent(shareID)}/editorial`;
+}
+export function listEditorialTurns(teamID: string, shareID: string) {
+  return apiRequest<{ turns: EditorialTurn[]; window_limit: number }>(editorialBase(teamID, shareID));
+}
+export function startEditorialTurn(teamID: string, shareID: string, input: Omit<EditorialContext, "baseline">) {
+  return apiRequest<{ id: string }>(editorialBase(teamID, shareID), { method: "POST", body: JSON.stringify(input) });
+}
+export function approveEditorialTurn(teamID: string, shareID: string, turnID: string) {
+  return apiRequest<{ sha: string; changed: string[] }>(`${editorialBase(teamID, shareID)}/${encodeURIComponent(turnID)}/approve`, { method: "POST" });
+}

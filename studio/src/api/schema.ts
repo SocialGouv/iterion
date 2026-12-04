@@ -4988,6 +4988,48 @@ export interface paths {
         patch: operations["patchTeamsByIdConfigEditorSharesBySidConfig"];
         trace?: never;
     };
+    "/api/teams/{id}/config-editor/shares/{sid}/editorial": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                sid: string;
+            };
+            cookie?: never;
+        };
+        /** GET /api/teams/{id}/config-editor/shares/{sid}/editorial */
+        get: operations["getTeamsByIdConfigEditorSharesBySidEditorial"];
+        put?: never;
+        /** POST /api/teams/{id}/config-editor/shares/{sid}/editorial */
+        post: operations["postTeamsByIdConfigEditorSharesBySidEditorial"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/teams/{id}/config-editor/shares/{sid}/editorial/{turn}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                sid: string;
+                turn: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST /api/teams/{id}/config-editor/shares/{sid}/editorial/{turn}/approve */
+        post: operations["postTeamsByIdConfigEditorSharesBySidEditorialByTurnApprove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/teams/{id}/config-editor/shares/{sid}/runs": {
         parameters: {
             query?: never;
@@ -19118,6 +19160,70 @@ export interface operations {
             path: {
                 id: string;
                 sid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getTeamsByIdConfigEditorSharesBySidEditorial: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                sid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    postTeamsByIdConfigEditorSharesBySidEditorial: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                sid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    postTeamsByIdConfigEditorSharesBySidEditorialByTurnApprove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                sid: string;
+                turn: string;
             };
             cookie?: never;
         };

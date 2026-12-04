@@ -314,6 +314,9 @@ type launchAdmission struct {
 // targets no repository) passes the zero value and is judged as ordinary,
 // uncapped work — which is what it is.
 type launchSubject struct {
+	// editorialShareID is set ONLY by the fixed, tool-less config-editor
+	// assistant lane. It grants no generic run launch or run-console access.
+	editorialShareID string
 	// ReplacingRunIDs are selected by the webhook's tenant/subject/bot scope.
 	// The gate verifies each is live and owned by this team before provisionally
 	// crediting it. The caller must confirmReplacement after cancellation.
@@ -565,7 +568,7 @@ func (s *Server) gateLaunch(ctx context.Context, subj launchSubject) (*launchAdm
 	// team read, whose degraded arm fails OPEN — behind it, a store blip
 	// would have admitted the viewer this refuses. That ORDER has its own
 	// witness (launch_role_gate_test.go), which a reordering reddens.
-	if !launchRungCleared(id) {
+	if !launchRungCleared(id) && !s.editorialLaunchAllowed(ctx, id, subj) {
 		return nil, &launchDenial{
 			status: http.StatusForbidden,
 			reason: denyMemberRoleRequired,

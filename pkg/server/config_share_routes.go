@@ -71,8 +71,9 @@ func (s *Server) handleConfigShareGet(w http.ResponseWriter, r *http.Request) {
 }
 
 type configSharePatchReq struct {
-	Patch map[string]any `json:"patch"`
-	SHA   string         `json:"sha"`
+	interactionID string         // server-derived preview receipt, never accepted from JSON
+	Patch         map[string]any `json:"patch"`
+	SHA           string         `json:"sha"`
 }
 
 func (s *Server) handleConfigSharePatch(w http.ResponseWriter, r *http.Request) {
@@ -136,12 +137,12 @@ func (s *Server) applyShareEditAndRespond(w http.ResponseWriter, r *http.Request
 		s.recordShareDelivery(r, sh, http.StatusBadGateway, req.SHA, "", nil, err.Error())
 		httpError(w, http.StatusBadGateway, "config write failed")
 	default:
-		s.recordShareDelivery(r, sh, http.StatusOK, req.SHA, newSHA, changed, "")
+		s.recordShareDelivery(r, sh, http.StatusOK, req.SHA, newSHA, changed, "", req.interactionID)
 		writeJSON(w, map[string]any{"sha": newSHA, "changed": changed})
 	}
 }
 
-func (s *Server) recordShareDelivery(r *http.Request, sh *configshare.Share, status int, beforeSHA, afterSHA string, changed []string, errMsg string) {
+func (s *Server) recordShareDelivery(r *http.Request, sh *configshare.Share, status int, beforeSHA, afterSHA string, changed []string, errMsg string, interactionID ...string) {
 	// Attribute the edit from the request principal: the token middleware
 	// stamps a "share:<id>" UserID (KindShare); an authenticated config-editor
 	// is a real user (ADR-078).
@@ -157,6 +158,9 @@ func (s *Server) recordShareDelivery(r *http.Request, sh *configshare.Share, sta
 		ID: uuid.NewString(), ShareID: sh.ID, TenantID: sh.TenantID, At: time.Now().UTC(),
 		SourceIP: s.clientIP(r), UserAgent: r.UserAgent(), Method: r.Method, Actor: actor,
 		Status: status, BeforeSHA: beforeSHA, AfterSHA: afterSHA, ChangedPaths: changed, Error: errMsg,
+	}
+	if len(interactionID) > 0 {
+		d.InteractionID = interactionID[0]
 	}
 	// Synchronous + detached ctx: the audit trail is the forensic record after
 	// a token leak, so it must land even if the client disconnects.
