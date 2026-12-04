@@ -1006,10 +1006,12 @@ spend is not its sibling's to read. A row whose month could not be read, or
 whose visibility could not be checked, carries `usage_error` and its
 counters are unknown, not zero; `teams_error` says the org's teams could
 not be listed, so the team count, the per-team sums and `team_usage` are
-partial. `read_errors` names every other read that failed — the org's
-members, its month, its webhook calls, a team's count — in a stable order,
-the org's first: the figure it feeds is partial, not zero. The Studio shows
-them above the figures. Governance shows each team's use under its monthly
+partial. `read_errors` names the org's own reads that failed — its
+members, its month, its webhook calls — in a stable order, and a row's
+`count_errors` names that team's reads that failed (its active runs,
+memory, API keys, secrets, bot bindings, webhooks): the figure they feed
+is partial, not zero. They ride the team's row, so they reach only whom
+the row reaches. The Studio shows them above the figures. Governance shows each team's use under its monthly
 ceilings.
 
 Two routes serve it:

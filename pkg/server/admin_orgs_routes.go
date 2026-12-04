@@ -171,10 +171,10 @@ type orgUsageView struct {
 	// TeamsError says the org's teams could not be listed: Teams, the
 	// per-team sums and TeamUsage are then incomplete, not empty.
 	TeamsError string `json:"teams_error,omitempty"`
-	// ReadErrors names every other read that failed — the org's members,
-	// its month, its webhook calls, a team's count — in a stable order (the
-	// org's first, then each team's in TeamUsage order): the field it
-	// feeds is then partial, not zero.
+	// ReadErrors names the org's own reads that failed — its members, its
+	// month, its webhook calls — in a stable order: the field it feeds is
+	// then partial, not zero. A team's reads that failed are on that
+	// team's row (teamUsageView.CountErrors).
 	ReadErrors []string `json:"read_errors,omitempty"`
 }
 
@@ -197,6 +197,11 @@ type teamUsageView struct {
 	// UsageError says the team's month could not be read: the counters
 	// above are then unknown, not zero.
 	UsageError string `json:"usage_error,omitempty"`
+	// CountErrors names the team's other reads that failed — its active
+	// runs, memory, api keys, secrets, bot bindings, webhooks — in a
+	// stable order: the org's sums they feed are then partial, not zero.
+	// They ride the row, so they reach only whom the row reaches.
+	CountErrors []string `json:"count_errors,omitempty"`
 }
 
 type createOrgReq struct {
@@ -567,9 +572,10 @@ type tenantMemoryUsageReader interface {
 // monthly run/cost counters are ORG-keyed (the single source of truth);
 // the resource counts are summed across every team in the org. Each
 // sub-read is best-effort and never fails the whole view: a store not
-// wired leaves its field at zero, and a read that fails is named in
-// ReadErrors (TeamsError, a team's UsageError), so a partial view never
-// reads as a complete one.
+// wired leaves its field at zero, and a read that fails is named — the
+// org's in ReadErrors, a team's on its row (UsageError, CountErrors),
+// TeamsError for the listing — so a partial view never reads as a
+// complete one.
 func (s *Server) buildOrgUsageView(ctx context.Context, st identity.Store, o identity.Org) orgUsageView {
 	teams, teamsErr := st.ListTeamsByOrg(ctx, o.ID)
 	orgMembers, membersErr := st.ListOrgMembershipsByOrg(ctx, o.ID)
@@ -629,7 +635,7 @@ func (s *Server) buildOrgUsageView(ctx context.Context, st identity.Store, o ide
 			v.TeamUsage[i] = s.teamUsage(ctx, o, t, now)
 			c := &counts[i]
 			failed := func(what string, err error) {
-				c.errs = append(c.errs, fmt.Sprintf("team %s: %s could not be read: %v", t.ID, what, err))
+				c.errs = append(c.errs, fmt.Sprintf("%s could not be read: %v", what, err))
 			}
 			if counter, ok := s.cfg.Store.(activeRunCounter); ok {
 				if n, err := counter.CountActiveRunsByTenant(tctx, t.ID); err != nil {
@@ -677,14 +683,14 @@ func (s *Server) buildOrgUsageView(ctx context.Context, st identity.Store, o ide
 		})
 	}
 	_ = g.Wait()
-	for _, c := range counts {
+	for i, c := range counts {
+		v.TeamUsage[i].CountErrors = c.errs
 		v.ActiveRuns += c.active
 		v.APIKeyCount += c.apiKeys
 		v.GenericSecretCount += c.genericSecrets
 		v.BotBindingCount += c.botBindings
 		v.WebhookCount += c.webhooks
 		v.MemoryUsedBytes += c.memoryUsed
-		v.ReadErrors = append(v.ReadErrors, c.errs...)
 	}
 	return v
 }

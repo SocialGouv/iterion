@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 
-import type { OrgUsage } from "@/api/usage";
+import type { OrgUsage, TeamUsage } from "@/api/usage";
 import { UsageReadErrors } from "./UsageReadErrors";
 
 afterEach(cleanup);
@@ -23,6 +23,27 @@ describe("UsageReadErrors", () => {
       "the org's teams could not be listed: down",
       "the org's month could not be read: down",
       "team t1: api keys could not be read: down",
+    ]);
+  });
+
+  it("lists a team's failed reads from its row, named by the team", () => {
+    render(
+      <UsageReadErrors
+        usage={{
+          ...base,
+          read_errors: ["the org's month could not be read: down"],
+          team_usage: [
+            { team_id: "t1", name: "alpha", count_errors: ["api keys could not be read: down", "secrets could not be read: down"] },
+            { team_id: "t2", name: "beta" },
+          ] as unknown as TeamUsage[],
+        }}
+      />,
+    );
+    const items = screen.getAllByRole("listitem").map((li) => li.textContent);
+    expect(items).toEqual([
+      "the org's month could not be read: down",
+      "alpha: api keys could not be read: down",
+      "alpha: secrets could not be read: down",
     ]);
   });
 

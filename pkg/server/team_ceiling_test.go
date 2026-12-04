@@ -766,9 +766,11 @@ func TestTeamCaps_AValueWrittenBeforeADefaultIsHeldAtIt(t *testing.T) {
 // pinned to one of the org's teams. A team's month is shown to the org's
 // admins and to whoever can view that team — never to a sibling team's
 // member, nor through a token pinned to another team. Red when the rows are
-// not filtered, or filtered by the org standing alone.
+// not filtered, or filtered by the org standing alone. The same holds for
+// a team's reads that failed (Revi on #4100): they ride the team's row.
 func TestOrgUsageView_ATeamsMonthIsShownToWhoCanViewTheTeam(t *testing.T) {
 	r := newCeilingRig(t, identity.Org{}, identity.Team{})
+	r.s.apiKeys = unlistableKeysOf{ApiKeyStore: secrets.NewMemoryApiKeyStore(), team: "t2"}
 	ctx := context.Background()
 	st := r.s.authStore()
 	if _, err := st.CreateTeam(ctx, identity.Team{ID: "t2", OrgID: "o1", Name: "t2", Slug: "t2", CreatedAt: time.Now()}); err != nil {
@@ -792,7 +794,10 @@ func TestOrgUsageView_ATeamsMonthIsShownToWhoCanViewTheTeam(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rows := func(id auth.Identity) []string {
+	// rows answers the team ids of the member route's team_usage and the
+	// whole body: t2's key listing fails, so its read error is in the body
+	// exactly for whom its row is.
+	rows := func(id auth.Identity) ([]string, string) {
 		t.Helper()
 		w := httptest.NewRecorder()
 		r.s.handleOrgUsage(w, orgReq(auth.WithIdentity(ctx, id), http.MethodGet, "/api/orgs/o1/usage", "", "o1"))
@@ -806,20 +811,27 @@ func TestOrgUsageView_ATeamsMonthIsShownToWhoCanViewTheTeam(t *testing.T) {
 		for _, u := range got.TeamUsage {
 			ids = append(ids, u.TeamID)
 		}
-		return ids
+		return ids, w.Body.String()
 	}
+	const t2ReadError = "api keys could not be read"
 	for _, tc := range []struct {
-		name string
-		id   auth.Identity
-		want []string
+		name        string
+		id          auth.Identity
+		want        []string
+		seesT2Error bool
 	}{
-		{"the org admin sees every team", auth.Identity{UserID: "orgadmin"}, []string{"t1", "t2"}},
-		{"a member of t1 sees t1 alone", auth.Identity{UserID: "m1"}, []string{"t1"}},
-		{"a member of both teams sees both", auth.Identity{UserID: "both"}, []string{"t1", "t2"}},
-		{"that member's token pinned to t2 sees t2 alone", auth.Identity{UserID: "both", TeamPin: "t2", OrgPin: "o1"}, []string{"t2"}},
+		{"the org admin sees every team", auth.Identity{UserID: "orgadmin"}, []string{"t1", "t2"}, true},
+		{"a member of t1 sees t1 alone", auth.Identity{UserID: "m1"}, []string{"t1"}, false},
+		{"a member of both teams sees both", auth.Identity{UserID: "both"}, []string{"t1", "t2"}, true},
+		{"that member's token pinned to t2 sees t2 alone", auth.Identity{UserID: "both", TeamPin: "t2", OrgPin: "o1"}, []string{"t2"}, true},
+		{"that member's token pinned to t1 sees t1 alone", auth.Identity{UserID: "both", TeamPin: "t1", OrgPin: "o1"}, []string{"t1"}, false},
 	} {
-		if got := rows(tc.id); strings.Join(got, ",") != strings.Join(tc.want, ",") {
+		got, body := rows(tc.id)
+		if strings.Join(got, ",") != strings.Join(tc.want, ",") {
 			t.Errorf("%s: team_usage rows = %v, want %v", tc.name, got, tc.want)
+		}
+		if strings.Contains(body, t2ReadError) != tc.seesT2Error {
+			t.Errorf("%s: the body names t2's failed read for a caller who does not see t2 = %v, want %v", tc.name, !tc.seesT2Error, tc.seesT2Error)
 		}
 	}
 }
@@ -843,6 +855,9 @@ func (u unreadableMembershipsOf) GetMembership(ctx context.Context, userID, team
 // if the team did not exist.
 func TestOrgUsageView_AnUncheckableRowWithholdsItsFigures(t *testing.T) {
 	r := newCeilingRig(t, identity.Org{}, identity.Team{})
+	// t1's key listing fails too: its read error rides the row, and is
+	// withheld with its figures.
+	r.s.apiKeys = unlistableKeysOf{ApiKeyStore: secrets.NewMemoryApiKeyStore(), team: "t1"}
 	ctx := context.Background()
 	if err := r.s.authStore().UpsertOrgMembership(ctx, identity.OrgMembership{UserID: "m1", OrgID: "o1", Role: identity.OrgRoleMember}); err != nil {
 		t.Fatal(err)
@@ -875,8 +890,8 @@ func TestOrgUsageView_AnUncheckableRowWithholdsItsFigures(t *testing.T) {
 	if len(got.TeamUsage) != 1 || got.TeamUsage[0].TeamID != "t1" {
 		t.Fatalf("team_usage = %+v, want t1's row kept", got.TeamUsage)
 	}
-	if row := got.TeamUsage[0]; row.RunsThisMonth != 0 || !strings.Contains(row.UsageError, "could not be checked") {
-		t.Fatalf("t1 = %+v, want its figures withheld and the failed check named", row)
+	if row := got.TeamUsage[0]; row.RunsThisMonth != 0 || !strings.Contains(row.UsageError, "could not be checked") || len(row.CountErrors) != 0 {
+		t.Fatalf("t1 = %+v, want its figures and its read errors withheld, the failed check named", row)
 	}
 }
 
@@ -916,7 +931,6 @@ func TestOrgUsageView_EveryFailedReadIsNamed(t *testing.T) {
 	want := []string{
 		"the org's members could not be listed",
 		"the org's month could not be read",
-		"team t1: api keys could not be read",
 	}
 	if len(v.ReadErrors) != len(want) {
 		t.Fatalf("read_errors = %q, want %d entries naming %q", v.ReadErrors, len(want), want)
@@ -926,8 +940,15 @@ func TestOrgUsageView_EveryFailedReadIsNamed(t *testing.T) {
 			t.Errorf("read_errors[%d] = %q, want it to start with %q", i, v.ReadErrors[i], w)
 		}
 	}
-	if len(v.TeamUsage) != 1 || v.TeamUsage[0].UsageError != "" {
-		t.Errorf("t1's own month answered and must carry no error: %+v", v.TeamUsage)
+	if len(v.TeamUsage) != 1 {
+		t.Fatalf("team_usage = %+v, want t1's row", v.TeamUsage)
+	}
+	row := v.TeamUsage[0]
+	if row.UsageError != "" {
+		t.Errorf("t1's own month answered and must carry no usage error: %+v", row)
+	}
+	if len(row.CountErrors) != 1 || !strings.HasPrefix(row.CountErrors[0], "api keys could not be read") {
+		t.Errorf("t1 count_errors = %q, want its failed key listing named on its row", row.CountErrors)
 	}
 }
 
