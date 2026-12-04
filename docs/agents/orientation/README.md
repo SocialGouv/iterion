@@ -2,6 +2,7 @@
 
 | Leaf | Read it when |
 |---|---|
+| [portal-prototype.md](portal-prototype.md) | Native portal P0: executed comparison of Studio components, assistant-ui and json-render, with reuse decisions and proof limits. |
 | [graphify.md](graphify.md) | The operator-local knowledge graph — what it serves, and its measured value for agents (none over grep and the map). |
 
 Exact questions (where, impact, path) go to `iterion map` and the committed

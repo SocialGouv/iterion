@@ -261,6 +261,7 @@ One row per page under `docs/`, ADRs included. An ADR's **status** is the column
 | [`docs/agents/ops/security-selfaudit.md`](../agents/ops/security-selfaudit.md) | Security self-audit — running iterion's own security bots on iterion | How this repo audits itself: the scanner toolchain, the sec sandbox image, the | — |
 | [`docs/agents/orientation/README.md`](../agents/orientation/README.md) | Orientation — the domain | Exact questions (where, impact, path) go to `iterion map` and the committed | — |
 | [`docs/agents/orientation/graphify.md`](../agents/orientation/graphify.md) | Knowledge graph — graphify | `graphify-out/` holds a queryable knowledge graph of this repository — Go/TS | — |
+| [`docs/agents/orientation/portal-prototype.md`](../agents/orientation/portal-prototype.md) | Portail natif P0 — comparaison des composants | Étude exécutée le 4 décembre 2026 pour [#4103](https://github.com/SocialGouv/iterion/issues/4103), | — |
 | [`docs/agents/testing/README.md`](../agents/testing/README.md) | Testing — the domain | — | — |
 | [`docs/agents/testing/background-oracles.md`](../agents/testing/background-oracles.md) | Background sessions — prove the decision before measuring duration | The fake Claude CLI and the engine are separate processes. | — |
 | [`docs/agents/testing/boundary-oracles.md`](../agents/testing/boundary-oracles.md) | Boundary witnesses — prove the transition | The [flake register](../agents/testing/flakes.md) links the affected families. | — |
