@@ -14,7 +14,8 @@
     "prototype:portal": "vite --config prototypes/portal/vite.config.ts",
     "prototype:portal:check": "tsc -p prototypes/portal/tsconfig.json && eslint --config prototypes/portal/eslint.config.mjs prototypes/portal && playwright test --config prototypes/portal/playwright.config.ts",
     "prototype:portal:measure": "node prototypes/portal/measure.mjs",
-    "pilot:config:check": "tsc -p prototypes/config-pilot/tsconfig.json && eslint --config prototypes/portal/eslint.config.mjs prototypes/config-pilot && playwright test --config prototypes/config-pilot/playwright.config.ts"
+    "pilot:config:check": "tsc -p prototypes/config-pilot/tsconfig.json && eslint --config prototypes/portal/eslint.config.mjs prototypes/config-pilot && playwright test --config prototypes/config-pilot/playwright.config.ts",
+    "pilot:editorial:check": "ITERION_EDITORIAL_PILOT=1 pnpm pilot:config:check"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.0",

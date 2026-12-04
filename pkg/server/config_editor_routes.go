@@ -21,6 +21,7 @@ import (
 // cookie-less, CSRF-immune contract untouched. Same ProjectedRead/ApplyEdit
 // service, so the projection + fail-closed allow-list are identical.
 func (s *Server) registerConfigEditorRoutes() {
+	s.registerEditorialRoutes()
 	s.mux.Handle("GET /api/teams/{id}/config-editor/shares", s.requireAuth(http.HandlerFunc(s.handleConfigEditorList)))
 	s.mux.Handle("GET /api/teams/{id}/config-editor/shares/{sid}/config", s.requireAuth(http.HandlerFunc(s.handleConfigEditorGet)))
 	s.mux.Handle("PATCH /api/teams/{id}/config-editor/shares/{sid}/config", s.requireAuth(http.HandlerFunc(s.handleConfigEditorPatch)))

@@ -28,7 +28,7 @@ export function Workspace({
   const search = useSearch();
   const pilot = new URLSearchParams(search).get("surface") === "json";
   const [preferNative, setPreferNative] = useState(false);
-  const surface = pilot && !preferNative ? "json" : "native";
+
   const [shares, setShares] = useState<EditorShare[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -39,7 +39,7 @@ export function Workspace({
       const list = await listEditorShares(teamID);
       setShares(list);
       // Auto-select the first share so the editor isn't an empty right pane.
-      setSelectedId((cur) => cur ?? list[0]?.id ?? null);
+      setSelectedId((cur) => cur ?? list.find(s => s.bot_id === initialQuery)?.id ?? list[0]?.id ?? null);
       // Surface the bot-declared editor branding to the shell header — only
       // when all shares are one bot; a multi-bot team gets the generic shell
       // title (the per-bot branding then lives in the group headers).
@@ -52,7 +52,7 @@ export function Workspace({
       setShares([]);
       setError(errorMessage(err));
     }
-  }, [teamID, onBranding]);
+  }, [teamID, onBranding, initialQuery]);
 
   useEffect(() => {
     void load();
@@ -67,6 +67,8 @@ export function Workspace({
   }
 
   const selected = shares?.find((s) => s.id === selectedId) ?? null;
+
+  const surface = pilot && !preferNative ? "json" : !pilot && !preferNative && selected?.bot_id === "feed-watch" ? "conversation" : "native";
 
   // A single-bot editor keeps that bot's branding as the heading; once shares
   // span several bots the branding moves to the per-bot group header and the
@@ -108,6 +110,10 @@ export function Workspace({
         </p>
       </div>
 
+      {!pilot && selected?.bot_id === "feed-watch" && <div className="flex gap-2" role="group" aria-label="Parcours">
+        <Button variant="secondary" aria-pressed={!preferNative} onClick={() => setPreferNative(false)}>Améliorer avec Vigie</Button>
+        <Button variant="secondary" aria-pressed={preferNative} onClick={() => setPreferNative(true)}>Configuration manuelle</Button>
+      </div>}
       {pilot && (
         <div className="flex gap-2" role="group" aria-label="Presentation">
           <Button variant="secondary" aria-pressed={preferNative} onClick={() => setPreferNative(true)}>Standard presentation</Button>

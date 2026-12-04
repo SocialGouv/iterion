@@ -869,7 +869,7 @@ func (s *Service) startInProcess(parent context.Context, runID string, spec Laun
 
 	var preparation store.RunInvocationPreparation = store.ExistingRunInvocation{ID: runID}
 	if precreate {
-		preparation = store.NewLegacyRunInvocation{Spec: store.RunCreateSpec{ID: runID, WorkflowName: wf.Name, ParentRunID: spec.ParentRunID, Inputs: inputs}}
+		preparation = store.NewLegacyRunInvocation{Spec: store.RunCreateSpec{ID: runID, WorkflowName: wf.Name, ParentRunID: spec.ParentRunID, Inputs: inputs, BotID: ResolveBotID(spec.BotID, BundleNameForPath(spec.FilePath), spec.FilePath)}}
 	}
 	invocation, err := store.PrepareRunInvocation(parent, s.store, preparation)
 	if err != nil {

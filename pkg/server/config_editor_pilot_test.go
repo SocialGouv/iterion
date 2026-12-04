@@ -153,9 +153,14 @@ func TestConfigEditorPilotHTTP(t *testing.T) {
 	if err != nil || len(deliveries) != 3 {
 		t.Fatalf("expected success, conflict and rejected patch audit: %d %v", len(deliveries), err)
 	}
+	serveConfigEditorFixture(t, s, "ITERION_CONFIG_PILOT_SERVE")
+}
+
+func serveConfigEditorFixture(t *testing.T, s *Server, variable string) {
+	t.Helper()
 	// Optional browser bridge: ephemeral loopback server and synthetic account.
 	// No test bypass endpoint is added to production. The normal suite never waits.
-	if os.Getenv("ITERION_CONFIG_PILOT_SERVE") == "1" {
+	if os.Getenv(variable) == "1" {
 		listener, err := net.Listen("tcp", "127.0.0.1:5195")
 		if err != nil {
 			t.Fatal(err)

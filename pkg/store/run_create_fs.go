@@ -60,6 +60,10 @@ func (s *FilesystemRunStore) newRunFromSpec(ctx context.Context, spec RunCreateS
 	}
 	now := time.Now().UTC()
 	r := &Run{ID: spec.ID, WorkflowName: spec.WorkflowName, ParentRunID: spec.ParentRunID, FilePath: spec.FilePath, BotID: spec.BotID, Inputs: spec.Inputs, Status: spec.Status, FormatVersion: int(spec.Format), DataProtocol: spec.DataProtocol, CreatedAt: now, UpdatedAt: now, LaunchEnv: CaptureLaunchEnv(), IterionVersion: appinfo.FullVersion()}
+	// Match the cloud birth: an authenticated local server still needs the
+	// principal that owns a run. With no identity (ordinary CLI), both stay empty.
+	r.TenantID, _ = TenantFromContext(ctx)
+	r.OwnerID, _ = OwnerFromContext(ctx)
 	ChildTrustFromParent(r, parent)
 	if spec.Status == RunStatusQueued {
 		r.QueuedAt = &now
