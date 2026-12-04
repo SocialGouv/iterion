@@ -76,6 +76,7 @@ export function EditorialThread({ teamID, shareID, sha, baseline, draft, readOnl
   const disabled = readOnly || denied || stale || busy || running || waiting || !loaded;
   const last = turns[turns.length - 1];
   const preview = last?.context.operation === "preview" && last.result ? last : undefined;
+  const alreadyApproved = !!preview?.approved_sha && preview.context.draft === baseline && draft === baseline;
   const previewMatches = preview && preview.context.sha === sha && preview.context.draft === draft && preview.context.sample === sample;
   async function send(operation: "propose" | "preview") {
     if (lock.current || disabled) return;
@@ -139,8 +140,8 @@ export function EditorialThread({ teamID, shareID, sha, baseline, draft, readOnl
     <Card><label className="block text-sm font-medium">Un extrait représentatif pour essayer
       <textarea className="mt-2 min-h-24 w-full rounded border border-border-control bg-surface-0 p-3" value={sample} onChange={e => setSample(e.target.value)} disabled={disabled} maxLength={24000} placeholder="Collez le texte d’un article ou d’une veille. Les liens ne seront pas consultés." />
     </label><Button variant="secondary" disabled={disabled || !sample.trim() || !draft.trim()} onClick={() => void send("preview")}>Prévisualiser l’effet</Button></Card>
-    <div className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 border-t border-border-subtle bg-surface-0 p-3">
-      <p className="text-xs text-fg-muted">{preview && !previewMatches ? "Le brouillon ou l’extrait a changé : refaites l’aperçu." : "Approuver enregistre uniquement cette consigne. Aucun envoi immédiat."}</p>
+    <div className="sm:sticky sm:bottom-0 flex flex-wrap items-center justify-between gap-3 border-t border-border-subtle bg-surface-0 p-3">
+      <p className="text-xs text-fg-muted">{alreadyApproved ? "Cette consigne est déjà approuvée." : preview && !previewMatches ? "Le brouillon ou l’extrait a changé : refaites l’aperçu." : "Approuver enregistre uniquement cette consigne. Aucun envoi immédiat."}</p>
       <Button variant="primary" disabled={disabled || !previewMatches || draft === baseline} loading={busy} onClick={() => void approve()}>Approuver cette consigne</Button>
     </div>
   </section>;

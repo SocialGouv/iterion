@@ -11,6 +11,7 @@ import type { OrgRole, Role } from "@/api/auth";
 // outside the ladder server-side (ADR-078) — a change TO it is always a
 // narrowing, whatever the previous role was.
 export const TEAM_ROLES: readonly Role[] = [
+  "config_curator",
   "config_editor",
   "viewer",
   "member",
@@ -23,7 +24,7 @@ export const ORG_ROLES: readonly OrgRole[] = ["member", "admin", "owner"] as con
 // roleLabel gives the technical `config_editor` string a friendly display
 // name; every other role renders as-is (matching the existing lowercase UI).
 export function roleLabel(role: string): string {
-  return role === "config_editor" ? "Config editor" : role;
+  return role === "config_curator" ? "Responsable de veille" : role === "config_editor" ? "Config editor" : role;
 }
 
 // isDemotion reports whether moving from `from` to `to` lowers access on a
@@ -48,7 +49,7 @@ export function isDemotion(
   // config_editor sits in TEAM_ROLES so it can be rendered and selected, but
   // it is not a rung: any move across it changes WHICH capability is held,
   // not how much of one.
-  if (from === "config_editor" || to === "config_editor") return true;
+  if (["config_editor", "config_curator"].includes(from) || ["config_editor", "config_curator"].includes(to)) return true;
   return t < f;
 }
 
@@ -70,7 +71,7 @@ export function outranksViewer(
   viewerRole: string | null,
   ladder: readonly string[] = TEAM_ROLES,
 ): boolean {
-  if (rowRole === "config_editor" && ladder.includes(rowRole)) return false;
+  if (["config_editor", "config_curator"].includes(rowRole) && ladder.includes(rowRole)) return false;
   const r = ladder.indexOf(rowRole);
   if (r < 0) return true;
   return (viewerRole ? ladder.indexOf(viewerRole) : -1) < r;

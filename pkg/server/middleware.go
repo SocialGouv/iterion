@@ -325,6 +325,9 @@ func (s *Server) stampIdentity(w http.ResponseWriter, r *http.Request, id auth.I
 			return nil, false
 		}
 	}
+	if !s.allowCuratorRequest(w, r, id) {
+		return nil, false
+	}
 	ctx := auth.WithIdentity(r.Context(), id)
 	if id.TeamID == "" {
 		if !tenantFreePathMethod(r.Method, r.URL.Path) {

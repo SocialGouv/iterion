@@ -210,6 +210,7 @@ describe("TeamPage · the roster's rank gate", () => {
     expect(removeButton("boss").disabled).toBe(false);
     // And no cap on what they write there.
     expect(Array.from(select.options).map((o) => o.value)).toEqual([
+      "config_curator",
       "config_editor",
       "viewer",
       "member",
@@ -289,12 +290,14 @@ describe("TeamPage · the roster's rank gate", () => {
     // `owner` is the write the team cap refuses a team admin — on any row,
     // their own included. config_editor is off the ladder and never capped.
     expect(Array.from(roleSelect("peer").options).map((o) => o.value)).toEqual([
+      "config_curator",
       "config_editor",
       "viewer",
       "member",
       "admin",
     ]);
     expect(Array.from(roleSelect("me").options).map((o) => o.value)).toEqual([
+      "config_curator",
       "config_editor",
       "viewer",
       "member",
@@ -600,6 +603,7 @@ describe("TeamPage · the gate the roster decides", () => {
     );
     // And the cap on what they could write anywhere is the team grant alone.
     expect(Array.from(roleSelect("me").options).map((o) => o.value)).toEqual([
+      "config_curator",
       "config_editor",
       "viewer",
       "member",
@@ -641,6 +645,7 @@ describe("TeamPage · what the invitation form announces", () => {
     const select = inviteRoleSelect();
     await waitFor(() => expect(select.disabled).toBe(false));
     expect(Array.from(select.options).map((o) => o.value)).toEqual([
+      "config_curator",
       "config_editor",
       "viewer",
       "member",
@@ -771,6 +776,7 @@ describe("TeamPage · a team with no parent org", () => {
     const select = inviteRoleSelect();
     await waitFor(() => expect(select.disabled).toBe(false));
     expect(Array.from(select.options).map((o) => o.value)).toEqual([
+      "config_curator",
       "config_editor",
       "viewer",
       "member",
@@ -814,6 +820,7 @@ describe("TeamPage · the surfaces that place and invite", () => {
     const select = inviteRoleSelect();
     await waitFor(() => expect(select.disabled).toBe(false));
     expect(Array.from(select.options).map((o) => o.value)).toEqual([
+      "config_curator",
       "config_editor",
       "viewer",
       "member",

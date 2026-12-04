@@ -11,4 +11,4 @@ indexes — [../../repo-map-and-graph.md](../../repo-map-and-graph.md). The
 shape of the code — roles, seams, composition roots, guards, style — is
 [../../code-architecture.md](../../code-architecture.md).
 - [config-json-pilot.md](config-json-pilot.md) — Vigie : composition JSON dans le vrai config-editor, droits/révisions/commandes réutilisés et frontière des preuves.
-- [config-editorial-thread.md](config-editorial-thread.md) — Vigie : fil de propositions, aperçu sur extrait, approbation CAS, droits et limites de conservation.
+- [config-editorial-thread.md](config-editorial-thread.md) — Vigie : portail métier, sélection par URL et retour aux équipes du Studio, fil de propositions, aperçu, approbation CAS, droits indépendants et conservation.

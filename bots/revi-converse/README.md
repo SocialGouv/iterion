@@ -41,7 +41,7 @@ converse_scope  (tool, deterministic python script — no LLM, the entry node)
     marker; its facts repeat review-pr's diff_precheck (the bots suite
     runs both scripts on the same fixture repos and compares the common
     ones), and changed_files: -1 stays the "scope unknown" sentinel
-converse_agent  (agent, claude_code, session: fresh)
+converse_agent  (agent, claw, model inherited, session: fresh)
   → reads the SCOPE block, the thread and the operator's question, drafts
     the answer and hands it back in `converse_output.answer` — it never
     posts; what it could NOT verify (its step bound cutting the reads
@@ -61,9 +61,12 @@ converse_health (tool, deterministic — no LLM)
 done
 ```
 
-The agent's model is `claude-opus-5-5` and its effort `medium`; a routing
-cell's `effort` outranks that level, and the team-gateway routing block sets
-`high` (#3283).
+Since 0.3.0, the agent defaults to `claw` with no model, provider or fallback
+pinned. Configure `revi-converse/converse_agent` through the existing routing
+policy; otherwise the executor's credential-aware detection applies. Its
+effort remains `medium`, overridable by a routing cell. The former `#glm`
+fallback selector is obsolete. See [Revi routing](../review-pr/README.md#model-routing-0130)
+for deployment and migration guidance.
 Its whole surface is the four tools it declares — `bash`, `read_file`, `glob`,
 `grep` — and no MCP server: the node opts out of the ambient set (`mcp:
 inherit: false`), so neither a plugin's servers nor the repository's

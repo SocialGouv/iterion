@@ -79,23 +79,8 @@ func decidedVarsForLaunch(wf *ir.Workflow, vars map[string]any) map[string]any {
 	return model.RouteViewForDispatch(wf, model.ModelOverrides{}, nil, vars).DecidedVars()
 }
 
-// Read on the REAL review-pr bot: a `single` review while the Anthropic
-// window is spent, with NO dial set at all.
-//
-// The roles are what make this hold (ADR-169): `single` takes `reviewer` —
-// claw + an `openai/…` model — and the merge step `converge` on the same
-// claw route, while `reviewer_alternate` (the claude slot) is reached only
-// by the `paired` fan-out. The `pacer` supervisor watches
-// `reviewer_alternate` alone, so it is on no route this run takes either (a
-// coordinator evaluates only while a watched node is active), and
-// `pacer_gpt` resolves off the Anthropic wire. Nothing the run can reach
-// spends the capped subscription, so it starts under either cap mode with no
-// deployment profile.
-//
-// A review runs where its credential funds it: the pod's OpenAI key here,
-// staged because the package's TestMain isolates the host's providers and the
-// spawn keeps a supervisor only where a credential funds it
-// (runview.FundedSupervisorSpecs).
+// The shipped model-agnostic bot must not impose the capped Anthropic wire,
+// in either topology. Explicit deployment routes still obey that wire's cap.
 func TestUsageCapPreflight_SingleReviewOnTheReviewPrBot(t *testing.T) {
 	blankAnthropicWireEnv(t)
 	blankReviewPrDials(t)
@@ -137,18 +122,23 @@ func TestUsageCapPreflight_SingleReviewOnTheReviewPrBot(t *testing.T) {
 		}
 	}
 
-	t.Run("a paired review rides the wire and parks on it", func(t *testing.T) {
+	t.Run("paired inherits routing without imposing the capped wire", func(t *testing.T) {
 		paired := map[string]any{"review_mode": "paired", "review_tier": "guard"}
 		openPaired := wf.LaunchVarEdgeFilter(paired)
 		if !reaches(wf, openPaired, "reviewer_alternate") || !reaches(wf, openPaired, "reviewer") {
 			t.Fatal("a paired review does not reach both reviewers — the fan-out is what paired spends on")
 		}
-		// The alternate reviewer, the merge step's own route and the claude
-		// pacer are on this run's topology; a soft cap stops nothing in
-		// flight, so the pre-flight parks it.
-		if err := preflightWithVars(t, soft, ctx, wf, paired); err == nil {
-			t.Error("a paired review started on a soft-capped wire — its alternate reviewer and pacer both spend it")
+		if err := preflightWithVars(t, soft, ctx, wf, paired); err != nil {
+			t.Errorf("paired imposed the capped Anthropic wire without a routing choice: %v", err)
 		}
+		r := capRunner(capTestPolicy(), soft, &capStatusStore{})
+		msg := &queue.RunMessage{RunID: "paired-explicit-wire", Vars: paired, ModelOverrides: []queue.ModelOverride{{
+			Selector: "reviewer_alternate", Backend: "claude_code", Model: "claude-opus-5-5", Provider: "anthropic",
+		}}}
+		if err := r.usageCapPreflight(ctx, wf, msg, iterlog.Nop()); err == nil {
+			t.Error("paired explicitly routed to the capped wire must park")
+		}
+
 	})
 
 	t.Run("a routing cell still wins on the merge step", func(t *testing.T) {

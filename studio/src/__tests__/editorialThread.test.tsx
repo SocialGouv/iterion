@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { Veilles } from "@/views/VigiePortal";
 import { ShareEditor } from "@/views/configEditorShell/ShareEditor";
 import type { EditorialTurn, EditorShare } from "@/api/configEditor";
 
@@ -21,6 +22,7 @@ beforeEach(() => {
   });
   approve = vi.fn(async () => { const turn = turns[turns.length - 1]!; editorial = turn.context.draft; sha = "sha-2"; turn.approved_sha = sha; return response({ sha, changed: ["categories.a11y.editorial"] }); });
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/teams/t1/config-editor/shares") return response({ shares: [share] });
     if (url === `${base}/config`) return response({ config: { categories: { a11y: { editorial, feeds: ["https://example.test/rss"] } } }, sha, read_only: readOnly, allowed_paths: ["categories.a11y.editorial", "categories.a11y.feeds"] });
     if (url === `${base}/editorial` && init?.method === "POST") return start(init);
     if (url === `${base}/editorial`) return response({ turns, window_limit: 50 });
@@ -29,8 +31,8 @@ beforeEach(() => {
   }));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
-async function open() {
-  const view = render(<ShareEditor teamID="t1" share={share} surface="conversation" />);
+async function open(portal = false) {
+  const view = render(portal ? <Veilles teamID="t1" shareID="vigie" operator={false} /> : <ShareEditor teamID="t1" share={share} surface="conversation" />);
   await screen.findByRole("textbox", { name: "Proposition ajustable" });
   await waitFor(() => expect((screen.getByRole("textbox", { name: "Quel résultat souhaitez-vous améliorer ?" }) as HTMLTextAreaElement).disabled).toBe(readOnly));
   return view;
@@ -45,8 +47,8 @@ async function preview() {
   fireEvent.click(screen.getByRole("button", { name: "Prévisualiser l’effet" }));
   await screen.findByText("Exemple concret");
 }
-it("proposes, compares, previews, approves the exact draft through the cookie API and restores the thread", async () => {
-  const view = await open(); await propose();
+it.each([false, true])("proposes, compares, previews, approves and restores the thread (portal=%s)", async (portal) => {
+  const view = await open(portal); await propose();
   fireEvent.click(screen.getByText("Sources de cette veille"));
   expect((screen.getByRole("textbox", { name: "Proposition ajustable" }) as HTMLTextAreaElement).value).toBe("Une consigne concrète");
   await preview();
@@ -56,8 +58,9 @@ it("proposes, compares, previews, approves the exact draft through the cookie AP
   expect(approve).toHaveBeenCalledTimes(1);
   expect(start.mock.calls[0]![0].credentials).toBe("include");
   expect(JSON.parse(start.mock.calls[1]![0].body as string).draft).toBe("Une consigne concrète");
-  view.unmount(); await open();
+  view.unmount(); await open(portal);
   expect(screen.getByText(/Approbation enregistrée/)).toBeTruthy();
+  expect(screen.getByText("Cette consigne est déjà approuvée.")).toBeTruthy();
   expect(screen.getByText("Plus concret")).toBeTruthy();
 });
 it("invalidates an example when the draft or sample changes", async () => {

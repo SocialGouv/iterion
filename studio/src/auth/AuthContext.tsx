@@ -1105,13 +1105,14 @@ export function hasRole(role: Role | null, want: Role | "super-admin"): boolean 
   // owner requirement — it can only reach the config editor, never the studio.
   const order: Record<Role, number> = {
     config_editor: 0,
+    config_curator: 0,
     viewer: 1,
     member: 2,
     admin: 3,
     owner: 4,
   };
   if (want === "super-admin") return false; // checked separately via user.is_super_admin
-  return order[role] >= order[want];
+  return order[role] > 0 && order[want] > 0 && order[role] >= order[want];
 }
 
 // canEditConfigShares mirrors the server gate (auth_authz.go
@@ -1122,7 +1123,7 @@ export function hasRole(role: Role | null, want: Role | "super-admin"): boolean 
 // an admin reaches the same editor as a route in the full studio.
 export function canEditConfigShares(role: Role | null, isSuperAdmin: boolean): boolean {
   if (isSuperAdmin) return true;
-  if (role === "config_editor") return true;
+  if (role === "config_editor" || role === "config_curator") return true;
   return hasRole(role, "admin");
 }
 
@@ -1131,5 +1132,5 @@ export function canEditConfigShares(role: Role | null, isSuperAdmin: boolean): b
 export function hasOrgRole(role: OrgRole | null, want: OrgRole): boolean {
   if (!role) return false;
   const order: Record<OrgRole, number> = { member: 1, admin: 2, owner: 3 };
-  return order[role] >= order[want];
+  return order[role] > 0 && order[want] > 0 && order[role] >= order[want];
 }

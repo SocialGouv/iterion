@@ -84,10 +84,7 @@ func TestReviewPrHasOneMergeStepOnOneRoute(t *testing.T) {
 	if !slices.Equal(outOfMerge, []string{"pr_gate"}) {
 		t.Errorf("edges out of converge: %v — the gate is the one node the merge feeds", outOfMerge)
 	}
-	// Its own route, as dispatch reads it: claw on an `openai/…` model with
-	// no provider hint — the one combination that resolves (the
-	// auto-resolver would send it to claude_code, which does not know the
-	// prefix).
+	// The native harness is declared; deployment routing chooses the model.
 	llm, ok := wf.Nodes["converge"].(ir.LLMNode)
 	if !ok {
 		t.Fatalf("converge is %T, want an LLM node", wf.Nodes["converge"])
@@ -96,8 +93,8 @@ func TestReviewPrHasOneMergeStepOnOneRoute(t *testing.T) {
 	if got := ir.ExpandWithDefault(f.Backend, func(string) string { return "" }); got != delegate.BackendClaw {
 		t.Errorf("converge's backend default resolves to %q, want %q", got, delegate.BackendClaw)
 	}
-	if got := ir.ExpandWithDefault(f.Model, func(string) string { return "" }); !strings.HasPrefix(got, "openai/") {
-		t.Errorf("converge's model default resolves to %q — on claw the `openai/` prefix IS the route", got)
+	if got := ir.ExpandWithDefault(f.Model, func(string) string { return "" }); got != "" {
+		t.Errorf("converge pins model %q instead of inheriting routing", got)
 	}
 	if got := strings.TrimSpace(ir.ExpandWithDefault(f.Provider, func(string) string { return "" })); got != "" {
 		t.Errorf("converge carries the provider hint %q — on claw a hint describes a wire this node does not take to the credential walk", got)

@@ -80,7 +80,7 @@ func TestReviewPRConcisePublication(t *testing.T) {
 		{name: "unreadable output cannot look clean", refs: map[string]string{"input.findings": "not-json", "input.claude_findings": "[]", "input.gpt_findings": "[]"}, blocking: 1,
 			visible: []string{"revue inexploitable", "gate bloquée"}, absent: []string{"aucun problème détecté", "/revi", "/billy"}},
 		{name: "recovery stays explicitly degraded", refs: map[string]string{"input.findings": "not-json", "input.gpt_findings": "[" + finding + "]"}, comments: 1, blocking: 1,
-			visible: []string{"Revue dégradée", "seuil, limite et accord entre modèles non appliqués"}, absent: []string{"/revi", "/billy"}},
+			visible: []string{"Revue dégradée", "seuil, limite et accord entre relecteurs non appliqués"}, absent: []string{"/revi", "/billy"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var got struct {

@@ -79,6 +79,14 @@ func (p *editorialTestPublisher) SubmitLaunch(ctx context.Context, id string, sp
 }
 
 func TestEditorialConversationHTTP(t *testing.T) {
+	testEditorialConversationHTTP(t, identity.RoleConfigEditor)
+}
+
+func TestCuratorEditorialConversationHTTP(t *testing.T) {
+	testEditorialConversationHTTP(t, identity.RoleConfigCurator)
+}
+
+func testEditorialConversationHTTP(t *testing.T, role identity.Role) {
 	f := teamTokenMintFixture(t)
 	s := f.s
 	ctx := context.Background()
@@ -87,7 +95,7 @@ func TestEditorialConversationHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	membership := identity.Membership{UserID: user.User.ID, TeamID: "t1", Role: identity.RoleConfigEditor}
+	membership := identity.Membership{UserID: user.User.ID, TeamID: "t1", Role: role}
 	if err = s.authStore().UpsertMembership(ctx, membership); err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +111,7 @@ func TestEditorialConversationHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.configShareFC = func(context.Context, *configshare.Share) (forge.FileClient, error) { return file, nil }
-	sh := &configshare.Share{ID: "vigie", TenantID: "t1", BotID: "feed-watch", Category: "a11y", ConfigPath: "feed-watch.json", RepoURL: "https://github.com/pilot/fixture", RepoRef: "main", Enabled: true, AllowedPaths: []string{"categories.a11y.editorial"}, VisiblePaths: []string{"categories.a11y.editorial"}}
+	sh := &configshare.Share{ID: "vigie", TenantID: "t1", BotID: "feed-watch", Label: "Accessibilité", Category: "a11y", ConfigPath: "feed-watch.json", RepoURL: "https://github.com/pilot/fixture", RepoRef: "main", Enabled: true, AllowedPaths: []string{"categories.a11y.editorial"}, VisiblePaths: []string{"categories.a11y.editorial"}}
 	if err = s.configShares.Create(ctx, sh); err != nil {
 		t.Fatal(err)
 	}
@@ -131,6 +139,36 @@ func TestEditorialConversationHTTP(t *testing.T) {
 		return data
 	}
 	call("POST", "/api/auth/login", map[string]string{"email": "editorial@example.test", "password": "editorial-test-password-9"}, 200)
+	if role == identity.RoleConfigCurator {
+		activeTeam = ""
+		call("POST", "/api/auth/me/team/t1", nil, 200)
+		activeTeam = "t1"
+		call("GET", "/api/teams/t1/config-editor/shares", nil, 200)
+		for _, path := range []string{"/api/runs", "/api/bots", "/api/teams/t1", "/api/teams/t1/members"} {
+			call("GET", path, nil, 403)
+		}
+		call("GET", "/api/auth/me", nil, 200)
+		// Account credentials do not turn the curator into an operator.
+		var minted struct {
+			Token string `json:"token"`
+		}
+		if err := json.Unmarshal(call("POST", "/api/me/tokens", map[string]any{"name": "curator fixture", "expires_in_days": 1}, 201), &minted); err != nil || minted.Token == "" {
+			t.Fatal("mint curator credential")
+		}
+		for path, want := range map[string]int{"/api/teams/t1/config-editor/shares": 200, "/api/runs": 403, "/api/bots": 403} {
+			req, _ := http.NewRequest("GET", f.srv.URL+path, nil)
+			req.Header.Set("Authorization", "Bearer "+minted.Token)
+			res, err := (&http.Client{}).Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = res.Body.Close()
+			if res.StatusCode != want {
+				t.Fatalf("curator PAT %s: %d want %d", path, res.StatusCode, want)
+			}
+		}
+
+	}
 	const base = "/api/teams/t1/config-editor/shares/vigie/editorial"
 	indexed := &editorialWindowProbe{RunStore: rs}
 	scanService := s.runs
@@ -312,7 +350,7 @@ func TestEditorialConversationHTTP(t *testing.T) {
 	call("GET", base, nil, 403)
 	call("POST", base+"/"+preview+"/approve", nil, 403)
 	if os.Getenv("ITERION_EDITORIAL_PILOT_SERVE") == "1" {
-		membership.Role = identity.RoleConfigEditor
+		membership.Role = role
 		if err := s.authStore().UpsertMembership(ctx, membership); err != nil {
 			t.Fatal(err)
 		}

@@ -113,7 +113,7 @@ export default function IntegrationsPage() {
         />
 
         <main>
-          {tab === "forges" && <IntegrationsTab teamID={teamID} canManage={canManage} />}
+          {tab === "forges" && <IntegrationsTab key={teamID} teamID={teamID} canManage={canManage} />}
           {tab === "connectors" && <ConnectionsTab teamID={teamID} canManage={canManage} />}
           {tab === "webhooks" && <WebhooksTab teamID={teamID} canManage={canManage} />}
           {tab === "secrets" && <SecretsTab teamID={teamID} canManage={canManage} />}

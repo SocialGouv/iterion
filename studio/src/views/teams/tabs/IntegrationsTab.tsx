@@ -1,7 +1,8 @@
 import { errorMessage } from "@/lib/errorHints";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLocation, useSearch } from "wouter";
+import { Link, useLocation, useSearch } from "wouter";
+import { repoDetailPath } from "@/views/RepoDetail/repoKey";
 import { ChevronRight } from "lucide-react";
 
 import { FeatureUnavailableError } from "@/api/client";
@@ -223,12 +224,12 @@ export default function IntegrationsTab({
               const conn = connections.find((c) => c.id === i.connection_id);
               return (
                 <li key={i.id} className="flex flex-wrap items-center gap-2 px-3 py-2">
-                  <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                  <Link href={repoDetailPath(i)} aria-label={`Settings for ${i.repo_full_name}`} className="min-w-0 flex-1 break-all text-sm font-medium text-accent-text underline">
                     {i.repo_full_name}
-                  </span>
+                  </Link>
                   <span className="text-caption text-fg-muted">
                     {i.bot_ids.length > 0
-                      ? `${i.bot_ids.length} bot${i.bot_ids.length > 1 ? "s" : ""}`
+                      ? i.bot_ids.map((id) => allBots?.find((b) => b.name === id)?.display_name || id).join(", ")
                       : "no bots"}
                   </span>
                   <span className="rounded bg-surface-2 px-1.5 py-0.5 text-caption text-fg-muted">

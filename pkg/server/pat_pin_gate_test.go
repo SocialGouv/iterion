@@ -123,11 +123,13 @@ func (f pinGateFixture) teamGates(t *testing.T) map[string]func(auth.Identity, s
 		},
 		// The ladder's shared body, on both rungs its gates take: a caller
 		// can reach it directly, so it is measured as a gate of its own.
-		"teamRoleOrFail(viewer)": f.teamRoleGate(t, identity.RoleViewer),
-		"teamRoleOrFail(admin)":  f.teamRoleGate(t, identity.RoleAdmin),
-		"canEditConfigShares":    func(id auth.Identity, team string) bool { return f.s.canEditConfigShares(f.ctx, id, team) },
-		"canEditBots":            func(id auth.Identity, team string) bool { return f.s.canEditBots(f.ctx, id, team) },
-		"orgAdminOfTeam":         func(id auth.Identity, team string) bool { return f.s.orgAdminOfTeam(f.ctx, id, team) },
+		"teamRoleOrFail(viewer)":        f.teamRoleGate(t, identity.RoleViewer),
+		"teamRoleOrFail(admin)":         f.teamRoleGate(t, identity.RoleAdmin),
+		"canEditConfigShares":           func(id auth.Identity, team string) bool { return f.s.canEditConfigShares(f.ctx, id, team) },
+		"canEditBots":                   func(id auth.Identity, team string) bool { return f.s.canEditBots(f.ctx, id, team) },
+		"canEditConfiguration(curator)": func(id auth.Identity, team string) bool { return f.s.canEditConfiguration(f.ctx, id, team, true) },
+		"canEditConfiguration(author)":  func(id auth.Identity, team string) bool { return f.s.canEditConfiguration(f.ctx, id, team, false) },
+		"orgAdminOfTeam":                func(id auth.Identity, team string) bool { return f.s.orgAdminOfTeam(f.ctx, id, team) },
 		"orgAdminOfTeamOrFail": func(id auth.Identity, team string) bool {
 			ok, err := f.s.orgAdminOfTeamOrFail(f.ctx, id, team)
 			if err != nil {
@@ -276,8 +278,9 @@ func TestPATPin_SurvivesTheCredentialCarrier(t *testing.T) {
 var patPinGates = map[string]string{
 	"canViewTeam":          "canViewTeamOrFail",
 	"canViewTeamOrFail":    "PinRefusesTeam",
-	"canEditConfigShares":  "PinRefusesTeam",
-	"canEditBots":          "canEditConfigShares",
+	"canEditConfigShares":  "canEditConfiguration",
+	"canEditBots":          "canEditConfiguration",
+	"canEditConfiguration": "PinRefusesTeam",
 	"canManageTeam":        "canManageTeamOrFail",
 	"canManageTeamOrFail":  "teamRoleOrFail",
 	"teamRoleOrFail":       "PinRefusesTeam",
@@ -334,7 +337,7 @@ func isAuthzGateSignature(fn *ast.FuncDecl) bool {
 			params = append(params, p)
 		}
 	}
-	if len(params) == 4 && typeName(params[3].Type) == "identity.Role" {
+	if len(params) == 4 && (typeName(params[3].Type) == "identity.Role" || typeName(params[3].Type) == "bool") {
 		params = params[:3]
 	}
 	if len(params) != 3 {

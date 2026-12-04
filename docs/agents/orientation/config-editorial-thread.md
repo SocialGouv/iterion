@@ -6,6 +6,51 @@ le [pilote de configuration JSON](config-json-pilot.md). Le parcours connecté
 manuelle** conserve l'éditeur existant. `surface=json` reste le comparateur
 technique antérieur, pas le parcours conversationnel.
 
+## Entrée utilisateurs finaux — Mes veilles
+
+Le portail natif `/studio/veilles?team=<équipe>&share=<partage>` reprend le
+même `ShareEditor` et les mêmes commandes que le Studio. Sans `share`, une
+seule veille s'ouvre directement ; plusieurs veilles deviennent des cartes
+métier. Un lien invalide n'ouvre jamais un autre partage par défaut. Un lien
+vers une autre équipe demande un changement explicite avant toute lecture.
+Les opérateurs disposent d'un retour vers le partage exact dans le Studio,
+et l'éditeur de configuration propose l'entrée inverse « Mes veilles ».
+La sélection vient de l'URL : une réponse de liste tardive ne doit pas la
+réécrire ni effacer le brouillon. Une unique équipe éligible reste sélectionnable
+quand l'équipe active n'autorise pas ce parcours. Le sélecteur inclut aussi
+les équipes où le rôle est viewer ou member : les choisir ramène au Studio,
+sans lire leurs configurations ni étendre les droits du portail.
+
+Le nouveau rôle **Responsable de veille** (`config_curator`) ouvre ce portail
+à la connexion. Il permet de lire et modifier les configurations partagées
+actives de son équipe, dans les champs autorisés, avec leurs révisions et
+leur mode lecture seule. Il autorise également la cadence et l'activité
+réduite existantes. Il ne permet ni l'édition des bots, ni la console des
+exécutions, ni les API opérateur génériques. La restriction est contrôlée
+côté serveur, à partir de l'appartenance actuelle ; les chemins autorisés
+conservent leurs propres contrôles. Le rôle ne crée pas de droit d'organisation.
+Le rôle historique `config_editor` garde ses capacités actuelles.
+Une appartenance `config_curator` conserve la lecture indépendante d'un
+administrateur d'organisation sur les exécutions par ID, au niveau viewer ;
+elle n'accorde ni écriture opérateur ni lecture via le simple partage d'organisation.
+
+**Périmètre :** le droit reste accordé par équipe, sur toutes ses configurations
+partagées ; pas d'ACL par utilisateur et par veille dans ce lot. Le portail
+ne montre que les partages `feed-watch`, mais cette sélection visuelle n'est
+pas une restriction API aux seuls bots Vigie. Aucune invitation, attribution
+de rôle ou configuration de production n'est modifiée par ce code.
+
+Le parcours principal reste l'amélioration de consigne. Les sources sont
+consultables, la cadence et l'activité sont des satellites ; l'édition
+avancée reste dans le Studio. json-render compose les cartes existantes,
+sans nouvelle autorité, nouveau stockage ni second harness.
+
+Vérifications supplémentaires : `TestCuratorEditorialConversationHTTP`
+exécute le même parcours HTTP avec le nouveau rôle ; `vigiePortal.test.tsx`
+vérifie liens, équipes et profils ; `ITERION_VIGIE_PORTAL=1` sur le pilote
+Playwright traverse le vrai Studio et les vrais handlers, sur bureau et
+mobile, avec forge et modèle déterministes.
+
 ## Le parcours livré
 
 1. Décrire ce qui manque au résultat ; un agent propose une consigne complète.
@@ -27,7 +72,7 @@ rejeu de `feed-watch` sur sa file réelle. Ni collecte, ni déduplication, ni
 validation des liens du digest réel, ni webhook, ni consommation de file. Le
 modèle peut se tromper ; il faut lire la comparaison, pas déduire une garantie
 sur le prochain digest. Les équipes d'agents permanents et les retours des
-lecteurs sans `config_editor` restent hors de ce premier lot.
+lecteurs sans rôle de configuration restent hors de ce parcours.
 
 ## Autorité, exécution et conservation
 
@@ -42,7 +87,7 @@ implicitement. Le backend reste Claw ; le modèle de repli explicite est
 `anthropic/claude-opus-5-5`, sous les overrides du routage existant. Budget du workflow : 0,50 USD et trois
 minutes par demande ; les quotas et suspensions du gate restent applicables.
 
-La capacité `config_editor` autorise cette commande bornée sur un partage
+Les capacités `config_editor` et `config_curator` autorisent cette commande bornée sur un partage
 éditable, sans ouvrir le lancement générique ni la console des runs. Les
 lectures et approbations recontrôlent le rôle, l'équipe, le partage, ses champs
 accordés et la provenance exacte du workflow. Le périmètre du partage

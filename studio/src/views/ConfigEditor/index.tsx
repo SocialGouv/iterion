@@ -1,6 +1,7 @@
-import { useSearch } from "wouter";
+import { Link, useSearch } from "wouter";
 
 import { useAuth, canEditConfigShares } from "@/auth/AuthContext";
+import { managesTeam } from "@/hooks/useTenantSubject";
 import { InlineBanner } from "@/components/ui";
 import { Workspace } from "@/views/configEditorShell/Workspace";
 
@@ -21,13 +22,13 @@ import { Workspace } from "@/views/configEditorShell/Workspace";
  * covers a stray deep-link.
  */
 export default function ConfigEditorView() {
-  const { activeTeamID, activeTeam, activeRole, user } = useAuth();
+  const { activeTeamID, activeTeam, activeRole, orgs, user } = useAuth();
   // `?bot=<slug>` pre-filters the browser to that bot's shares — the path from
   // a bot's own page ("edit Vigie's configs") lands scoped to it.
   const search = useSearch();
   const botParam = new URLSearchParams(search).get("bot") ?? "";
 
-  if (!canEditConfigShares(activeRole, !!user?.is_super_admin)) {
+  if (!managesTeam(orgs, !!user?.is_super_admin, activeTeamID ?? "") && !canEditConfigShares(activeRole, !!user?.is_super_admin)) {
     return (
       <div className="p-4 sm:p-6">
         <div className="mx-auto max-w-3xl">
@@ -42,8 +43,10 @@ export default function ConfigEditorView() {
   return (
     <div className="h-full overflow-auto p-4 sm:p-6">
       <div className="mx-auto max-w-5xl">
+        {activeTeamID && <Link className="mb-4 inline-block text-sm underline" href={`/veilles?${new URLSearchParams({ team: activeTeamID })}`}>Ouvrir Mes veilles</Link>}
         {activeTeamID ? (
           <Workspace
+            key={activeTeamID}
             teamID={activeTeamID}
             teamName={activeTeam?.team_name}
             initialQuery={botParam}

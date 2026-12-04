@@ -241,9 +241,9 @@ prompt review_system:
       merely to meet an editorial word or sentence target.
 
   OUTPUT — emit `review_output`:
-    - `family`: YOUR model family — "claude" or "gpt" (the user
-      message tells you which). Be exact: a wrong family breaks the
-      cross-family agreement signal downstream.
+    - `family`: the legacy field for your REVIEW ROLE — "primary" or
+      "alternate", as the user message specifies. It is not a model family.
+      Never infer your provider or model: the engine records that separately.
     - `findings`: a JSON array. Each finding is an object:
         {
           "file": "relative/path.go",
@@ -292,7 +292,7 @@ prompt review_system:
       that no issue was identified in the reviewed scope.
 
 prompt review_user_claude:
-  You are the CLAUDE-family reviewer — set `family` to "claude" in your
+  You are the ALTERNATE reviewer — set `family` to "alternate" in your
   output.
 
   Workspace: {{vars.workspace_dir}}
@@ -337,7 +337,7 @@ prompt review_user_claude:
   your `review_output`.
 
 prompt review_user_gpt:
-  You are the GPT-family reviewer — set `family` to "gpt" in your
+  You are the PRIMARY reviewer — set `family` to "primary" in your
   output.
 
   Workspace: {{vars.workspace_dir}}
@@ -384,8 +384,10 @@ prompt review_user_gpt:
   construction.
 
 prompt emit_system:
-  You merge two INDEPENDENT code reviews (one Claude-family, one
-  GPT-family) into a single de-duplicated finding set and PUBLISH it.
+  You merge the primary review and, when present, an alternate review into
+  a single de-duplicated finding set and PUBLISH it. They are separate
+  passes, not necessarily different models. Never claim model diversity.
+  Legacy input names: gpt_* means primary, claude_* means alternate.
   You are read-only on source code: you write exactly one report file
   and (optionally) create kanban issues. You NEVER edit the code under
   review.
@@ -430,11 +432,10 @@ prompt emit_system:
     - Two findings are the SAME issue when they share roughly the same
       `file` and overlapping `line` and describe the same defect — even
       if worded differently. Collapse them into one.
-    - A finding raised by BOTH families is "cross-confirmed": keep the
-      higher severity, set its confidence to "high", and remember to
-      label/flag it as agreed-by-both. Cross-confirmed findings are the
-      operator's highest-trust signal.
-    - Keep family-unique findings too (one reviewer often sees what the
+    - A finding raised by BOTH reviewers is agreed-by-both. Keep the
+      higher severity and flag the agreement. Agreement alone does not
+      justify raising confidence: both passes may use the same model.
+    - Keep reviewer-unique findings too (one reviewer often sees what the
       other misses), at their own confidence.
     - Union the two `questions` arrays the same way: dedupe near-identical
       questions; keep distinct requests for a material maintainer decision
@@ -442,10 +443,10 @@ prompt emit_system:
       by the review itself. Questions are NEVER promoted to findings or
       filed to the board. Do not invent questions when the union is empty.
     - Merge the two `ticket_conformance` blocks per TICKET REF: when both
-      families judged the same ticket, keep one line per ticket with the
+      reviewers judged the same ticket, keep one line per ticket with the
       more pessimistic verdict (not covered > partial > covered;
-      unverifiable stays unverifiable only when NEITHER family could
-      verify). Empty when neither family produced verdicts (feature off).
+      unverifiable stays unverifiable only when NEITHER reviewer could
+      verify). Empty when neither reviewer produced verdicts (feature off).
 
   STEP 2 — THRESHOLD & CAP:
     - Drop findings whose severity is below the threshold your user
@@ -491,7 +492,7 @@ prompt emit_system:
     <suggestion — one paragraph, no patch>
 
     ## Reviewers
-    <claude | gpt | both>
+    <alternate | primary | both>
     ```
 
   STEP 4 — REPORT:
@@ -527,7 +528,7 @@ prompt emit_system:
       per-object shape the reviewers emitted — preserve `file`, `line`,
       `line_end`, `severity`, `category`, `title`, `detail`, `suggestion`,
       `replacement`, `confidence`, and add
-      `"reviewers": "claude" | "gpt" | "both"`. Keep `line`/`line_end` and
+      `"reviewers": "alternate" | "primary" | "both"`. Keep `line`/`line_end` and
       any `replacement` exactly as given; do not re-summarise or drop
       fields. Example (the WHOLE value, verbatim shape):
         [
@@ -557,7 +558,7 @@ prompt emit_user:
   Post to board:      {{outputs.tier_expand.post_to_board}}
   Report path:        {{vars.report_path}}
 
-  ── Claude-family review ── (ran: {{outputs.merge_reviews.claude_ran}})
+  ── Alternate review ── (ran: {{outputs.merge_reviews.claude_ran}})
   Summary: {{outputs.merge_reviews.claude_summary}}
   Findings (JSON):
   {{outputs.merge_reviews.claude_findings}}
@@ -565,7 +566,7 @@ prompt emit_user:
   Open questions: {{outputs.merge_reviews.claude_questions}}
   Ticket conformance: {{outputs.merge_reviews.claude_ticket_conformance}}
 
-  ── GPT-family review ── (ran: {{outputs.merge_reviews.gpt_ran}})
+  ── Primary review ── (ran: {{outputs.merge_reviews.gpt_ran}})
   Summary: {{outputs.merge_reviews.gpt_summary}}
   Findings (JSON):
   {{outputs.merge_reviews.gpt_findings}}
@@ -573,8 +574,8 @@ prompt emit_user:
   Open questions: {{outputs.merge_reviews.gpt_questions}}
   Ticket conformance: {{outputs.merge_reviews.gpt_ticket_conformance}}
 
-  A family with `ran: false` was not part of this review (single topology) —
-  merge only what the family that DID run reported, and never invent the
+  A reviewer with `ran: false` was not part of this review (single topology) —
+  merge only what the reviewer that DID run reported, and never invent the
   other side's agreement: `reviewers` is "both" only when both ran and both
   flagged it.
 

@@ -245,8 +245,9 @@ func identityInTeamOn(st identity.Store, ctx context.Context, id auth.Identity, 
 		}, id), true, nil
 	}
 	mb, err := st.GetMembership(ctx, id.UserID, teamID)
+	curator := err == nil && mb.Role == identity.RoleConfigCurator
 	switch {
-	case err == nil:
+	case err == nil && !curator:
 		if !mb.Role.AtLeast(identity.RoleViewer) {
 			// A config_editor (rank 0) or empty role is not a rung:
 			// ADR-078 keeps the capability out of the run console.
@@ -276,9 +277,10 @@ func identityInTeamOn(st identity.Store, ctx context.Context, id auth.Identity, 
 			}
 		}
 		return effective, true, nil
-	case errors.Is(err, identity.ErrNotFound):
-		// No membership. Org-admin lineage reads as a viewer (what
-		// canViewTeam would grant); anything else is out. ONE pass over
+	case errors.Is(err, identity.ErrNotFound) || curator:
+		// No ladder membership. A curator retains independent org-admin
+		// lineage as a viewer, but cannot take the org-shared member path.
+		// ONE pass over
 		// the store: team → org, then the caller's org membership — no
 		// delegation to orgAdminOfTeam, which would read the same rows
 		// twice (the review's F3). A read that FAILS — as opposed to
@@ -309,7 +311,7 @@ func identityInTeamOn(st identity.Store, ctx context.Context, id auth.Identity, 
 		switch {
 		case om.Role.AtLeast(identity.OrgRoleAdmin):
 			via = "org-admin-lineage"
-		case allowOrgShared && t.RunVisibility == identity.RunVisibilityOrg:
+		case allowOrgShared && !curator && t.RunVisibility == identity.RunVisibilityOrg:
 			via = "org-shared"
 		default:
 			return auth.Identity{}, false, nil

@@ -12,11 +12,10 @@ import (
 	"github.com/SocialGouv/iterion/pkg/secrets"
 )
 
-// minZaiGLMRoutes is how many z.ai GLM routes the shipped catalogue declares
-// at least: the rescue route of review-pr's reviewer_alternate, revi-converse's
-// converse_agent and gitops-warden's classify. A walk that finds fewer has
-// stopped seeing the catalogue, and would pass on anything.
-const minZaiGLMRoutes = 3
+// The catalogue still carries gitops-warden's classify rescue route.
+// Revi and revi-converse now inherit deployment routing and author none.
+// A walk that sees no route must not pass vacuously.
+const minZaiGLMRoutes = 1
 
 // zaiGLMID reports whether a model spec is a GLM id served by z.ai, and its
 // bare id. z.ai serves GLM on the anthropic wire, bare (`glm-5.4`, as

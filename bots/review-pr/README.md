@@ -15,59 +15,23 @@ changes on the current branch and *publishes* the findings — it never edits,
 fixes, or commits code. (Fixing is the improve-loops' job: `branch_improve_loop` =
 Billy, `whole_improve_loop` = Willy.)
 
-Revi runs **one reviewer by default** (`review_mode: single`). Set
-`review_mode: paired` to run two independent reviewers in parallel when
-cross-family confirmation is worth the extra provider call. One `converge`
-step merges and de-duplicates the findings and raises the confidence of
-anything both reviewers flagged ("cross-confirmed"). It then writes one issue
-per finding to the iterion native kanban board (labelled `severity:*`,
-`type:*`, `source:revi`) plus a markdown report.
+Revi runs **one reviewer by default** (`review_mode: single`). `paired`
+adds a second review pass, followed by one `converge` step that merges and
+de-duplicates findings. Two passes may use the same model: their agreement
+alone is not evidence of independent cross-model confirmation.
 
-**Every route is a literal** (ADR-169), and an instance points a slot at
-whatever its credentials serve with a routing cell, without re-releasing the
-bot: `reviewer` is `openai/gpt-6-astra` on `claw` (glance:
-`openai/gpt-6-luna`), `reviewer_alternate` is `claude-opus-5-5` on
-`claude_code` with an Anthropic-direct provider hint, `converge` is
-`openai/gpt-6-sol` on `claw`, and `reviewer_alternate` carries a GLM fallback
-route (`glm-5.4`, `provider: "zai"`) for the day the Anthropic credential
-cannot serve. The published run table labels each row
-with the family that actually served — read from the session's routing label
-first (a z.ai facade is GLM, whatever id it was sent), then from the model —
-never from the slot's name: Revue Claude / Revue GPT / Revue GLM, and
-Synthèse · <family> for the merge step. Only the family is published, never
-the routing label. The routing label exists on claude_code sessions; a claw
-node on a `session: fresh` carries none, so its row falls back to the model
-id. Known limit: the `pacer` supervisor resolves in-process on claw, where a
-skipped forfait leaves it no Anthropic credential of its own — at the cap its
-evaluations fail; it publishes nothing. (`pacer_gpt`, which watches the gpt
-reviewer, has its own route for the same reason the merge twin does.)
+Since 0.13.0, all four roles default to the native `claw` harness with **no
+model, provider or vendor fallback pinned in the bot**. The installation's
+routing policy chooses them. Actual run telemetry identifies the model used.
 
 ```
-diff_precheck (tool)   empty diff → done (nothing to review)
-diff_precheck -> topology (condition)
-  ├─ single/glance -> reviewer_glance   claw + openai/gpt-6-luna, read-only
-  ├─ single        -> reviewer          claw + openai/gpt-6-astra, read-only
-  └─ paired (or audit tier)
-                   -> fan (fan_out_all) -> reviewer + reviewer_alternate
-reviewer* -> merge_reviews (best_effort)
-merge_reviews -> converge   (claw + openai/gpt-6-sol; the merge declares its
-                             three file tools, so a routing cell may move it)
-                             merge + dedupe → board + report
-  Engine pairing: an engine carrying the claw inert-grant refusal (>= the
-  release shipping #3283 S9) fails TERMINAL at a merge whose tool surface
-  resolves empty beside a board/runs capability — review-pr <0.9.25 ships
-  exactly that shape. Run the bot and the engine from the same release: an
-  integration pinned to the old bot under the new engine flips its
-  mono-claude gateway reviews from the old silent no-op merge (no report,
-  no board issue) to a loud, honest failure.
-converge* -> pr_gate   deterministic: was a pr_url given?  (the one node both
-                       merge twins feed: it carries the merged payload AND the
-                       merge's run telemetry forward)
-  ├─ no  -> done
-  └─ yes -> publish_review   deterministic forge publish via the iterion
-            -> publish_health  server endpoint (inline comments, suggestions,
-                               and optional merge-gate status) -> done
+diff_precheck → topology → reviewer (or reviewer_glance)
+                        → reviewer + reviewer_alternate (paired)
+reviewer* → merge_reviews → converge → pr_gate → publish_review → publish_health
 ```
+
+The review remains read-only. Publication, scope checks and the merge gate
+remain deterministic; the model drafts findings and the merged report.
 
 ## Scope
 
@@ -367,7 +331,7 @@ is a **scheduling** declaration — "this node mutates no workspace file", the
 promise that lets dual fan both reviewers onto one worktree — and a tool
 boundary, with the lever each backend has: `codex` an OS sandbox, `pi` a
 readers-only tool list, `claude_code` the withholding of the file-writing
-tools whatever the node's `tools:` list says — on the claude slots that
+tools whatever the node's `tools:` list says — on the reviewer roles that
 list is `bash`, `read_file`, `glob`, `grep` (since 0.9.17) — plus the
 worktree-moving pair; `claw`, `opencode` and `cliagent` do not read
 the flag at all, so there the `tools:` list is the only bound. It is not a
@@ -393,13 +357,13 @@ STEP 3 of the merge prompt spells the whole tool contract inline.)
 
 ## Cost posture: no ambient MCP, a byte-stable prefix
 
-The four reviewer slots inherit **no** ambient MCP server (`mcp: inherit:
+The reviewer and merge roles inherit **no** ambient MCP server (`mcp: inherit:
 false`, 0.9.25): the platform's plugin servers ride every tooled node by
 doctrine, which hung roughly 20k tokens of tool schemas beside the four
 declared tools per request — about $0.19-0.44 a run on the sampled runs,
 for tools no reviewer step ever called (2026-11-13 sample, #3283). The
 declared `tools:` list stays the reviewer's whole surface on claw and its
-roster narrowing on claude_code; the merge twins opt out too (the board
+roster narrowing on claude_code; the merge opts out too (the board
 capability's append is engine-side, not ambient).
 
 The system prompts the reviewers and the merge read (`review_system`,
@@ -414,81 +378,46 @@ workspaces (`TestReviewPrAssembledRequestIsByteStableAcrossWorkspaces`,
 `pkg/backend/model`); a guard at the source names any template that
 sneaks back in (`TestReviewPrSystemPromptsCarryNoRunSpecificText`, `bots`).
 
-## The Anthropic pin, and the z.ai route below it
+<a id="roles-routes-and-the-merge-step"></a>
 
-Every claude_code node on a claude id — `reviewer_alternate` — pins its
-provider to `anthropic` (`converge` runs on claw, where the model's `openai/`
-prefix is the route and a hint is read nowhere). The pin is **load-bearing**: the wire's credential order
-(secrets.AnthropicWireSlotOrder) puts facade keys (zai, moonshot) FIRST, so a
-z.ai key the run holds as a DEFAULT credential serves every unpinned node of
-the wire, the forfait beside it or not. The team's own z.ai key is always one
-(a team's keys fill before its forfait). A shared tier's is one only where the
-forfait is off the wire — skipped because its window is closed (a provider
-refusal, or an operator usage cap, soft or hard: a launch is a new run), or
-never connected — and the tier's facade policy lets a facade key take a free
-family: under `facade_default: auto`, the default, only in a tier that holds
-no Claude credential of its own; under `always`, anywhere; under `never`,
-nowhere ([cloud-llm-credentials.md](../../docs/cloud-llm-credentials.md)). An
-unpinned node then sends its claude id to the z.ai facade, which **accepts it
-and serves GLM in silence**, under the claude label — PR #1924's gpt slot did
-exactly that. Pinned, the primary is forced Anthropic-direct, facade branches
-skipped: the run's default `anthropic` key if it holds one, else the
-`claude_code` forfait, else an `anthropic` key a shared tier sealed for the
-pin alone. A default key wins over the forfait — the team's own, or a shared
-tier's that took the family (the forfait closed at launch, or `keys_first` in
-a tier holding both); a key an org or platform tier funds only for the pin,
-beside the team's forfait, waits behind it, so the subscription's work stays
-on the subscription.
-When none is sealed it falls back to the runner's AMBIENT Anthropic auth
-(`ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN` in the pod env) — with none,
-as on iterion.cloud, it fails "Not logged in" (classified auth, no spend) and
-the route below takes it; with one, the pod's account serves the node.
+## Model routing (0.13.0)
 
-The fallback route to **GLM** is the second server of the same review family.
-It is a `provider: "zai"` hint with no `backend:` of its own, so it stays on
-`claude_code`, the one backend that honours a provider hint: the hint forces
-the z.ai facade (`ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN` from the run's
-`zai` credential, or `ZAI_API_KEY`) **even when Anthropic credentials are
-present**. The rescue rides `reviewer_alternate`'s own primary route, which a CLI
-backend serves by construction: claw reads no hint and a bare GLM id is not a
-claw spec. It is armed for three failure categories — each a failure OF THE
-PINNED ANTHROPIC ROUTE, never of a facade:
+| Role | Selector | Default harness |
+|---|---|---|
+| Main reviewer | `review-pr/reviewer` | `claw` |
+| Glance reviewer | `review-pr/reviewer_glance` | `claw` |
+| Additional paired pass | `review-pr/reviewer_alternate` | `claw` |
+| Merge | `review-pr/converge` | `claw` |
 
-| category | the shape that produces it |
-|---|---|
-| `usage_window` | the forfait's usage window is spent mid-run — the weekly cap diverts the node to GLM instead of parking it. A spent z.ai key plays no part in the primary's health; it only makes this ROUTE fail, and when both are spent the run parks on its durable usage-window retry — there is no third server to fall to |
-| `auth` | the Anthropic credential present but rejected or expired. Not in the default trigger set; named here deliberately. A run whose forfait the publisher skipped at the cap lands here too when the runner carries no ambient Anthropic auth: the forced-Anthropic primary has no channel, fails "Not logged in" (no spend), and this route takes it |
-| `unavailable` | the resolved credential cannot reach the model it was given |
+These roles inherit Iterion's existing routing overrides. Without an override,
+the claw executor uses its existing credential-aware model detection, subject
+to the allowed providers. This is not a promise that every account has a usable
+route: configure an explicit, funded routing policy for a cloud deployment.
+A policy may also select a different supported harness; tool and capability
+compatibility checks still apply. Model agnosticism does not mean every model
+has been qualified for code review.
 
-The rescue model is a literal, `glm-5.4`. An account entitled to a
-different GLM id — or one z.ai renames — repoints it with a routing cell on
-the route (`review-pr/reviewer_alternate#glm`), without re-releasing the
-bundle.
+For Pliage/Scaleway, the intended deployment default is DeepSeek v4.1 Flash;
+GLM 5.4 belongs on Z.ai. These are deployment choices, not bot literals.
+`revi-converse/converse_agent` follows the same contract since 0.3.0.
+The [gateway policy example](../../pkg/server/cloudpublisher/testdata/revi_gateway_routing.json)
+covers all roles and supervisors explicitly.
 
-With no credential at all the route has none either, and the run fails loudly.
+The supervisor ids remain `supervisor:pacer` (alternate pass) and
+`supervisor:pacer_gpt` (primary/glance pass) for existing routing compatibility.
+They no longer pin a model either. **Node wildcards do not configure
+supervisors**: use their explicit supervisor selectors. In particular, a
+supervisor watching a gateway route requires an explicit model pin; the
+existing evaluator parks that supervision rather than silently using another
+provider. Configure and check these routes before a production rollout.
 
-The route is `metered: true`. That is a declaration of intent, not a governor:
-nothing in the executor reads it (ADR-087's `ITERION_FORBID_METERED_FALLBACK`
-is prose, not code). The route spends a billed key where the primary normally
-spends a subscription.
+Migration from 0.12.x: ordinary role selectors stay valid. The authored
+`reviewer_alternate#glm` fallback no longer exists; remove obsolete fallback
+cells and choose the desired route explicitly. No stored installation policy
+is rewritten by this bundle change. Review the resolved routes before rollout,
+including installations that previously relied on the bot's vendor defaults.
 
-With a `zai` hint and **no** z.ai key reachable, the route is refused before
-the CLI spawns — `ErrNoFacadeCredential`, which names `zai` and `ZAI_API_KEY` —
-with no spend. The engine strips every ambient Anthropic channel for a
-`zai`-pinned node (env tokens, the forfait file channel, the alt-provider
-switches), so it can never silently route to another provider: the fix is the
-z.ai key.
-
-Nothing about the degradation is silent. `_backend` and `_model` name what
-actually served; the published review's run table carries them
-(`ai_reviewer_alternate_*` for the alternate reviewer);
-and the **merge-gate status itself says so** — the gate reads the engine's
-`_fallback_used` stamp and writes a note naming the model that ran. Advisory,
-not fail-closed, and deliberately: the gate's three fail-closed branches are
-*non-reviews* (no diff read, output unreadable, merge step lost) where green
-would approve by omission, whereas a fallback-served review read the same diff
-and emitted the same schema. Blocking it would turn the rescue into a merge
-block on exactly the runs it exists to keep reviewing.
+## Merge integrity
 
 The merge step is an LLM call, and `publish_review` does not take its word
 for what it dropped. When the merged `findings` is unreadable, publish falls
@@ -517,73 +446,7 @@ edge, taken from `tier_expand`'s resolved values. If they cannot be read, the
 floor restores at every severity and without a cap: a posted finding can be
 dismissed, but a dropped one is never seen.
 
-The claw nodes — `reviewer`, `reviewer_glance` and `converge` — have no
-fallback route of their own. An instance without a usable OpenAI route
-points each of them at a family it can serve with a routing cell per node —
-backend, model and provider together, or the slot lands on a route nobody
-chose:
-
-- the claude forfait: `claude_code` + `claude-opus-5-5` + provider
-  `anthropic` (without the hint, a z.ai key holding the wire answers the
-  claude id with GLM — the PR #1924 label);
-- GLM: `claude_code` + `glm-5.4` + provider `zai`. Not claw +
-  `anthropic/glm-5.4`: claw reaches z.ai only through a z.ai key sealed as
-  the run's DEFAULT, which a sealed Claude forfait prevents.
-
-See [main.bot](main.bot) for the full DSL.
-
-## Roles, routes and the merge step
-
-The nodes name ROLES (ADR-169), not vendors: `reviewer` reviews, and a
-`paired` launch adds `reviewer_alternate` beside it; `converge` merges
-whatever ran. Which backend and model serves each role is the node's own
-literal plus the `llmroute` cells over it, never a bot var — so a deployment
-whose credentials serve other families re-targets the role through a routing
-cell (or a `--model` / `--backend` override) instead of needing a launch
-pattern.
-
-| role | node | authored route | routing cell selector |
-|---|---|---|---|
-| reviewer | `reviewer` | `claw` + `openai/gpt-6-astra` | `review-pr/reviewer` |
-| reviewer, glance tier | `reviewer_glance` | `claw` + `openai/gpt-6-luna` | `review-pr/reviewer_glance` |
-| alternate (paired only) | `reviewer_alternate` | `claude_code` + opus 5.5 + `anthropic`, with a GLM rescue route | `review-pr/reviewer_alternate`, `review-pr/reviewer_alternate#glm` |
-| merge | `converge` | `claw` + `openai/gpt-6-sol`, no provider hint | `review-pr/converge` |
-
-`review_mode` is `auto | single | paired`: `single` runs `reviewer` alone,
-`paired` fans both, and `auto` — what an unconfigured launch resolves to —
-is `single` on every host, because a second reviewer is a deliberate spend
-and not something a deployment opts into by holding a second credential. The
-retired spellings `mono`/`dual` are still read as `single`/`paired`, so an
-integration pinned before the rename keeps working until its launch vars are
-migrated (`#2699`).
-
-**Nothing refuses a launch for a missing family any more.** With the family
-no longer a var, a role whose route no credential serves fails at its own
-first node, with that node's error — the ordinary fate of every literal route
-in the catalogue — instead of a launch-time judgement. The one thing that
-does move with the credentials is `plan_review`, unchanged.
-
-The merge step is ONE node on the trunk: it reads `outputs.merge_reviews`,
-the collector that folds whichever reviewers fired, so a single review and a
-paired one reach the same merge with no branching and the run's published
-table names one step. A deployment that wants the merge on another route
-re-targets the `converge` node with a routing cell, backend, model and
-provider together (a cell that moves one of them alone lands the slot
-somewhere nobody chose).
-
-A routing cell re-targets a role live, without re-releasing the bundle;
-`ITERION_SUPERVISORS` is the machine-wide kill switch for the supervisors,
-the heavier lever of the two. A supervisor is metered as a
-route on every execution only while one of the nodes it WATCHES is on the
-run's topology — a coordinator evaluates nothing until a watched node is
-active — which is what lets each family keep its own pacer without the other
-one parking the run (`runner.preflightSupervisors`). On its literal routes,
-a review starts under a spent Anthropic window, soft cap or hard
-(`TestUsageCapPreflight_SingleReviewOnTheReviewPrBot`, `pkg/runner`), and the
-merge runs on claw (`TestReviewPRTier_GlanceRoutesToCheapReviewerGPT`,
-`e2e`).
-
-## Migrating an integration's routing block
+## Historical migration to role ids (0.10.0)
 
 A routing cell names a node by id. The role rename (ADR-169) retired
 `reviewer_gpt`, `reviewer_claude`, `reviewer_gpt_glance`,

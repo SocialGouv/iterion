@@ -60,6 +60,7 @@ export const ROUTE_TITLES: readonly RouteTitle[] = [
   { pattern: "/teams/:id", title: "Team" },
   { pattern: "/repos/:key", title: "Repository" },
   { pattern: "/sitemap", title: "Sitemap" },
+  { pattern: "/veilles", title: "Mes veilles" },
   { pattern: "/config-editor", title: "Config editor" },
 ];
 
