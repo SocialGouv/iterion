@@ -3,6 +3,18 @@
 Generated from Conventional Commits at each release. Older majors are archived
 under [docs/changelog/](https://github.com/SocialGouv/iterion/tree/main/docs/changelog).
 
+## [7.50.0](https://github.com/SocialGouv/iterion/compare/v7.49.0...v7.50.0) (2026-12-04)
+
+### Features
+
+* **studio:** isolate Revi installations and open the Vigie end-user portal ([#4111](https://github.com/SocialGouv/iterion/issues/4111)) ([f07f18b](https://github.com/SocialGouv/iterion/commit/f07f18b92bb99614e080299b632da4cef662b059)), references [#4107](https://github.com/SocialGouv/iterion/issues/4107) [#1412](https://github.com/SocialGouv/iterion/issues/1412)
+
+    <details><summary>why</summary>
+
+    Lorsqu’un opérateur passait entre deux dépôts ayant la même politique de routage, un brouillon pouvait rester affiché et être enregistré sur la nouvelle installation. Les éditeurs sont désormais isolés par équipe, connexion et installation ; les liens d’intégration nomment le dépôt et les bots concernés.
+
+    </details>
+
 ## [7.49.0](https://github.com/SocialGouv/iterion/compare/v7.48.0...v7.49.0) (2026-12-04)
 
 ### Features
