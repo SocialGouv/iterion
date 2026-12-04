@@ -60,6 +60,10 @@ func (s *Server) canViewTeamOrFail(ctx context.Context, id auth.Identity, teamID
 // public iws_ token path has its own middleware; synthetic principals are
 // rejected here. See ADR-078.
 func (s *Server) canEditConfigShares(ctx context.Context, id auth.Identity, teamID string) bool {
+	return s.canEditConfiguration(ctx, id, teamID, true)
+}
+
+func (s *Server) canEditConfiguration(ctx context.Context, id auth.Identity, teamID string, allowCurator bool) bool {
 	if id.IsSynthetic() {
 		return false
 	}
@@ -72,7 +76,7 @@ func (s *Server) canEditConfigShares(ctx context.Context, id auth.Identity, team
 	if id.TeamID == teamID && id.Role == identity.RoleConfigEditor {
 		return true
 	}
-	if mb, err := s.authStore().GetMembership(ctx, id.UserID, teamID); err == nil && mb.Role == identity.RoleConfigEditor {
+	if mb, err := s.authStore().GetMembership(ctx, id.UserID, teamID); err == nil && (mb.Role == identity.RoleConfigEditor || (allowCurator && mb.Role == identity.RoleConfigCurator)) {
 		return true
 	}
 	return s.canManageTeam(ctx, id, teamID)
@@ -85,7 +89,7 @@ func (s *Server) canEditConfigShares(ctx context.Context, id auth.Identity, team
 // already manages the team (admin/owner, org admin, super-admin). Deliberately
 // NOT canViewTeam — a plain viewer/member was never delegated bot authoring.
 func (s *Server) canEditBots(ctx context.Context, id auth.Identity, teamID string) bool {
-	return s.canEditConfigShares(ctx, id, teamID)
+	return s.canEditConfiguration(ctx, id, teamID, false)
 }
 
 // canManageTeam is canManageTeamOrFail's fail-closed form: a read it could
@@ -927,7 +931,7 @@ func (s *Server) requireRankOverMember(w http.ResponseWriter, r *http.Request, i
 	}
 	// config_editor carries no rank to raise (ADR-078), so the cap leaves the
 	// capability alone and measures the ladder roles only.
-	if teamRole != "" && teamRole != identity.RoleConfigEditor && !mine.AtLeast(teamRole) {
+	if teamRole != "" && !teamRole.IsConfigOnly() && !mine.AtLeast(teamRole) {
 		httpError(w, http.StatusForbidden,
 			"a team role is not written above the writer's own grant: writing the role %s in this team takes that grant, and your own is %s — %s",
 			teamRole, teamGrantName(mine), teamRankRemedy(teamRole, orgID != ""))
@@ -940,7 +944,7 @@ func (s *Server) requireRankOverMember(w http.ResponseWriter, r *http.Request, i
 			return false
 		}
 	}
-	if !hasGrant || theirs == identity.RoleConfigEditor || mine.AtLeast(theirs) {
+	if !hasGrant || theirs.IsConfigOnly() || mine.AtLeast(theirs) {
 		return true
 	}
 	httpError(w, http.StatusForbidden,

@@ -67,6 +67,7 @@ export default function ConfigEditorShell() {
         <main className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6">
           {activeTeamID ? (
             <Workspace
+              key={activeTeamID}
               teamID={activeTeamID}
               teamName={activeTeam?.team_name}
               onBranding={setBranding}

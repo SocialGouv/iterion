@@ -58,7 +58,7 @@ function serverAllowsWrite(
     return false;
   }
   if (scope.kind === "org" || atLeast(standing, "admin", ORG_RANK)) return true;
-  if (row.teamRole == null || row.teamRole === "config_editor") return true;
+  if (row.teamRole == null || (row.teamRole === "config_editor" || row.teamRole === "config_curator")) return true;
   return atLeast(viewer.teamRole, row.teamRole, TEAM_RANK);
 }
 
@@ -73,7 +73,7 @@ function serverAssignable(viewer: ViewerStanding, scope: WriteScope): string[] {
   if (atLeast(standing, "admin", ORG_RANK)) return ladder;
   // config_editor is off the ladder and never capped (ADR-078).
   return ladder.filter(
-    (r) => r === "config_editor" || atLeast(viewer.teamRole, r, TEAM_RANK),
+    (r) => (r === "config_editor" || r === "config_curator") || atLeast(viewer.teamRole, r, TEAM_RANK),
   );
 }
 
@@ -86,6 +86,7 @@ const TEAM_VALUES = [
   "member",
   "admin",
   "owner",
+  "config_curator",
   "config_editor",
   "archon",
 ] as const;
@@ -156,7 +157,7 @@ describe("canWriteMember — exhaustive, against the server's rule", () => {
         canWriteMember(v, row, TEAM).allowed !== serverAllowsWrite(v, row, TEAM),
     );
     expect(wrong.map((c) => JSON.stringify(c))).toEqual([]);
-    expect(teamCases()).toHaveLength(6 * 7 * 6 * 6);
+    expect(teamCases()).toHaveLength(6 * 8 * 6 * 7);
   });
 
   it("drops the org ladder on a team with no parent org, and keeps the grant's", () => {
@@ -363,6 +364,7 @@ describe("assignableRoles", () => {
 
   it("caps the team ladder at the viewer's own grant, config_editor excepted", () => {
     expect(assignableRoles(viewer({ orgRole: "member", teamRole: "owner" }), TEAM)).toEqual([
+      "config_curator",
       "config_editor",
       "viewer",
       "member",
@@ -370,12 +372,14 @@ describe("assignableRoles", () => {
       "owner",
     ]);
     expect(assignableRoles(viewer({ orgRole: "member", teamRole: "admin" }), TEAM)).toEqual([
+      "config_curator",
       "config_editor",
       "viewer",
       "member",
       "admin",
     ]);
     expect(assignableRoles(viewer({ orgRole: "member", teamRole: "viewer" }), TEAM)).toEqual([
+      "config_curator",
       "config_editor",
       "viewer",
     ]);
@@ -383,8 +387,8 @@ describe("assignableRoles", () => {
     // nothing either — both keep the one role that is never capped.
     expect(
       assignableRoles(viewer({ orgRole: "member", teamRole: "config_editor" }), TEAM),
-    ).toEqual(["config_editor"]);
-    expect(assignableRoles(viewer({ orgRole: "member" }), TEAM)).toEqual(["config_editor"]);
+    ).toEqual(["config_curator", "config_editor"]);
+    expect(assignableRoles(viewer({ orgRole: "member" }), TEAM)).toEqual(["config_curator", "config_editor"]);
   });
 
   it("leaves the whole team ladder to an admin or owner of the parent org", () => {
@@ -398,7 +402,7 @@ describe("assignableRoles", () => {
   it("ignores an org standing a team with no parent org does not have", () => {
     expect(
       assignableRoles(viewer({ orgRole: "owner", teamRole: "member" }), ORPHAN_TEAM),
-    ).toEqual(["config_editor", "viewer", "member"]);
+    ).toEqual(["config_curator", "config_editor", "viewer", "member"]);
   });
 
   it("offers what the server's caps accept, over the whole cross product", () => {
@@ -876,7 +880,7 @@ describe("invitableRoles", () => {
     // written from the standing, so the exemption rests on the row rather
     // than on which form the mint came from.
     expect(invitableRoles(viewer({ orgRole: "member", teamRole: "viewer" }), ORG, TEAM_ROLES))
-      .toEqual(["config_editor", "viewer"]);
+      .toEqual(["config_curator", "config_editor", "viewer"]);
     expect(invitableRoles(viewer({ orgRole: "member", teamRole: "owner" }), ORG, TEAM_ROLES))
       .toEqual([...TEAM_ROLES]);
     // An org admin keeps the whole picker: no grant is measured.
@@ -887,13 +891,13 @@ describe("invitableRoles", () => {
     // Every team role writes an org member, which they hold: the grant is
     // what bounds them, so they invite a fellow team admin.
     expect(invitableRoles(viewer({ orgRole: "member", teamRole: "admin" }), TEAM, TEAM_ROLES))
-      .toEqual(["config_editor", "viewer", "member", "admin"]);
+      .toEqual(["config_curator", "config_editor", "viewer", "member", "admin"]);
   });
 
   it("refuses every ladder role to a team admin outside the team's org", () => {
     // No org row: the member membership the invitation writes is above them.
     expect(invitableRoles(viewer({ orgRole: null, teamRole: "owner" }), TEAM, TEAM_ROLES))
-      .toEqual(["config_editor"]);
+      .toEqual(["config_curator", "config_editor"]);
   });
 
   it("lets an org admin mint the owner", () => {
@@ -909,6 +913,7 @@ describe("invitableRoles", () => {
   it("caps a team owner of an org-less team at their own grant, and no mirror", () => {
     // No parent org, so no mirror to read: the grant is the whole rule (K.2).
     expect(invitableRoles(viewer({ teamRole: "admin" }), ORPHAN_TEAM, TEAM_ROLES)).toEqual([
+      "config_curator",
       "config_editor",
       "viewer",
       "member",

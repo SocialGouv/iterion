@@ -69,7 +69,7 @@ const ORG_SCOPE: WriteScope = { kind: "org" };
  * named role, or member for a row that names none.
  */
 function invitationOrgRoleLabel(role: string, orgRole: string | undefined): string {
-  if (role === "config_editor") return "—";
+  if (role === "config_editor" || role === "config_curator") return "—";
   return orgRole || "member";
 }
 
@@ -318,7 +318,7 @@ function OrgMembers({
   // config_editor is off the ladder and writes no org membership (ADR-078):
   // the org-role picker has nothing to name then, and the form sends none.
   const inviteOrgRole =
-    inviteRole === "config_editor" ? null : reconcileRole(inviteOrgRoles, draft.org_role);
+    (inviteRole === "config_editor" || inviteRole === "config_curator") ? null : reconcileRole(inviteOrgRoles, draft.org_role);
   // The ids of this section's controls and of the texts they name — the
   // invitation form's three, and one per roster row below. All unique to this
   // instance: a module constant collides the day a second Members section

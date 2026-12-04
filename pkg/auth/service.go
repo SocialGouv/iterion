@@ -2246,7 +2246,7 @@ func (s *Service) AcceptInvitationForExistingUser(ctx context.Context, userID, t
 		// A first grant — the accept creates it, it lowers nothing.
 	case err != nil:
 		return identity.Membership{}, err
-	case existing.Role != "" && existing.Role != identity.RoleConfigEditor && !inv.Role.AtLeast(existing.Role):
+	case existing.Role != "" && !existing.Role.IsConfigOnly() && !inv.Role.AtLeast(existing.Role):
 		// The acceptee holds a LADDER grant and the role written does not
 		// cover it — the rank falls, off the ladder (config_editor) or to a
 		// lower rung. The sibling cap's own exemptions carry over: a

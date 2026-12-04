@@ -81,3 +81,17 @@ func TestInvitationOrgRole_NamesTheOrgRoleApartFromTheTeamRole(t *testing.T) {
 		}
 	}
 }
+
+func TestRoleConfigCurator(t *testing.T) {
+	if !RoleConfigCurator.Valid() || !RoleConfigCurator.IsConfigOnly() {
+		t.Fatal("curator is assignable")
+	}
+	for _, role := range []Role{RoleViewer, RoleMember, RoleAdmin, RoleOwner, RoleConfigEditor, RoleConfigCurator} {
+		if RoleConfigCurator.AtLeast(role) || role.AtLeast(RoleConfigCurator) {
+			t.Fatalf("curator is outside ladder: %s", role)
+		}
+	}
+	if OrgRoleForTeamRole(RoleConfigCurator) != "" || InvitationOrgRole(RoleConfigCurator, OrgRoleAdmin) != "" {
+		t.Fatal("curator must not acquire organization rights")
+	}
+}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { useSearch } from "wouter";
+import { useLocation, useSearch } from "wouter";
 
 import { errorMessage } from "@/lib/errorHints";
 import { listEditorShares, type EditorShare } from "@/api/configEditor";
@@ -26,6 +26,8 @@ export function Workspace({
   initialQuery?: string;
 }) {
   const search = useSearch();
+  const [location, navigate] = useLocation();
+  const shareParam = new URLSearchParams(search).get("share");
   const pilot = new URLSearchParams(search).get("surface") === "json";
   const [preferNative, setPreferNative] = useState(false);
 
@@ -39,7 +41,7 @@ export function Workspace({
       const list = await listEditorShares(teamID);
       setShares(list);
       // Auto-select the first share so the editor isn't an empty right pane.
-      setSelectedId((cur) => cur ?? list.find(s => s.bot_id === initialQuery)?.id ?? list[0]?.id ?? null);
+      setSelectedId((cur) => shareParam ?? cur ?? list.find(s => s.bot_id === initialQuery)?.id ?? list[0]?.id ?? null);
       // Surface the bot-declared editor branding to the shell header — only
       // when all shares are one bot; a multi-bot team gets the generic shell
       // title (the per-bot branding then lives in the group headers).
@@ -52,7 +54,7 @@ export function Workspace({
       setShares([]);
       setError(errorMessage(err));
     }
-  }, [teamID, onBranding, initialQuery]);
+  }, [teamID, onBranding, initialQuery, shareParam]);
 
   useEffect(() => {
     void load();
@@ -144,7 +146,12 @@ export function Workspace({
           <ShareBrowser
             shares={shares}
             selectedId={selectedId}
-            onSelect={(id) => setSelectedId(id)}
+            onSelect={(id) => {
+              setSelectedId(id);
+              const params = new URLSearchParams(search);
+              params.set("share", id);
+              navigate(`${location}?${params}`);
+            }}
             initialQuery={initialQuery}
           />
           <div className="min-w-0">

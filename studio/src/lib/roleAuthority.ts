@@ -553,7 +553,7 @@ export function canDeleteTeam(
  * outright rather than minting uncapped.
  */
 export function orgMirrorOfTeamRole(role: string): string | null {
-  if (unplaceable(role, TEAM_ROLES) || role === "config_editor") return null;
+  if (unplaceable(role, TEAM_ROLES) || (role === "config_editor" || role === "config_curator")) return null;
   return "member";
 }
 

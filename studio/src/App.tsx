@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useState, type ReactNode } from "react";
-import { Redirect, Route, Router, Switch, useLocation } from "wouter";
+import { Redirect, Route, Router, Switch, useLocation, useSearch } from "wouter";
 
 import AppShell from "@/components/shared/AppShell";
 import BootLoading from "@/components/shared/BootLoading";
@@ -75,6 +75,7 @@ import ToastContainer from "@/components/shared/Toast";
 import MissingCLIBanner from "@/components/MissingCLIBanner";
 import CloudLanding, { PublicTopBar } from "@/views/CloudLanding";
 const RestrictedShell = lazy(() => import("@/views/RestrictedShell"));
+const VigiePortal = lazy(() => import("@/views/VigiePortal"));
 const ConfigEditorShell = lazy(() => import("@/views/ConfigEditorShell"));
 const CliAuthPage = lazy(() => import("@/views/CliAuthPage"));
 const ConfigShareView = lazy(() => import("@/views/ConfigShare"));
@@ -86,6 +87,7 @@ import { onDesktopEvent } from "@/lib/desktopBridge";
 import { DesktopEvent } from "@/lib/desktopEvents";
 import { STUDIO_BASE, isScopedPane, scopePrefix } from "@/lib/scope";
 import { showRunAlertNotification, type RunAlertPayload } from "@/lib/desktopNotify";
+import { managesTeam } from "@/hooks/useTenantSubject";
 import { AuthProvider, useAuth } from "@/auth/AuthContext";
 import type { ServerInfo } from "@/api/types";
 import { signInURL } from "@/auth/returnTo";
@@ -532,6 +534,10 @@ function StudioShell({
   isRestricted: boolean;
 }) {
   useDocumentTitle();
+  const { activeTeamID, orgs, user } = useAuth();
+  const curatorOnly = activeRole === "config_curator" && !managesTeam(orgs, !!user?.is_super_admin, activeTeamID ?? "");
+  const [location] = useLocation();
+  const search = useSearch();
   return (
     <>
       {
@@ -541,7 +547,11 @@ function StudioShell({
         // for them), so this branch must sit ABOVE the isRestricted check. The
         // auth side-doors above (/invitations/accept, /cli-auth, /config/:id)
         // stay reachable for them.
-        activeRole === "config_editor" ? (
+        curatorOnly && location !== "/veilles" ? (
+          <Redirect to={`/veilles${search ? `?${search}` : ""}`} replace />
+        ) : curatorOnly || location === "/veilles" ? (
+          <Suspense fallback={<BootLoading />}><VigiePortal /></Suspense>
+        ) : activeRole === "config_editor" ? (
           <Suspense fallback={<BootLoading />}>
             <ConfigEditorShell />
           </Suspense>
