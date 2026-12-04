@@ -41,7 +41,7 @@ export default function VigiePortal() {
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle px-4 py-3 sm:px-6">
       <div className="flex items-center gap-3"><BrandWordmark /><span className="text-sm font-medium">Mes veilles</span></div>
       <div className="flex flex-wrap items-center gap-3">
-        {eligible.length > 1 || (eligible.length === 1 && eligible[0].team_id !== activeTeamID) ? <label className="text-sm">Équipe <select aria-label="Équipe" disabled={switching} value={eligible.some(team => team.team_id === activeTeamID) ? activeTeamID ?? "" : ""} onChange={event => void switchTo(event.target.value)} className="rounded border border-border-control bg-surface-1 p-2">
+        {eligible.length > 1 || (eligible.length === 1 && eligible[0]?.team_id !== activeTeamID) ? <label className="text-sm">Équipe <select aria-label="Équipe" disabled={switching} value={eligible.some(team => team.team_id === activeTeamID) ? activeTeamID ?? "" : ""} onChange={event => void switchTo(event.target.value)} className="rounded border border-border-control bg-surface-1 p-2">
           <option value="" disabled>Choisir une équipe</option>{eligible.map(team => <option key={team.team_id} value={team.team_id}>{team.team_name}</option>)}
         </select></label> : <span className="text-sm text-fg-muted">{activeTeam?.team_name}</span>}
         <ThemeToggle /><Button variant="secondary" size="sm" onClick={() => void signOut()}>Se déconnecter</Button>
