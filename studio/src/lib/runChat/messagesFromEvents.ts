@@ -355,6 +355,17 @@ function processEvent(
       out.push({ kind: "run-gap", id: `gap:${evt.seq}`, phase: "paused", text: pausedText(evt.node_id ?? "", evt.data?.reason) });
       break;
     }
+    case "run_warm_released": {
+      // The hold ended before any resume (expired, evicted, drained…): the
+      // pause marker says so, since the next answer resumes cold.
+      const idx = state.pausedGapIdx;
+      const gap = idx === null ? undefined : out[idx];
+      const outcome = evt.data?.outcome;
+      if (idx !== null && gap?.kind === "run-gap" && typeof outcome === "string" && outcome !== "continued") {
+        out[idx] = { ...gap, text: `${gap.text} — ${outcome}` };
+      }
+      break;
+    }
     case "run_warm_held": {
       const idx = state.pausedGapIdx;
       const gap = idx === null ? undefined : out[idx];
