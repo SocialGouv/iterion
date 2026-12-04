@@ -329,7 +329,7 @@ One row per page under `docs/`, ADRs included. An ADR's **status** is the column
 | [`docs/bot-runs/sec-audit-deps.md`](../bot-runs/sec-audit-deps.md) | Depsy — `sec-audit-deps` run bilans | Universal supply-chain / SCA auditor: enumerates installed deps per ecosystem, | — |
 | [`docs/bot-runs/sec-audit-source.md`](../bot-runs/sec-audit-source.md) | Seki + deepsec — validation | repository: three candidates triaged, a full pool of three voters, a clean | — |
 | [`docs/bot-runs/secured-renovacy.md`](../bot-runs/secured-renovacy.md) | secured-renovacy (Renovacy) — dogfood bilan | Index + template: [README.md](../bot-runs/README.md). | — |
-| [`docs/bot-runs/security-posture.md`](../bot-runs/security-posture.md) | security-posture (Yellow Card) — run log | after the rollout in [forge-security-alerts.md](../forge-security-alerts.md): the release | — |
+| [`docs/bot-runs/security-posture.md`](../bot-runs/security-posture.md) | security-posture (Yellow Card) — run log | last threads ([security-bots.md](../security-bots.md#yellow-card--the-repositorys-security-posture)). | — |
 | [`docs/bot-runs/supply-shield-cve.md`](../bot-runs/supply-shield-cve.md) | supply-shield-cve (Code Red, formerly Vulny) — run bilans | Newest first. | — |
 | [`docs/bot-runs/supply-shield.md`](../bot-runs/supply-shield.md) | supply-shield (Shieldy) — run bilans | Newest first. | — |
 | [`docs/bot-runs/test-coverage.md`](../bot-runs/test-coverage.md) | test-coverage (Testy) — run bilans | Universal test-coverage augmentation bot (ADR-058 v2). | — |

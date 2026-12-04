@@ -1,7 +1,14 @@
 name: security-posture
 display_name: Yellow Card
 icon: 🟨
-version: 0.1.0
+version: 0.2.0
+## 0.2.0 — enforce served (#3998). A dismissal rests on the files its triage
+## cited, read again on the default branch before it is made (a changed one
+## sends the alert back to triage); a node run again after a crash sends
+## nothing twice; every push of dismiss renews the lease, and the run's
+## decisions reach the branch before any board work; an unconfirmed dismissal
+## is settled by what the forge reports. Classifications are re-triaged once
+## (classifier 2 records the cited files).
 ## 0.1.0 — first ship (ADR-177, #3770 P1a): the posture half. It reads the
 ## repository's code-scanning and Dependabot alerts through the server,
 ## triages what changed with one LLM pass, proposes or makes factual
@@ -20,7 +27,8 @@ description: |
   - a test fixture or a false positive becomes a dismissal with a factual
     reason (`false positive`, `used in tests`, `inaccurate`, `not_used`):
     proposed in `dry_run`, made by the server in `enforce`. A critical or
-    unrated alert is never dismissed;
+    unrated alert is never dismissed, and a dismissal is made only while
+    every file the triage cited is unchanged on the default branch;
   - a deprecated component, a real alert that needs a decision, or an alert
     it cannot classify becomes a board issue for a person;
   - the whole picture goes to one pinned posture issue: counts by tool and

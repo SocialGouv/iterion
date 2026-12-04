@@ -262,11 +262,19 @@ no alert credential; the server mints one per call, narrowed to the repository.
   - for a test fixture or a false positive only, with a factual reason (`false positive`,
     `used in tests`, `inaccurate`, `not_used`);
   - proposed in `dry_run`; made by the server in `enforce` (the schedule row's
-    `security_alerts_mode`, set by a team admin) from the next version on.
-    **0.1.0 serves `dry_run` only:** an enforce row makes proposals and the
-    posture issue says so (`experimental_enforce` is the explicit escape
-    hatch until the enforce hardening ships);
-  - **never for a critical or unrated alert**, a rule both the bot and the server hold.
+    `security_alerts_mode`, set by a team admin), served from 0.2.0 on;
+  - **never for a critical or unrated alert**, a rule both the bot and the server hold;
+  - **only while the triage's evidence holds:** the triage names the files its class rests on
+    (`evidence_files`), the bot records their blobs, and reads them again on the default branch
+    (as the forge names it at that moment) just before a dismissal. A cited file that changed or
+    vanished sends the alert back to triage. Only a regular file counts: a symlink, a directory
+    or a submodule cited as evidence leaves the alert to a person. Only the cited files are covered: a change elsewhere that alters how they are used
+    (a new import of a fixture from shipped code, a package newly required) is not seen until the
+    alert itself changes or a person reopens it;
+  - an item sent is written ahead as in flight on the state branch, so neither a later run nor a
+    resumed node sends it twice. An outcome the bot cannot know (a lost answer, `repeat`) stays
+    `unconfirmed` until the forge reports the alert dismissed or fixed; one still open is listed
+    for a person in the posture issue.
 - **Escalations:**
   - a deprecated component, a real alert that needs a decision, an alert it cannot classify;
   - each becomes one board issue, filed once.
@@ -275,6 +283,12 @@ no alert credential; the server mints one per call, narrowed to the repository.
   and the dismissals.
 - **Degraded collection:** a read the server could not complete decides nothing. The run
   reports it and keeps its last complete observations.
+- **The lease:** a run holds the state branch through a lease commit (`Yellow Card: lease <run>
+  until <time>`). Every push of the dismiss step renews it two hours ahead, so a run that takes
+  over expired leases cannot take it while a dismissal is out; the posture issue is written only
+  while the lease has at least 15 minutes left. This holds while the runners' clocks agree within
+  that margin. The run's decisions are pushed before any board work, so a board that fails loses
+  none of them.
 
 Remediation pull requests, each judged by Vetty through the review launch
 ([forge-review-launch.md](forge-review-launch.md)), come in the next version (#3998).
