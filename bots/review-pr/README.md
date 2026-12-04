@@ -378,6 +378,8 @@ workspaces (`TestReviewPrAssembledRequestIsByteStableAcrossWorkspaces`,
 `pkg/backend/model`); a guard at the source names any template that
 sneaks back in (`TestReviewPrSystemPromptsCarryNoRunSpecificText`, `bots`).
 
+<a id="roles-routes-and-the-merge-step"></a>
+
 ## Model routing (0.13.0)
 
 | Role | Selector | Default harness |
