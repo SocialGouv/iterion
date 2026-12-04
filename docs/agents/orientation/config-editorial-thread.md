@@ -15,6 +15,9 @@ métier. Un lien invalide n'ouvre jamais un autre partage par défaut. Un lien
 vers une autre équipe demande un changement explicite avant toute lecture.
 Les opérateurs disposent d'un retour vers le partage exact dans le Studio,
 et l'éditeur de configuration propose l'entrée inverse « Mes veilles ».
+La sélection vient de l'URL : une réponse de liste tardive ne doit pas la
+réécrire ni effacer le brouillon. Une unique équipe éligible reste sélectionnable
+quand l'équipe active n'autorise pas ce parcours.
 
 Le nouveau rôle **Responsable de veille** (`config_curator`) ouvre ce portail
 à la connexion. Il permet de lire et modifier les configurations partagées
@@ -25,6 +28,9 @@ exécutions, ni les API opérateur génériques. La restriction est contrôlée
 côté serveur, à partir de l'appartenance actuelle ; les chemins autorisés
 conservent leurs propres contrôles. Le rôle ne crée pas de droit d'organisation.
 Le rôle historique `config_editor` garde ses capacités actuelles.
+Une appartenance `config_curator` conserve la lecture indépendante d'un
+administrateur d'organisation sur les exécutions par ID, au niveau viewer ;
+elle n'accorde ni écriture opérateur ni lecture via le simple partage d'organisation.
 
 **Périmètre :** le droit reste accordé par équipe, sur toutes ses configurations
 partagées ; pas d'ACL par utilisateur et par veille dans ce lot. Le portail
