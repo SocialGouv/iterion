@@ -206,3 +206,20 @@ describe("RepoRoutingSection", () => {
     expect((screen.getByLabelText(/Routing policy/i) as HTMLTextAreaElement).readOnly).toBe(true);
   });
 });
+
+describe("routing drafts belong to one installation", () => {
+  it.each(["repository", "team"])("does not carry a draft to another %s with the same stored policy", async (scope) => {
+    const onSaved = vi.fn();
+    const first = integration(null);
+    const second = scope === "repository" ? { ...first, id: "ri-2", repo_full_name: "org/web" } : first;
+    const view = render(<RepoRoutingSection teamID="t1" integration={first} canManage onSaved={onSaved} />);
+    fireEvent.change(screen.getByLabelText("Routing policy"), { target: { value: '{"providers":["anthropic"]}' } });
+    view.rerender(<RepoRoutingSection teamID={scope === "team" ? "t2" : "t1"} integration={second} canManage onSaved={onSaved} />);
+    expect((screen.getByLabelText("Routing policy") as HTMLTextAreaElement).value).toBe("null");
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(updateForgeRepoBots).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("Routing policy"), { target: { value: '{"providers":["openai"]}' } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(updateForgeRepoBots).toHaveBeenCalledWith(scope === "team" ? "t2" : "t1", second.id, undefined, undefined, undefined, { providers: ["openai"] }));
+  });
+});

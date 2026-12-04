@@ -162,3 +162,16 @@ describe("Integrations tab → Enable panel: a refused label-filter save is show
     );
   });
 });
+
+it("distinguishes the same bot installed on two repositories", async () => {
+  integrationsMock.mockResolvedValue([
+    integration({ id: "i1", repo_full_name: "org/api", bot_ids: ["review-pr"] }),
+    integration({ id: "i2", repo_full_name: "org/web", bot_ids: ["review-pr"] }),
+  ]);
+  renderTab();
+  const api = await screen.findByRole("link", { name: "Settings for org/api" });
+  const web = await screen.findByRole("link", { name: "Settings for org/web" });
+  expect(api.getAttribute("href")).not.toBe(web.getAttribute("href"));
+  expect(api.closest("li")?.textContent).toContain("review-pr");
+  expect(web.closest("li")?.textContent).toContain("review-pr");
+});

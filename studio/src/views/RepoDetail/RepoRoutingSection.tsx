@@ -12,17 +12,22 @@ import { errorMessage } from "@/lib/errorHints";
 // webhook config from. Same shared strict-JSON editor as the org/team
 // levels; the server validates the schema (a 400 naming it), refuses
 // locks (the binding level holds none) and parks org-gated teams.
-export default function RepoRoutingSection({
-  teamID,
-  integration,
-  canManage,
-  onSaved,
-}: {
+interface Props {
   teamID: string;
   integration: ForgeIntegration;
   canManage: boolean;
   onSaved: () => Promise<void> | void;
-}) {
+}
+
+export default function RepoRoutingSection(props: Props) {
+  // An equal stored policy does not mean an equal installation. Remount the
+  // whole editor, including pending replies and errors, at the scope boundary.
+  const { teamID, integration } = props;
+  const scope = JSON.stringify([teamID, integration.id, integration.connection_id, integration.repo_full_name]);
+  return <ScopedRepoRoutingSection key={scope} {...props} />;
+}
+
+function ScopedRepoRoutingSection({ teamID, integration, canManage, onSaved }: Props) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   // The response's operator-truth: a 202 parks the request in the org
@@ -78,8 +83,8 @@ export default function RepoRoutingSection({
       ))}
       <RoutingPolicyEditor
         heading="Routing policy"
-        scopeLabel="repo level · ADR-129"
-        description="The routing block every run this repo launches under — webhook deliveries and scheduled fires alike. JSON: an object to replace, null to clear. On an org that requires provisioning approval, saving parks the request for an org admin; the server refuses locks and validates the vocabulary."
+        scopeLabel={integration.repo_full_name}
+        description="Overrides for this repository only, used by webhook and scheduled runs. Other repositories are unchanged. null inherits the configured routing; an object replaces this repository’s overrides. On an org that requires provisioning approval, saving parks the request for an org admin; the server refuses locks and validates the vocabulary."
         storedPolicy={integration.routing ?? null}
         canManage={canManage}
         busy={busy}

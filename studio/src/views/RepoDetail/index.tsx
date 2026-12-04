@@ -118,7 +118,7 @@ export default function RepoDetailView() {
       </div>
     );
   }
-  return <RepoDetail repo={repo} teamID={teamID ?? ""} />;
+  return <RepoDetail key={JSON.stringify([teamID, forgeTeamRepoKey(repo), repo.integration_id])} repo={repo} teamID={teamID ?? ""} />;
 }
 
 function connectionStatusMeta(
