@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { RoutingPolicyEditor } from "@/components/shared/RoutingPolicyEditor";
 import { InlineBanner } from "@/components/ui/InlineBanner";
@@ -17,6 +17,7 @@ interface Props {
   integration: ForgeIntegration;
   canManage: boolean;
   onSaved: () => Promise<void> | void;
+  onFeedback?: (message: string | null) => void;
 }
 
 export default function RepoRoutingSection(props: Props) {
@@ -27,7 +28,7 @@ export default function RepoRoutingSection(props: Props) {
   return <ScopedRepoRoutingSection key={scope} {...props} />;
 }
 
-function ScopedRepoRoutingSection({ teamID, integration, canManage, onSaved }: Props) {
+function ScopedRepoRoutingSection({ teamID, integration, canManage, onSaved, onFeedback }: Props) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   // The response's operator-truth: a 202 parks the request in the org
@@ -36,6 +37,8 @@ function ScopedRepoRoutingSection({ teamID, integration, canManage, onSaved }: P
   // invisible to an editor that discards the resolved result.
   const [parked, setParked] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
+
+  useEffect(() => { onFeedback?.(err ?? parked ?? (warnings.length ? warnings.join(" · ") : null)); }, [err, parked, warnings, onFeedback]);
 
   const save = async (routing: unknown) => {
     setBusy(true);

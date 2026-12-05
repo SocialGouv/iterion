@@ -1,0 +1,68 @@
+# Bot wiring — installations, scopes and resource audit
+
+Studio **Integrations → Branchements** (`tab=wiring`) reads the existing
+forge integrations, schedules, inbound webhooks and trigger subscriptions.
+The repository and bot groupings link to the same `/repos/:key` page, with
+`installation` and optional `bot` query parameters. Bot Home links to the
+bot-filtered inventory. No second wiring store or execution resolver is added.
+
+## Identity and scope
+
+Team, connection, repository and installation identify the context. A stale
+installation link must not silently open its replacement. RepoDetail refuses
+an explicit installation ID that no longer matches; its selector never falls
+back to another ID. A bot filter changes the reading, not the scope of shared
+settings. Forms remount at installation/team boundaries; per-bot forms also
+remount on bot changes. The inventory normalizes null or omitted bot/event
+lists to empty lists: connector-ingress webhooks legitimately have no direct
+bot list. This does not invent a binding; default-bot and wildcard webhook
+rules still participate in the bot filter.
+
+- `launch_vars` and `routing` belong to the integration and affect its bots.
+  Variable writes keep the existing drop-pin refusal and explicit replacement
+  gesture; they do not resend the bot list. Routing preserves pending org
+  approval and warning responses.
+- `bot_triggers[bot]` belongs to the **issue lane** of one bot on one
+  installation, not its PR-review lane. Its variables override shared ones
+  on that lane. PATCH sends only that bot entry; other bot entries are kept
+  by the server. `labels: null` follows the manifest, `[]` accepts any label.
+- The secret satellite reads setup metadata, restricted to the exact
+  installation/webhook IDs plus team/bot defaults. It omits personal and
+  subscription sources, which belong to other launch contexts. No values,
+  suffixes or fingerprints are displayed.
+- Schedules, webhooks and subscriptions remain individually addressable,
+  including ones without a repository. Their management links filter by the
+  resource ID; a same-name repository is not an installation identity.
+
+The surcharge counter counts declared variable keys, top-level routing keys
+and per-bot trigger entries. It does **not** count effective differences or
+claim to resolve model funding. Pool, label and concurrency declarations are
+listed separately. Technical JSON editors reuse existing validated commands;
+this lot does not add a generic editor for every backend policy.
+
+## Audit
+
+`GET /api/teams/{id}/audit?target=forge_integration&target_id=…` intersects
+target kind and ID with the existing team/admin gate **before pagination**,
+in both memory and Mongo. Mongo uses a tenant/resource/recent compound index
+so a short or empty resource history does not scan the tenant’s whole log.
+The same optional filters work on existing org and
+platform routes without weakening their gates. The resource satellite loads
+on expansion, paginates, and renders only action, actor and timestamp. It
+rejects an unscoped page from an older server instead of displaying it.
+
+The journal is best-effort, with existing retention and writers. It shows
+recorded operations, not a transactional ledger, a complete before/after
+history, or a run's sealed configuration. A missing store/failing inventory
+is unavailable, never evidence of no activity. Subscription routes currently
+emit no control-plane audit rows, so the
+inventory explicitly marks their audit unavailable instead of offering an
+empty history.
+
+## Proof
+
+The reference scenario uses Revi on two fictitious repositories: both axes
+lead to exact installation links; A's draft cannot become B's write; shared
+and issue-lane scopes remain explicit; read-only users get no save action;
+save failures survive collapsing the satellite. Audit tests interleave
+tenants, kinds and IDs before paging. No production bot launch is needed.

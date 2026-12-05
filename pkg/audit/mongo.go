@@ -29,6 +29,7 @@ func EnsureSchema(ctx context.Context, db *mongo.Database) error {
 	col := db.Collection(colAudit)
 	if _, err := col.Indexes().CreateMany(ctx, []mongo.IndexModel{
 		{Keys: bson.D{{Key: "tenant_id", Value: 1}, {Key: "created_at", Value: -1}}, Options: options.Index().SetName("tenant_recent")},
+		{Keys: bson.D{{Key: "tenant_id", Value: 1}, {Key: "scope", Value: 1}, {Key: "target", Value: 1}, {Key: "target_id", Value: 1}, {Key: "created_at", Value: -1}}, Options: options.Index().SetName("tenant_resource_recent")},
 		{Keys: bson.D{{Key: "scope", Value: 1}, {Key: "created_at", Value: -1}}, Options: options.Index().SetName("scope_recent")},
 		{Keys: bson.D{{Key: "action", Value: 1}, {Key: "created_at", Value: -1}}, Options: options.Index().SetName("action_recent")},
 		{Keys: bson.D{{Key: "created_at", Value: 1}}, Options: options.Index().SetName("audit_ttl").SetExpireAfterSeconds(int32(RetentionDays * 24 * 60 * 60))},
@@ -112,6 +113,12 @@ func (s *MongoStore) ScrubActor(ctx context.Context, userID, email string, diges
 func (s *MongoStore) list(ctx context.Context, filter bson.M, p Page) ([]Event, error) {
 	if p.Action != "" {
 		filter["action"] = p.Action
+	}
+	if p.Target != "" {
+		filter["target"] = p.Target
+	}
+	if p.TargetID != "" {
+		filter["target_id"] = p.TargetID
 	}
 	if p.ActorID != "" {
 		filter["actor_id"] = p.ActorID

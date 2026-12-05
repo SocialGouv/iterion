@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
 
 import { listBots, type BotEntryWithSchema } from "@/api/bots";
 import { FeatureUnavailableError } from "@/api/client";
@@ -42,7 +42,20 @@ const EMPTY_BOTS: BotEntryWithSchema[] = [];
 // (cloudsched rows) inside Automations: grouped by repository via the
 // client-side join against the connected-repos list, with pause/resume,
 // policy editing, creation and deletion in place.
-export default function SchedulesTab({
+type ScheduleTabProps = {
+  repoFilterParam: string | null;
+  creating: boolean;
+  onCreatingChange: (open: boolean) => void;
+  onUnavailable: () => void;
+};
+
+export default function SchedulesTab(props: ScheduleTabProps) {
+  const { teamID } = useActiveRepo();
+  const selected = new URLSearchParams(useSearch()).get("schedule") ?? "";
+  return <ScopedSchedulesTab key={JSON.stringify([teamID, selected])} {...props} />;
+}
+
+function ScopedSchedulesTab({
   repoFilterParam,
   creating,
   onCreatingChange,
@@ -60,6 +73,7 @@ export default function SchedulesTab({
   const { repos, enabled, teamID } = useActiveRepo();
   const canManage = useCanManageTeam(teamID ?? "");
   const [, navigate] = useLocation();
+  const scheduleID = new URLSearchParams(useSearch()).get("schedule");
   const { confirm, dialog } = useConfirm();
 
   const [actionErr, setActionErr] = useState<string | null>(null);
@@ -104,8 +118,8 @@ export default function SchedulesTab({
   const bots = botsQuery.data ?? EMPTY_BOTS;
 
   const groups = useMemo(
-    () => groupSchedulesByRepo(schedules ?? [], repos),
-    [schedules, repos],
+    () => groupSchedulesByRepo((schedules ?? []).filter((s) => !scheduleID || s.id === scheduleID), repos),
+    [schedules, repos, scheduleID],
   );
   const visible = useMemo(
     () => filterGroupsByRepo(groups, repoFilter),

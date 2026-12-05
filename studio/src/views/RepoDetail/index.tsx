@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { Link, useParams } from "wouter";
+import { Link, useParams, useSearch, useLocation } from "wouter";
 
 import { FeatureUnavailableError } from "@/api/client";
 import {
@@ -43,7 +43,11 @@ import { addQueryString } from "@/views/addToRepo/model";
 import { formatNextFire } from "@/views/Triggers/scheduleModel";
 import TriggerList from "@/views/Triggers/TriggerList";
 import LaunchVarsRefusalBanner from "@/views/RepoDetail/LaunchVarsRefusalBanner";
-import RepoRoutingSection from "@/views/RepoDetail/RepoRoutingSection";
+import InstallationOverrides from "@/views/botWiring/InstallationOverrides";
+import InstallationSecrets from "@/views/botWiring/InstallationSecrets";
+import ResourceAudit from "@/views/botWiring/ResourceAudit";
+import { wiringHref, installationHref, declaredOverrides } from "@/views/botWiring/model";
+import { SettingsDetails } from "@/components/shared/SettingsDetails";
 
 import {
   integrationForRepo,
@@ -62,11 +66,12 @@ import { decodeRepoKey, repoDetailPath } from "./repoKey";
  */
 export default function RepoDetailView() {
   const params = useParams<{ key: string }>();
+  const requestedInstallation = new URLSearchParams(useSearch()).get("installation");
   const key = decodeRepoKey(params.key ?? "");
   const { repos, loading, enabled, teamID } = useActiveRepo();
   const repo = useMemo(
-    () => repos.find((r) => forgeTeamRepoKey(r) === key) ?? null,
-    [repos, key],
+    () => repos.find((r) => forgeTeamRepoKey(r) === key && (!requestedInstallation || r.integration_id === requestedInstallation)) ?? null,
+    [repos, key, requestedInstallation],
   );
 
   useHeaderSlot({
@@ -134,6 +139,10 @@ function connectionStatusMeta(
 
 function RepoDetail({ repo, teamID }: { repo: ForgeTeamRepo; teamID: string }) {
   const canManage = useCanManageTeam(teamID);
+  const botParam = new URLSearchParams(useSearch()).get("bot") ?? "";
+  const [secretsOpen, setSecretsOpen] = useState(false);
+  const [, navigate] = useLocation();
+  const navigateToBot = (bot: string) => { if (integration) navigate(installationHref(integration, bot || undefined)); };
   const { confirm, dialog } = useConfirm();
   const action = useAsyncAction();
   const qc = useQueryClient();
@@ -193,6 +202,11 @@ function RepoDetail({ repo, teamID }: { repo: ForgeTeamRepo; teamID: string }) {
     () => integrationForRepo(integrations ?? [], repo),
     [integrations, repo],
   );
+  const installedBots = integration?.bot_ids ?? [];
+  const listedBots = integration?.bot_ids ?? repo.bot_ids;
+  const selectedBot = botParam || (installedBots.length === 1 ? installedBots[0] : "") || "";
+  const botInScope = installedBots.includes(selectedBot);
+
   const repoSchedules = useMemo(
     () => schedulesForRepo(schedules ?? [], repo),
     [schedules, repo],
@@ -355,7 +369,7 @@ function RepoDetail({ repo, teamID }: { repo: ForgeTeamRepo; teamID: string }) {
             )}
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-muted">
-            <span>{repoSummary(repo.bot_ids.length, repoSchedules.length)}</span>
+            <span>{repoSummary(listedBots.length, repoSchedules.length)}</span>
             {repo.web_url && (
               <a
                 href={repo.web_url}
@@ -400,6 +414,24 @@ function RepoDetail({ repo, teamID }: { repo: ForgeTeamRepo; teamID: string }) {
 
         <AddToRepoDrawer mode="repo-first" teamID={teamID} repoKey={forgeTeamRepoKey(repo)} />
 
+        {integration && <section className="space-y-3 border-b border-border-subtle pb-4" aria-label="Portée du branchement">
+          <div className="flex flex-wrap gap-2">
+            <Link href={wiringHref(selectedBot || undefined)} className="rounded border border-border-control bg-surface-2 px-3 py-2 text-sm">Tous les branchements{selectedBot ? ` de ${selectedBot}` : " de l’équipe"}</Link>
+            <label className="text-sm">Bot sur ce dépôt
+              <Select aria-label="Bot sur ce dépôt" value={botParam} onChange={(e) => { navigateToBot(e.target.value); }}>
+                <option value="">Tous les bots</option>
+                {botParam && !botInScope && <option value={botParam}>{botParam} · absent de cette installation</option>}
+                {integration.bot_ids.map((id) => <option key={id} value={id}>{botLabelFor(id)}</option>)}
+              </Select>
+            </label>
+          </div>
+          <p className="text-sm"><strong>{declaredOverrides(integration)} surcharge(s) déclarée(s)</strong> · équipe {teamID} · connexion {integration.connection_id}</p>
+          <p className="text-sm text-fg-muted">Les réglages partagés ci-dessous concernent les {integration.bot_ids.length} bots de cette installation : {integration.bot_ids.map(botLabelFor).join(", ")}. Choisir un bot ne réduit pas leur portée. Les autres installations restent distinctes.</p>
+          {integration.provision_pending && <InlineBanner tone="warning" layout="inline">Installation en cours de provisionnement.</InlineBanner>}
+          {integration.subscriptions_sync_error && <InlineBanner tone="warning" layout="inline">La synchronisation des abonnements est en erreur ; vérifier les automatismes avant de conclure que les réglages sont appliqués.</InlineBanner>}
+          {botParam && !botInScope && <InlineBanner tone="warning" layout="inline">Ce bot n’est pas branché sur cette installation.</InlineBanner>}
+        </section>}
+
         {/* Bots */}
         <Card flush>
           <header className="flex items-center justify-between border-b border-border-subtle px-4 py-2.5">
@@ -422,7 +454,7 @@ function RepoDetail({ repo, teamID }: { repo: ForgeTeamRepo; teamID: string }) {
               ))}
             </div>
           )}
-          {repo.bot_ids.length === 0 ? (
+          {listedBots.length === 0 ? (
             <EmptyState
               message={
                 <>
@@ -433,7 +465,7 @@ function RepoDetail({ repo, teamID }: { repo: ForgeTeamRepo; teamID: string }) {
             />
           ) : (
             <ul className="divide-y divide-border-subtle">
-              {repo.bot_ids.map((id) => {
+              {listedBots.map((id) => {
                 const entry = botEntryFor(id);
                 return (
                   <li
@@ -470,8 +502,9 @@ function RepoDetail({ repo, teamID }: { repo: ForgeTeamRepo; teamID: string }) {
           )}
         </Card>
 
+        <SettingsDetails title="Réglages de revue et de fusion" description="Portée : toute l’installation">
         {/* Review tier (review-pr only) */}
-        {repo.bot_ids.includes("review-pr") && (
+        {installedBots.includes("review-pr") && (
           <Card flush>
             <header className="flex items-center justify-between border-b border-border-subtle px-4 py-2.5">
               <h2 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
@@ -535,17 +568,20 @@ function RepoDetail({ repo, teamID }: { repo: ForgeTeamRepo; teamID: string }) {
           </Card>
         )}
 
+        </SettingsDetails>
+
         {/* Routing policy (ADR-129): the repo's binding-level routing block,
             edited through the same shared strict-JSON editor as the org and
             team levels. Present only when the repo is integrated. */}
         {integration != null && (
-          <RepoRoutingSection
-            teamID={teamID}
-            integration={integration}
-            canManage={canManage}
-            onSaved={reload}
-          />
+          <InstallationOverrides key={`${teamID}:${integration.id}:${selectedBot}`} teamID={teamID} integration={integration} bot={botInScope ? selectedBot : ""} canManage={canManage} onSaved={reload} />
         )}
+
+        {integration && botInScope && <details key={`${integration.id}:${selectedBot}`} className="border-t border-border-subtle py-3" onToggle={(e) => setSecretsOpen(e.currentTarget.open)}>
+          <summary className="cursor-pointer py-2 text-sm font-medium">Secrets et origines · {botLabelFor(selectedBot)}</summary>
+          {secretsOpen && <InstallationSecrets teamID={teamID} integration={integration} bot={selectedBot} />}
+        </details>}
+        {integration && <ResourceAudit key={`${teamID}:${integration.id}`} teamID={teamID} target="forge_integration" targetID={integration.id} canManage={canManage} />}
 
         {/* Schedules */}
         <Card flush>

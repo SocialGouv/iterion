@@ -13,6 +13,8 @@ import { useBotsStore } from "@/store/bots";
 import { useServerInfoStore } from "@/store/serverInfo";
 import { useAssistantPageContext } from "@/lib/chatDock/pageContext";
 
+import { wiringHref } from "@/views/botWiring/model";
+
 import { botLaunchFile } from "../botPaths";
 import { useBotLaunch } from "../useBotLaunch";
 import AddToRepoDrawer from "@/views/addToRepo/AddToRepoDrawer";
@@ -180,6 +182,7 @@ function BotHome({ entry }: { entry: BotEntryWithSchema }) {
           onReplace={setReplaceSlug}
         />
       )}
+      {hub && <Link href={wiringHref(entry.name)} className="rounded border border-border-control bg-surface-1 px-4 py-3 text-accent-text underline underline-offset-2">Branchements · voir les dépôts, surcharges et automatismes de ce bot →</Link>}
       {serverInfo?.config_shares_enabled && <ConfigSharesCard entry={entry} />}
       <RecentRunsCard botName={entry.name} />
       <MetadataCard key={`${teamID}:${entry.name}`} entry={entry} />

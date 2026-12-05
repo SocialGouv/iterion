@@ -56,9 +56,11 @@ describe("integrationForRepo", () => {
     expect(integrationForRepo([integration({ id: "other" }), hit], repo)).toBe(hit);
   });
 
-  it("falls back to (connection, repo full name)", () => {
+  it("does not silently switch a stale installation to a replacement", () => {
     const hit = integration({ id: "renamed" });
-    expect(integrationForRepo([hit], { ...repo, integration_id: "stale" })).toBe(hit);
+    expect(integrationForRepo([hit], { ...repo, integration_id: "stale" })).toBeNull();
+    expect(integrationForRepo([hit], { ...repo, integration_id: "" })).toBe(hit);
+    expect(integrationForRepo([integration({ connection_id: "other-forge" })], repo)).toBeNull();
   });
 
   it("returns null when nothing matches", () => {
