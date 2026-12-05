@@ -196,20 +196,20 @@ export function ShareEditor({ teamID, share, surface = "native" }: { teamID: str
   const otherDirty = fields.some(f => f !== editorialField && fieldChanged(f, draft, baseline));
   const nativeFields = <NativeShareFields fields={fields} draft={draft} disabled={readOnly || saving} onChange={setField} />;
   return (
-    <div className="flex flex-col gap-3">
+    <div className={`flex flex-col ${conversation ? "gap-8" : "gap-3"}`}>
       {conversation ? <>
         <EditorialThread teamID={teamID} shareID={share.id} sha={sha}
           baseline={baseline[editorialField.path] as string} draft={draft[editorialField.path] as string}
           readOnly={readOnly || saving || otherDirty} onChange={value => setField(editorialField.path, value)}
           onReload={async () => { if (!await bootstrap(true)) throw new Error("Configuration unavailable"); }} />
         {otherDirty && <InlineBanner tone="warning" title="Autres modifications en attente">Enregistrez ou annulez les modifications de sources dans la configuration manuelle avant de poursuivre.</InlineBanner>}
-        <aside aria-label="Vues complémentaires" className="flex flex-col gap-3">
-          <details className="rounded border border-border-subtle p-3"><summary className="cursor-pointer font-medium">Sources de cette veille</summary>
+        <aside aria-label="Vues complémentaires" className="divide-y divide-border-subtle border-t border-border-subtle">
+          <details className="py-4"><summary className="cursor-pointer py-1 font-medium">Sources de cette veille</summary>
             <div className="mt-3"><NativeShareFields fields={fields.filter(f => f !== editorialField)} draft={baseline} disabled onChange={() => {}} /></div>
           </details>
-          <details className="rounded border border-border-subtle p-3"><summary className="cursor-pointer font-medium">Cadence</summary><div className="mt-3"><CadenceCard teamID={teamID} share={share} readOnly={readOnly} /></div></details>
-          <details className="rounded border border-border-subtle p-3"><summary className="cursor-pointer font-medium">Activité de la veille</summary><div className="mt-3"><RecentRunsCard teamID={teamID} share={share} /></div></details>
-          <details className="rounded border border-border-subtle p-3"><summary className="cursor-pointer font-medium">Configuration de référence</summary><p className="mt-2 text-sm">{share.category} · {meta.config_path} · révision {sha.slice(0, 12)}</p><p className="mt-2 whitespace-pre-wrap text-sm">{baseline[editorialField.path] as string}</p></details>
+          <details className="py-4"><summary className="cursor-pointer py-1 font-medium">Cadence</summary><div className="mt-3"><CadenceCard teamID={teamID} share={share} readOnly={readOnly} /></div></details>
+          <details className="py-4"><summary className="cursor-pointer py-1 font-medium">Activité de la veille</summary><div className="mt-3"><RecentRunsCard teamID={teamID} share={share} /></div></details>
+          <details className="py-4"><summary className="cursor-pointer py-1 font-medium">Configuration de référence</summary><p className="mt-3 text-sm text-fg-muted">{share.category} · {meta.config_path} · révision {sha.slice(0, 12)}</p><p className="mt-3 whitespace-pre-wrap text-sm leading-relaxed">{baseline[editorialField.path] as string}</p></details>
         </aside>
       </> : <>
       <InlineBanner
