@@ -3,6 +3,25 @@
 Generated from Conventional Commits at each release. Older majors are archived
 under [docs/changelog/](https://github.com/SocialGouv/iterion/tree/main/docs/changelog).
 
+## [7.50.2](https://github.com/SocialGouv/iterion/compare/v7.50.1...v7.50.2) (2026-12-05)
+
+### Bug Fixes
+
+* **e2e:** synchronize lost-response simulation in security posture tests ([#4117](https://github.com/SocialGouv/iterion/issues/4117)) ([f8de1b8](https://github.com/SocialGouv/iterion/commit/f8de1b892640c6cac7d659e2b7a7997e86a1aa28)), closes [#4116](https://github.com/SocialGouv/iterion/issues/4116) [#4113](https://github.com/SocialGouv/iterion/issues/4113), references [#4114](https://github.com/SocialGouv/iterion/issues/4114)
+
+    <details><summary>why</summary>
+
+    Les tests de réponse perdue de security-posture modifiaient `dismissHijack` sans le verrou pris par le faux serveur HTTP. Le détecteur de courses faisait échouer le contrôle bout en bout de main, notamment après #4114.
+
+    </details>
+* **studio:** make Vigie actions visible and lighten the conversation ([#4119](https://github.com/SocialGouv/iterion/issues/4119)) ([6c9aee5](https://github.com/SocialGouv/iterion/commit/6c9aee5cbcab0ce4577c02ed8520a9861c3a0ede)), closes [#4118](https://github.com/SocialGouv/iterion/issues/4118) [#4107](https://github.com/SocialGouv/iterion/issues/4107)
+
+    <details><summary>why</summary>
+
+    Dans le parcours Vigie, « Reprendre cette proposition » ressemblait à du texte au repos et les cadres rapprochés alourdissaient les échanges. Le bouton utilise désormais une présentation secondaire visible en permanence, et les principales actions offrent une cible de 44 px.
+
+    </details>
+
 ## [7.50.1](https://github.com/SocialGouv/iterion/compare/v7.50.0...v7.50.1) (2026-12-05)
 
 ### Bug Fixes
