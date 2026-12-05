@@ -109,17 +109,18 @@ export function EditorialThread({ teamID, shareID, sha, baseline, draft, readOnl
     } finally { lock.current = false; setBusy(false); }
   }
   const cards = { baseline, draft, disabled, onChange, preview };
-  const renderTurn = (turn: EditorialTurn) => <li key={turn.id} className="rounded border border-border-subtle p-3">
+  const renderTurn = (turn: EditorialTurn) => <li key={turn.id} className="border-l-2 border-border-default py-1 pl-4 sm:pl-5">
         <p className="text-xs text-fg-muted">{new Date(turn.created_at).toLocaleString()} · {turn.context.operation === "propose" ? "Votre demande" : "Votre essai sur un extrait"}</p>
-        <p className="mt-1 whitespace-pre-wrap text-sm">{turn.context.message || "Comparer l’effet des deux consignes sur le même exemple."}</p>
-        {turn.result ? <p className="mt-3 whitespace-pre-wrap text-sm"><strong>Vigie — </strong>{turn.result.explanation}</p> : <p className="mt-2 text-sm text-fg-muted">{working(turn) ? "Vigie prépare sa réponse…" : "Ce tour n’a pas produit de réponse exploitable. Vous pouvez réessayer."}</p>}
-        {turn.result && turn.context.operation === "propose" && <Button variant="ghost" size="sm" disabled={disabled} onClick={() => onChange(turn.result!.editorial)}>Reprendre cette proposition</Button>}
+        <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">{turn.context.message || "Comparer l’effet des deux consignes sur le même exemple."}</p>
+        {turn.result ? <div className="mt-4 space-y-2"><p className="text-sm font-semibold">Vigie</p><p className="whitespace-pre-wrap text-sm leading-relaxed">{turn.result.explanation}</p></div> : <p className="mt-3 text-sm text-fg-muted">{working(turn) ? "Vigie prépare sa réponse…" : "Ce tour n’a pas produit de réponse exploitable. Vous pouvez réessayer."}</p>}
+        {turn.result && turn.context.operation === "propose" && <Button variant="secondary" className="mt-4 min-h-11" disabled={disabled} onClick={() => onChange(turn.result!.editorial)}>Reprendre cette proposition</Button>}
         {turn.approved_sha && <p className="mt-2 text-xs text-success-fg">Approbation enregistrée · {turn.approved_sha.slice(0, 12)}</p>}
-        <details className="mt-2 text-xs"><summary className="cursor-pointer">Retrouver le contexte de ce tour</summary><p className="mt-2 whitespace-pre-wrap">Consigne essayée : {turn.context.draft}</p>{turn.result && <p className="mt-2 whitespace-pre-wrap">Proposition : {turn.result.editorial}</p>}{turn.context.sample && <p className="mt-2 whitespace-pre-wrap">Extrait : {turn.context.sample}</p>}</details>
+        <details className="mt-4 text-xs text-fg-muted"><summary className="cursor-pointer py-2">Retrouver le contexte de ce tour</summary><p className="mt-2 whitespace-pre-wrap leading-relaxed">Consigne essayée : {turn.context.draft}</p>{turn.result && <p className="mt-2 whitespace-pre-wrap leading-relaxed">Proposition : {turn.result.editorial}</p>}{turn.context.sample && <p className="mt-2 whitespace-pre-wrap leading-relaxed">Extrait : {turn.context.sample}</p>}</details>
       </li>;
-  return <section aria-label="Améliorer la veille" className="flex flex-col gap-4">
+  return <section aria-label="Améliorer la veille" className="flex flex-col gap-6 sm:gap-8">
     <div><h2 className="text-lg font-semibold">Améliorer la consigne avec Vigie</h2>
-      <p className="text-sm text-fg-muted">Décrivez le résultat attendu, comparez la proposition puis essayez-la avant de l’approuver. Ces échanges sont rattachés à votre compte et restent consultables par les opérateurs autorisés. La consigne approuvée s’applique à la veille partagée.</p>
+      <p className="mt-2 text-sm leading-relaxed text-fg-muted">Décrivez le résultat attendu, comparez la proposition puis essayez-la avant de l’approuver.</p>
+      <details className="mt-2 text-xs text-fg-muted"><summary className="cursor-pointer py-2">Qui peut voir ces échanges ?</summary><p className="mt-1 leading-relaxed">Ces échanges sont rattachés à votre compte et restent consultables par les opérateurs autorisés. La consigne approuvée s’applique à la veille partagée.</p></details>
     </div>
     {readOnly && <InlineBanner tone="info" title="Consultation uniquement">Vos droits permettent de consulter ce fil, pas de lancer l’assistance ni d’approuver.</InlineBanner>}
     {error && <InlineBanner tone="danger" title="L’action n’a pas pu être confirmée">{error}{!stale && !denied && <Button variant="secondary" onClick={() => void refresh()}>Actualiser le fil</Button>}</InlineBanner>}
@@ -127,22 +128,22 @@ export function EditorialThread({ teamID, shareID, sha, baseline, draft, readOnl
       <Button variant="secondary" onClick={async () => { try { await onReload(); setStale(false); setError(""); await refresh(); } catch (err) { handleError(err); } }}>Relire la configuration</Button>
     </InlineBanner>}
     {receipt && <InlineBanner tone="success" title="Consigne approuvée">Révision {receipt.slice(0, 12)}. Elle sera lue lors d’une prochaine exécution ; aucune veille n’a été publiée par cette approbation.</InlineBanner>}
-    <ol aria-label="Fil des échanges" className="flex flex-col gap-3" aria-live="polite">
+    <ol aria-label="Fil des échanges" className="flex flex-col gap-6 sm:gap-8" aria-live="polite">
       {turns.length > 3 && <li><details><summary className="cursor-pointer text-sm text-fg-muted">{turns.length - 3} échanges précédents</summary><ol className="mt-3 flex flex-col gap-3">{turns.slice(0, -3).map(renderTurn)}</ol></details></li>}
       {turns.slice(-3).map(renderTurn)}
     </ol>
     {!loaded && !error && <Spinner />}
-    <Card><label className="block text-sm font-medium">Quel résultat souhaitez-vous améliorer ?
-      <textarea className="mt-2 min-h-20 w-full rounded border border-border-control bg-surface-0 p-3" value={message} onChange={e => setMessage(e.target.value)} disabled={disabled} maxLength={4000} placeholder="La veille est trop généraliste. Privilégie des exemples applicables à notre équipe…" />
-    </label><Button variant="primary" disabled={disabled || !message.trim()} onClick={() => void send("propose")}>Proposer une amélioration</Button>
+    <Card className="sm:p-6"><label className="mb-3 block text-sm font-medium">Quel résultat souhaitez-vous améliorer ?
+      <textarea className="mt-3 min-h-24 w-full rounded border border-border-control bg-surface-0 p-3 leading-relaxed" value={message} onChange={e => setMessage(e.target.value)} disabled={disabled} maxLength={4000} placeholder="La veille est trop généraliste. Privilégie des exemples applicables à notre équipe…" />
+    </label><Button variant="primary" className="min-h-11" disabled={disabled || !message.trim()} onClick={() => void send("propose")}>Proposer une amélioration</Button>
     <p className="mt-2 text-xs text-fg-muted">Chaque demande et chaque aperçu lancent une exécution IA, soumise aux quotas de votre équipe.</p></Card>
     <ErrorBoundary area="Editorial cards" fallback={<NativeEditorialCards {...cards} />}><Suspense fallback={<NativeEditorialCards {...cards} />}><JsonEditorialCards {...cards} /></Suspense></ErrorBoundary>
-    <Card><label className="block text-sm font-medium">Un extrait représentatif pour essayer
-      <textarea className="mt-2 min-h-24 w-full rounded border border-border-control bg-surface-0 p-3" value={sample} onChange={e => setSample(e.target.value)} disabled={disabled} maxLength={24000} placeholder="Collez le texte d’un article ou d’une veille. Les liens ne seront pas consultés." />
-    </label><Button variant="secondary" disabled={disabled || !sample.trim() || !draft.trim()} onClick={() => void send("preview")}>Prévisualiser l’effet</Button></Card>
-    <div className="sm:sticky sm:bottom-0 flex flex-wrap items-center justify-between gap-3 border-t border-border-subtle bg-surface-0 p-3">
-      <p className="text-xs text-fg-muted">{alreadyApproved ? "Cette consigne est déjà approuvée." : preview && !previewMatches ? "Le brouillon ou l’extrait a changé : refaites l’aperçu." : "Approuver enregistre uniquement cette consigne. Aucun envoi immédiat."}</p>
-      <Button variant="primary" disabled={disabled || !previewMatches || draft === baseline} loading={busy} onClick={() => void approve()}>Approuver cette consigne</Button>
+    <Card className="sm:p-6"><label className="mb-3 block text-sm font-medium">Un extrait représentatif pour essayer
+      <textarea className="mt-3 min-h-28 w-full rounded border border-border-control bg-surface-0 p-3 leading-relaxed" value={sample} onChange={e => setSample(e.target.value)} disabled={disabled} maxLength={24000} placeholder="Collez le texte d’un article ou d’une veille. Les liens ne seront pas consultés." />
+    </label><Button variant="secondary" className="min-h-11" disabled={disabled || !sample.trim() || !draft.trim()} onClick={() => void send("preview")}>Prévisualiser l’effet</Button></Card>
+    <div className="sm:sticky sm:bottom-0 flex flex-wrap items-center justify-between gap-4 border-t border-border-subtle bg-surface-0 py-4">
+      <p className="text-xs text-fg-muted">{alreadyApproved ? "Cette consigne est déjà approuvée." : preview && !previewMatches ? "Le brouillon ou l’extrait a changé : refaites l’aperçu." : "Approuver met à jour la consigne partagée. Aucun envoi immédiat."}</p>
+      <Button variant="primary" className="min-h-11" disabled={disabled || !previewMatches || draft === baseline} loading={busy} onClick={() => void approve()}>Approuver cette consigne</Button>
     </div>
   </section>;
 }

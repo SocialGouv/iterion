@@ -48,7 +48,7 @@ export default function VigiePortal() {
         <ThemeToggle /><Button variant="secondary" size="sm" onClick={() => void signOut()}>Se déconnecter</Button>
       </div>
     </header>
-    <main className="mx-auto w-full max-w-4xl flex-1 space-y-4 px-4 py-6 sm:px-6">
+    <main className="mx-auto w-full max-w-4xl flex-1 space-y-8 px-4 py-8 sm:px-6 sm:py-10">
       {switchError && <InlineBanner tone="danger" title="Équipe inaccessible">{switchError}</InlineBanner>}
       {mismatch ? <InlineBanner tone="warning" title="Cette veille appartient à une autre équipe">
         {eligible.some(team => team.team_id === requestedTeam) ? <Button disabled={switching} onClick={() => void switchTo(requestedTeam!, true)}>Ouvrir l’équipe de cette veille</Button> : "Ce lien ne correspond pas à une équipe accessible. Demandez un accès à son responsable."}
