@@ -46,12 +46,14 @@ type Event struct {
 
 // Page bounds + filters a listing. Zero values mean "no filter".
 type Page struct {
-	Offset  int
-	Limit   int
-	Action  string
-	ActorID string
-	From    time.Time
-	To      time.Time
+	Offset   int
+	Limit    int
+	Action   string
+	ActorID  string
+	Target   string
+	TargetID string
+	From     time.Time
+	To       time.Time
 }
 
 // RetentionDays bounds audit retention (Mongo TTL). 400 days covers

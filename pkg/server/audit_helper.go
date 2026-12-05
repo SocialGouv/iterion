@@ -174,12 +174,14 @@ func (s *Server) registerAuditRoutes() {
 	s.mux.Handle("GET /api/admin/audit", s.requireSuperAdmin(http.HandlerFunc(s.handleAdminAudit)))
 }
 
-// auditPageFromQuery parses ?action&actor&from&to&offset&limit.
+// auditPageFromQuery parses action, actor, target, target_id, time and pagination filters.
 func auditPageFromQuery(r *http.Request) audit.Page {
 	q := r.URL.Query()
 	p := audit.Page{
-		Action:  q.Get("action"),
-		ActorID: q.Get("actor"),
+		Action:   q.Get("action"),
+		ActorID:  q.Get("actor"),
+		Target:   q.Get("target"),
+		TargetID: q.Get("target_id"),
 	}
 	if v, err := strconv.Atoi(q.Get("offset")); err == nil && v > 0 {
 		p.Offset = v

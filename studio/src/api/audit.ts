@@ -27,6 +27,8 @@ export interface AuditListResponse {
 export interface AuditQuery {
   action?: string;
   actor?: string;
+  target?: string;
+  target_id?: string;
   from?: string; // RFC3339
   to?: string;
   offset?: number;
@@ -37,6 +39,8 @@ function qstr(q: AuditQuery): string {
   const sp = new URLSearchParams();
   if (q.action) sp.set("action", q.action);
   if (q.actor) sp.set("actor", q.actor);
+  if (q.target) sp.set("target", q.target);
+  if (q.target_id) sp.set("target_id", q.target_id);
   if (q.from) sp.set("from", q.from);
   if (q.to) sp.set("to", q.to);
   if (q.offset && q.offset > 0) sp.set("offset", String(q.offset));

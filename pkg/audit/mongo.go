@@ -113,6 +113,12 @@ func (s *MongoStore) list(ctx context.Context, filter bson.M, p Page) ([]Event, 
 	if p.Action != "" {
 		filter["action"] = p.Action
 	}
+	if p.Target != "" {
+		filter["target"] = p.Target
+	}
+	if p.TargetID != "" {
+		filter["target_id"] = p.TargetID
+	}
 	if p.ActorID != "" {
 		filter["actor_id"] = p.ActorID
 	}

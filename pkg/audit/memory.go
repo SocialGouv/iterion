@@ -126,6 +126,12 @@ func (s *MemoryStore) list(match func(Event) bool, p Page) []Event {
 		if p.Action != "" && e.Action != p.Action {
 			continue
 		}
+		if p.Target != "" && e.Target != p.Target {
+			continue
+		}
+		if p.TargetID != "" && e.TargetID != p.TargetID {
+			continue
+		}
 		if p.ActorID != "" && e.ActorID != p.ActorID {
 			continue
 		}

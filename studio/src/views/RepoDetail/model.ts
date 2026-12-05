@@ -8,16 +8,15 @@ import { groupSchedulesByRepo } from "@/views/Triggers/scheduleModel";
 // schedules, and the trigger subscriptions. Kept free of React so the
 // aggregation stays unit-testable.
 
-/** The RepoIntegration row backing a connected-repo row — by the
- *  aggregator's integration_id, falling back to (connection, repo). */
+/** An explicit installation ID never falls back to a replacement installation. */
 export function integrationForRepo(
   integrations: ForgeIntegration[],
   repo: Pick<ForgeTeamRepo, "integration_id" | "connection_id" | "repo_full_name">,
 ): ForgeIntegration | null {
   return (
-    integrations.find((i) => i.id === repo.integration_id) ??
     integrations.find(
       (i) =>
+        (!repo.integration_id || i.id === repo.integration_id) &&
         i.connection_id === repo.connection_id &&
         i.repo_full_name === repo.repo_full_name,
     ) ??

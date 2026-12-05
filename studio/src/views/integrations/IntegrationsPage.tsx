@@ -8,6 +8,8 @@ import { CloudOnlyNotice } from "@/components/shared/CloudOnlyNotice";
 import { useHeaderSlot } from "@/components/shared/useHeaderSlot";
 import { useServerInfoStore } from "@/store/serverInfo";
 
+import WiringOverview from "@/views/botWiring/WiringOverview";
+
 import IntegrationsTab from "@/views/teams/tabs/IntegrationsTab";
 import WebhooksTab from "@/views/teams/tabs/WebhooksTab";
 import SecretsTab from "@/views/teams/tabs/SecretsTab";
@@ -27,9 +29,10 @@ const FORGES_LABEL = "Repositories";
 // "Team settings" (/teams/:id, reached from the account chip). Everything here
 // is about connecting iterion to the outside world — git forges, the webhooks
 // they fire, the secrets bots consume, and the LLM subscriptions they run on.
-type Tab = "forges" | "connectors" | "webhooks" | "secrets" | "bindings" | "providers" | "project-board";
+type Tab = "wiring" | "forges" | "connectors" | "webhooks" | "secrets" | "bindings" | "providers" | "project-board";
 
 const TABS: Array<{ id: Tab; label: string }> = [
+  { id: "wiring", label: "Branchements" },
   { id: "forges", label: FORGES_LABEL },
   { id: "connectors", label: "Connectors" },
   { id: "webhooks", label: "Webhooks" },
@@ -118,9 +121,10 @@ export default function IntegrationsPage() {
         />
 
         <main className="min-w-0">
+          {tab === "wiring" && <WiringOverview key={teamID} teamID={teamID} canManage={canManage} />}
           {tab === "forges" && <IntegrationsTab key={teamID} teamID={teamID} canManage={canManage} />}
           {tab === "connectors" && <ConnectionsTab teamID={teamID} canManage={canManage} />}
-          {tab === "webhooks" && <WebhooksTab teamID={teamID} canManage={canManage} />}
+          {tab === "webhooks" && <WebhooksTab key={`${teamID}:${new URLSearchParams(search).get("webhook") ?? ""}`} teamID={teamID} canManage={canManage} />}
           {tab === "secrets" && <SecretsTab teamID={teamID} canManage={canManage} />}
           {tab === "bindings" && <BindingsTab teamID={teamID} canManage={canManage} />}
           {tab === "providers" && <ModelProvidersTab teamID={teamID} />}

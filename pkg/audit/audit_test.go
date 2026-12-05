@@ -9,6 +9,33 @@ import (
 
 func runStoreSuite(t *testing.T, s Store) {
 	t.Helper()
+	t.Run("resource filters precede pagination", func(t *testing.T) {
+		ctx := context.Background()
+		base := time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
+		rows := []Event{
+			{ID: "wire-a-old", TenantID: "wiring", Target: "forge_integration", TargetID: "a"},
+			{ID: "wire-b", TenantID: "wiring", Target: "forge_integration", TargetID: "b"},
+			{ID: "wire-a-new", TenantID: "wiring", Target: "forge_integration", TargetID: "a"},
+			{ID: "wire-kind", TenantID: "wiring", Target: "webhook", TargetID: "a"},
+			{ID: "wire-tenant", TenantID: "other-wiring", Target: "forge_integration", TargetID: "a"},
+		}
+		for i, row := range rows {
+			row.Scope, row.Action, row.CreatedAt = ScopeTenant, "updated", base.Add(time.Duration(i)*time.Minute)
+			if err := s.Insert(ctx, row); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for offset, want := range []string{"wire-a-new", "wire-a-old"} {
+			got, err := s.ListByTenant(ctx, "wiring", Page{Target: "forge_integration", TargetID: "a", Limit: 1, Offset: offset})
+			if err != nil || len(got) != 1 || got[0].ID != want {
+				t.Fatalf("page %d: %+v, %v; want %s", offset, got, err, want)
+			}
+		}
+		got, err := s.ListByTenant(ctx, "wiring", Page{Target: "forge_integration", TargetID: "absent"})
+		if err != nil || len(got) != 0 {
+			t.Fatalf("unknown target returned %+v, %v", got, err)
+		}
+	})
 	ctx := context.Background()
 	base := time.Date(2026, 6, 11, 12, 0, 0, 0, time.UTC)
 	seed := []Event{

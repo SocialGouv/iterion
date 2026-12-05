@@ -30,6 +30,12 @@ const TABS: Array<{ id: Tab; label: string }> = [
 ];
 
 export default function TriggersView() {
+  const { teamID } = useActiveRepo();
+  const q = new URLSearchParams(useSearch());
+  return <ScopedTriggersView key={JSON.stringify([teamID, q.get("schedule"), q.get("subscription")])} />;
+}
+
+function ScopedTriggersView() {
   const [creatingTrigger, setCreatingTrigger] = useState(false);
   const [creatingSchedule, setCreatingSchedule] = useState(false);
   const search = useSearch();
@@ -61,7 +67,8 @@ export default function TriggersView() {
   // Repo-first scope: the active repo narrows the list server-side
   // (ListByRepo also returns tenant-wide rows with no repo binding).
   const { activeRepo, overview, enabled: repoScope, teamID } = useActiveRepo();
-  const scopeRepo = repoScope && !overview ? (activeRepo?.repo_full_name ?? "") : "";
+  const subscriptionID = new URLSearchParams(search).get("subscription");
+  const scopeRepo = !subscriptionID && repoScope && !overview ? (activeRepo?.repo_full_name ?? "") : "";
 
   // The header "New schedule" button only renders when SchedulesTab can
   // actually open its dialog: cloud team context (repoScope), manage
@@ -125,7 +132,7 @@ export default function TriggersView() {
       ),
   });
 
-  const rows = useMemo(() => subs ?? [], [subs]);
+  const rows = useMemo(() => (subs ?? []).filter((s) => !subscriptionID || s.id === subscriptionID), [subs, subscriptionID]);
 
   // The event-trigger store being absent doesn't hide the Schedules tab —
   // cloud servers carry schedules even without a trigger store, so only

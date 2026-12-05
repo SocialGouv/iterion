@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
 
 import {
   FeatureUnavailableError,
@@ -37,6 +37,7 @@ interface Props {
 // create or rotate. The form and drawer live in ./webhooks/.
 export default function WebhooksTab({ teamID, canManage }: Props) {
   const [, navigate] = useLocation();
+  const selectedWebhook = new URLSearchParams(useSearch()).get("webhook");
   const queryClient = useQueryClient();
   const [creating, setCreating] = useState(false);
   // Bots come from the shared cache so a metadata edit or catalog toggle
@@ -65,7 +66,7 @@ export default function WebhooksTab({ teamID, canManage }: Props) {
     queryKey: ["team-webhooks", teamID],
     queryFn: () => listWebhooks(teamID),
   });
-  const webhooks = webhooksQuery.data ?? [];
+  const webhooks = (webhooksQuery.data ?? []).filter((w) => !selectedWebhook || w.id === selectedWebhook);
   // isFetching (not isLoading): every reload — initial and post-mutation
   // — shows the skeleton, an explicit visible refresh.
   const loading = webhooksQuery.isFetching;
@@ -152,6 +153,7 @@ export default function WebhooksTab({ teamID, canManage }: Props) {
       <div className="flex items-center justify-between">
         <div>
           <h3 className="font-medium">Inbound webhooks</h3>
+          {selectedWebhook && <p className="text-sm">Webhook {selectedWebhook} · <button type="button" className="text-accent-text underline" onClick={() => navigate("/integrations?tab=webhooks")}>Voir tous les webhooks</button></p>}
           <p className="text-xs text-fg-subtle mt-0.5">
             Long-lived tokens an external forge can present to launch a bot.
           </p>

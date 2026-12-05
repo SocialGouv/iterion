@@ -1,0 +1,31 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it, vi } from 'vitest';
+import { cleanup, render,screen,fireEvent,waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import TriggersView from '@/views/Triggers';
+import {useServerInfoStore} from '@/store/serverInfo';
+import {updateTrigger} from '@/api/triggers';
+vi.mock('@/components/shared/useHeaderSlot',()=>({useHeaderSlot:()=>{}}));
+vi.mock('@/api/triggers',async()=>({...await vi.importActual('@/api/triggers'),listTriggers:vi.fn(async()=>[{id:'A',bot_id:'review-pr',enabled:true,invocation:'forge',mode:'direct',match:{sources:['forge']},repo:'org/A'},{id:'B',bot_id:'review-pr',enabled:true,invocation:'forge',mode:'direct',match:{sources:['forge']},repo:'org/B'}]),updateTrigger:vi.fn(async()=>({}))}));
+let search='subscription=A&tab=automations';
+const rows=[{id:'A',bot_id:'review-pr',cron:'0 1 * * *',repo_integration_id:'iA'},{id:'B',bot_id:'review-pr',cron:'0 2 * * *',repo_integration_id:'iB'}];
+vi.mock('wouter',async()=>({...await vi.importActual('wouter'),useSearch:()=>search}));
+vi.mock('@/hooks/useActiveRepo',()=>({useActiveRepo:()=>({teamID:'team',repos:[],enabled:true})}));
+vi.mock('@/hooks/useCanManageTeam',()=>({useCanManageTeam:()=>true}));
+vi.mock('@/api/bots',()=>({listBots:vi.fn(async()=>[])}));
+vi.mock('@/api/schedules',async()=>({...await vi.importActual('@/api/schedules'),listTeamSchedules:vi.fn(async()=>rows),updateTeamSchedule:vi.fn(async()=>({}))}));
+afterEach(cleanup);
+it('closes subscription A before offering actions for exact-link B',async()=>{
+ useServerInfoStore.setState({info:{mode:'cloud',triggers_enabled:true}as never});
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ const tree=()=> <QueryClientProvider client={client}><TriggersView/></QueryClientProvider>;
+ const view=render(tree());
+ fireEvent.click(await screen.findByRole('button',{name:'Edit'}));
+ await screen.findByRole('dialog');
+ search='subscription=B&tab=automations';view.rerender(tree());
+ expect(screen.queryByRole('dialog')).toBeNull();
+ fireEvent.click(await screen.findByRole('button',{name:'Edit'}));
+ fireEvent.click(screen.getByRole('button',{name:/Save/}));
+ await waitFor(()=>expect(updateTrigger).toHaveBeenCalled());
+ expect(vi.mocked(updateTrigger).mock.calls[0]?.[0]).toBe('B');
+});
