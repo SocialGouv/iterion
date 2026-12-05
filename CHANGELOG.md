@@ -3,6 +3,18 @@
 Generated from Conventional Commits at each release. Older majors are archived
 under [docs/changelog/](https://github.com/SocialGouv/iterion/tree/main/docs/changelog).
 
+## [7.50.1](https://github.com/SocialGouv/iterion/compare/v7.50.0...v7.50.1) (2026-12-05)
+
+### Bug Fixes
+
+* **studio:** align bot secret configuration across Studio ([#4114](https://github.com/SocialGouv/iterion/issues/4114)) ([22cf579](https://github.com/SocialGouv/iterion/commit/22cf57961ab8ea6d8b041f8127acbd0343e1f191)), closes [#4113](https://github.com/SocialGouv/iterion/issues/4113), references [#1412](https://github.com/SocialGouv/iterion/issues/1412) [#4107](https://github.com/SocialGouv/iterion/issues/4107)
+
+    <details><summary>why</summary>
+
+    Align secret origins across integrations and bot setup, separate team and personal scopes, preserve bot selection, and refresh derived views after changes. No secret values are exposed and resolution semantics are unchanged.
+
+    </details>
+
 ## [7.50.0](https://github.com/SocialGouv/iterion/compare/v7.49.0...v7.50.0) (2026-12-04)
 
 ### Features
