@@ -4658,6 +4658,12 @@
             },
             "type": "array"
           },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SetupSecretSource"
+            },
+            "type": "array"
+          },
           "state": {
             "type": "string"
           },
@@ -4680,6 +4686,7 @@
         "required": [
           "state",
           "summary",
+          "sources",
           "required",
           "optional",
           "bound",
@@ -4918,6 +4925,46 @@
         "required": [
           "name",
           "secret_name"
+        ],
+        "type": "object"
+      },
+      "SetupSecretSource": {
+        "properties": {
+          "binding_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "repo_full_name": {
+            "type": "string"
+          },
+          "repo_integration_id": {
+            "type": "string"
+          },
+          "secret_name": {
+            "type": "string"
+          },
+          "subscription_id": {
+            "type": "string"
+          },
+          "unavailable": {
+            "type": "boolean"
+          },
+          "webhook_id": {
+            "type": "string"
+          },
+          "webhook_name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "secret_name",
+          "origin"
         ],
         "type": "object"
       },

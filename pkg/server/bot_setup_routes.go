@@ -991,6 +991,25 @@ func matchSecrets(out *botsetup.SecretsStep, visible []secrets.GenericSecret, bi
 	for _, name := range append(append([]string(nil), out.Required...), out.Optional...) {
 		declared[name] = true
 	}
+	// Metadata only: keep the complete candidate set beside Bound (coverage),
+	// without decrypting credentials or simulating a particular launch.
+	out.Sources = []botsetup.SetupSecretSource{}
+	names := make([]string, 0, len(declared))
+	for name := range declared {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if b, ok := bindingByName[name]; ok {
+			out.Sources = append(out.Sources, botsetup.SetupSecretSource{Name: name, SecretName: byID[b.SecretID].Name, Origin: "binding", BindingID: b.ID})
+		}
+		if sec, ok := teamByName[name]; ok {
+			out.Sources = append(out.Sources, botsetup.SetupSecretSource{Name: name, SecretName: sec.Name, Origin: "team"})
+		}
+		if personalByName[name] {
+			out.Sources = append(out.Sources, botsetup.SetupSecretSource{Name: name, SecretName: name, Origin: "personal"})
+		}
+	}
 	// overrideByName keeps, per name, the first source (sources' order)
 	// whose override resolves it to a bindable secret.
 	overrideByName := map[string]botsetup.SetupSecretOverride{}
@@ -1001,8 +1020,21 @@ func matchSecrets(out *botsetup.SecretsStep, visible []secrets.GenericSecret, bi
 		}
 		sort.Strings(names)
 		for _, name := range names {
+			if !declared[name] {
+				continue
+			}
 			sec, ok := byID[strings.TrimSpace(src.overrides[name])]
-			if !declared[name] || !ok || !bindableTeamSecret(sec, teamID) {
+			available := ok && bindableTeamSecret(sec, teamID)
+			origin := "webhook"
+			if src.subscriptionID != "" {
+				origin = "subscription"
+			}
+			candidate := botsetup.SetupSecretSource{Name: name, Origin: origin, WebhookID: src.webhookID, WebhookName: src.webhookName, SubscriptionID: src.subscriptionID, Unavailable: !available}
+			if available {
+				candidate.SecretName = sec.Name
+			}
+			out.Sources = append(out.Sources, candidate)
+			if !available {
 				continue
 			}
 			o := botsetup.SetupSecretOverride{Name: name, SecretName: sec.Name, WebhookID: src.webhookID, WebhookName: src.webhookName, SubscriptionID: src.subscriptionID}
@@ -1016,9 +1048,17 @@ func matchSecrets(out *botsetup.SecretsStep, visible []secrets.GenericSecret, bi
 	// to a bindable secret, as an override does.
 	var pinned *botsetup.SetupBoundSecret
 	for _, p := range pins {
-		if sec, ok := byID[p.secretID]; ok && bindableTeamSecret(sec, teamID) {
+		sec, ok := byID[p.secretID]
+		available := ok && bindableTeamSecret(sec, teamID)
+		if declared[repoLaunchSecretName] {
+			candidate := botsetup.SetupSecretSource{Name: repoLaunchSecretName, Origin: "repository", RepoIntegrationID: p.integrationID, RepoFullName: p.repoFullName, Unavailable: !available}
+			if available {
+				candidate.SecretName = sec.Name
+			}
+			out.Sources = append(out.Sources, candidate)
+		}
+		if available && pinned == nil {
 			pinned = &botsetup.SetupBoundSecret{Name: repoLaunchSecretName, SecretName: sec.Name, RepoIntegrationID: p.integrationID, RepoFullName: p.repoFullName}
-			break
 		}
 	}
 	// resolve binds name when something resolves it, and counts it in

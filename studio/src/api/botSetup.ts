@@ -46,7 +46,10 @@ export type SetupStepBase = Narrowed<{ state: string; summary: string; error?: s
 export type SetupSourceStep = Narrowed<Schemas["SourceStep"]>;
 export type SetupRepositoriesStep = Narrowed<Schemas["RepositoriesStep"]>;
 export type SetupTriggersStep = Narrowed<Schemas["TriggersStep"]>;
-export type SetupSecretsStep = Narrowed<Schemas["SecretsStep"]>;
+// Older servers do not expose sources; keep that distinct from an empty inventory.
+export type SetupSecretsStep = Omit<Narrowed<Schemas["SecretsStep"]>, "sources"> & {
+  sources?: Schemas["SecretsStep"]["sources"];
+};
 export type SetupFundingStep = Narrowed<Schemas["FundingStep"]>;
 export type SetupFirstRunStep = Narrowed<Schemas["FirstRunStep"]>;
 export type SetupRepo = Schemas["SetupRepo"];
