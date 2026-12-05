@@ -13,7 +13,11 @@ ADR-181 D1 and D9. Protocol 1 is compiled in only under the build tag
 `exact_capability_exact.go`). A build without the tag, which is every release
 build, refuses protocol 1 in `store.RequireRunDataStorage` with
 `ErrRunDataCapability`. The tagged build admits protocol-1 storage, reads and
-writes, so the incarnation suites run. Its births go through the
+writes, so the incarnation suites run. Both builds refuse a protocol-1 read or
+write without the run's original binding, at a different gate:
+`ErrRunDataCapability` without the tag, `ErrRunDataBindingRequired` under it.
+The writer-fence witnesses pin each class through
+`storetest.UnboundProtocolOneRefusal`, chosen by build tag. Its births go through the
 [birth policy](exact-birth-policy.md): the store mints Exact × Incarnation only in a
 test that holds the grant, on a ledger it sets applied. An explicit binding
 (format 2 × protocol 0 in every build, protocol 1 under the tag) is honoured

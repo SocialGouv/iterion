@@ -7,6 +7,12 @@ import (
 	"testing"
 )
 
+// A run.json claiming a protocol this build cannot serve unbound is refused
+// before its payload is decoded, by every sidecar write and read and by the
+// run's own load and save: protocol 1 with the refusal each build gives an
+// unbound context (unboundProtocolOneRefusal), an unknown protocol with
+// ErrUnsupportedRunDataProtocol in every build. The refusal leaves the
+// durable row byte-identical.
 func TestRunDataStorageRefusesOpaqueProtocolBeforePayload(t *testing.T) {
 	t.Parallel()
 	s, err := New(t.TempDir())
@@ -16,7 +22,7 @@ func TestRunDataStorageRefusesOpaqueProtocolBeforePayload(t *testing.T) {
 	for _, tc := range []struct {
 		protocol string
 		want     error
-	}{{"1", ErrRunDataCapability}, {"99", ErrUnsupportedRunDataProtocol}} {
+	}{{"1", unboundProtocolOneRefusal}, {"99", ErrUnsupportedRunDataProtocol}} {
 		r, err := s.CreateRun(t.Context(), "r"+tc.protocol, "wf", nil)
 		if err != nil {
 			t.Fatal(err)
@@ -45,6 +51,12 @@ func TestRunDataStorageRefusesOpaqueProtocolBeforePayload(t *testing.T) {
 	}
 }
 
+// A whole-document save cannot move a historical run to another data
+// protocol. Protocol 1 gets the refusal each build gives an unbound context
+// (unboundProtocolOneRefusal); the iterion_exact build, which stores protocol
+// 1, also refuses the save bound to the run's own historical binding, with
+// ErrRunDataIdentityChanged. An unknown protocol is refused in every build.
+// No refusal alters the historical row.
 func TestRunDataStorageCannotEnterThroughSnapshotReplacement(t *testing.T) {
 	t.Parallel()
 	s, err := New(t.TempDir())
@@ -60,10 +72,25 @@ func TestRunDataStorageCannotEnterThroughSnapshotReplacement(t *testing.T) {
 		proposed.DataProtocol = protocol
 		want := ErrUnsupportedRunDataProtocol
 		if protocol == IncarnationRunData {
-			want = ErrRunDataCapability
+			want = unboundProtocolOneRefusal
 		}
 		if err := s.SaveRun(t.Context(), &proposed); !errors.Is(err, want) {
-			t.Fatalf("snapshot protocol %d: %v", protocol, err)
+			t.Fatalf("snapshot protocol %d: %v, want %v", protocol, err, want)
+		}
+	}
+	if protocolOneStorage {
+		binding, err := CaptureRunDataBinding(RunDataHeader{RunID: r.ID, BirthID: r.BirthID, Format: LegacyValueFormat})
+		if err != nil {
+			t.Fatal(err)
+		}
+		bound, err := WithRunDataBinding(t.Context(), binding)
+		if err != nil {
+			t.Fatal(err)
+		}
+		proposed := *r
+		proposed.DataProtocol = IncarnationRunData
+		if err := s.SaveRun(bound, &proposed); !errors.Is(err, ErrRunDataIdentityChanged) {
+			t.Fatalf("snapshot protocol 1 bound to the historical run: %v, want %v", err, ErrRunDataIdentityChanged)
 		}
 	}
 	got, err := s.LoadRun(t.Context(), r.ID)
