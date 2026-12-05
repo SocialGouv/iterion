@@ -4,13 +4,14 @@ import (
 	"testing"
 
 	"github.com/SocialGouv/iterion/pkg/backend/detect"
+	"github.com/SocialGouv/iterion/pkg/secrets"
 )
 
 // The folded family set is derived from the credential facts and nothing
-// else: zai folds into claude, the claude_code forfait backs claude, codex
-// backs gpt. It no longer decides a review topology (ADR-169) — it feeds the
-// plan-review pair and the llm_families fact — but the folding itself is
-// unchanged, and a drift here silently changes both.
+// else: zai folds into claude, the Claude forfait backs claude, the ChatGPT
+// forfait backs gpt. It no longer decides a review topology (ADR-169) — it
+// feeds the plan-review pair and the llm_families fact — but the folding
+// itself is unchanged, and a drift here silently changes both.
 
 func TestInventoryFamiliesKeepTheFolding(t *testing.T) {
 	tests := []struct {
@@ -34,8 +35,8 @@ func TestInventoryFamiliesKeepTheFolding(t *testing.T) {
 			FamilySet{FamilyClaude: true},
 		},
 		{
-			"the codex forfait backs gpt",
-			InventoryFromCredentialNames(nil, []string{detect.BackendCodex}),
+			"the ChatGPT forfait backs gpt",
+			InventoryFromCredentialNames(nil, []string{string(secrets.OAuthKindCodex)}),
 			FamilySet{FamilyGPT: true},
 		},
 		{
