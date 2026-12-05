@@ -146,7 +146,7 @@ export function ConnectionCard({
       </div>
 
       {conn.avatar_error && <InlineBanner tone="warning" layout="inline">Account appearance needs attention: {conn.avatar_error}</InlineBanner>}
-      <SettingsDetails title="Connection settings" description="Account appearance, webhook address and credentials">
+      <SettingsDetails title="Connection settings" description="Account appearance and webhook address">
       <AvatarRow
         teamID={teamID}
         conn={conn}
@@ -164,6 +164,7 @@ export function ConnectionCard({
         onChanged={onChanged}
         onError={onError}
       />
+      </SettingsDetails>
 
       <ReplaceTokenRow
         teamID={teamID}
@@ -172,7 +173,6 @@ export function ConnectionCard({
         onChanged={onChanged}
         onError={onError}
       />
-      </SettingsDetails>
 
       <div>
         <div className="text-sm font-medium text-fg-muted mb-3">Enabled repos</div>
