@@ -43,6 +43,17 @@ func (s *listRecordsStore) LoadRun(ctx context.Context, id string) (*store.Run, 
 	return r, nil
 }
 
+// ObserveRunDataHeader answers the header a fixture run records — protocol
+// 0, the legacy format, no birth — so the listing reads it through the door
+// (store.ObserveRun), and the fixture's corrupt run as unobservable.
+func (s *listRecordsStore) ObserveRunDataHeader(ctx context.Context, id string) (store.RunDataHeader, error) {
+	s.checkContext(ctx)
+	if _, ok := s.runs[id]; !ok {
+		return store.RunDataHeader{}, errors.New("corrupt run")
+	}
+	return store.RunDataHeader{RunID: id, Format: store.LegacyValueFormat}, nil
+}
+
 func (s *listRecordsStore) ScanEvents(ctx context.Context, runID string, visit func(*store.Event) bool) error {
 	s.checkContext(ctx)
 	for _, event := range s.events[runID] {

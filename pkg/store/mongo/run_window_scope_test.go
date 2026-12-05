@@ -12,7 +12,7 @@ import (
 // imposes. A team-scoped caller naming another team, or the tenant-less runs,
 // gets nothing; naming its own team among others gets its own runs only; and
 // each team's scope answers that team's runs and no other's.
-func TestListRunWindow_TenantSetNeverWidensTheContextScope(t *testing.T) {
+func TestObserveRunWindow_TenantSetNeverWidensTheContextScope(t *testing.T) {
 	s := watchersTestStore(t)
 	ctx := context.Background()
 	teamA := store.WithIdentity(ctx, "team-a", "owner")
@@ -41,9 +41,9 @@ func TestListRunWindow_TenantSetNeverWidensTheContextScope(t *testing.T) {
 		{"blind names the tenant-less runs", blind, []string{""}, []string{"none1"}},
 		{"blind names team-b", blind, []string{"team-b"}, []string{"b1", "b2"}},
 	} {
-		runs, skipped, err := s.ListRunWindow(tc.ctx, store.RunWindow{TenantIDs: tc.set})
+		runs, skipped, err := runWindowRecords(tc.ctx, s, store.RunWindow{TenantIDs: tc.set})
 		if err != nil || len(skipped) != 0 {
-			t.Fatalf("%s: ListRunWindow: %v, skipped %v", tc.name, err, skipped)
+			t.Fatalf("%s: ObserveRunWindow: %v, skipped %v", tc.name, err, skipped)
 		}
 		var got []string
 		for _, r := range runs {

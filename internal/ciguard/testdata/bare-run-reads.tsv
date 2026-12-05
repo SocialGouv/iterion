@@ -9,7 +9,7 @@
 #
 # Fields, tab-separated: file, enclosing function (F, T.M or (*T).M; "-"
 # outside any function), read, count, reason. The read is a store read
-# (LoadRun, LoadRunForListing, ListRunWindow, LoadRunWithValueFormat) or a
+# (LoadRun, LoadRunForListing, LoadRunWithValueFormat) or a
 # relay: a function that makes a bare read and hands the run record to its
 # caller (a result whose type carries it, or a callback that receives it),
 # named in the reason of the lines that call it ("through ..."). The reason
@@ -32,13 +32,9 @@ pkg/benchmark/discovery/profile.go	ParseRun	LoadRun	1	P5e: an API or background 
 pkg/benchmark/metrics.go	CollectMetrics	LoadRun	1	P5e: an API or background reader
 pkg/botreplay/record.go	Record	PrepareRunInvocation	1	P5e: an API or background reader, through PrepareRunInvocation (pkg/store/run_invocation.go)
 pkg/cli/auto_resume.go	autoResumeLoop	LoadRunWithValueFormat	1	P5e: an API or background reader
-pkg/cli/bench.go	recentRunIDs	LoadRun	1	P5d: a listing reads each record it lists
 pkg/cli/inspect.go	RunInspect	LoadRun	1	P5e: an API or background reader
-pkg/cli/inspect.go	listRuns	LoadRun	2	P5d: a listing reads each record it lists
 pkg/cli/interactions.go	RunAnswer	LoadRun	1	P5e: an API or background reader
 pkg/cli/issue.go	refuseClearWhileRunAlive	LoadRun	1	P5e: an API or background reader
-pkg/cli/reliability.go	filesystemReliabilitySource.LoadRun	LoadRunForListing	1	P5d: a listing reads each record it lists
-pkg/cli/reliability.go	mongoReliabilitySource.LoadRun	LoadRunForListing	1	P5d: a listing reads each record it lists
 pkg/cli/reliability.go	reliabilityReportOver	LoadRun	2	P5e: an API or background reader
 pkg/cli/report.go	RunReport	LoadRun	1	P5e: an API or background reader
 pkg/cli/resume.go	RunResumeWithFile	LoadRunWithValueFormat	3	P5e: an API or background reader
@@ -73,11 +69,9 @@ pkg/notify/completion.go	(*Notifier).FireForRun	LoadRun	1	P5e: an API or backgro
 pkg/operatormcp/tools_local.go	handleLocalResume	LoadRun	1	P5e: an API or background reader
 pkg/operatormcp/tools_local.go	handleLocalRunCancel	LoadRun	1	P5e: an API or background reader
 pkg/operatormcp/tools_local.go	handleLocalRunGet	LoadRun	1	P5e: an API or background reader
-pkg/operatormcp/tools_local.go	handleLocalRunsList	LoadRun	1	P5d: a listing reads each record it lists
 pkg/runner/loop.go	(*Runner).executeRun	PrepareRunInvocation	1	P5e: an API or background reader, through PrepareRunInvocation (pkg/store/run_invocation.go)
 pkg/runner/subbot.go	(*Runner).subbotRunnerUnder	PrepareInvocation	1	P5e: an API or background reader, through (*SubbotLease).PrepareInvocation (pkg/runview/subbot_invocation.go)
 pkg/runops/runops.go	callRunGet	LoadRun	1	P5e: an API or background reader
-pkg/runops/runops.go	callRunsList	LoadRun	1	P5d: a listing reads each record it lists
 pkg/runops/runops.go	resolveLineage	LoadRun	1	P5e: an API or background reader
 pkg/runtime/admission.go	(*Engine).admitRun	LoadRunWithValueFormat	1	P5e: an API or background reader
 pkg/runtime/child_resources.go	(*Engine).persistedParentResources	LoadRun	1	P5e: an API or background reader
@@ -126,11 +120,6 @@ pkg/runtime/subbot_correction.go	(*Engine).subbotCorrectionContext	LoadRun	2	P5e
 pkg/runtime/worktree_refusal.go	(*Engine).reclaimEarlyRefusalWorktree	LoadRun	1	P5e: an API or background reader
 pkg/runtime/worktree_refusal.go	(*Engine).reclaimEarlyRefusalWorktree	saveRunOwned	1	P5e: an API or background reader, through (*Engine).saveRunOwned (pkg/runtime/engine_run.go)
 pkg/runview/action_origin.go	(*Service).verifyOrigin	LoadRunWithValueFormat	1	P5e: an API or background reader
-pkg/runview/admin_list.go	(*Service).ListAcrossTenants	adminScan	1	P5d: a listing, through (*Service).adminScan (pkg/runview/admin_list.go)
-pkg/runview/admin_list.go	(*Service).ListAcrossTenants	adminWindow	1	P5d: a listing, through (*Service).adminWindow (pkg/runview/admin_list.go)
-pkg/runview/admin_list.go	(*Service).adminScan	LoadRun	1	P5d: a listing reads each record it lists
-pkg/runview/admin_list.go	(*Service).adminScan	LoadRunForListing	1	P5d: a listing reads each record it lists
-pkg/runview/admin_list.go	(*Service).adminWindow	ListRunWindow	1	P5d: a listing reads each record it lists
 pkg/runview/conflict_agent.go	(*Service).resolveAllConflictsWithAgent	LoadRun	1	P5e: an API or background reader
 pkg/runview/conflict_agent.go	(*Service).resolveAllConflictsWithAgent	stageAgentResolutions	1	P5e: an API or background reader, through (*Service).stageAgentResolutions (pkg/runview/conflict_agent.go)
 pkg/runview/conflict_agent.go	(*Service).stageAgentResolutions	LoadRun	1	P5e: an API or background reader
@@ -192,17 +181,10 @@ pkg/runview/service_live_logs.go	(*liveLogMerge).stillTerminal	LoadRun	1	P5e: an
 pkg/runview/service_log.go	(*Service).classifyRunLogExit	LoadRun	1	P5e: an API or background reader
 pkg/runview/service_log.go	(*Service).recordLogBirth	LoadRun	1	P5e: an API or background reader
 pkg/runview/service_runs.go	(*Service).DeleteRunCtx	LoadRun	1	P5e: an API or background reader
-pkg/runview/service_runs.go	(*Service).ListChildren	LoadRun	1	P5d: a listing reads each record it lists
-pkg/runview/service_runs.go	(*Service).ListCtx	ListRunRecordsCtx	1	P5d: a listing, through (*Service).ListRunRecordsCtx (pkg/runview/service_runs.go)
-pkg/runview/service_runs.go	(*Service).ListRunRecordsCtx	LoadRun	1	P5d: a listing reads each record it lists
-pkg/runview/service_runs.go	(*Service).ListRunRecordsCtx	LoadRunForListing	1	P5d: a listing reads each record it lists
-pkg/runview/service_runs.go	(*Service).ListRunRecordsCtx	listRunRecordsWindow	1	P5d: a listing, through (*Service).listRunRecordsWindow (pkg/runview/service_runs.go)
 pkg/runview/service_runs.go	(*Service).LoadRun	LoadRun	1	P5e: an API or background reader
 pkg/runview/service_runs.go	(*Service).LoadRunCtx	LoadRun	1	P5e: an API or background reader
 pkg/runview/service_runs.go	(*Service).RenameRunCtx	LoadRun	1	P5e: an API or background reader
 pkg/runview/service_runs.go	(*Service).SnapshotCtx	LoadRun	1	P5e: an API or background reader
-pkg/runview/service_runs.go	(*Service).listRunRecordsWindow	ListRunWindow	1	P5d: a listing reads each record it lists
-pkg/runview/service_runs.go	BuildChildrenFromStore	LoadRun	1	P5d: a listing reads each record it lists
 pkg/runview/service_stream.go	(*Service).eventTerminalCatchUp	LoadRun	1	P5e: an API or background reader
 pkg/runview/service_stream.go	(*Service).loadLogAdmission	LoadRun	1	P5e: an API or background reader
 pkg/runview/service_stream.go	(*Service).planLogs	LoadRun	1	P5e: an API or background reader
@@ -226,7 +208,7 @@ pkg/runview/workflow_export.go	BuildWireWorkflowAttemptFromStore	buildWireWorkfl
 pkg/runview/workflow_export.go	BuildWireWorkflowFromStore	buildWireWorkflow	1	P5e: an API or background reader, through buildWireWorkflow (pkg/runview/workflow_export.go)
 pkg/runview/workflow_export.go	buildWireWorkflow	LoadRun	1	P5e: an API or background reader
 pkg/runview/workspace_checkpoint.go	LoadWorkspaceCheckpoint	LoadRun	1	P5e: an API or background reader
-pkg/schedgate/live_runs.go	LiveAndStaleRunsForSchedule	LoadRun	1	P5d: a listing reads each record it lists
+pkg/schedgate/live_runs.go	LiveAndStaleRunsForSchedule	LoadRun	1	P5e: the schedule overlap gate, kept off the P5d listings: it reads through ScheduleRunLister, which its tenant adapter (pkg/server/schedules_gate.go) and the scheduler fakes implement without header observation, so the door needs that interface widened first
 pkg/server/assistant_context.go	loadAssistantRunExpecting	LoadRun	1	P5e: an API or background reader
 pkg/server/assistant_host_event.go	(*Server).deliverHostEventWithService	LoadRunCtx	1	P5e: an API or background reader, through (*Service).LoadRunCtx (pkg/runview/service_runs.go)
 pkg/server/assistant_mission.go	(*Server).handleCreateAssistantMission	LoadRunCtx	3	P5e: an API or background reader, through (*Service).LoadRunCtx (pkg/runview/service_runs.go)
@@ -240,13 +222,10 @@ pkg/server/assistant_run_watch.go	(*Server).handleListAssistantWatches	LoadRunCt
 pkg/server/assistant_run_watch.go	(*Server).handleListRunVeille	LoadRunCtx	1	P5e: an API or background reader, through (*Service).LoadRunCtx (pkg/runview/service_runs.go)
 pkg/server/assistant_run_watch.go	(*Server).handleStopAssistantWatch	LoadRunCtx	1	P5e: an API or background reader, through (*Service).LoadRunCtx (pkg/runview/service_runs.go)
 pkg/server/assistant_run_watch.go	(*Server).hasActiveVeille	LoadRunCtx	1	P5e: an API or background reader, through (*Service).LoadRunCtx (pkg/runview/service_runs.go)
-pkg/server/assistant_run_watch.go	(*assistantWatchCoordinator).armWatchesForTarget	listIssueWatchers	1	P5d: a listing, through (*assistantWatchCoordinator).listIssueWatchers (pkg/server/assistant_run_watch.go)
 pkg/server/assistant_run_watch.go	(*assistantWatchCoordinator).attempt	LoadRunCtx	1	P5e: an API or background reader, through (*Service).LoadRunCtx (pkg/runview/service_runs.go)
 pkg/server/assistant_run_watch.go	(*assistantWatchCoordinator).coveringWatches	LoadRunCtx	1	P5e: an API or background reader, through (*Service).LoadRunCtx (pkg/runview/service_runs.go)
 pkg/server/assistant_run_watch.go	(*assistantWatchCoordinator).findCoveringAncestorWatch	LoadRunCtx	1	P5e: an API or background reader, through (*Service).LoadRunCtx (pkg/runview/service_runs.go)
 pkg/server/assistant_run_watch.go	(*assistantWatchCoordinator).listCoveringAssistantWatches	LoadRunCtx	1	P5e: an API or background reader, through (*Service).LoadRunCtx (pkg/runview/service_runs.go)
-pkg/server/assistant_run_watch.go	(*assistantWatchCoordinator).listIssueWatchers	LoadRun	1	P5d: a listing reads each record it lists
-pkg/server/assistant_run_watch.go	(*assistantWatchCoordinator).listIssueWatchers	LoadRunForListing	1	P5d: a listing reads each record it lists
 pkg/server/assistant_run_watch.go	(*assistantWatchCoordinator).loadWatchTree	LoadRunCtx	1	P5e: an API or background reader, through (*Service).LoadRunCtx (pkg/runview/service_runs.go)
 pkg/server/assistant_run_watch.go	(*assistantWatchCoordinator).observeFailure	LoadRunCtx	1	P5e: an API or background reader, through (*Service).LoadRunCtx (pkg/runview/service_runs.go)
 pkg/server/assistant_run_watch.go	(*assistantWatchCoordinator).observePausedHumanGates	loadWatchTree	1	P5e: an API or background reader, through (*assistantWatchCoordinator).loadWatchTree (pkg/server/assistant_run_watch.go)
@@ -254,7 +233,6 @@ pkg/server/assistant_run_watch.go	(*assistantWatchCoordinator).observeRunHealth	
 pkg/server/assistant_run_watch.go	(*assistantWatchCoordinator).observeTerminal	LoadRunCtx	1	P5e: an API or background reader, through (*Service).LoadRunCtx (pkg/runview/service_runs.go)
 pkg/server/assistant_run_watch.go	(*assistantWatchCoordinator).pausedGateStillActive	LoadRunCtx	1	P5e: an API or background reader, through (*Service).LoadRunCtx (pkg/runview/service_runs.go)
 pkg/server/assistant_run_watch.go	(*assistantWatchCoordinator).reconcileArmedWatches	LoadRun	1	P5e: an API or background reader
-pkg/server/assistant_run_watch.go	(*assistantWatchCoordinator).reconcileArmedWatches	listIssueWatchers	1	P5d: a listing, through (*assistantWatchCoordinator).listIssueWatchers (pkg/server/assistant_run_watch.go)
 pkg/server/assistant_run_watch.go	(*assistantWatchCoordinator).sweep	LoadRunCtx	2	P5e: an API or background reader, through (*Service).LoadRunCtx (pkg/runview/service_runs.go)
 pkg/server/assistant_run_watch.go	(*assistantWatchCoordinator).sweep	loadWatchTree	1	P5e: an API or background reader, through (*assistantWatchCoordinator).loadWatchTree (pkg/server/assistant_run_watch.go)
 pkg/server/assistant_run_watch_health.go	(*Server).handleAssistantWatchHealth	LoadRunCtx	2	P5e: an API or background reader, through (*Service).LoadRunCtx (pkg/runview/service_runs.go)
@@ -262,16 +240,12 @@ pkg/server/boarddispatch.go	(*Server).boardIssueRuns	LoadRunCtx	1	P5e: an API or
 pkg/server/boarddispatch.go	(*Server).boardRun	LoadRunCtx	1	P5e: an API or background reader, through (*Service).LoadRunCtx (pkg/runview/service_runs.go)
 pkg/server/boarddispatch.go	(*Server).boardRunStatus	LoadRunCtx	1	P5e: an API or background reader, through (*Service).LoadRunCtx (pkg/runview/service_runs.go)
 pkg/server/boarddispatch.go	(*Server).processBoardCard	LoadRunCtx	1	P5e: an API or background reader, through (*Service).LoadRunCtx (pkg/runview/service_runs.go)
-pkg/server/bot_setup_routes.go	(*Server).botSetupSummary	readSummaryStores	1	P5d: a listing, through (*Server).readSummaryStores (pkg/server/bot_setup_routes.go)
-pkg/server/bot_setup_routes.go	(*Server).firstRunStep	ListRunRecordsCtx	1	P5d: a listing, through (*Service).ListRunRecordsCtx (pkg/runview/service_runs.go)
-pkg/server/bot_setup_routes.go	(*Server).readSummaryStores	ListRunRecordsCtx	1	P5d: a listing, through (*Service).ListRunRecordsCtx (pkg/runview/service_runs.go)
 pkg/server/cloudpublisher/capacity_subjects.go	(*Publisher).lostCapacityStampRefusal	LoadRun	1	P5e: an API or background reader
 pkg/server/cloudpublisher/publisher.go	(*Publisher).CancelRunWithReason	LoadRun	2	P5e: an API or background reader
 pkg/server/cloudpublisher/publisher.go	(*Publisher).SubmitLaunch	priorSubmission	1	P5e: an API or background reader, through (*Publisher).priorSubmission (pkg/server/cloudpublisher/publisher.go)
 pkg/server/cloudpublisher/publisher.go	(*Publisher).SubmitResume	LoadRun	2	P5e: an API or background reader
 pkg/server/cloudpublisher/publisher.go	(*Publisher).priorSubmission	LoadRun	1	P5e: an API or background reader
 pkg/server/cloudpublisher/steer.go	(*Publisher).SteerRun	LoadRun	1	P5e: an API or background reader
-pkg/server/config_editor_routes.go	(*Server).handleConfigEditorRuns	ListRunRecordsCtx	1	P5d: a listing, through (*Service).ListRunRecordsCtx (pkg/runview/service_runs.go)
 pkg/server/forge_gate_autofix.go	(*Server).autofixForRunID	LoadRun	1	P5e: an API or background reader
 pkg/server/forge_gate_reconcile.go	(*Server).reconcileGateForRunID	LoadRun	1	P5e: an API or background reader
 pkg/server/forge_gate_relaunch.go	(*Server).gateRunError	LoadRun	1	P5e: an API or background reader
@@ -283,26 +257,13 @@ pkg/server/forge_security_alerts.go	(*Server).authorizeSecurityAlertsCall	author
 pkg/server/forge_security_alerts.go	(*Server).handleForgeDismissAlerts	authorizeSecurityAlertsCall	2	P5e: an API or background reader, through (*Server).authorizeSecurityAlertsCall (pkg/server/forge_security_alerts.go)
 pkg/server/forge_security_alerts.go	(*Server).handleForgeSecurityAlerts	authorizeSecurityAlertsCall	2	P5e: an API or background reader, through (*Server).authorizeSecurityAlertsCall (pkg/server/forge_security_alerts.go)
 pkg/server/forge_workflow_dispatch.go	(*Server).handleForgeDispatchWorkflow	LoadRun	1	P5e: an API or background reader
-pkg/server/gateway_alive_runs_observer.go	(*gatewayAliveRunsObserver).observe	ListAliveRunsForCapacity	1	P5d: a listing, through (*FilesystemRunStore).ListAliveRunsForCapacity (pkg/store/capacity_count.go)
-pkg/server/gateway_alive_runs_routes.go	(*Server).handleGatewayAliveRuns	ListAliveRunsForCapacity	1	P5d: a listing, through (*FilesystemRunStore).ListAliveRunsForCapacity (pkg/store/capacity_count.go)
 pkg/server/launch_gate.go	(*Server).gateConcurrency	LoadRun	1	P5e: an API or background reader
 pkg/server/outcome_router.go	(*Server).routeOutcomeOfferBefore	LoadRun	2	P5e: an API or background reader
 pkg/server/outcome_spine.go	(*Server).stampRunOutcome	LoadRun	1	P5e: an API or background reader
-pkg/server/pipeline_admission.go	(*Server).finishedForksByIssue	LoadRun	1	P5d: a listing reads each record it lists
-pkg/server/pipeline_admission.go	(*Server).finishedForksByIssue	LoadRunForListing	1	P5d: a listing reads each record it lists
 pkg/server/pipeline_admission.go	(*Server).reconcileFinishedTickets	LoadRun	1	P5e: an API or background reader
-pkg/server/pipeline_admission.go	(*Server).reconcileFinishedTickets	finishedForksByIssue	1	P5d: a listing, through (*Server).finishedForksByIssue (pkg/server/pipeline_admission.go)
 pkg/server/pipeline_admission.go	pipelineTicketLaunchable	LoadRun	1	P5e: an API or background reader
-pkg/server/pipeline_board_actions.go	(*Server).cancelIssueTree	loadRunIndex	1	P5d: a listing, through loadRunIndex (pkg/server/pipeline_board_actions.go)
-pkg/server/pipeline_board_actions.go	(*Server).cancelIssueTreeBestEffort	loadRunIndex	1	P5d: a listing, through loadRunIndex (pkg/server/pipeline_board_actions.go)
 pkg/server/pipeline_board_actions.go	(*Server).cancelPipelineRun	LoadRunCtx	1	P5e: an API or background reader, through (*Service).LoadRunCtx (pkg/runview/service_runs.go)
-pkg/server/pipeline_board_actions.go	(*Server).handlePipelineBoardTaskDelete	loadRunIndex	1	P5d: a listing, through loadRunIndex (pkg/server/pipeline_board_actions.go)
 pkg/server/pipeline_board_actions.go	(*Server).handlePipelineBoardTaskReset	LoadRunCtx	1	P5e: an API or background reader, through (*Service).LoadRunCtx (pkg/runview/service_runs.go)
-pkg/server/pipeline_board_actions.go	(*Server).handlePipelineBoardTaskReset	loadRunIndex	1	P5d: a listing, through loadRunIndex (pkg/server/pipeline_board_actions.go)
-pkg/server/pipeline_board_actions.go	loadRunIndex	ListRunRecordsCtx	1	P5d: a listing, through (*Service).ListRunRecordsCtx (pkg/runview/service_runs.go)
-pkg/server/pipeline_board_deps.go	(*Server).handlePipelineBoardBulkDelete	loadRunIndex	1	P5d: a listing, through loadRunIndex (pkg/server/pipeline_board_actions.go)
-pkg/server/pipeline_boards_projection.go	(*Server).buildPipelineBoard	ListRunRecordsCtx	1	P5d: a listing, through (*Service).ListRunRecordsCtx (pkg/runview/service_runs.go)
-pkg/server/pipeline_reservations.go	(*Server).pipelineReservedSetMemo	loadRunIndex	1	P5d: a listing, through loadRunIndex (pkg/server/pipeline_board_actions.go)
 pkg/server/queue_sweeper.go	(*Server).handleDLQReplay	LoadRun	1	P5e: an API or background reader
 pkg/server/retry_probe.go	(*Server).standDownProbedRetry	LoadRun	1	P5e: an API or background reader
 pkg/server/retry_sweeper.go	(*Server).resumeDueRetry	LoadRun	2	P5e: an API or background reader
@@ -365,8 +326,6 @@ pkg/server/workspace_handoff.go	(*WorkspaceHost).validatedDestinationRun	LoadRun
 pkg/store/attempt.go	(*FilesystemRunStore).LoadAttempt	LoadRun	1	store: a store method's own read below the door, under its caller's context
 pkg/store/birth_policy.go	ResolveBirth	loadBirthParent	1	birth: the parent a child birth inherits from, read under the birth's context (ADR-181 D4), through loadBirthParent (pkg/store/birth_policy.go)
 pkg/store/birth_policy.go	loadBirthParent	LoadRun	1	birth: the parent a child birth inherits from, read under the birth's context (ADR-181 D4)
-pkg/store/capacity_count.go	(*FilesystemRunStore).ListAliveRunsForCapacity	filterRunsSortedChecked	1	P5d: a listing, through (*FilesystemRunStore).filterRunsSortedChecked (pkg/store/store_run.go)
-pkg/store/credslot_fs.go	(*FilesystemRunStore).adoptUnledgeredCredSlotHolders	filterRunsSorted	1	P5d: a listing, through (*FilesystemRunStore).filterRunsSorted (pkg/store/store_run.go)
 pkg/store/credslot_fs.go	(*FilesystemRunStore).evictStaleCredSlotHolders	LoadRun	1	P5e: the credential-slot ledger reads each holder's run to judge it stale
 pkg/store/human_wait.go	HasBlockingHumanWait	LoadRun	1	P5e: the stall watchdog's oracle reads the root it is asked about
 pkg/store/human_wait.go	HasBlockingHumanWaitWithRoot	LoadRun	1	P5e: the stall watchdog's oracle reads each descendant of the root
@@ -386,19 +345,12 @@ pkg/store/mongo/runs.go	(*Store).UpdateRunStatusCoded	LoadRun	1	store: names the
 pkg/store/mongo/runs.go	(*Store).failRunCheckpointed	LoadRun	1	store: names the refusal of a checkpointed failure that matched no document
 pkg/store/mongo/usage_observation_prototype.go	(*Store).ReserveInitialUsageIf	mutateOutputCorrection	1	store: a store's own read below the door, through (*Store).mutateOutputCorrection (pkg/store/mongo/output_correction_cas.go)
 pkg/store/observe_run.go	ObserveRun	LoadRun	1	door: the load under the binding of the header ObserveRun observed
+pkg/store/observe_run.go	ObserveRun	LoadRunForListing	1	door: the listing projection ObserveRun loads under the same binding (ListingProjection)
 pkg/store/observe_run.go	unobservedRunRefusal	LoadRun	1	door: the load that answers a failed observation in the classes LoadRun gives it; it serves no reader
 pkg/store/run_create_fs.go	(*FilesystemRunStore).newRunFromSpec	ResolveBirth	1	store: the parent a child birth inherits from, read under the birth's context (ADR-181 D4), through ResolveBirth (pkg/store/birth_policy.go)
 pkg/store/run_invocation.go	PrepareRunInvocation	LoadRunWithValueFormat	1	P5e: the existing-run arm of the invocation port reads the run it prepares
 pkg/store/store_artifacts.go	(*FilesystemRunStore).LoadLatestArtifact	LoadRun	1	store: a store method's own read below the door, under its caller's context
-pkg/store/store_run.go	(*FilesystemRunStore).CountAliveRunsWithCredFingerprint	filterRunsSorted	1	P5d: a listing, through (*FilesystemRunStore).filterRunsSorted (pkg/store/store_run.go)
-pkg/store/store_run.go	(*FilesystemRunStore).ListChildRuns	filterRunsSorted	1	P5d: a listing, through (*FilesystemRunStore).filterRunsSorted (pkg/store/store_run.go)
-pkg/store/store_run.go	(*FilesystemRunStore).ListDeliverableWatchers	filterRunsSorted	1	P5d: a listing, through (*FilesystemRunStore).filterRunsSorted (pkg/store/store_run.go)
-pkg/store/store_run.go	(*FilesystemRunStore).ListRunsBySchedule	filterRunsSorted	1	P5d: a listing, through (*FilesystemRunStore).filterRunsSorted (pkg/store/store_run.go)
-pkg/store/store_run.go	(*FilesystemRunStore).ListRunsBySourceIssue	filterRunsSorted	1	P5d: a listing, through (*FilesystemRunStore).filterRunsSorted (pkg/store/store_run.go)
-pkg/store/store_run.go	(*FilesystemRunStore).ListRunsForPR	filterRunsSortedChecked	1	P5d: a listing, through (*FilesystemRunStore).filterRunsSortedChecked (pkg/store/store_run.go)
 pkg/store/store_run.go	(*FilesystemRunStore).LoadRunForListing	LoadRun	1	store: the filesystem listing projection is LoadRun without the recorded source
-pkg/store/store_run.go	(*FilesystemRunStore).filterRunsSorted	filterRunsSortedChecked	1	P5d: a listing, through (*FilesystemRunStore).filterRunsSortedChecked (pkg/store/store_run.go)
-pkg/store/store_run.go	(*FilesystemRunStore).filterRunsSortedChecked	LoadRun	1	P5d: the filesystem reverse-query scan reads each run it filters and skips one it cannot read
 pkg/store/storetest/ambiguous_cancel.go	testAmbiguousCancellation	LoadRun	1	test: test support; a suite reads back the fixture it wrote
 pkg/store/storetest/approval_spend.go	testToolApprovalSpend	LoadRun	1	test: test support; a suite reads back the fixture it wrote
 pkg/store/storetest/attempts.go	AttemptSnapshots	LoadRun	1	test: test support; a suite reads back the fixture it wrote
@@ -409,11 +361,8 @@ pkg/store/storetest/bound_delete.go	seedBoundDeleteRun	seedMergeBirthRun	1	test:
 pkg/store/storetest/bound_delete.go	testBoundDeleteRefusesASuccessor	LoadRun	3	test: test support; a suite reads back the fixture it wrote
 pkg/store/storetest/bound_delete.go	testBoundDeleteRefusesASuccessor	replaceMergeBirthRun	2	test: test support; it reads the run through replaceMergeBirthRun (pkg/store/storetest/merge_expected_birth.go)
 pkg/store/storetest/bound_delete.go	testBoundDeleteRefusesASuccessor	seedBoundDeleteRun	2	test: test support; it reads the run through seedBoundDeleteRun (pkg/store/storetest/bound_delete.go)
-pkg/store/storetest/capacity_count.go	testAliveCapacityListing	ListAliveRunsForCapacity	1	test: test support; it reads the run through (*FilesystemRunStore).ListAliveRunsForCapacity (pkg/store/capacity_count.go)
-pkg/store/storetest/capacity_count.go	testAliveCapacityListingMirrorsTheCount	ListAliveRunsForCapacity	1	test: test support; it reads the run through (*FilesystemRunStore).ListAliveRunsForCapacity (pkg/store/capacity_count.go)
 pkg/store/storetest/capacity_transit.go	loadForTransit	LoadRun	1	test: test support; a suite reads back the fixture it wrote
 pkg/store/storetest/capacity_transit.go	testCapacityTransitBeginEnd	loadForTransit	6	test: test support; it reads the run through loadForTransit (pkg/store/storetest/capacity_transit.go)
-pkg/store/storetest/capacity_transit.go	testCapacityTransitHolder	ListAliveRunsForCapacity	1	test: test support; it reads the run through (*FilesystemRunStore).ListAliveRunsForCapacity (pkg/store/capacity_count.go)
 pkg/store/storetest/capacity_transit.go	testContinuationUntilFollowsTheWriters	loadForTransit	7	test: test support; it reads the run through loadForTransit (pkg/store/storetest/capacity_transit.go)
 pkg/store/storetest/codemode_scratch.go	CodemodeScratch	LoadRun	1	test: test support; a suite reads back the fixture it wrote
 pkg/store/storetest/conformance.go	SeedParentRun	LoadRun	1	test: test support; a suite reads back the fixture it wrote
@@ -508,6 +457,5 @@ pkg/supervise/inproc.go	(*StoreInjector).inject	LoadRun	1	P5e: an API or backgro
 pkg/trigger/runoutcome.go	BuildRunOutcome	LoadRun	1	P5e: an API or background reader
 pkg/usernotify/dispatcher.go	(*Dispatcher).build	LoadRun	1	P5e: an API or background reader
 pkg/worktreepool/classify.go	deleteRunRecord	LoadRun	1	P5e: an API or background reader
-pkg/worktreepool/classify.go	loadRunStatuses	LoadRun	1	P5d: a listing reads each record it lists
 pkg/worktreepool/classify.go	lockRun	LoadRun	1	P5e: an API or background reader
 pkg/worktreepool/classify.go	reloadRunStatus	LoadRun	1	P5e: an API or background reader

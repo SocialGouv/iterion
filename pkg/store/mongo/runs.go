@@ -850,8 +850,8 @@ func (s *Store) watchedIssues(ctx context.Context, runID string) ([]string, erro
 // created_id_desc backwards, which hands the order back without an in-memory
 // sort. That is why no periodic worker may call it (store.RunStore.ListRuns,
 // #2636) — a sweep asks an indexed question instead (listRunIDsBy) — and why
-// the run listings ask ListRunWindow, which answers a page with one bounded
-// read.
+// the run listings ask ObserveRunWindow, which answers a page with one
+// bounded read.
 func (s *Store) ListRuns(ctx context.Context) ([]string, error) {
 	cur, err := s.runs.Find(
 		ctx,

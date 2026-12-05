@@ -12,7 +12,7 @@ import (
 	"github.com/SocialGouv/iterion/pkg/store"
 )
 
-// explainRunWindow explains the exact Find ListRunWindow sends for w from the
+// explainRunWindow explains the exact Find ObserveRunWindow sends for w from the
 // top (or from w.Before) at limit, under ctx.
 func explainRunWindow(t *testing.T, s *Store, ctx context.Context, w store.RunWindow, limit int) planStats {
 	t.Helper()
@@ -68,7 +68,7 @@ func explainRunsFind(t *testing.T, s *Store, ctx context.Context, filter, projec
 	return out
 }
 
-// TestListRunWindow_PlanServesThePageFromAnIndex is #3822's acceptance on the
+// TestObserveRunWindow_PlanServesThePageFromAnIndex is #3822's acceptance on the
 // real planner. Over three thousand runs of five teams, the questions the run
 // listings ask must each be one indexed read: the cross-tenant newest-first
 // page and its cursored next page walk created_id_desc with no sort stage and
@@ -78,7 +78,7 @@ func explainRunsFind(t *testing.T, s *Store, ctx context.Context, filter, projec
 // everything, gets its unscoped order from an index instead of an in-memory
 // sort of the whole collection. The execution bounds over the shapes that
 // trap the planner are in run_window_traps_test.go.
-func TestListRunWindow_PlanServesThePageFromAnIndex(t *testing.T) {
+func TestObserveRunWindow_PlanServesThePageFromAnIndex(t *testing.T) {
 	s := watchersTestStore(t)
 	ctx := context.Background()
 	blind := store.TeamBlind(ctx)
@@ -136,7 +136,7 @@ func TestListRunWindow_PlanServesThePageFromAnIndex(t *testing.T) {
 	assertIndexedPage("admin team-set page", explainRunWindow(t, s, blind, store.RunWindow{TenantIDs: []string{"team-1", "team-4"}}, page), "", false, 0)
 
 	// The pages answer what they were asked, in order.
-	got, skipped, err := s.ListRunWindow(blind, store.RunWindow{Since: since, Limit: 201})
+	got, skipped, err := runWindowRecords(blind, s, store.RunWindow{Since: since, Limit: 201})
 	if err == nil && len(got) == 0 && len(skipped) == 0 {
 		t.Errorf("the since page matched nothing — the plan above explained an empty question")
 	}

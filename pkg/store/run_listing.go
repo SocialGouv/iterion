@@ -36,7 +36,7 @@ func AsRunListingStore(s RunStore) RunListingStore {
 }
 
 // RunWindow is the question a run listing asks a store that can answer it
-// with one indexed read (RunWindowListingStore). Empty fields mean no filter.
+// with one indexed read (RunWindowObservingStore). Empty fields mean no filter.
 //
 // Every predicate here is one the store evaluates on the persisted document,
 // on fields both value formats store identically (plain BSON, outside the
@@ -81,28 +81,6 @@ type RunKey struct {
 type SkippedRun struct {
 	ID  string
 	Err error
-}
-
-// RunWindowListingStore is an optional interface a store implements to answer
-// a listing window in ONE read, ordered (CreatedAt descending, ID
-// descending), instead of the caller listing every id and loading each.
-//
-// Records are the listing projection (RunListingStore): no recorded workflow
-// source, SourceOmitted set. The tenant scope of ctx applies as it does to
-// every other read. A deleted run is never returned; a document of an unknown
-// schema version, or one that does not decode, is a SkippedRun carrying the
-// refusal LoadRunForListing answers for it.
-//
-// Callers MUST nil-check via AsRunWindowListingStore and keep the per-id path
-// for a store that does not implement it.
-type RunWindowListingStore interface {
-	ListRunWindow(ctx context.Context, w RunWindow) ([]*Run, []SkippedRun, error)
-}
-
-// AsRunWindowListingStore returns s as RunWindowListingStore, or nil when the
-// backend has no indexed listing.
-func AsRunWindowListingStore(s RunStore) RunWindowListingStore {
-	return capability[RunWindowListingStore](s)
 }
 
 // ErrRunProjected refuses a whole-document write of a record that came from a

@@ -95,8 +95,8 @@ func (s *Service) ListAcrossTenants(ctx context.Context, f AdminListFilter) ([]R
 	blind := store.TeamBlind(ctx)
 	var matched []*store.Run
 	var err error
-	if lister := store.AsRunWindowListingStore(s.store); lister != nil {
-		matched, err = s.adminWindow(blind, lister, f)
+	if observer := store.AsRunWindowObservingStore(s.store); observer != nil {
+		matched, err = s.adminWindow(blind, observer, f)
 	} else {
 		matched, err = s.adminScan(blind, f)
 	}
@@ -116,11 +116,11 @@ func (s *Service) ListAcrossTenants(ctx context.Context, f AdminListFilter) ([]R
 	return out, next, nil
 }
 
-// adminWindow asks the store for the page in one indexed read: every filter
-// of the cross-tenant view is one the store evaluates, so the limit goes
-// down with them — one row past it, which is how the caller knows a next
-// page exists.
-func (s *Service) adminWindow(blind context.Context, lister store.RunWindowListingStore, f AdminListFilter) ([]*store.Run, error) {
+// adminWindow asks the store for the page in one indexed read, each record
+// read under its own observation: every filter of the cross-tenant view is
+// one the store evaluates, so the limit goes down with them — one row past
+// it, which is how the caller knows a next page exists.
+func (s *Service) adminWindow(blind context.Context, observer store.RunWindowObservingStore, f AdminListFilter) ([]*store.Run, error) {
 	w := store.RunWindow{
 		Status:    f.Status,
 		Since:     f.Since,
@@ -130,40 +130,41 @@ func (s *Service) adminWindow(blind context.Context, lister store.RunWindowListi
 	if f.Limit > 0 {
 		w.Limit = f.Limit + 1
 	}
-	runs, skipped, err := lister.ListRunWindow(blind, w)
+	listed, skipped, err := observer.ObserveRunWindow(blind, w)
 	if err != nil {
 		return nil, err
 	}
 	for _, sk := range skipped {
 		s.logSkippedRun(sk.ID, sk.Err)
 	}
+	runs := make([]*store.Run, 0, len(listed))
+	for _, l := range listed {
+		runs = append(runs, l.Run)
+	}
 	return runs, nil
 }
 
 // adminScan is the listing of a store with no indexed window (the
-// filesystem store): every id, each loaded, filtered, sorted and cut at the
-// cursor here.
+// filesystem store): every id, each read as a listed record
+// (store.ObserveListedRun), filtered, sorted and cut at the cursor here.
 func (s *Service) adminScan(blind context.Context, f AdminListFilter) ([]*store.Run, error) {
 	ids, err := s.store.ListRuns(blind)
 	if err != nil {
 		return nil, err
 	}
-	// The records a listing returns are LIGHT: LoadRunForListing never
-	// loads the recorded workflow source (see ListRunRecordsCtx — the
-	// same listing-store upgrade applies here).
-	load := s.store.LoadRun
-	if lister := store.AsRunListingStore(s.store); lister != nil {
-		load = lister.LoadRunForListing
-	}
+	// The records a listing returns are LIGHT: the listing projection never
+	// loads the recorded workflow source (see ListRunRecordsCtx — the same
+	// listing-store upgrade applies here).
 	matched := make([]*store.Run, 0, len(ids))
 	for _, id := range ids {
-		r, err := load(blind, id)
+		l, err := store.ObserveListedRun(blind, s.store, id, store.ListingProjection())
 		if err != nil {
 			// A single unreadable run must not break the whole
 			// listing — same contract as every other listing path.
 			s.logSkippedRun(id, err)
 			continue
 		}
+		r := l.Run
 		if !matchesStoreFilter(r, ListFilter{Status: f.Status, Since: f.Since}) {
 			continue
 		}

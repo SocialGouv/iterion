@@ -1994,13 +1994,13 @@ func (c *assistantWatchCoordinator) listIssueWatchers(ctx context.Context) ([]*s
 	// A watcher is read for its identity, its cards, its status and its bot
 	// — never for its recorded workflow source, the heaviest field on the
 	// document — so a store that can project hands the record back without
-	// it (store.RunListingStore). Both reads below go through it: the
-	// privileged discovery and the tenant-scoped revalidation. A fleet of
-	// many live watchers then costs their headers per pass, not their
-	// sources.
-	load := rs.LoadRun
-	if lister := store.AsRunListingStore(rs); lister != nil {
-		load = lister.LoadRunForListing
+	// it (store.ListingProjection). Both reads below are listed-record reads
+	// (store.ObserveListedRun) with it: the privileged discovery and the
+	// tenant-scoped revalidation. A fleet of many live watchers then costs
+	// their headers per pass, not their sources.
+	load := func(readCtx context.Context, runID string) (*store.Run, error) {
+		listed, err := store.ObserveListedRun(readCtx, rs, runID, store.ListingProjection())
+		return listed.Run, err
 	}
 	watchers := make([]*store.Run, 0, 8)
 	for _, runID := range ids {

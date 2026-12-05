@@ -413,10 +413,11 @@ func callRunsList(ctx context.Context, rs store.RunStore, raw json.RawMessage) (
 	}
 	items := make([]runSummary, 0, len(ids))
 	for _, id := range ids {
-		run, loadErr := rs.LoadRun(ctx, id)
+		listed, loadErr := store.ObserveListedRun(ctx, rs, id)
 		if loadErr != nil {
 			continue
 		}
+		run := listed.Run
 		if args.Status != "" && string(run.Status) != args.Status {
 			continue
 		}

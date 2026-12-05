@@ -15,7 +15,7 @@ import (
 )
 
 // The run listings answer from a store's indexed window when it has one
-// (store.RunWindowListingStore) and from the id-by-id scan otherwise. The two
+// (store.RunWindowObservingStore) and from the id-by-id scan otherwise. The two
 // paths must answer the same thing — same rows, same order, same pages, same
 // next tokens — for every filter combination. This file holds the shared
 // fixture and the comparison; the filesystem row runs here, the Mongo row in
@@ -207,12 +207,21 @@ func runIDs(runs []*store.Run) []string {
 	return out
 }
 
+// listedIDs are the ids of a window's records, in its order.
+func listedIDs(listed []store.ListedRun) []string {
+	out := make([]string, 0, len(listed))
+	for _, l := range listed {
+		out = append(out, l.Run.ID)
+	}
+	return out
+}
+
 // fsWindowStore gives the filesystem store the indexed-window capability, as
 // a double of the store contract: it answers a RunWindow exactly as the
 // contract states (filters, newest-first order with the id tie-break, keyset,
-// limit counted in records). It exists so the runview side — which filters
-// go down, when the limit goes down, the next-page probe — is proven on every
-// machine, Mongo or not.
+// limit counted in records, each record read under its own observation). It
+// exists so the runview side — which filters go down, when the limit goes
+// down, the next-page probe — is proven on every machine, Mongo or not.
 type fsWindowStore struct {
 	store.RunStore
 	reads []store.RunWindow
@@ -220,21 +229,26 @@ type fsWindowStore struct {
 
 func (s *fsWindowStore) Unwrap() store.RunStore { return s.RunStore }
 
-func (s *fsWindowStore) ListRunWindow(ctx context.Context, w store.RunWindow) ([]*store.Run, []store.SkippedRun, error) {
+func (s *fsWindowStore) ObserveRunWindow(ctx context.Context, w store.RunWindow) ([]store.ListedRun, []store.SkippedRun, error) {
 	s.reads = append(s.reads, w)
 	ids, err := s.ListRuns(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
 	lister := store.AsRunListingStore(s.RunStore)
-	var out []*store.Run
+	var out []store.ListedRun
 	var skipped []store.SkippedRun
 	for _, id := range ids {
-		r, err := lister.LoadRunForListing(ctx, id)
+		l, err := store.ObserveListedRecord(ctx, id,
+			func(fresh context.Context) (store.RunDataHeader, error) {
+				return store.ObserveRunDataHeader(fresh, s.RunStore, id)
+			},
+			func(bound context.Context) (*store.Run, error) { return lister.LoadRunForListing(bound, id) })
 		if err != nil {
 			skipped = append(skipped, store.SkippedRun{ID: id, Err: err})
 			continue
 		}
+		r := l.Run
 		if w.Status != "" && r.Status != w.Status ||
 			w.Workflow != "" && r.WorkflowName != w.Workflow ||
 			!w.Since.IsZero() && r.UpdatedAt.Before(w.Since) ||
@@ -245,13 +259,13 @@ func (s *fsWindowStore) ListRunWindow(ctx context.Context, w store.RunWindow) ([
 			r.CreatedAt.Equal(w.Before.CreatedAt) && r.ID >= w.Before.ID) {
 			continue
 		}
-		out = append(out, r)
+		out = append(out, l)
 	}
-	slices.SortFunc(out, func(a, b *store.Run) int {
-		if c := b.CreatedAt.Compare(a.CreatedAt); c != 0 {
+	slices.SortFunc(out, func(a, b store.ListedRun) int {
+		if c := b.Run.CreatedAt.Compare(a.Run.CreatedAt); c != 0 {
 			return c
 		}
-		return strings.Compare(b.ID, a.ID)
+		return strings.Compare(b.Run.ID, a.Run.ID)
 	})
 	if w.Limit > 0 && len(out) > w.Limit {
 		out = out[:w.Limit]
