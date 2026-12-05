@@ -3,6 +3,18 @@
 Generated from Conventional Commits at each release. Older majors are archived
 under [docs/changelog/](https://github.com/SocialGouv/iterion/tree/main/docs/changelog).
 
+## [7.51.0](https://github.com/SocialGouv/iterion/compare/v7.50.3...v7.51.0) (2026-12-05)
+
+### Features
+
+* **studio:** branchements par dépôt, surcharges et audit contextualisés ([#4125](https://github.com/SocialGouv/iterion/issues/4125)) ([0b51a0b](https://github.com/SocialGouv/iterion/commit/0b51a0b27e7d6d59d5ade5035297132ad0dec0ed)), references [#4124](https://github.com/SocialGouv/iterion/issues/4124)
+
+    <details><summary>why</summary>
+
+    Keep installation, bot and resource identities explicit across navigation and editing. Reuse existing commands and permissions, expose advanced settings progressively, and filter resource audit before pagination.
+
+    </details>
+
 ## [7.50.3](https://github.com/SocialGouv/iterion/compare/v7.50.2...v7.50.3) (2026-12-05)
 
 ### Bug Fixes
