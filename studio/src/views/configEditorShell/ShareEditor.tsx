@@ -10,6 +10,7 @@ import {
 } from "@/api/configEditor";
 import { Button, Card, EmptyState, InlineBanner, Spinner } from "@/components/ui";
 import { ErrorBoundary } from "@/components/shared/ErrorBoundary";
+import { SettingsDetails } from "@/components/shared/SettingsDetails";
 
 import {
   buildPatch,
@@ -46,6 +47,7 @@ export function ShareEditor({ teamID, share, surface = "native" }: { teamID: str
   const [sha, setSha] = useState("");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [cadenceFeedback, setCadenceFeedback] = useState<string | null>(null);
   const [accessDenied, setAccessDenied] = useState(false);
   const [status, setStatus] = useState<SaveStatus>({ kind: "idle" });
   const [conflict, setConflict] = useState<{ serverDraft: Draft; serverSha: string } | null>(
@@ -196,7 +198,7 @@ export function ShareEditor({ teamID, share, surface = "native" }: { teamID: str
   const otherDirty = fields.some(f => f !== editorialField && fieldChanged(f, draft, baseline));
   const nativeFields = <NativeShareFields fields={fields} draft={draft} disabled={readOnly || saving} onChange={setField} />;
   return (
-    <div className={`flex flex-col ${conversation ? "gap-8" : "gap-3"}`}>
+    <div className={`flex flex-col ${conversation ? "gap-8" : "gap-6"}`}>
       {conversation ? <>
         <EditorialThread teamID={teamID} shareID={share.id} sha={sha}
           baseline={baseline[editorialField.path] as string} draft={draft[editorialField.path] as string}
@@ -207,20 +209,15 @@ export function ShareEditor({ teamID, share, surface = "native" }: { teamID: str
           <details className="py-4"><summary className="cursor-pointer py-1 font-medium">Sources de cette veille</summary>
             <div className="mt-3"><NativeShareFields fields={fields.filter(f => f !== editorialField)} draft={baseline} disabled onChange={() => {}} /></div>
           </details>
-          <details className="py-4"><summary className="cursor-pointer py-1 font-medium">Cadence</summary><div className="mt-3"><CadenceCard teamID={teamID} share={share} readOnly={readOnly} /></div></details>
+          <details className="py-4"><summary className="cursor-pointer py-1 font-medium">Cadence <span className="ml-2 text-xs font-normal" role="status">{cadenceFeedback}</span></summary><div className="mt-3"><CadenceCard teamID={teamID} share={share} readOnly={readOnly} onFeedback={setCadenceFeedback} /></div></details>
           <details className="py-4"><summary className="cursor-pointer py-1 font-medium">Activité de la veille</summary><div className="mt-3"><RecentRunsCard teamID={teamID} share={share} /></div></details>
           <details className="py-4"><summary className="cursor-pointer py-1 font-medium">Configuration de référence</summary><p className="mt-3 text-sm text-fg-muted">{share.category} · {meta.config_path} · révision {sha.slice(0, 12)}</p><p className="mt-3 whitespace-pre-wrap text-sm leading-relaxed">{baseline[editorialField.path] as string}</p></details>
         </aside>
       </> : <>
-      <InlineBanner
-        tone="info"
-        layout="inline"
-        title={`Scoped editor — ${share.label || share.bot_id || share.id}`}
-      >
-        Editing {share.category ? <strong>{share.category}</strong> : "the config"} of{" "}
-        <code className="font-mono">{meta.config_path || share.config_path}</code>. Only the
-        fields below are editable — everything else in the file is out of scope.
-      </InlineBanner>
+      <header className="space-y-2">
+        <h2 className="text-base font-semibold">{share.label || share.bot_id || share.id}</h2>
+        <p className="text-sm text-fg-muted">Only the fields below are editable. Changes apply to this shared configuration.</p>
+      </header>
 
       {readOnly && (
         <InlineBanner tone="info" layout="inline" title="Read-only">
@@ -228,10 +225,6 @@ export function ShareEditor({ teamID, share, surface = "native" }: { teamID: str
           is disabled.
         </InlineBanner>
       )}
-
-      <CadenceCard teamID={teamID} share={share} readOnly={readOnly} />
-
-      <RecentRunsCard teamID={teamID} share={share} />
 
       {fields.length === 0 ? (
         <Card>
@@ -255,14 +248,23 @@ export function ShareEditor({ teamID, share, surface = "native" }: { teamID: str
         nativeFields
       )}
 
+      <aside aria-label="Configuration details">
+        <SettingsDetails title="Cadence" feedback={cadenceFeedback}><CadenceCard teamID={teamID} share={share} readOnly={readOnly} onFeedback={setCadenceFeedback} /></SettingsDetails>
+        <SettingsDetails title="Recent activity"><RecentRunsCard teamID={teamID} share={share} /></SettingsDetails>
+        <SettingsDetails title="Configuration reference" description={share.category || undefined}>
+          <p className="break-all text-sm text-fg-muted">{meta.config_path || share.config_path} · revision {sha.slice(0, 12)}</p>
+        </SettingsDetails>
+      </aside>
+
       {fields.length > 0 && (
         <div className="sticky bottom-0 -mx-4 border-t border-border-subtle bg-surface-0/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <StatusLine status={status} readOnly={readOnly} dirty={dirty} />
             <div className="flex items-center gap-2">
               <Button
-                variant="ghost"
+                variant="secondary"
                 size="sm"
+                className="min-h-11"
                 disabled={saving || !dirty || readOnly}
                 onClick={() => {
                   setDraft(baseline);
@@ -274,6 +276,7 @@ export function ShareEditor({ teamID, share, surface = "native" }: { teamID: str
               <Button
                 variant="primary"
                 size="md"
+                className="min-h-11"
                 loading={saving}
                 disabled={saving || !dirty || readOnly}
                 onClick={() => void onSave()}

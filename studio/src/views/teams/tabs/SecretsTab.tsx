@@ -116,7 +116,7 @@ function ScopedSecretsTab({ teamID, canManage, callerID }: Props & { callerID: s
 
       {mySecretsQuery.isError && <InlineBanner tone="warning" layout="inline">
         Personal secrets could not be loaded.
-        <Button size="sm" variant="ghost" onClick={() => void mySecretsQuery.refetch()}>Retry personal secrets</Button>
+        <Button size="sm" variant="secondary" onClick={() => void mySecretsQuery.refetch()}>Retry personal secrets</Button>
       </InlineBanner>}
 
       {/* No margin utility on this caption: under space-y the gap below a child
@@ -290,7 +290,7 @@ function SecretsTable({
                       (SC 2.5.3); the visible text is untouched. */}
                   <Button
                     size="sm"
-                    variant="ghost"
+                    variant="secondary"
                     aria-label={`Rotate ${s.name} (${scopeLabel})`}
                     onClick={() => onRotate(s)}
                   >
@@ -298,7 +298,7 @@ function SecretsTable({
                   </Button>
                   <Button
                     size="sm"
-                    variant="ghost"
+                    variant="secondary"
                     className="text-danger"
                     aria-label={`Delete ${s.name} (${scopeLabel})`}
                     onClick={() => onDelete(s)}

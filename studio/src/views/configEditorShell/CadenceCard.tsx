@@ -36,10 +36,12 @@ export function CadenceCard({
   teamID,
   share,
   readOnly,
+  onFeedback,
 }: {
   teamID: string;
   share: EditorShare;
   readOnly: boolean;
+  onFeedback?: (message: string | null) => void;
 }) {
   const [loaded, setLoaded] = useState(false);
   const [hidden, setHidden] = useState(false);
@@ -73,6 +75,9 @@ export function CadenceCard({
   }, [teamID, share.id]);
 
   const dirty = cron.trim() !== baseline.trim();
+  useEffect(() => {
+    onFeedback?.(hidden || !loaded ? null : saving ? "Saving…" : status.kind === "error" ? "Save failed — edits kept; expand to retry" : dirty ? "Unsaved cadence" : status.kind === "saved" ? "Cadence saved" : null);
+  }, [hidden, loaded, saving, status.kind, dirty, onFeedback]);
 
   const setPreset = (expr: string) => {
     setCron(splitCronTZ(cron).tz + expr);

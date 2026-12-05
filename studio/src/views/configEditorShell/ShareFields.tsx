@@ -1,4 +1,4 @@
-import { Button, Card, FieldLabel, Input, Textarea } from "@/components/ui";
+import { Button, FieldLabel, Input, Textarea } from "@/components/ui";
 
 import type { Draft, EditableField, FieldValue } from "./fieldModel";
 
@@ -34,7 +34,7 @@ export function StringField({
 }) {
   const multiline = value.includes("\n") || value.length > 80;
   return (
-    <Card>
+    <section className="min-w-0 space-y-3">
       <FieldLabel help={field.parentLabel || undefined}>{field.leaf}</FieldLabel>
       <Textarea
         aria-label={`${field.parentLabel ? field.parentLabel + " › " : ""}${field.leaf}`}
@@ -44,7 +44,7 @@ export function StringField({
         rows={multiline ? 8 : 3}
         className="font-mono"
       />
-    </Card>
+    </section>
   );
 }
 
@@ -76,7 +76,7 @@ export function ArrayField({
   };
   const count = rows.filter((r) => r.trim().length > 0).length;
   return (
-    <Card>
+    <section className="min-w-0 space-y-3">
       <div className="mb-2 flex items-baseline justify-between">
         <FieldLabel help={field.parentLabel || undefined}>{field.leaf}</FieldLabel>
         <span className="text-caption text-fg-subtle">
@@ -104,7 +104,7 @@ export function ArrayField({
                 className="font-mono"
               />
               <Button
-                variant="ghost"
+                variant="secondary"
                 size="sm"
                 disabled={disabled}
                 onClick={() => removeAt(i)}
@@ -126,6 +126,6 @@ export function ArrayField({
           + Add
         </Button>
       </div>
-    </Card>
+    </section>
   );
 }

@@ -231,22 +231,22 @@ export default function WebhooksTab({ teamID, canManage }: Props) {
                   )}
                 </Td>
                 <Td align="right" className="space-x-1 whitespace-nowrap">
-                  <Button size="sm" variant="ghost" onClick={() => setDeliveriesFor(w)}>
+                  <Button size="sm" variant="secondary" onClick={() => setDeliveriesFor(w)}>
                     Deliveries
                   </Button>
                   {canManage && (
                     <>
-                      <Button size="sm" variant="ghost" onClick={() => setPinsForID(w.id)}>
+                      <Button size="sm" variant="secondary" onClick={() => setPinsForID(w.id)}>
                         Credential pins
                         {Object.keys(w.key_overrides ?? {}).length > 0 &&
                           ` (${Object.keys(w.key_overrides ?? {}).length})`}
                       </Button>
-                      <Button size="sm" variant="ghost" onClick={() => void askRotate(w)}>
+                      <Button size="sm" variant="secondary" onClick={() => void askRotate(w)}>
                         Rotate
                       </Button>
                       <Button
                         size="sm"
-                        variant="ghost"
+                        variant="secondary"
                         onClick={() => void askDelete(w)}
                         className="text-danger"
                       >

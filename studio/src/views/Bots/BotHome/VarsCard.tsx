@@ -3,15 +3,14 @@
 
 import type { BotEntryWithSchema } from "@/api/bots";
 import { literalToString } from "@/components/Runs/launchView/utils";
-import { Card, Table, TBody, Td, Th, THead, Tr } from "@/components/ui";
+import { Table, TBody, Td, Th, THead, Tr } from "@/components/ui";
 
-import SectionTitle from "./SectionTitle";
+import { SettingsDetails } from "@/components/shared/SettingsDetails";
 
 export default function VarsCard({ entry }: { entry: BotEntryWithSchema }) {
   const fields = entry.vars?.fields ?? [];
   return (
-    <Card flush>
-      <SectionTitle>Variables</SectionTitle>
+    <SettingsDetails title="Variables" description={`${fields.length} declared · types and defaults`}>
       {fields.length === 0 ? (
         <p className="px-4 pb-4 text-xs text-fg-subtle">This workflow declares no vars.</p>
       ) : (
@@ -36,7 +35,7 @@ export default function VarsCard({ entry }: { entry: BotEntryWithSchema }) {
           </Table>
         </div>
       )}
-    </Card>
+    </SettingsDetails>
   );
 }
 

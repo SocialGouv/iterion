@@ -75,11 +75,11 @@ export function WebhookBaseRow({
         )}
         {canManage && !editing && pinned && (
           <>
-            <Button variant="ghost" size="sm" onClick={openEditor} disabled={busy}>
+            <Button variant="secondary" size="sm" onClick={openEditor} disabled={busy}>
               Change
             </Button>
             <Button
-              variant="ghost"
+              variant="secondary"
               size="sm"
               onClick={() => void save("")}
               loading={busy}
@@ -91,7 +91,7 @@ export function WebhookBaseRow({
           </>
         )}
         {canManage && !editing && !pinned && (
-          <Button variant="ghost" size="sm" onClick={openEditor} disabled={busy}>
+          <Button variant="secondary" size="sm" onClick={openEditor} disabled={busy}>
             Pin a base URL
           </Button>
         )}
@@ -120,7 +120,7 @@ export function WebhookBaseRow({
           >
             Save
           </Button>
-          <Button variant="ghost" size="sm" onClick={() => setEditing(false)} disabled={busy}>
+          <Button variant="secondary" size="sm" onClick={() => setEditing(false)} disabled={busy}>
             Cancel
           </Button>
         </div>

@@ -2,16 +2,14 @@
 // Presets card — the launch presets the workflow declares.
 
 import type { BotEntryWithSchema } from "@/api/bots";
-import { Card } from "@/components/ui";
+import { SettingsDetails } from "@/components/shared/SettingsDetails";
 import { presetDisplayName } from "@/lib/botTaxonomy";
 
-import SectionTitle from "./SectionTitle";
 
 export default function PresetsCard({ entry }: { entry: BotEntryWithSchema }) {
   const presets = entry.presets?.entries ?? [];
   return (
-    <Card>
-      <SectionTitle flush>Presets</SectionTitle>
+    <SettingsDetails title="Presets" description={`${presets.length} launch configurations`}>
       <ul className="mt-1 space-y-1.5">
         {presets.map((p) => {
           const valueCount = p.values?.length ?? 0;
@@ -33,6 +31,6 @@ export default function PresetsCard({ entry }: { entry: BotEntryWithSchema }) {
           );
         })}
       </ul>
-    </Card>
+    </SettingsDetails>
   );
 }

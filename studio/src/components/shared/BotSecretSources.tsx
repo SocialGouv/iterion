@@ -69,7 +69,7 @@ export default function BotSecretSources({ step, bindings, canManage, onBind, on
                 <p className="mt-2 text-caption text-fg-muted">Launch overrides take priority over your personal secret, then the bot binding, then the same-name team secret. Each exception applies only to its own context.</p>
               </details> : <span className="text-fg-muted">None configured</span>}
             </Td>
-            {(canManage || renderActions) && <Td align="right" className="block align-top sm:table-cell">{renderActions ? renderActions(name) : <Button size="sm" variant="ghost" onClick={() => binding ? onEdit(binding) : onBind(name)}>{contextCollision ? "Edit context binding" : binding ? "Edit binding" : "Set binding"}</Button>}</Td>}
+            {(canManage || renderActions) && <Td align="right" className="block align-top sm:table-cell">{renderActions ? renderActions(name) : <Button size="sm" variant="secondary" onClick={() => binding ? onEdit(binding) : onBind(name)}>{contextCollision ? "Edit context binding" : binding ? "Edit binding" : "Set binding"}</Button>}</Td>}
           </Tr>;
         })}</TBody>
       </Table>

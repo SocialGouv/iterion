@@ -107,7 +107,7 @@ export default function IntegrationsPage() {
 
   return (
     <div className="h-full overflow-auto">
-      <div className="max-w-6xl mx-auto p-3 sm:p-6 grid grid-cols-1 sm:grid-cols-[200px_1fr] gap-4 sm:gap-6">
+      <div className="max-w-6xl mx-auto p-3 sm:p-6 grid grid-cols-1 sm:grid-cols-[200px_1fr] gap-6 sm:gap-10">
         <Tabs
           variant="pill"
           value={tab}
@@ -117,7 +117,7 @@ export default function IntegrationsPage() {
           triggerClassName="sm:w-full sm:text-left"
         />
 
-        <main>
+        <main className="min-w-0">
           {tab === "forges" && <IntegrationsTab key={teamID} teamID={teamID} canManage={canManage} />}
           {tab === "connectors" && <ConnectionsTab teamID={teamID} canManage={canManage} />}
           {tab === "webhooks" && <WebhooksTab teamID={teamID} canManage={canManage} />}
