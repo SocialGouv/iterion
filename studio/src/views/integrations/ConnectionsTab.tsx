@@ -132,15 +132,13 @@ export default function ConnectionsTab({
           </Link>
         </div>
       )}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <p className="text-sm text-fg-muted">
-          Une connexion lie un secret d&apos;accès à un paquet de connecteur : c&apos;est ce que
-          résolvent l&apos;alias <code>connection:</code> d&apos;un workflow et la façade des agents
-          (<code>capabilities: [connectors]</code>). Le secret est scellé côté serveur et n&apos;est
-          jamais renvoyé.
+          Connectez les services utilisés par les bots de cette équipe.
+          Les secrets d&apos;accès restent protégés et ne sont jamais affichés.
         </p>
         {canManage && (
-          <Button variant="primary" onClick={() => setShowForm((v) => !v)}>
+          <Button variant="primary" className="shrink-0 min-h-11" onClick={() => setShowForm((v) => !v)}>
             {showForm ? "Fermer" : "Ajouter une connexion"}
           </Button>
         )}
@@ -175,46 +173,48 @@ export default function ConnectionsTab({
           message="Une connexion authentifie une instance d'un connecteur pour cette équipe — par exemple votre Forgejo. Ajoutez-en une pour que les workflows et les agents puissent l'appeler."
         />
       ) : (
-        <Table caption="Connexions aux connecteurs">
-          <THead>
-            <Tr>
+        <Table caption="Connexions aux connecteurs" className="block [&_tbody]:block sm:table sm:[&_tbody]:table-row-group">
+          <THead className="sr-only sm:not-sr-only">
               <Th>Alias</Th>
-              <Th>Connecteur</Th>
-              <Th>Instance</Th>
-              <Th>Usages autorisés</Th>
+              <Th>Connexion</Th>
               <Th>État</Th>
-              <Th>Créée le</Th>
               {canManage && <Th aria-label="Actions" />}
-            </Tr>
           </THead>
           <TBody>
             {(query.data ?? []).map((c) => (
-              <Tr key={c.id}>
-                <Td>
+              <Tr key={c.id} className="block py-3 sm:table-row sm:py-0">
+                <Td className="block sm:table-cell">
                   <span className="font-medium">{c.alias}</span>
                   {c.display_name && <span className="text-fg-muted"> — {c.display_name}</span>}
+                  <div className="mt-1 text-xs text-fg-muted">{c.connector}</div>
                   {(c.warnings ?? []).map((w) => (
                     <div key={w} className="text-xs text-warning-fg">
                       {w}
                     </div>
                   ))}
                 </Td>
-                <Td>{c.connector}</Td>
-                <Td className="text-fg-muted">{c.base_url}</Td>
-                <Td>{(c.capabilities ?? []).join(" + ")}</Td>
-                <Td>
+                <Td className="block sm:table-cell">
+                  <div className="break-all text-fg-muted">{c.base_url}</div>
+                  <details className="mt-2">
+                    <summary className="cursor-pointer py-1 text-sm text-accent-text">Détails de connexion</summary>
+                    <dl className="mt-2 space-y-2 text-xs text-fg-muted">
+                      <div><dt className="font-medium">Usages autorisés</dt><dd>{(c.capabilities ?? []).join(" + ") || "Aucun"}</dd></div>
+                      <div><dt className="font-medium">Créée le</dt><dd>{formatDateTime(c.created_at)}</dd></div>
+                    </dl>
+                  </details>
+                </Td>
+                <Td className="block sm:table-cell">
                   <Badge variant={STATUS_VARIANT[c.status] ?? "neutral"}>
                     {STATUS_LABEL[c.status] ?? c.status}
                   </Badge>
                   {c.status_reason && <div className="text-xs text-fg-muted">{c.status_reason}</div>}
                 </Td>
-                <Td className="text-fg-muted">{formatDateTime(c.created_at)}</Td>
                 {canManage && (
-                  <Td>
-                    <div className="flex gap-2 justify-end">
+                  <Td className="block sm:table-cell">
+                    <div className="flex flex-wrap gap-2 justify-end">
                       {c.status !== "revoked" && (
                         <Button
-                          variant="ghost"
+                          variant="secondary"
                           disabled={busy === c.id}
                           onClick={() => void revoke(c)}
                         >
@@ -222,7 +222,7 @@ export default function ConnectionsTab({
                         </Button>
                       )}
                       <Button
-                        variant="ghost"
+                        variant="secondary"
                         disabled={busy === c.id}
                         onClick={() => void remove(c)}
                       >

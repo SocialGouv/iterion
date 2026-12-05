@@ -23,6 +23,21 @@ const conn = {
 afterEach(cleanup);
 
 describe("ConnectionCard — replace a PAT connection's token", () => {
+  for (const status of ["active", "degraded", "needs_reauth"] as const) {
+    it(`keeps the repair action outside closed settings (${status})`, () => {
+      render(<ConnectionCard teamID="t1" conn={{ ...conn, status }} integrations={[]} repoBots={[]} canManage onChanged={() => {}} onError={() => {}} confirm={async () => true} />);
+      const action = screen.getByRole("button", { name: "Replace token" });
+      expect(action.closest("details")).toBeNull();
+      expect(screen.queryByLabelText("New personal access token")).toBeNull();
+    });
+  }
+
+  it("does not offer token replacement to a read-only viewer", () => {
+    render(<ConnectionCard teamID="t1" conn={{ ...conn, status: "needs_reauth" }} integrations={[]} repoBots={[]} canManage={false} onChanged={() => {}} onError={() => {}} confirm={async () => true} />);
+    expect(screen.queryByRole("button", { name: "Replace token" })).toBeNull();
+    expect(screen.queryByLabelText("New personal access token")).toBeNull();
+  });
+
   // The replacement token is typed into a password input. A browser ignores
   // autocomplete="off" there and fills the saved login's password, which the
   // row would then send to the forge connection as its token.

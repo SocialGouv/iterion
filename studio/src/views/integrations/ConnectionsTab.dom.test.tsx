@@ -288,13 +288,15 @@ describe("ConnectionsTab — worded in French", () => {
     await screen.findByText("main");
     expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
       "Alias",
-      "Connecteur",
-      "Instance",
-      "Usages autorisés",
+      "Connexion",
       "État",
-      "Créée le",
       "",
     ]);
+    const details = screen.getByText("Détails de connexion").closest("details")!;
+    expect(details.open).toBe(false);
+    fireEvent.click(screen.getByText("Détails de connexion"));
+    expect(details.open).toBe(true);
+    expect(screen.getByText("action + trigger")).toBeTruthy();
     expect(screen.getByText("révoquée")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Supprimer" })).toBeTruthy();
   });

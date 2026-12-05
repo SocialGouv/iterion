@@ -75,7 +75,7 @@ export function Workspace({
   const brandDescription = singleBot ? shares?.[0]?.editor_description : undefined;
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-6">
       <div>
         <h1 className="text-lg font-semibold text-fg-default">
           {brandTitle || "Config editor"}
@@ -107,12 +107,12 @@ export function Workspace({
         </p>
       </div>
 
-      {!pilot && selected?.bot_id === "feed-watch" && <div className="flex gap-2" role="group" aria-label="Parcours">
+      {!pilot && selected?.bot_id === "feed-watch" && <div className="flex flex-wrap gap-2" role="group" aria-label="Parcours">
         <Button variant="secondary" aria-pressed={!preferNative} onClick={() => setPreferNative(false)}>Améliorer avec Vigie</Button>
         <Button variant="secondary" aria-pressed={preferNative} onClick={() => setPreferNative(true)}>Configuration manuelle</Button>
       </div>}
       {pilot && (
-        <div className="flex gap-2" role="group" aria-label="Presentation">
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Presentation">
           <Button variant="secondary" aria-pressed={preferNative} onClick={() => setPreferNative(true)}>Standard presentation</Button>
           <Button variant="secondary" aria-pressed={!preferNative} onClick={() => setPreferNative(false)}>Pilot presentation</Button>
         </div>
@@ -137,7 +137,7 @@ export function Workspace({
           />
         </Card>
       ) : shares && shares.length > 0 ? (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(260px,340px)_1fr]">
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-[minmax(260px,340px)_1fr]">
           <ShareBrowser
             shares={shares}
             selectedId={selectedId}

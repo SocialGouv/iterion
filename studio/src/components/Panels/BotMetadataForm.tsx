@@ -92,18 +92,24 @@ function toPatch(d: Draft, baseline: Draft): BotPatch {
  * server refuses the edit (409). Its visibility in this workspace is the
  * overlay's (InstalledPackageVisibility), which an update leaves alone.
  */
-export default function BotMetadataForm({ bot }: { bot: BotEntryWithSchema }) {
-  return bot.installed ? <InstalledPackageVisibility bot={bot} /> : <ManifestMetadataForm bot={bot} />;
+type MetadataFormProps = { bot: BotEntryWithSchema; onFeedback?: (message: string | null) => void };
+
+export default function BotMetadataForm({ bot, onFeedback }: MetadataFormProps) {
+  return bot.installed ? <InstalledPackageVisibility bot={bot} onFeedback={onFeedback} /> : <ManifestMetadataForm bot={bot} onFeedback={onFeedback} />;
 }
 
 /** InstalledPackageVisibility is the Bot tab of an installed package: its
  *  name, why its manifest is not edited here, and its visibility in this
  *  workspace — the Catalog manager's overlay toggle. */
-function InstalledPackageVisibility({ bot }: { bot: BotEntryWithSchema }) {
+function InstalledPackageVisibility({ bot, onFeedback }: MetadataFormProps) {
   const setOverlay = useBotsStore((s) => s.setOverlay);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [catalogNote, setCatalogNote] = useState<string | null>(null);
+
+  useEffect(() => {
+    onFeedback?.(error ? "Save failed — expand to review" : busy ? "Saving…" : catalogNote ? `Saved${catalogNote}` : null);
+  }, [error, busy, catalogNote, onFeedback]);
 
   const onToggle = async (next: boolean) => {
     if (busy) return;
@@ -149,7 +155,7 @@ function InstalledPackageVisibility({ bot }: { bot: BotEntryWithSchema }) {
   );
 }
 
-function ManifestMetadataForm({ bot }: { bot: BotEntryWithSchema }) {
+function ManifestMetadataForm({ bot, onFeedback }: MetadataFormProps) {
   const saveBot = useBotsStore((s) => s.saveBot);
   const addToast = useUIStore((s) => s.addToast);
   const [draft, setDraft] = useState<Draft>(() => toDraft(bot));
@@ -168,6 +174,9 @@ function ManifestMetadataForm({ bot }: { bot: BotEntryWithSchema }) {
     [draft, baseline],
   );
   const overlayDiffers = bot.enabled !== bot.manifest_enabled;
+  useEffect(() => {
+    onFeedback?.(saveError ? "Save failed — edits kept; expand to retry" : saving || dirty ? "Autosaving…" : catalogNote ? `Saved${catalogNote}` : savedFlash ? "Saved" : null);
+  }, [saveError, saving, dirty, catalogNote, savedFlash, onFeedback]);
 
   // touched = the user edited since the last acknowledged save; while
   // false the draft tracks outside changes to the entry instead of

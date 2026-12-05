@@ -174,3 +174,23 @@ Cette preuve porte sur un cas synthétique et le harness réel. Les droits,
 révisions et approbations sont éprouvés par les tests HTTP ; aucune
 configuration réelle n’a été modifiée ni aucun digest publié pour qualifier
 le modèle. Elle ne mesure pas un gain UX et ne valide pas tous les modèles.
+
+## Révélation progressive dans le Studio
+
+L’éditeur manuel place les champs avant la cadence, l’activité et la référence
+technique, disponibles dans des sections dépliables. La fiche bot privilégie
+la mise en service, les configurations partagées et l’activité ; métadonnées,
+variables et presets se déplient. Les comptes de forge conservent leurs états,
+dépôts et actions visibles, avec les paramètres de connexion à part.
+
+`SettingsDetails` conserve ses enfants montés : replier ne détruit pas un
+brouillon. Un formulaire qui sauvegarde en arrière-plan transmet son retour
+par `onFeedback` au résumé toujours visible (métadonnées, visibilité d’un
+paquet installé, cadence). L’échec reste ainsi perceptible après repli, sans
+changer les commandes ni leur autorisation. Les actions de ces vues utilisent
+un bouton avec fond et bordure au repos ; le composant Button global reste
+inchangé. Les liens profonds et l’inventaire des origines de secrets conservent
+leurs périmètres équipe/bot/dépôt.
+
+Sans données, cadence et activité restent masquées. `onAvailability` révèle
+la section sans démonter son enfant.

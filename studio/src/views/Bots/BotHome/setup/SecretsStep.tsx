@@ -154,7 +154,7 @@ function ScopedSecretsStep({ setup, teamID, botName, canManage, callerID }: Secr
             )}
             {canManage && bindingID && (
               <Button
-                variant="ghost"
+                variant="secondary"
                 size="sm"
                 disabled={busy}
                 aria-label={`Unbind ${name}`}
@@ -188,7 +188,7 @@ function ScopedSecretsStep({ setup, teamID, botName, canManage, callerID }: Secr
                   onPick={(id) => void bind(name, id)}
                 />
                 <Button
-                  variant="ghost"
+                  variant="secondary"
                   size="sm"
                   disabled={busy}
                   aria-label={`Unbind ${name}`}
@@ -245,7 +245,7 @@ function ScopedSecretsStep({ setup, teamID, botName, canManage, callerID }: Secr
         bindings={bindingsQuery.data ?? []} canManage={false} onBind={() => {}} onEdit={() => {}}
         renderActions={canManage && s.bound.some((binding) => binding.binding_id) ? (name) => {
           const bindingID = s.bound.find((b) => b.name === name)?.binding_id;
-          return bindingID ? <Button size="sm" variant="ghost" disabled={busy} aria-label={`Unbind ${name}`} onClick={() => void unbind(name, bindingID)}>Unbind</Button> : null;
+          return bindingID ? <Button size="sm" variant="secondary" disabled={busy} aria-label={`Unbind ${name}`} onClick={() => void unbind(name, bindingID)}>Unbind</Button> : null;
         } : undefined}
       />}
       {s.state === "unknown" && <InlineBanner tone="warning" layout="inline">Secret configuration could not be checked.</InlineBanner>}
@@ -414,7 +414,7 @@ function CreateSecretDialog({
       description="The secret is stored for the team and bound to this bot."
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
           <Button

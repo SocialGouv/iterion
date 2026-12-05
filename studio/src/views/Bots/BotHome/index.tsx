@@ -180,15 +180,15 @@ function BotHome({ entry }: { entry: BotEntryWithSchema }) {
           onReplace={setReplaceSlug}
         />
       )}
-      <MetadataCard entry={entry} />
+      {serverInfo?.config_shares_enabled && <ConfigSharesCard entry={entry} />}
+      <RecentRunsCard botName={entry.name} />
+      <MetadataCard key={`${teamID}:${entry.name}`} entry={entry} />
       {!hub && <AutomationsCard entry={entry} />}
       <VarsCard entry={entry} />
       {entry.presets && (entry.presets.entries?.length ?? 0) > 0 && (
         <PresetsCard entry={entry} />
       )}
-      <RecentRunsCard botName={entry.name} />
       {serverInfo?.mode === "cloud" && !hub && <SecretBindingsCard botName={entry.name} />}
-      {serverInfo?.config_shares_enabled && <ConfigSharesCard entry={entry} />}
       {hub && <RunPolicySection level={{ scope: "bot", teamID, bot: entry.name }} canManage={canManageTeam} />}
       {hub && <AddToRepoDrawer mode="bot-first" teamID={teamID} bot={entry} />}
       {hub && (
@@ -210,7 +210,7 @@ function BotHome({ entry }: { entry: BotEntryWithSchema }) {
   if (!testOpen || !launch) {
     return (
       <div className="h-full overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 p-4">{main}</div>
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 p-4 sm:p-6">{main}</div>
       </div>
     );
   }
@@ -220,7 +220,7 @@ function BotHome({ entry }: { entry: BotEntryWithSchema }) {
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto flex w-full max-w-7xl flex-col gap-4 p-4 xl:flex-row xl:items-start">
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 xl:mx-0 xl:min-w-0 xl:flex-1">
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 xl:mx-0 xl:min-w-0 xl:flex-1">
           {main}
         </div>
         <div className="w-full xl:sticky xl:top-4 xl:w-[460px] xl:shrink-0">

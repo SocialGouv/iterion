@@ -163,7 +163,7 @@ export default function IntegrationsTab({
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       {dialog}
       {err && (
         <InlineBanner tone="danger" layout="inline">
@@ -194,7 +194,7 @@ export default function IntegrationsTab({
       {/* Repo-centric summary first: repositories are the operator's
           mental model; connections are plumbing one section below. */}
       <div>
-        <div className="mb-1 flex items-center justify-between gap-2">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
           <h3 className="font-medium">Repositories</h3>
           {canManage && (
             <Button variant="primary" size="sm" onClick={() => navigate("/integrations/connect")}>
@@ -219,11 +219,11 @@ export default function IntegrationsTab({
             }
           />
         ) : (
-          <ul className="divide-y divide-border-subtle rounded border border-border-subtle bg-surface-0">
+          <ul className="divide-y divide-border-subtle border-y border-border-subtle">
             {integrations.map((i) => {
               const conn = connections.find((c) => c.id === i.connection_id);
               return (
-                <li key={i.id} className="flex flex-wrap items-center gap-2 px-3 py-2">
+                <li key={i.id} className="flex flex-wrap items-center gap-3 px-1 py-4">
                   <Link href={repoDetailPath(i)} aria-label={`Settings for ${i.repo_full_name}`} className="min-w-0 flex-1 break-all text-sm font-medium text-accent-text underline">
                     {i.repo_full_name}
                   </Link>

@@ -147,15 +147,15 @@ export function ConfigSharesCard({ entry }: { entry: BotEntryWithSchema }) {
 
   return (
     <Card>
-      <div className="mb-2 flex items-center justify-between gap-2">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-xs font-semibold text-fg-default">Config-share links</h2>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           {/* Cross-path: edit this bot's config-shares directly in the
               signed-in config editor (pre-filtered to this bot). */}
           {(shares ?? []).length > 0 && (
             <Link
               href={`/config-editor?bot=${encodeURIComponent(entry.name)}`}
-              className="whitespace-nowrap text-caption text-accent-text hover:underline"
+              className="text-sm text-accent-text underline underline-offset-2"
             >
               Open in config editor →
             </Link>
@@ -184,7 +184,7 @@ export function ConfigSharesCard({ entry }: { entry: BotEntryWithSchema }) {
           No shares yet — create one to give a non-operator scoped edit access.
         </p>
       ) : (
-        <ul className="mt-1 space-y-1.5">
+        <ul className="mt-4 space-y-3">
           {(shares ?? []).map((s) => (
             <ShareRow
               key={s.id}
@@ -286,7 +286,7 @@ function ShareRow({
         </span>
         <span className="ml-auto flex items-center gap-1.5">
           <Button
-            variant="ghost"
+            variant="secondary"
             size="sm"
             onClick={onDeliveries}
             disabled={busy}
@@ -304,7 +304,7 @@ function ShareRow({
             Rotate link
           </Button>
           <Button
-            variant="ghost"
+            variant="secondary"
             size="sm"
             onClick={onDelete}
             disabled={busy}
@@ -421,7 +421,7 @@ function CreateShareDialog({
       widthClass="max-w-xl"
       footer={
         <>
-          <Button variant="ghost" size="sm" onClick={onCancel} disabled={busy}>
+          <Button variant="secondary" size="sm" onClick={onCancel} disabled={busy}>
             Cancel
           </Button>
           <Button

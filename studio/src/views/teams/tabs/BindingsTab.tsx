@@ -1,5 +1,6 @@
 import { botSetupKey, getBotSetup } from "@/api/botSetup";
 import { useAuth } from "@/auth/AuthContext";
+import { SettingsDetails } from "@/components/shared/SettingsDetails";
 import BotSecretSources from "@/components/shared/BotSecretSources";
 
 import { errorMessage } from "@/lib/errorHints";
@@ -125,7 +126,7 @@ function TeamBindingsTab({ teamID, canManage: canManageTeam, callerID }: Props &
   const noSecrets = !secretsLoading && secrets.length === 0;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       {selectedBot && !botsLoading && !bots.some((bot) => bot.name === selectedBot) && <InlineBanner tone="warning" layout="inline">This bot is not in the current catalog. Pick a bot to manage its bindings.</InlineBanner>}
       {unavailable && <InlineBanner tone="warning" layout="inline">Explicit bindings are not enabled on this server. Inherited sources can still be inspected.</InlineBanner>}
       {botsError && <InlineBanner tone="warning" layout="inline">The bot catalog could not be loaded.</InlineBanner>}
@@ -154,7 +155,7 @@ function TeamBindingsTab({ teamID, canManage: canManageTeam, callerID }: Props &
             .
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-3">
           <label className="text-xs text-fg-muted">Bot:</label>
           <Select
             value={activeBot}
@@ -197,19 +198,17 @@ function TeamBindingsTab({ teamID, canManage: canManageTeam, callerID }: Props &
 
       {secretsQuery.isError && <InlineBanner tone="warning" layout="inline">
         Team secrets could not be loaded. Binding sources cannot be checked.
-        <Button size="sm" variant="ghost" onClick={() => void secretsQuery.refetch()}>Retry</Button>
+        <Button size="sm" variant="secondary" onClick={() => void secretsQuery.refetch()}>Retry</Button>
       </InlineBanner>}
       {activeBot && (setupQuery.isError ? <InlineBanner tone="warning" layout="inline">
         Secret origins could not be loaded.
-        <Button size="sm" variant="ghost" onClick={() => void setupQuery.refetch()}>Retry</Button>
+        <Button size="sm" variant="secondary" onClick={() => void setupQuery.refetch()}>Retry</Button>
       </InlineBanner> : setupQuery.isPending ? <TableSkeleton rows={2} cols={4} /> : setupQuery.data &&
         <BotSecretSources step={setupQuery.data.secrets} bindings={bindings}
           canManage={canManage && !bindingsQuery.isError && !bindingsQuery.isPending && !secretsQuery.isError && !secretsQuery.isPending}
           onEdit={setEditing} onBind={(name) => { setNewName(name); setCreating(true); }} />)}
 
-      <details>
-        <summary className="cursor-pointer text-sm font-medium">Advanced settings · explicit bindings ({bindings.length})</summary>
-        <div className="mt-3">
+      <SettingsDetails title={`Advanced settings · explicit bindings (${bindings.length})`}>
       {(noBots ? (
           <EmptyState
             title="No bots in your catalog yet"
@@ -341,14 +340,14 @@ function TeamBindingsTab({ teamID, canManage: canManageTeam, callerID }: Props &
                           <Button
                             size="sm"
                             disabled={!secretsQuery.isSuccess}
-                            variant={secretMissing ? "primary" : "ghost"}
+                            variant={secretMissing ? "primary" : "secondary"}
                             onClick={() => setEditing(b)}
                           >
                             Edit
                           </Button>
                           <Button
                             size="sm"
-                            variant="ghost"
+                            variant="secondary"
                             className="text-danger"
                             onClick={() => setDeleting(b)}
                           >
@@ -364,8 +363,7 @@ function TeamBindingsTab({ teamID, canManage: canManageTeam, callerID }: Props &
           </Table>
         ))}
 
-        </div>
-      </details>
+      </SettingsDetails>
 
       {(creating || editing) && activeBot && (
         <BindingDialog

@@ -36,6 +36,7 @@ import { repoDetailPath } from "@/views/RepoDetail/repoKey";
 import { connectionKindLabel, connectionStatusLabel } from "./connectionLabels";
 import { BRAND_LOGO_URL, type ConfirmFn, statusTone } from "./forgeShared";
 import { WebhookBaseRow } from "./WebhookBaseRow";
+import { SettingsDetails } from "@/components/shared/SettingsDetails";
 
 export function ConnectionCard({
   teamID,
@@ -106,9 +107,9 @@ export function ConnectionCard({
   };
 
   return (
-    <section className="bg-surface-1 border border-border-subtle rounded p-4 space-y-3">
-      <div className="flex items-start justify-between gap-2">
-        <div>
+    <section className="border-t border-border-subtle py-5 space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 break-words">
           <div className="font-medium">
             {conn.provider} · @{conn.account_login ?? "—"}
             <InlineBanner tone={statusTone(conn.status)} layout="inline" className="ml-2 inline-flex">
@@ -144,6 +145,8 @@ export function ConnectionCard({
         )}
       </div>
 
+      {conn.avatar_error && <InlineBanner tone="warning" layout="inline">Account appearance needs attention: {conn.avatar_error}</InlineBanner>}
+      <SettingsDetails title="Connection settings" description="Account appearance and webhook address">
       <AvatarRow
         teamID={teamID}
         conn={conn}
@@ -161,6 +164,7 @@ export function ConnectionCard({
         onChanged={onChanged}
         onError={onError}
       />
+      </SettingsDetails>
 
       <ReplaceTokenRow
         teamID={teamID}
@@ -171,11 +175,11 @@ export function ConnectionCard({
       />
 
       <div>
-        <div className="text-xs uppercase tracking-wider text-fg-muted mb-1">Enabled repos</div>
-        {enabledRepos.length === 0 ? (
+        <div className="text-sm font-medium text-fg-muted mb-3">Enabled repos</div>
+        {!integrations ? <p className="text-sm text-fg-muted">Repositories not checked.</p> : enabledRepos.length === 0 ? (
           <div className="text-fg-muted text-sm">None yet.</div>
         ) : (
-          <ul className="space-y-1">
+          <ul className="space-y-4">
             {enabledRepos.map((i) => (
               <RepoRow
                 key={i.id}
@@ -206,7 +210,7 @@ export function ConnectionCard({
           />
         ) : (
           <Button
-            variant="ghost"
+            variant="secondary"
             size="sm"
             onClick={() => setEnabling(true)}
           >
@@ -355,7 +359,7 @@ function AvatarRow({
         )}
         {canManage && (
           <Button
-            variant="ghost"
+            variant="secondary"
             size="sm"
             onClick={() => void apply()}
             loading={busy}
@@ -457,7 +461,7 @@ function ReplaceTokenRow({
       {!editing && canManage && (
         <div className="flex flex-wrap items-center gap-2 text-caption text-fg-muted">
           <Button
-            variant="ghost"
+            variant="secondary"
             size="sm"
             onClick={() => setEditing(true)}
             disabled={busy}
@@ -494,7 +498,7 @@ function ReplaceTokenRow({
           >
             Replace
           </Button>
-          <Button variant="ghost" size="sm" onClick={() => setEditing(false)} disabled={busy}>
+          <Button variant="secondary" size="sm" onClick={() => setEditing(false)} disabled={busy}>
             Cancel
           </Button>
         </div>
@@ -508,7 +512,7 @@ function ReplaceTokenRow({
 }
 
 // RepoRow renders one enabled repo with its issue-sync toggle ("Sync issues
-// to board", forge→board mirroring) and a "Sync now" ghost button that fires
+// to board", forge→board mirroring) and a "Sync now" button that fires
 // a one-shot sync and surfaces the returned counts inline. Local optimistic
 // state on the toggle keeps the checkbox responsive across the PATCH.
 function RepoRow({
@@ -573,11 +577,11 @@ function RepoRow({
 
   return (
     <li className="border-t border-border-subtle pt-1 space-y-1">
-      <div className="flex items-center justify-between gap-2 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
         <span>
           <Link
             href={repoDetailPath(integration)}
-            className="font-mono hover:underline"
+            className="break-all font-mono underline underline-offset-2"
             title={`Repository details — ${integration.repo_full_name}`}
           >
             {integration.repo_full_name}
@@ -620,7 +624,7 @@ function RepoRow({
             <Link
               href={addToRepoHref({ repoKey: forgeTeamRepoKey(integration) })}
             >
-              <Button variant="ghost" size="sm" title="Add more bots to this repo">
+              <Button variant="secondary" size="sm" title="Add more bots to this repo">
                 Add bots…
               </Button>
             </Link>
@@ -639,7 +643,7 @@ function RepoRow({
             onChange={(e) => void onToggle(e.target.checked)}
           />
           <Button
-            variant="ghost"
+            variant="secondary"
             size="sm"
             onClick={() => void onSyncNow()}
             loading={syncAction.busy}
