@@ -70,6 +70,43 @@ func TestResolveResumeSourceCloudLooseBotTakesItsRecordedSourceOverABotLabel(t *
 	}
 }
 
+// A sub-bot child carries a BotID that is its memory scope
+// (runview.SubbotChildBotIdentity), not a bot its launch resolved: the
+// runner stamps it on every child, with no source tier and no tenant. Read
+// as "this run names a bot", it resolved a platform or stored bot of the
+// same name — another program — for a child that was not launched from it.
+// A child resumes on the text its launch recorded, like a loose run, and
+// names a bot through its source tenant alone. Red when a child's BotID
+// names a bot, or when its source tenant no longer does.
+func TestResolveResumeSourceCloudSubbotChildTakesItsRecordedSourceOverItsMemoryScope(t *testing.T) {
+	for _, label := range []string{"bots/shared/main.bot", "shared/main.bot"} {
+		s, child := looseBotServer(t), looseBotRun(label)
+		child.ID, child.ParentRunID, child.BotID = "run-child", "run-parent", "shared"
+		if !launchNamesNoBot([]*store.Run{child}) {
+			t.Errorf("%s: a child's memory scope is read as a bot its launch resolved", label)
+		}
+		_, source, lb, err := s.resolveResumeSource(context.Background(), child.BotSourceTenant, child.FilePath, "", child.WorkflowSource, child)
+		if err != nil {
+			t.Fatalf("%s: %v", label, err)
+		}
+		if source != looseBotRecorded || lb != nil {
+			t.Errorf("%s: resume source = %q, bundle %v; want the text the launch recorded and no bot", label, source, lb != nil)
+		}
+	}
+
+	// A child that names a bot through its source tenant is resumed as that
+	// bot's run, like any other run of it.
+	s, child := looseBotServer(t), looseBotRun("bots/shared/main.bot")
+	child.ID, child.ParentRunID, child.BotID, child.BotSourceTenant = "run-child", "run-parent", "shared", "t1"
+	if launchNamesNoBot([]*store.Run{child}) {
+		t.Error("a child with a source tenant is read as naming no bot")
+	}
+	_, source, lb, err := s.resolveResumeSource(context.Background(), child.BotSourceTenant, child.FilePath, "", child.WorkflowSource, child)
+	if err != nil || lb == nil || source == looseBotRecorded {
+		t.Fatalf("a child of the stored bot t1/shared: source = %q, bundle %v, err %v; want its stored bot's text", source, lb != nil, err)
+	}
+}
+
 // An explicit file path stays authoritative: a loose `.bot` resumed with a
 // path the pod cannot resolve, without the fallback, fails closed rather than
 // on the recorded text. Red when the recorded source is taken whatever the

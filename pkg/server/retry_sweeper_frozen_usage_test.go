@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 
@@ -240,4 +241,87 @@ func TestSweepFrozen_AUsageParkWithoutItsEnvelopeKeepsTheRefusal(t *testing.T) {
 			}
 		})
 	}
+}
+
+// #3930. A loose run launched under a label that names a bot, from a source
+// too large to be recorded, parks on a usage window: the program the park
+// froze is the only text of it there is. In the cloud nothing resolves for
+// it — a loose run resolves no bot, and it recorded no source — and the
+// sweeper abandoned it at its first due. It now re-admits that frozen
+// program on the pass's admission, as it does when the bot's current program
+// is refused. Red when the run is abandoned, or when something other than
+// its frozen program is resumed.
+func TestSweepFrozen_AUsageParkOfAnUnrecordedLooseRunReadmitsItsProgram(t *testing.T) {
+	s, st := newFrozenSweeper(t)
+	s.cfg.Mode = "cloud"
+	run, ref := usageFrozenDue(t, st, "run-unrecorded")
+	if run.WorkflowSource != "" || !launchNamesNoBot([]*store.Run{run}) {
+		t.Fatalf("the fixture is not a loose run with no recorded source: source %q, bot %q/%q/%q", run.WorkflowSource, run.BotID, run.BotSourceTier, run.BotSourceTenant)
+	}
+	resumer := &sourceChangeResumer{}
+	sweepWith(s, resumer, ref)
+	calls := resumer.recorded()
+	if len(calls) != 1 || calls[0].Frozen == nil || calls[0].Frozen.Envelope == nil || calls[0].Frozen.Program.Key != run.FrozenProgram.Key {
+		t.Fatalf("resumes %+v, want one on the usage park's frozen program", calls)
+	}
+	if calls[0].Source != "" || calls[0].FilePath != "" || calls[0].Force || !calls[0].Automatic || calls[0].Admitted == nil {
+		t.Fatalf("the resume carries file %q source %q force %v automatic %v admitted %v, want the frozen program alone, unforced, automatic, admitted", calls[0].FilePath, calls[0].Source, calls[0].Force, calls[0].Automatic, calls[0].Admitted)
+	}
+	if got := st.abandoned[run.ID]; got != "" {
+		t.Fatalf("the sweeper abandoned a run whose frozen program it could resume: %q", got)
+	}
+	if _, paid := st.armBudget[run.ID]; paid {
+		t.Fatal("a resumed run was re-armed against its budget")
+	}
+	if len(st.cleared) != 1 || retryResult(t, s, retryResultFrozenReadmitted) != 1 {
+		t.Fatalf("cleared %v, frozen_readmitted %v, want the frozen program resumed and counted", st.cleared, retryResult(t, s, retryResultFrozenReadmitted))
+	}
+}
+
+// The same run without its envelope: a frozen program that is gone or corrupt
+// leaves the refusal of the missing source standing, and the run is abandoned
+// with it, named — re-arming would fail the same way at every due. An envelope
+// the store could not read re-arms instead: that is a blip, not a verdict.
+func TestSweepFrozen_AUsageParkOfAnUnrecordedLooseRunWithoutItsEnvelope(t *testing.T) {
+	t.Run("gone", func(t *testing.T) {
+		s, st := newFrozenSweeper(t)
+		s.cfg.Mode = "cloud"
+		run, ref := usageFrozenDue(t, st, "run-unrecorded-gone")
+		st.mu.Lock()
+		delete(st.blobs, run.FrozenProgram.Key)
+		st.mu.Unlock()
+		resumer := &sourceChangeResumer{}
+		sweepWith(s, resumer, ref)
+		if calls := resumer.recorded(); len(calls) != 0 {
+			t.Fatalf("resumes %+v, want none: nothing is left to resume", calls)
+		}
+		if got := st.abandoned[run.ID]; !strings.Contains(got, "source or a catalog bot is required") {
+			t.Fatalf("abandon reason %q, want the missing source named", got)
+		}
+		if _, paid := st.armBudget[run.ID]; paid {
+			t.Fatal("a run with nothing left to resume was re-armed against its budget")
+		}
+		if n := retryResult(t, s, retryResultFrozenUnavailable); n != 1 {
+			t.Fatalf("frozen_unavailable counted %v, want 1", n)
+		}
+	})
+	t.Run("unreadable", func(t *testing.T) {
+		s, st := newFrozenSweeper(t)
+		s.cfg.Mode = "cloud"
+		run, ref := usageFrozenDue(t, st, "run-unrecorded-unreadable")
+		st.mu.Lock()
+		st.getErr = errors.New("s3: request timeout")
+		st.mu.Unlock()
+		resumer := &sourceChangeResumer{}
+		sweepWith(s, resumer, ref)
+		if calls := resumer.recorded(); len(calls) != 0 {
+			t.Fatalf("resumes %+v, want none", calls)
+		}
+		if got := st.abandoned[run.ID]; got != "" {
+			t.Fatalf("the sweeper abandoned the run on a store blip: %q", got)
+		}
+		if _, paid := st.armBudget[run.ID]; !paid {
+			t.Fatal("the run was not re-armed after a store blip on its envelope")
+		}
+	})
 }
