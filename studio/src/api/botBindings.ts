@@ -1,5 +1,7 @@
 // Bot-secret binding REST client. Mirrors pkg/server/bot_bindings_routes.go.
 
+import type { QueryClient } from "@tanstack/react-query";
+
 import { FeatureUnavailableError, guard404, request } from "./client";
 
 export { FeatureUnavailableError };
@@ -109,4 +111,19 @@ export async function deleteBinding(
       { method: "DELETE" },
     ),
   );
+}
+
+/** Secret writes change both setup coverage and the explicit-binding views.
+ * Omit the team for a personal secret: it can override launches in any team. */
+export function invalidateBotSecretViews(client: QueryClient, teamID?: string, bot?: string) {
+  for (const key of ["bot-setup", "bot-bindings", "bot-secret-bindings"]) {
+    const queryKey = teamID ? (bot ? [key, teamID, bot] : [key, teamID]) : [key];
+    void client.invalidateQueries({ queryKey });
+  }
+  void client.invalidateQueries({ queryKey: teamID ? ["bot-setup-summary", teamID] : ["bot-setup-summary"] });
+}
+
+/** A bot-secret link keeps the selected bot; it is not the legacy add-to-repo link. */
+export function botSecretsHref(bot: string): string {
+  return `/integrations?tab=bindings&bot=${encodeURIComponent(bot)}`;
 }

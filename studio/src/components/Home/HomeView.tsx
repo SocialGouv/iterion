@@ -1,3 +1,4 @@
+import { useMaybeAuth } from "@/auth/AuthContext";
 import { useQuery } from "@tanstack/react-query";
 
 import { botSetupSummaryKey, getBotSetupSummary } from "@/api/botSetup";
@@ -16,8 +17,9 @@ export default function HomeView() {
   // repo (like /runs does); the hook is inert outside cloud mode.
   const { activeRepo, overview, repos, enabled: repoScope, choose, teamID } =
     useActiveRepo();
+  const auth = useMaybeAuth();
   const summaryQuery = useQuery({
-    queryKey: botSetupSummaryKey(teamID ?? ""),
+    queryKey: [...botSetupSummaryKey(teamID ?? ""), auth?.user?.id ?? "anonymous"],
     queryFn: () => getBotSetupSummary(teamID ?? ""),
     enabled: repoScope && !!teamID,
   });

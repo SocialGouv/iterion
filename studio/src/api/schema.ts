@@ -9112,6 +9112,7 @@ export interface components {
             optional: string[];
             overrides: components["schemas"]["SetupSecretOverride"][];
             required: string[];
+            sources: components["schemas"]["SetupSecretSource"][];
             state: string;
             summary: string;
             unbound: string[];
@@ -9181,6 +9182,18 @@ export interface components {
             name: string;
             secret_name: string;
             subscription_id?: string;
+            webhook_id?: string;
+            webhook_name?: string;
+        };
+        SetupSecretSource: {
+            binding_id?: string;
+            name: string;
+            origin: string;
+            repo_full_name?: string;
+            repo_integration_id?: string;
+            secret_name: string;
+            subscription_id?: string;
+            unavailable?: boolean;
             webhook_id?: string;
             webhook_name?: string;
         };

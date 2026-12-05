@@ -1,8 +1,12 @@
+import { botSetupKey, getBotSetup } from "@/api/botSetup";
+import { useAuth } from "@/auth/AuthContext";
+import BotSecretSources from "@/components/shared/BotSecretSources";
+
 import { errorMessage } from "@/lib/errorHints";
 import { formatDateTime } from "@/lib/format";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
 import { InlineBanner } from "@/components/ui/InlineBanner";
 
 import {
@@ -10,6 +14,8 @@ import {
   effectiveKind,
   type BindingKind,
   type BotSecretBinding,
+  botSecretsHref,
+  invalidateBotSecretViews,
   createBinding,
   deleteBinding,
   listBindings,
@@ -34,19 +40,34 @@ interface Props {
   canManage: boolean;
 }
 
-export default function BindingsTab({ teamID, canManage }: Props) {
+export default function BindingsTab(props: Props) {
+  const { user } = useAuth();
+  const callerID = user?.id ?? "anonymous";
+  const firstBot = useBotsStore((s) => s.bots?.[0]?.name ?? "");
+  const selectedBot = new URLSearchParams(useSearch()).get("bot") ?? firstBot;
+  return <TeamBindingsTab key={`${props.teamID}:${callerID}:${selectedBot}`} {...props} callerID={callerID} />;
+}
+
+function TeamBindingsTab({ teamID, canManage: canManageTeam, callerID }: Props & { callerID: string }) {
   // Bots come from the shared catalog cache so a manifest edit elsewhere
-  // re-renders the picker. We default `activeBot` to the first entry the
-  // first time the catalog resolves.
+  // re-renders the picker. Without a deep link the first entry is selected;
+  // the wrapper remounts if that default changes, closing any stale dialog.
   const bots = useBotsStore((s) => s.bots) ?? [];
   const botsLoading = useBotsStore((s) => s.loading);
+  const botsError = useBotsStore((s) => s.error);
   const fetchBots = useBotsStore((s) => s.fetch);
   const queryClient = useQueryClient();
-  const [activeBot, setActiveBot] = useState<string>("");
+  const search = useSearch();
+  const selectedBot = new URLSearchParams(search).get("bot");
+  // URL selection wins, including an unknown name: never silently switch a
+  // deep link to the first bot and then mutate the wrong one.
+  const activeBot = selectedBot === null ? (bots[0]?.name ?? "") : selectedBot;
+  const canManage = canManageTeam && bots.some((bot) => bot.name === activeBot);
   // Mutation failures report through setActionErr; load failures surface
   // from the bindings query. One banner shows whichever is current.
   const [actionErr, setActionErr] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState("");
   const [editing, setEditing] = useState<BotSecretBinding | null>(null);
   const [deleting, setDeleting] = useState<BotSecretBinding | null>(null);
   const [, navigate] = useLocation();
@@ -55,19 +76,12 @@ export default function BindingsTab({ teamID, canManage }: Props) {
     void fetchBots();
   }, [fetchBots]);
 
-  // Pick the first bot once the catalog resolves. Guarded against a
-  // user-set value so we don't clobber a manual pick on later re-renders.
-  useEffect(() => {
-    if (bots.length > 0 && activeBot === "") setActiveBot(bots[0]!.name);
-  }, [bots, activeBot]);
-
-  // Team secrets feed the create dialog's picker; a failure deliberately
-  // collapses to an empty list (the empty state nudges toward Secrets).
+  // Personal secrets are shown by the setup view, never offered as a team binding.
   const secretsQuery = useQuery({
-    queryKey: ["team-secrets", teamID],
+    queryKey: ["team-secrets", teamID, callerID],
     queryFn: () => listTeamSecrets(teamID),
   });
-  const secrets = secretsQuery.data ?? [];
+  const secrets = (secretsQuery.data ?? []).filter((s) => !s.scope_user_id);
   const secretsLoading = secretsQuery.isLoading;
 
   const bindingsQuery = useQuery({
@@ -76,6 +90,11 @@ export default function BindingsTab({ teamID, canManage }: Props) {
     enabled: activeBot !== "",
   });
   const bindings = bindingsQuery.data ?? [];
+  const setupQuery = useQuery({
+    queryKey: [...botSetupKey(teamID, activeBot), callerID],
+    queryFn: () => getBotSetup(teamID, activeBot),
+    enabled: activeBot !== "",
+  });
   // isFetching (not isLoading): the pre-query code skeletoned the table
   // on every reload, including post-mutation refreshes.
   const loading = bindingsQuery.isFetching;
@@ -88,7 +107,7 @@ export default function BindingsTab({ teamID, canManage }: Props) {
 
   const reload = () => {
     setActionErr(null);
-    void queryClient.invalidateQueries({ queryKey: ["bot-bindings", teamID] });
+    invalidateBotSecretViews(queryClient, teamID, activeBot);
   };
 
   const doDelete = async () => {
@@ -102,20 +121,14 @@ export default function BindingsTab({ teamID, canManage }: Props) {
     }
   };
 
-  if (unavailable) {
-    return (
-      <EmptyState
-        title="Bot secrets not enabled on this server"
-        message="Bot-secret bindings require a multi-tenant deployment."
-      />
-    );
-  }
-
-  const noBots = !botsLoading && bots.length === 0;
+  const noBots = !botsLoading && !botsError && bots.length === 0;
   const noSecrets = !secretsLoading && secrets.length === 0;
 
   return (
     <div className="space-y-4">
+      {selectedBot && !botsLoading && !bots.some((bot) => bot.name === selectedBot) && <InlineBanner tone="warning" layout="inline">This bot is not in the current catalog. Pick a bot to manage its bindings.</InlineBanner>}
+      {unavailable && <InlineBanner tone="warning" layout="inline">Explicit bindings are not enabled on this server. Inherited sources can still be inspected.</InlineBanner>}
+      {botsError && <InlineBanner tone="warning" layout="inline">The bot catalog could not be loaded.</InlineBanner>}
       {err && (
         <InlineBanner tone="danger" layout="inline">
           {err}
@@ -126,17 +139,15 @@ export default function BindingsTab({ teamID, canManage }: Props) {
         <div>
           <div className="font-medium">Bot secrets</div>
           <p className="text-xs text-fg-subtle">
-            Map a team secret to the name a bot's workflow declares in its <code>secrets:</code>{" "}
-            block (optionally narrowing the egress hosts) — or pin a context document (a file in a
-            git repo) to a name its <code>attachments:</code> block declares, delivered to every
-            run of the bot.
+            See the secrets this bot needs, their team sources and launch-specific overrides.
+            Manage explicit bindings and pinned context documents in advanced settings.
           </p>
           <p className="text-caption text-fg-subtle mt-0.5">
             Values come from{" "}
             <button
               type="button"
               className="text-accent-text hover:underline"
-              onClick={() => navigate("/integrations?tab=secrets")}
+              onClick={() => navigate(`/integrations?tab=secrets&bot=${encodeURIComponent(activeBot)}`)}
             >
               Secrets
             </button>
@@ -150,13 +161,17 @@ export default function BindingsTab({ teamID, canManage }: Props) {
             onChange={(e) => {
               // A stale mutation error doesn't apply to the newly-picked bot.
               setActionErr(null);
-              setActiveBot(e.target.value);
+              navigate(botSecretsHref(e.target.value));
+              setCreating(false);
+              setEditing(null);
+              setDeleting(null);
             }}
             disabled={noBots}
           >
             <option value="" disabled>
               — select a bot —
             </option>
+            {selectedBot && !bots.some((b) => b.name === selectedBot) && <option value={selectedBot}>{selectedBot} (not in catalog)</option>}
             {bots.map((b) => (
               <option key={b.name} value={b.name}>
                 {b.display_name ? `${b.display_name} (${b.name})` : b.name}
@@ -166,11 +181,12 @@ export default function BindingsTab({ teamID, canManage }: Props) {
           {canManage && activeBot && (
             <Button
               size="sm"
+              disabled={!secretsQuery.isSuccess || !bindingsQuery.isSuccess}
               variant="primary"
               // The bot picker beside it takes the row's full width: without
               // shrink-0 the button gives up width and its label wraps.
               className="shrink-0"
-              onClick={() => setCreating(true)}
+              onClick={() => { setNewName(""); setCreating(true); }}
               title={noSecrets ? "A secret binding needs a team secret first — a context binding does not" : undefined}
             >
               Add binding
@@ -179,24 +195,21 @@ export default function BindingsTab({ teamID, canManage }: Props) {
         </div>
       </div>
 
-      {noSecrets && bindings.length === 0 && (
-        <EmptyState
-          title="No team secrets yet"
-          message="A secret binding exposes a team secret to a bot under a chosen workflow name — add a secret first for that kind. A context binding (a pinned document) needs none."
-          action={
-            canManage ? (
-              <Button
-                size="sm"
-                variant="primary"
-                onClick={() => navigate("/integrations?tab=secrets")}
-              >
-                Go to Secrets
-              </Button>
-            ) : undefined
-          }
-        />
-      )}
+      {secretsQuery.isError && <InlineBanner tone="warning" layout="inline">
+        Team secrets could not be loaded. Binding sources cannot be checked.
+        <Button size="sm" variant="ghost" onClick={() => void secretsQuery.refetch()}>Retry</Button>
+      </InlineBanner>}
+      {activeBot && (setupQuery.isError ? <InlineBanner tone="warning" layout="inline">
+        Secret origins could not be loaded.
+        <Button size="sm" variant="ghost" onClick={() => void setupQuery.refetch()}>Retry</Button>
+      </InlineBanner> : setupQuery.isPending ? <TableSkeleton rows={2} cols={4} /> : setupQuery.data &&
+        <BotSecretSources step={setupQuery.data.secrets} bindings={bindings}
+          canManage={canManage && !bindingsQuery.isError && !bindingsQuery.isPending && !secretsQuery.isError && !secretsQuery.isPending}
+          onEdit={setEditing} onBind={(name) => { setNewName(name); setCreating(true); }} />)}
 
+      <details>
+        <summary className="cursor-pointer text-sm font-medium">Advanced settings · explicit bindings ({bindings.length})</summary>
+        <div className="mt-3">
       {(noBots ? (
           <EmptyState
             title="No bots in your catalog yet"
@@ -211,6 +224,8 @@ export default function BindingsTab({ teamID, canManage }: Props) {
           <EmptyState message="Pick a bot to view its secrets." />
         ) : loading ? (
           <TableSkeleton rows={4} cols={6} />
+        ) : bindingsQuery.isError ? (
+          <p className="text-sm text-fg-muted">Explicit bindings could not be loaded.</p>
         ) : bindings.length === 0 ? (
           <EmptyState
             message={
@@ -233,7 +248,7 @@ export default function BindingsTab({ teamID, canManage }: Props) {
               {bindings.map((b) => {
                 const kind = effectiveKind(b);
                 const sec = secrets.find((s) => s.id === b.secret_id);
-                const secretMissing = kind === "secret" && !sec;
+                const secretMissing = kind === "secret" && !sec && secretsQuery.isSuccess;
                 return (
                   <Tr key={b.id}>
                     <Td className="font-mono">
@@ -267,10 +282,11 @@ export default function BindingsTab({ teamID, canManage }: Props) {
                         ) : (
                           <span className="text-danger text-xs">No pinned source</span>
                         )
+                      ) : !secretsQuery.isSuccess ? (
+                        <span className="text-fg-muted">Source not checked</span>
                       ) : sec ? (
                         <span>
-                          {sec.name}{" "}
-                          <span className="text-fg-muted">…{sec.last4 ?? "????"}</span>
+                          {sec.name}
                         </span>
                       ) : (
                         <div className="space-y-1">
@@ -324,6 +340,7 @@ export default function BindingsTab({ teamID, canManage }: Props) {
                         <>
                           <Button
                             size="sm"
+                            disabled={!secretsQuery.isSuccess}
                             variant={secretMissing ? "primary" : "ghost"}
                             onClick={() => setEditing(b)}
                           >
@@ -347,12 +364,16 @@ export default function BindingsTab({ teamID, canManage }: Props) {
           </Table>
         ))}
 
+        </div>
+      </details>
+
       {(creating || editing) && activeBot && (
         <BindingDialog
           teamID={teamID}
           botID={activeBot}
           secrets={secrets}
           initial={editing}
+          initialName={newName}
           onClose={() => {
             setCreating(false);
             setEditing(null);
@@ -368,7 +389,7 @@ export default function BindingsTab({ teamID, canManage }: Props) {
       <ConfirmDialog
         open={deleting !== null}
         title="Delete binding?"
-        message="The bot's workflow will no longer resolve this name. Workflows that rely on it will fail until you re-bind it."
+        message="This removes the explicit binding, not the stored secret. A same-name team secret or a launch override may still supply it. Context documents will no longer be attached by this binding."
         confirmLabel="Delete"
         confirmVariant="danger"
         onConfirm={() => void doDelete()}
@@ -383,6 +404,7 @@ function BindingDialog({
   botID,
   secrets,
   initial,
+  initialName,
   onClose,
   onSaved,
 }: {
@@ -390,12 +412,13 @@ function BindingDialog({
   botID: string;
   secrets: GenericSecretView[];
   initial: BotSecretBinding | null;
+  initialName: string;
   onClose: () => void;
   onSaved: () => void;
 }) {
   const [kind, setKind] = useState<BindingKind>(initial ? effectiveKind(initial) : "secret");
   const [secretID, setSecretID] = useState(initial?.secret_id ?? "");
-  const [name, setName] = useState(initial?.secret_name_for_workflow ?? "");
+  const [name, setName] = useState(initial?.secret_name_for_workflow ?? initialName);
   const [hosts, setHosts] = useState<string[]>(initial?.allowed_hosts ?? []);
   const [gitURL, setGitURL] = useState(initial?.context?.git_url ?? "");
   const [ref, setRef] = useState(initial?.context?.ref ?? "");
@@ -501,7 +524,7 @@ function BindingDialog({
               <option value="">— pick a secret —</option>
               {secrets.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.name} (…{s.last4 ?? "????"})
+                  {s.name}
                 </option>
               ))}
             </Select>
@@ -537,7 +560,7 @@ function BindingDialog({
                 <option value="">— public repository —</option>
                 {secrets.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.name} (…{s.last4 ?? "????"})
+                    {s.name}
                   </option>
                 ))}
               </Select>

@@ -224,6 +224,22 @@ type SetupSecretOverride struct {
 	SubscriptionID string `json:"subscription_id,omitempty"`
 }
 
+// SetupSecretSource describes a configured candidate, never a resolved value.
+// Launch context and decryptability decide which candidate actually supplies
+// a run. Personal candidates belong only to the requesting user.
+type SetupSecretSource struct {
+	Name              string `json:"name"`
+	SecretName        string `json:"secret_name"`
+	Origin            string `json:"origin"`                // team, binding, personal, repository, webhook, subscription
+	Unavailable       bool   `json:"unavailable,omitempty"` // configured override whose target is not a visible, bindable team secret
+	BindingID         string `json:"binding_id,omitempty"`
+	RepoIntegrationID string `json:"repo_integration_id,omitempty"`
+	RepoFullName      string `json:"repo_full_name,omitempty"`
+	WebhookID         string `json:"webhook_id,omitempty"`
+	WebhookName       string `json:"webhook_name,omitempty"`
+	SubscriptionID    string `json:"subscription_id,omitempty"`
+}
+
 // SetupDanglingBinding is a binding of the bot the launch drops: its secret
 // no longer exists, or is not a team secret of this team.
 type SetupDanglingBinding struct {
@@ -235,7 +251,11 @@ type SetupDanglingBinding struct {
 // requires with what the team can resolve, by name. No value is read.
 type SecretsStep struct {
 	Status
-	Required []string `json:"required"`
+	// Sources preserves the alternatives hidden by Bound's coverage verdict:
+	// same-name team fallback, caller's personal secret and every launch pin.
+	// No decryption, secret fragment or fingerprint is part of this view.
+	Sources  []SetupSecretSource `json:"sources"`
+	Required []string            `json:"required"`
 	// Optional lists the declared `optional: true` secrets: a run starts
 	// without them, and the steps reading one skip or degrade.
 	Optional []string           `json:"optional"`

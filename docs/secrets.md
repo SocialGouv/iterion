@@ -778,6 +778,43 @@ the per-run bundle, and the runner injects them into the sandbox runtime.
 Secret names must be DSL identifiers (`[A-Za-z_][A-Za-z0-9_]*`) so they
 can be referenced from `secrets:`.
 
+### Studio — bot secret origins
+
+**Integrations → Bot secrets** shows the externally supplied secrets the bot
+declares (required and optional). A same-name team secret appears as
+**Inherited from team**, even without an explicit binding: Vigie's `webhooks`
+is one example. An explicit binding is the team default ahead of that fallback.
+Expandable alternatives name the caller's personal secret and the overrides
+configured for individual repositories, webhooks and trigger subscriptions.
+Personal sources concern only the caller's launches; each other exception
+applies only to its own launch context. Launch overrides precede personal
+secrets, then bot bindings, then same-name team secrets.
+
+This is a configuration inventory, not a run's credential preview: it reads
+metadata without decryption, so it does not certify decryptability or select
+one source for an unspecified launch. It reuses the bot setup read model's
+`secrets.sources`; the setup coverage verdict remains unchanged. A missing
+or failed inventory is reported as unavailable, never as an empty inventory.
+Values, suffixes and fingerprints are not displayed here, including in the
+binding dialogs. **Advanced settings** retains explicit secret/context
+bindings, host restrictions and their existing permissions. Removing a binding
+does not delete its stored secret and may restore a same-name team fallback.
+
+The bot's setup step and its secrets/context card reuse that same presentation.
+Management links preserve the bot (`/integrations?tab=bindings&bot=<slug>`),
+including navigation back to Bot secrets from the stored-secret list. An
+unknown bot stays explicit and offers no mutation of another bot. The legacy
+`?bot=<slug>` / `tab=forges` link still opens the add-to-repository flow.
+
+**Integrations → Secrets** separates team records from personal records visible
+to the caller. Personal inventory errors are shown, not replaced with an empty
+list; this screen and the setup pickers also omit suffixes and fingerprints.
+Personal records cannot be selected as team bindings. Caller-scoped caches and
+form remounts keep account/team/bot changes from carrying over a previous
+selection. Secret mutations invalidate setup coverage, catalog indicators and
+binding views together; deleting a stored secret may expose a fallback, and
+does not promise to erase a secret already supplied to an existing run.
+
 ## Layer 2 — TLS-inspection egress (default on for sandboxed runs)
 
 Layer 2 guards secrets; it is not an egress allowlist. A sandboxed run's

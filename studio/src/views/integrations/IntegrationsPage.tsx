@@ -58,7 +58,12 @@ export default function IntegrationsPage() {
   // rewrites the URL; the re-render picks up the new tab.
   const tabParam = new URLSearchParams(search).get("tab");
   const tab: Tab = TABS.some((x) => x.id === tabParam) ? (tabParam as Tab) : "forges";
-  const selectTab = (t: Tab) => navigate(`/integrations?tab=${t}`, { replace: true });
+  const selectTab = (t: Tab) => {
+    const query = new URLSearchParams(search);
+    query.set("tab", t);
+    if (t === "forges") query.delete("bot"); // do not turn a tab switch into the legacy add flow
+    navigate(`/integrations?${query.toString()}`, { replace: true });
+  };
 
   const teamID = activeTeam?.team_id;
 

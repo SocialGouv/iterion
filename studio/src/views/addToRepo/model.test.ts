@@ -115,6 +115,9 @@ describe("redirects of the retired entries", () => {
   it("sends /integrations?bot=X to the bot's flow, and nothing without a bot", () => {
     expect(integrationsBotRedirect("tab=forges&bot=revi")).toBe("/bots/revi?add=1");
     expect(integrationsBotRedirect("tab=forges")).toBeNull();
+    expect(integrationsBotRedirect("tab=bindings&bot=feed-watch")).toBeNull();
+    expect(integrationsBotRedirect("tab=secrets&bot=feed-watch")).toBeNull();
+    expect(integrationsBotRedirect("bot=revi")).toBe("/bots/revi?add=1");
   });
 });
 

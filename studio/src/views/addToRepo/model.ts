@@ -187,7 +187,9 @@ export function bindRedirectTarget(search: string): string {
 /** /integrations?…&bot=X (the old "connect this bot to a repo" deep link)
  *  now opens the bot's own flow; null when the link names no bot. */
 export function integrationsBotRedirect(search: string): string | null {
-  const bot = (new URLSearchParams(search).get("bot") ?? "").trim();
+  const query = new URLSearchParams(search);
+  if (query.get("tab") && query.get("tab") !== "forges") return null;
+  const bot = (query.get("bot") ?? "").trim();
   return bot ? addToRepoHref({ bot }) : null;
 }
 
