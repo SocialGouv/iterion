@@ -143,3 +143,28 @@ it("totals cost and tokens over every attempt by default", async () => {
   expect(one.result.current.costUsd).toBe(1);
   expect(one.result.current.totalTokens).toBe(10);
 });
+
+// A run paused at its budget cap, had the cap raised and resumed: the whole-run
+// view must not keep the earlier attempt's "exceeded" on screen. The budget's
+// state is the latest attempt's; only the totals span every attempt (ADR-184).
+// Found by Revi (R47dabc). Mutation: read the budget state from every attempt.
+it("keeps an earlier attempt's budget_exceeded out of the whole-run budget state", async () => {
+  const first = { id: "a", started_at: iso(0) } as RunAttempt;
+  const second = { id: "b", started_at: iso(100000) } as RunAttempt;
+  const meter = (seq: number, type: string, node_id: string, data: Record<string, unknown>, at: number) =>
+    ({ run_id: "r", seq, type, node_id, timestamp: iso(at), data }) as RunEvent;
+  runStore.getState().applySnapshot(snapshot([first]));
+  runStore.getState().applyEventsBatch([
+    meter(4, "budget_exceeded", "", { dimension: "cost", used: 11, limit: 10 }, 1000),
+    meter(5, "run_resumed", "", { attempt: second, cause: { kind: "operator_resume" } }, 100000),
+    meter(6, "node_finished", "work", { output: { _cost_usd: 1, _tokens: 5 } }, 101000),
+  ] as RunEvent[]);
+  const whole = renderHook(() => useRunMetrics(Date.parse(iso(105000))));
+  expect(whole.result.current.budgetExceeded).toBe(false);
+  expect(whole.result.current.costUsd).toBe(1);
+  whole.unmount();
+  // The earlier attempt, selected, still shows that it exceeded its cap.
+  runStore.getState().setSelectedAttemptID("a");
+  const one = renderHook(() => useRunMetrics(Date.parse(iso(105000))));
+  expect(one.result.current.budgetExceeded).toBe(true);
+});

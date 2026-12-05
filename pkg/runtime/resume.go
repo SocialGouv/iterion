@@ -2126,6 +2126,10 @@ func (e *Engine) markResumed(ctx context.Context, runID string, data map[string]
 	if e.resumeCause != "" {
 		cause.Kind = e.resumeCause
 	}
+	if cause.Kind == store.AttemptResumedAfterFailure {
+		// A failure's gap is not a pause's: nothing was waited for.
+		cause.PausedAt = nil
+	}
 	cause.Warm = e.inPlace != nil
 	causeData, err := attemptCauseData(cause)
 	if err != nil {
@@ -2164,8 +2168,11 @@ func failureResumeCause(status store.RunStatus, cp *store.Checkpoint) store.Atte
 	if status.IsOperatorStopped() {
 		c.Kind = store.AttemptOperatorResume
 	}
-	// The gap an operator's pause closed: the pause recorded its time.
-	if c.Kind == store.AttemptOperatorResume && cp != nil {
+	// A claim from an operator's pause or cancel closes a gap the pause
+	// timed. A claim from queued carries none: the publisher moved the run
+	// there, and markResumed completes the cause once the trigger's own
+	// name is in.
+	if cp != nil {
 		c.PausedAt = cp.PausedAt
 	}
 	return c

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SocialGouv/iterion/pkg/dsl/ir"
 	"github.com/SocialGouv/iterion/pkg/store"
@@ -147,8 +148,9 @@ func TestAttemptCause_aClaimFromStatusNamesTheOperatorOrTheFailure(t *testing.T)
 	if err := New(wf, s, y).Resume(ctx, "run-cause-failure", nil); err != nil {
 		t.Fatalf("failure resume: %v", err)
 	}
-	if c := lastAttemptCause(t, s, "run-cause-failure"); c == nil || c.Kind != store.AttemptResumedAfterFailure {
-		t.Fatalf("failure resume attempt cause %+v, want resumed_after_failure", c)
+	// A failure closes no pause: its cause carries none.
+	if c := lastAttemptCause(t, s, "run-cause-failure"); c == nil || c.Kind != store.AttemptResumedAfterFailure || c.PausedAt != nil {
+		t.Fatalf("failure resume attempt cause %+v, want resumed_after_failure with no pause", c)
 	}
 }
 
@@ -274,5 +276,97 @@ func TestAttemptCause_theAttemptKeepsTheCauseTheEventRedacts(t *testing.T) {
 	resumed := eventsOf(t, s, "run-cause-scrub", store.EventRunResumed)
 	if ev, _ := resumed[len(resumed)-1].Data[resumeCauseKey].(map[string]any); ev == nil || ev["node_id"] != "[REDACTED]" {
 		t.Fatalf("the event's cause was not scrubbed on its way out: %v", resumed[len(resumed)-1].Data[resumeCauseKey])
+	}
+}
+
+// The same gesture has one cause and one gap in the studio and in the cloud
+// (ADR-184). In the cloud the publisher moves an operator's pause to queued,
+// and the runner names the operator resume from the status it moved from: the
+// attempt still carries the gap the pause timed. Found by Revi (R7775ea).
+func TestAttemptCause_aCloudOperatorResumeCarriesItsGap(t *testing.T) {
+	t.Setenv("ITERION_MODE", "local")
+	wf := &ir.Workflow{
+		Name:  "cause_operator_cloud",
+		Entry: "step1",
+		Nodes: map[string]ir.Node{
+			"step1": &ir.AgentNode{BaseNode: ir.BaseNode{ID: "step1"}},
+			"step2": &ir.AgentNode{BaseNode: ir.BaseNode{ID: "step2"}},
+			"done":  &ir.DoneNode{BaseNode: ir.BaseNode{ID: "done"}},
+		},
+		Edges:   []*ir.Edge{{From: "step1", To: "step2"}, {From: "step2", To: "done"}},
+		Schemas: map[string]*ir.Schema{}, Prompts: map[string]*ir.Prompt{}, Vars: map[string]*ir.Var{}, Loops: map[string]*ir.Loop{},
+	}
+	pauseCh := make(chan struct{})
+	x := newStubExecutor()
+	x.on("step1", func(map[string]any) (map[string]any, error) { close(pauseCh); return map[string]any{"ok": true}, nil })
+	x.on("step2", func(map[string]any) (map[string]any, error) { return map[string]any{"ok": true}, nil })
+	s := tmpStore(t)
+	const runID = "run-cause-operator-cloud"
+	if err := New(wf, s, x, WithPauseSignal(pauseCh)).Run(context.Background(), runID, nil); !errors.Is(err, ErrRunPausedOperator) {
+		t.Fatalf("Run: %v, want an operator pause", err)
+	}
+	paused := mustLoadRun(t, s, runID).Checkpoint
+	if paused == nil || paused.PausedAt == nil {
+		t.Fatalf("the operator pause recorded no time: %+v", paused)
+	}
+	// The publisher's claim moved the run to queued; the runner reads the
+	// operator resume from the status it moved from.
+	if err := s.UpdateRunStatus(context.Background(), runID, store.RunStatusQueued, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := New(wf, s, x, WithResumeCause(store.AttemptOperatorResume)).Resume(context.Background(), runID, nil); err != nil {
+		t.Fatalf("cloud operator resume: %v", err)
+	}
+	c := lastAttemptCause(t, s, runID)
+	if c == nil || c.Kind != store.AttemptOperatorResume {
+		t.Fatalf("cloud operator resume cause %+v, want operator_resume", c)
+	}
+	if c.PausedAt == nil || !c.PausedAt.Equal(*paused.PausedAt) {
+		t.Fatalf("cloud operator resume paused_at %v, want the pause's %v", c.PausedAt, paused.PausedAt)
+	}
+}
+
+// A failure closes no pause. A run that failed with a gate's pause time still
+// on its checkpoint resumes as a resume after failure, and its cause carries
+// no pause: nothing was waited for.
+func TestAttemptCause_aFailureResumeCarriesNoPauseLeftOnTheCheckpoint(t *testing.T) {
+	t.Setenv("ITERION_MODE", "local")
+	wf := &ir.Workflow{
+		Name:  "cause_failure_gap",
+		Entry: "step1",
+		Nodes: map[string]ir.Node{
+			"step1": &ir.AgentNode{BaseNode: ir.BaseNode{ID: "step1"}},
+			"step2": &ir.AgentNode{BaseNode: ir.BaseNode{ID: "step2"}},
+			"done":  &ir.DoneNode{BaseNode: ir.BaseNode{ID: "done"}},
+		},
+		Edges:   []*ir.Edge{{From: "step1", To: "step2"}, {From: "step2", To: "done"}},
+		Schemas: map[string]*ir.Schema{}, Prompts: map[string]*ir.Prompt{}, Vars: map[string]*ir.Var{}, Loops: map[string]*ir.Loop{},
+	}
+	fail := true
+	x := newStubExecutor()
+	x.on("step1", func(map[string]any) (map[string]any, error) { return map[string]any{"ok": true}, nil })
+	x.on("step2", func(map[string]any) (map[string]any, error) {
+		if fail {
+			return nil, errors.New("step2 broke")
+		}
+		return map[string]any{"ok": true}, nil
+	})
+	s := tmpStore(t)
+	const runID = "run-cause-failure-gap"
+	if err := New(wf, s, x).Run(context.Background(), runID, nil); err == nil {
+		t.Fatal("Run: want step2's failure")
+	}
+	cp := *mustLoadRun(t, s, runID).Checkpoint
+	at := time.Now().UTC().Add(-time.Hour)
+	cp.PausedAt = &at
+	if err := s.FailRunResumable(context.Background(), runID, &cp, "boom", store.FailureExecutionFailed); err != nil {
+		t.Fatal(err)
+	}
+	fail = false
+	if err := New(wf, s, x).Resume(context.Background(), runID, nil); err != nil {
+		t.Fatalf("failure resume: %v", err)
+	}
+	if c := lastAttemptCause(t, s, runID); c == nil || c.Kind != store.AttemptResumedAfterFailure || c.PausedAt != nil {
+		t.Fatalf("a failure resume's cause carries a pause nothing waited for: %+v", c)
 	}
 }
