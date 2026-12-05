@@ -152,14 +152,12 @@ func TestCapacityParkHook_FollowsTheRunnerOnTheErrorTheEngineReturns(t *testing.
 
 // A park whose engine returns nothing beyond its code is judged on that code,
 // as the delivery would judge a bare runtime error. A provider usage window
-// counts as acked: the usage-window road arms its retry and acks before the
-// classifier reads it. A DLQ park is never re-offered.
+// is judged like every other park here; whether the usage-window road takes
+// it is the hook's own reading of the run (usageWindowRoadTakes). A DLQ park
+// is never re-offered.
 func TestCapacityParkHook_JudgesABareCodeAsTheRunnerDoes(t *testing.T) {
 	for _, code := range store.ReservedFailureCodes {
 		acked := !isNakAction(classifyExecResult(&runtime.RuntimeError{Code: code, Message: "probe"}, "run-verdict").action)
-		if code == store.FailureUsageLimitBlocked {
-			acked = true
-		}
 		if got := engineParkIsAckedOnTheSpot(code, nil); got != acked {
 			t.Errorf("%s: hook acked %v, runner acked %v", code, got, acked)
 		}
