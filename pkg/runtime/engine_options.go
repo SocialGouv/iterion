@@ -725,15 +725,19 @@ func WithResumeClaimGuard(guard func(ctx context.Context, run *store.Run) error)
 	return func(e *Engine) { e.resumeClaimGuard = guard }
 }
 
-// WithOnResumablePark calls fn after the engine's park writes on its own
-// run — a node's failure, a resumable `fail` node, an interruption, a
-// timeout, the setup phase, a sandbox start, the budget preflight, a resume
-// whose pause handoff did not complete, a failed restoration of child
-// resources — with the code it wrote and the error it returns for that park:
+// WithOnResumablePark calls fn after EACH write of failed_resumable the
+// engine makes on its own run — a node's failure, a resumable `fail` node,
+// an interruption, a timeout, the setup phase, a sandbox start, the budget
+// preflight, a resume whose pause handoff did not complete, a failed
+// restoration of child resources, the failed re-invocation of a denied tool
+// approval, the stop of a prepared run — with the code it wrote and the
+// error it returns for that park:
 // the error its caller will read, sentinels included (a deliberate failure, a
 // trust refusal), or nil where that error carries nothing beyond the code. A
 // caller that holds places for the run past the engine's return reads them to
 // start that hold at the park itself, not after its own post-engine steps.
+// TestEveryEngineParkFiresTheHook inventories the park's writers from the
+// store's source and keeps a new one from skipping the hook.
 func WithOnResumablePark(fn func(ctx context.Context, code store.FailureCode, returned error)) EngineOption {
 	return func(e *Engine) { e.onResumablePark = fn }
 }

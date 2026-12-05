@@ -2448,7 +2448,8 @@ func (e *Engine) parkResumeSandboxFailure(ctx context.Context, runID string, cp 
 		}
 		return fmt.Errorf("%w: sandbox start: %v", ErrRunCancelled, sbErr)
 	}
-	if err := e.recordFailureResumable(writeCtx, runID, cp, remedy.Annotate(msg), code, sandboxStartErr(code, sbErr)); err != nil {
+	returned := sandboxStartErr(code, sbErr)
+	if err := e.writeResumablePark(writeCtx, runID, cp, remedy.Annotate(msg), code); err != nil {
 		if isRunValueFormatRefusal(err) || errors.Is(err, errCorrectionOwnershipLost) {
 			return err
 		}
@@ -2481,9 +2482,12 @@ func (e *Engine) parkResumeSandboxFailure(ctx context.Context, runID string, cp 
 		}
 		cancelFb()
 	} else {
+		// The event first: the hook shares this write budget, and a slow
+		// hold must not cost the run its run_failed event.
 		e.emitSetupFailure(writeCtx, runID, "sandbox start", status, msg, code, remedy)
+		e.resumablePark(writeCtx, code, returned)
 	}
-	return sandboxStartErr(code, sbErr)
+	return returned
 }
 
 // sandboxStartErr is the error a resume returns for a sandbox that did not
@@ -3654,6 +3658,9 @@ func (e *Engine) reInvokeBackend(ctx context.Context, rs *runState, nodeID strin
 		_ = e.emit(writeCtx, rs.runID, store.EventRunFailed, nodeID, map[string]any{
 			"error": e.recordedFailureText(rtErr.Message), "code": string(code), "resumable": code != store.FailureAmbiguousEffect,
 		})
+		// The event first: the hook shares this write budget, and a slow
+		// hold must not cost the run its run_failed event.
+		e.resumablePark(writeCtx, code, rtErr)
 		return rtErr
 	}
 
