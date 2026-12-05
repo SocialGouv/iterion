@@ -94,6 +94,14 @@ func newYPWorld(t *testing.T) *ypWorld {
 	return w
 }
 
+// setDismissHijack shares the handler's lock: the Python subprocess finishing
+// does not synchronize Go's test goroutine with the HTTP handler.
+func (w *ypWorld) setDismissHijack(enabled bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.dismissHijack = enabled
+}
+
 func (w *ypWorld) serve(rw http.ResponseWriter, r *http.Request) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -788,9 +796,9 @@ func TestSecurityPosture_ALostDismissAnswerIsNeverResent(t *testing.T) {
 	w := newYPWorld(t)
 	w.open["code_scanning"] = []map[string]any{ypAlert("code_scanning", 1, "high", "tests/a.js")}
 	w.posture(nil, classifyAs(nil))
-	w.dismissHijack = true
+	w.setDismissHijack(true)
 	w.posture(map[string]any{"security_alerts_mode": "enforce"}, nil)
-	w.dismissHijack = false
+	w.setDismissHijack(false)
 	w.posture(map[string]any{"security_alerts_mode": "enforce"}, nil)
 	if len(w.dismissed) != 1 {
 		t.Fatalf("%d dismiss requests, want 1: an answer lost after the request left is never resent", len(w.dismissed))
@@ -953,9 +961,9 @@ func TestSecurityPosture_ARunThatDiesAfterSendingIsNeverResent(t *testing.T) {
 		w.node(id, v, nil)
 	}
 	w.node("merge_triage", v, map[string]any{"classifications": []any{}})
-	w.dismissHijack = true
+	w.setDismissHijack(true)
 	w.node("dismiss", v, nil) // sent, answer lost, and the run dies here
-	w.dismissHijack = false
+	w.setDismissHijack(false)
 	seed := t.TempDir() // its lease expires
 	gittest.Run(t, seed, "init", "-q")
 	gittest.Run(t, seed, "fetch", "-q", w.origin, "iterion/state/security-posture")
