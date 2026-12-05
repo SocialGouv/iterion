@@ -15,9 +15,11 @@ import { formatNextFire, nextUpcoming } from "@/views/Triggers/scheduleModel";
 // one — so the repo-enable flow's output stays discoverable from here.
 export default function SchedulesSection({
   teamID,
+  installationIDs,
 }: {
   teamID: string;
   canManage: boolean;
+  installationIDs?: string[];
 }) {
   const [, navigate] = useLocation();
 
@@ -25,7 +27,7 @@ export default function SchedulesSection({
     queryKey: ["team-schedules", teamID],
     queryFn: () => listTeamSchedules(teamID),
   });
-  const schedules = query.data;
+  const schedules = query.data?.filter((s) => !installationIDs || (!!s.repo_integration_id && installationIDs.includes(s.repo_integration_id)));
   // Local mode has no schedule store (404): the section only exists
   // where the feature does. Any other failure must stay visible.
   const err =

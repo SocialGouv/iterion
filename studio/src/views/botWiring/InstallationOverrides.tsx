@@ -19,18 +19,18 @@ export default function InstallationOverrides({ teamID, integration, bot, canMan
   return <div>
     <OverrideEditor key={`vars:${teamID}:${integration.id}`} teamID={teamID} integration={integration} canManage={canManage} onSaved={onSaved} />
     {bot && <OverrideEditor key={`bot:${teamID}:${integration.id}:${bot}`} teamID={teamID} integration={integration} bot={bot} canManage={canManage} onSaved={onSaved} />}
-    <SettingsDetails title="Routage des modèles" description={integration.routing == null ? "Aucune surcharge à ce niveau" : "Bloc déclaré sur cette installation"} feedback={routingFeedback}>
+    <SettingsDetails title="Model routing" description={integration.routing == null ? "No override at this level" : "Declared on this installation"} feedback={routingFeedback}>
       <RepoRoutingSection teamID={teamID} integration={integration} canManage={canManage} onSaved={onSaved} onFeedback={setRoutingFeedback} />
     </SettingsDetails>
-    <SettingsDetails title="Autres réglages partagés" description="Déclarations de l’installation">
+    <SettingsDetails title="Other shared settings" description="Installation declarations">
       <dl className="space-y-2 text-sm">
-        <div><dt className="font-medium">Labels qui suspendent les automatismes</dt><dd>{integration.hold_labels?.join(", ") || "Aucun déclaré"}</dd></div>
-        <div><dt className="font-medium">Filtre des labels d’issues</dt><dd>{integration.label_allowlist?.join(", ") || "Aucune restriction déclarée"}</dd></div>
-        <div><dt className="font-medium">Concurrence</dt><dd>{integration.overlap || "Aucune surcharge déclarée"}</dd></div>
-        <div><dt className="font-medium">Correction automatique après échec de revue</dt><dd>{integration.auto_fix_on_gate_failure ? "Activée" : "Désactivée"}</dd></div>
-        <div><dt className="font-medium">Pool de financement</dt><dd>{integration.pool ? "Bloc déclaré sur cette installation" : "Aucun bloc déclaré à ce niveau"}</dd></div>
+        <div><dt className="font-medium">Labels that pause automations</dt><dd>{integration.hold_labels?.join(", ") || "None declared"}</dd></div>
+        <div><dt className="font-medium">Issue label filter</dt><dd>{integration.label_allowlist?.join(", ") || "No restriction declared"}</dd></div>
+        <div><dt className="font-medium">Concurrency</dt><dd>{integration.overlap || "No override declared"}</dd></div>
+        <div><dt className="font-medium">Auto-fix after review failure</dt><dd>{integration.auto_fix_on_gate_failure ? "Enabled" : "Disabled"}</dd></div>
+        <div><dt className="font-medium">Funding pool</dt><dd>{integration.pool ? "Declared on this installation" : "No block declared at this level"}</dd></div>
       </dl>
-      <p className="text-xs text-fg-muted">Cet inventaire décrit ce qui est enregistré ici ; le routage final dépend aussi des politiques parentes, du bot et du contexte de lancement.</p>
+      <p className="text-xs text-fg-muted">These are stored declarations. Effective routing also depends on parent policies, the bot and the launch context.</p>
     </SettingsDetails>
   </div>;
 }
@@ -46,30 +46,30 @@ function OverrideEditor({ teamID, integration, bot, canManage, onSaved }: {
   const save = async (value: unknown, replace = false) => {
     if (!canManage) return;
     if (bot ? !value || typeof value !== "object" || Array.isArray(value) : !stringMap(value)) {
-      setFeedback(bot ? "Un objet est requis ; labels: null rétablit les labels du manifeste." : "Un objet de chaînes est requis. {} retire toutes les surcharges de variables de cette installation."); return;
+      setFeedback(bot ? "An object is required; labels: null restores manifest labels." : "A string-valued object is required. {} removes all variable overrides from this installation."); return;
     }
     setBusy(true); setFeedback(null); setReplacement(null);
     try {
       const result = bot
         ? await updateForgeBotTrigger(teamID, integration.id, bot, value as ForgeBotTrigger)
         : await updateForgeRepoBots(teamID, integration.id, undefined, undefined, value as Record<string, string>, undefined, replace || undefined);
-      setFeedback(result.pending_approval ? "Modification en attente d’approbation de l’organisation ; elle n’est pas encore appliquée." : `Modification appliquée.${result.warnings?.length ? ` ${result.warnings.join(" · ")}` : ""}`);
+      setFeedback(result.pending_approval ? "Change awaiting organization approval; it has not been applied yet." : `Change applied.${result.warnings?.length ? ` ${result.warnings.join(" · ")}` : ""}`);
       await onSaved();
       void qc.invalidateQueries({ queryKey: ["bot-wiring", teamID] });
       void qc.invalidateQueries({ queryKey: ["wiring-audit", teamID] });
     } catch (e) {
       const refusal = launchVarsRefusalOf(e);
       if (!bot && refusal) {
-        setFeedback(refusal.kind === "retry" ? "Échec temporaire : réessayez la même demande." : `Remplacement refusé : ${refusal.keys.join(", ") || "les valeurs enregistrées ont changé"}. Vérifiez les surcharges avant de réessayer.`);
+        setFeedback(refusal.kind === "retry" ? "Temporary failure: retry the same request." : `Replacement refused: ${refusal.keys.join(", ") || "stored values have changed"}. Check the overrides before retrying.`);
         setReplacement({ vars: value as Record<string, string>, refusal });
       } else setFeedback(errorMessage(e));
     } finally { setBusy(false); }
   };
-  return <SettingsDetails title={bot ? `Déclenchement des issues · ${bot}` : "Variables de lancement partagées"} description={bot ? "Surcharges propres à ce bot sur ce dépôt" : `${Object.keys(integration.launch_vars ?? {}).length} surcharge(s) · tous les bots de cette installation`} feedback={feedback}>
+  return <SettingsDetails title={bot ? `Issue triggers · ${bot}` : "Shared launch variables"} description={bot ? "Overrides for this bot on this repository" : `${Object.keys(integration.launch_vars ?? {}).length} override(s) · all bots on this installation`} feedback={feedback}>
     {feedback && <InlineBanner tone="info" layout="inline"><span role="status">{feedback}</span></InlineBanner>}
-    <RoutingPolicyEditor heading={bot ? "Surcharges du déclenchement d’issues" : "Variables partagées"}
+    <RoutingPolicyEditor heading={bot ? "Issue trigger overrides" : "Shared variables"}
       scopeLabel={bot ? `${bot} · ${integration.repo_full_name}` : `${integration.repo_full_name} · ${integration.bot_ids.length} bots`}
-      description={bot ? "Ces réglages concernent uniquement la voie issues de ce bot sur cette installation, pas ses revues de pull requests. labels: null hérite du manifeste ; [] accepte tout label. launch_vars surcharge les variables partagées pour cette voie. L’objet remplace uniquement l’entrée de ce bot." : "Cet objet remplace toutes les variables déclarées sur cette installation, pour ses webhooks et planifications. Les autres dépôts ne sont pas modifiés. Retirer une clé retire sa surcharge à ce niveau ; cela ne fixe pas une valeur par défaut."}
+      description={bot ? "These settings affect this bot’s issue triggers on this installation. Pull request reviews are separate. labels: null inherits the manifest; [] accepts every label. launch_vars overrides shared variables for issue triggers. This object replaces only this bot’s entry." : "This object replaces all variables declared on this installation, for its webhooks and schedules. Other repositories are unchanged. Removing a key removes its override at this level; it does not set a default value."}
       storedPolicy={saved} canManage={canManage} busy={busy} saveError={null} onSave={(v) => void save(v)} />
     {replacement && <LaunchVarsRefusalBanner
       refusal={replacement.refusal} pins={integration.launch_vars ?? {}} busy={busy}

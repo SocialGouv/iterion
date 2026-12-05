@@ -72,30 +72,30 @@ async function openForm(connector: string) {
       <ConnectionsTab teamID="t1" canManage />
     </QueryClientProvider>,
   );
-  fireEvent.click(await screen.findByRole("button", { name: "Ajouter une connexion" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Add connection" }));
   await waitFor(() => expect(listTeamSources).toHaveBeenCalledWith("t1"));
   await waitFor(() =>
-    expect((screen.getByLabelText("Connecteur") as HTMLSelectElement).disabled).toBe(false),
+    expect((screen.getByLabelText("Connector") as HTMLSelectElement).disabled).toBe(false),
   );
-  fireEvent.change(screen.getByLabelText("Connecteur"), { target: { value: connector } });
+  fireEvent.change(screen.getByLabelText("Connector"), { target: { value: connector } });
 }
 
 function submit() {
-  fireEvent.click(screen.getByRole("button", { name: "Connecter" }));
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
 }
 
 describe("ConnectionsTab — the credential follows the scheme's kind", () => {
   it("asks no credential for a scheme of kind none, and sends none", async () => {
     await openForm("feed");
-    const scheme = (await screen.findByLabelText(/Méthode d'authentification/)) as HTMLSelectElement;
+    const scheme = (await screen.findByLabelText(/Authentication method/)) as HTMLSelectElement;
     expect(scheme.tagName).toBe("SELECT");
     // Two schemes: no credential field until one is chosen.
-    expect(screen.queryByLabelText("Jeton d'accès")).toBeNull();
+    expect(screen.queryByLabelText("Access token")).toBeNull();
     fireEvent.change(scheme, { target: { value: "none" } });
-    expect(screen.queryByLabelText("Jeton d'accès")).toBeNull();
-    expect(screen.queryByLabelText("Nom d'utilisateur")).toBeNull();
-    expect(screen.queryByLabelText("Mot de passe")).toBeNull();
-    expect(screen.getByText(/ne présente aucun secret/)).toBeTruthy();
+    expect(screen.queryByLabelText("Access token")).toBeNull();
+    expect(screen.queryByLabelText("Username")).toBeNull();
+    expect(screen.queryByLabelText("Password")).toBeNull();
+    expect(screen.getByText(/requires no credentials/)).toBeTruthy();
     submit();
     await waitFor(() => expect(createConnection).toHaveBeenCalled());
     const body = createConnection.mock.calls[0]?.[1] as Record<string, unknown>;
@@ -107,10 +107,10 @@ describe("ConnectionsTab — the credential follows the scheme's kind", () => {
 
   it("asks a username and a password for HTTP basic, and sends no token", async () => {
     await openForm("feed");
-    fireEvent.change(await screen.findByLabelText(/Méthode d'authentification/), { target: { value: "basic" } });
-    expect(screen.queryByLabelText("Jeton d'accès")).toBeNull();
-    fireEvent.change(screen.getByLabelText("Nom d'utilisateur"), { target: { value: "reader" } });
-    fireEvent.change(screen.getByLabelText("Mot de passe"), { target: { value: "s3cret-pass" } });
+    fireEvent.change(await screen.findByLabelText(/Authentication method/), { target: { value: "basic" } });
+    expect(screen.queryByLabelText("Access token")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Username"), { target: { value: "reader" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "s3cret-pass" } });
     submit();
     await waitFor(() => expect(createConnection).toHaveBeenCalled());
     const body = createConnection.mock.calls[0]?.[1] as Record<string, unknown>;
@@ -121,9 +121,9 @@ describe("ConnectionsTab — the credential follows the scheme's kind", () => {
   it("asks the token for a token-shaped scheme, and sends no username or password", async () => {
     await openForm("tracker");
     // One declared scheme: it is the one, no choice to make.
-    expect(((await screen.findByLabelText(/Méthode d'authentification/)) as HTMLSelectElement).value).toBe("bearer");
-    expect(screen.queryByLabelText("Nom d'utilisateur")).toBeNull();
-    fireEvent.change(screen.getByLabelText("Jeton d'accès"), { target: { value: "tok-123456" } });
+    expect(((await screen.findByLabelText(/Authentication method/)) as HTMLSelectElement).value).toBe("bearer");
+    expect(screen.queryByLabelText("Username")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Access token"), { target: { value: "tok-123456" } });
     submit();
     await waitFor(() => expect(createConnection).toHaveBeenCalled());
     const body = createConnection.mock.calls[0]?.[1] as Record<string, unknown>;
@@ -139,15 +139,15 @@ describe("ConnectionsTab — the credential follows the scheme's kind", () => {
       { ...FEED, id: "planet", auth: [{ id: "public", kind: "none" }] },
     ]);
     await openForm("planet");
-    await screen.findByText(/ne présente aucun secret/);
-    expect(screen.queryByLabelText("Jeton d'accès")).toBeNull();
+    await screen.findByText(/requires no credentials/);
+    expect(screen.queryByLabelText("Access token")).toBeNull();
   });
 
   it("asks for action and trigger when the package declares a polled trigger", async () => {
     await openForm("feed");
-    await screen.findByText(/accordez donc action et trigger/);
+    await screen.findByText(/grant both action and trigger/);
     fireEvent.click(screen.getByLabelText("trigger"));
-    expect(screen.queryByText(/accordez donc action et trigger/)).toBeNull();
+    expect(screen.queryByText(/grant both action and trigger/)).toBeNull();
   });
 });
 
@@ -173,9 +173,9 @@ function renderAt(search: string) {
 
 async function connectorSelect() {
   await waitFor(() =>
-    expect((screen.getByLabelText("Connecteur") as HTMLSelectElement).disabled).toBe(false),
+    expect((screen.getByLabelText("Connector") as HTMLSelectElement).disabled).toBe(false),
   );
-  return screen.getByLabelText("Connecteur") as HTMLSelectElement;
+  return screen.getByLabelText("Connector") as HTMLSelectElement;
 }
 
 describe("ConnectionsTab — reached from the plug wizard", () => {
@@ -190,12 +190,12 @@ describe("ConnectionsTab — reached from the plug wizard", () => {
     expect(Array.from(select.options).map((o) => o.textContent)).toEqual([
       "Feed (feed)",
       "Tracker (tracker)",
-      "Autre connecteur, par identifiant…",
+      "Other connector, by ID…",
     ]);
-    expect(screen.getByRole("link", { name: /Revenir au branchement/ }).getAttribute("href")).toBe(
+    expect(screen.getByRole("link", { name: /Back to source setup/ }).getAttribute("href")).toBe(
       `/studio${WIZARD}`,
     );
-    fireEvent.change(screen.getByLabelText(/Méthode d'authentification/), {
+    fireEvent.change(screen.getByLabelText(/Authentication method/), {
       target: { value: "none" },
     });
     submit();
@@ -214,23 +214,23 @@ describe("ConnectionsTab — reached from the plug wizard", () => {
       `tab=connectors&connector=feed&returnTo=${encodeURIComponent(target)}`,
     );
     await connectorSelect();
-    expect(screen.queryByRole("link", { name: /Revenir/ })).toBeNull();
-    fireEvent.change(screen.getByLabelText(/Méthode d'authentification/), {
+    expect(screen.queryByRole("link", { name: /Back/ })).toBeNull();
+    fireEvent.change(screen.getByLabelText(/Authentication method/), {
       target: { value: "none" },
     });
     submit();
     await waitFor(() => expect(createConnection).toHaveBeenCalled());
     // Created, the form closes, and the location stays where it was.
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Connecter" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Connect" })).toBeNull());
     expect(history).toEqual([path]);
   });
 
   it("starts on no connector when none is requested, and holds the submit until one is picked", async () => {
     renderAt("tab=connectors");
-    fireEvent.click(await screen.findByRole("button", { name: "Ajouter une connexion" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add connection" }));
     const select = await connectorSelect();
     expect(select.value).toBe("");
-    expect((screen.getByRole("button", { name: "Connecter" }) as HTMLButtonElement).disabled).toBe(
+    expect((screen.getByRole("button", { name: "Connect" }) as HTMLButtonElement).disabled).toBe(
       true,
     );
   });
@@ -238,10 +238,10 @@ describe("ConnectionsTab — reached from the plug wizard", () => {
   it("takes a connector the catalogue does not list by its id", async () => {
     renderAt("tab=connectors&connector=outbound");
     const select = await connectorSelect();
-    expect(select.selectedOptions[0]?.textContent).toBe("Autre connecteur, par identifiant…");
-    const id = screen.getByLabelText("Identifiant du connecteur") as HTMLInputElement;
+    expect(select.selectedOptions[0]?.textContent).toBe("Other connector, by ID…");
+    const id = screen.getByLabelText("Connector ID") as HTMLInputElement;
     expect(id.value).toBe("outbound");
-    fireEvent.change(screen.getByLabelText("Jeton d'accès"), { target: { value: "tok-123456" } });
+    fireEvent.change(screen.getByLabelText("Access token"), { target: { value: "tok-123456" } });
     submit();
     await waitFor(() => expect(createConnection).toHaveBeenCalled());
     expect(createConnection.mock.calls[0]?.[1]).toMatchObject({ connector: "outbound" });
@@ -250,29 +250,29 @@ describe("ConnectionsTab — reached from the plug wizard", () => {
   it("keeps the id field of a connector the catalogue does not list while it is retyped", async () => {
     renderAt("tab=connectors&connector=outbound");
     const select = await connectorSelect();
-    const id = () => screen.getByLabelText("Identifiant du connecteur") as HTMLInputElement;
+    const id = () => screen.getByLabelText("Connector ID") as HTMLInputElement;
     expect(id().value).toBe("outbound");
     // Cleared, then typed through a catalogue id on the way to a longer one:
     // the field stays under the cursor and the select stays on « Autre ».
     for (const value of ["", "feed", "feedback"]) {
       fireEvent.change(id(), { target: { value } });
       expect(id().value).toBe(value);
-      expect(select.selectedOptions[0]?.textContent).toBe("Autre connecteur, par identifiant…");
+      expect(select.selectedOptions[0]?.textContent).toBe("Other connector, by ID…");
     }
   });
 
   it("says the catalogue did not load, and takes the connector's id typed", async () => {
     listTeamSources.mockRejectedValue(new Error("catalogue down"));
     renderAt("tab=connectors&connector=feed");
-    await screen.findByText(/Le catalogue des connecteurs n'a pas pu être chargé \(catalogue down\)/);
-    const field = screen.getByLabelText("Connecteur") as HTMLInputElement;
+    await screen.findByText(/The connector catalog could not be loaded \(catalogue down\)/);
+    const field = screen.getByLabelText("Connector") as HTMLInputElement;
     expect(field.tagName).toBe("INPUT");
     expect(field.value).toBe("feed");
   });
 });
 
-describe("ConnectionsTab — worded in French", () => {
-  it("names the table's columns, the status and the actions in French", async () => {
+describe("ConnectionsTab — worded in English", () => {
+  it("names the table's columns, the status and the actions in English", async () => {
     listConnections.mockResolvedValue([
       {
         id: "conn-1",
@@ -288,26 +288,26 @@ describe("ConnectionsTab — worded in French", () => {
     await screen.findByText("main");
     expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
       "Alias",
-      "Connexion",
-      "État",
+      "Connection",
+      "Status",
       "",
     ]);
-    const details = screen.getByText("Détails de connexion").closest("details")!;
+    const details = screen.getByText("Connection details").closest("details")!;
     expect(details.open).toBe(false);
-    fireEvent.click(screen.getByText("Détails de connexion"));
+    fireEvent.click(screen.getByText("Connection details"));
     expect(details.open).toBe(true);
     expect(screen.getByText("action + trigger")).toBeTruthy();
-    expect(screen.getByText("révoquée")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Supprimer" })).toBeTruthy();
+    expect(screen.getByText("revoked")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Delete" })).toBeTruthy();
   });
 
-  it("labels the form's fields in French", async () => {
+  it("labels the form's fields in English", async () => {
     renderAt("tab=connectors&connector=tracker");
     await connectorSelect();
-    for (const label of ["Connecteur", "Alias", "URL de l'instance", "Nom affiché", "Jeton d'accès"]) {
+    for (const label of ["Connector", "Alias", "Instance URL", "Display name", "Access token"]) {
       expect(screen.getByLabelText(label)).toBeTruthy();
     }
-    expect(screen.getByLabelText("Alias").getAttribute("placeholder")).toBe("main (par défaut)");
-    expect(screen.getByText("Peut servir à")).toBeTruthy();
+    expect(screen.getByLabelText("Alias").getAttribute("placeholder")).toBe("main (default)");
+    expect(screen.getByText("Allowed uses")).toBeTruthy();
   });
 });

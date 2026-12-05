@@ -11,10 +11,10 @@ let client:QueryClient;
 beforeEach(()=>{vi.resetAllMocks();client=new QueryClient({defaultOptions:{queries:{retry:false,gcTime:0}}});});
 afterEach(()=>{cleanup();client.clear();});
 function wrap(p=props){return <QueryClientProvider client={client}><ResourceAudit {...p}/></QueryClientProvider>;}
-async function open(){const summary=screen.getByText('Audit de cette ressource');fireEvent.click(summary);fireEvent(summary.closest('details')!,new Event('toggle')); }
+async function open(){const summary=screen.getByText('Resource audit');fireEvent.click(summary);fireEvent(summary.closest('details')!,new Event('toggle')); }
 it('does not request for readonly and closed viewers',async()=>{
  const view=render(wrap({...props,canManage:false}));await open();
- expect(mocks.list).not.toHaveBeenCalled();expect(screen.getByText('Réservé aux administrateurs de l’équipe.')).toBeTruthy();
+ expect(mocks.list).not.toHaveBeenCalled();expect(screen.getByText('Available to team administrators.')).toBeTruthy();
  view.unmount();render(wrap());expect(mocks.list).not.toHaveBeenCalled();
 });
 it('filters server side, follows offsets, and never renders meta',async()=>{
@@ -22,9 +22,9 @@ it('filters server side, follows offsets, and never renders meta',async()=>{
  const {container}=render(wrap());await open();await screen.findByText('changed-0');
  expect(mocks.list).toHaveBeenNthCalledWith(1,'team-a',{target:'forge_integration',target_id:'resource-a',offset:0,limit:25});
  expect(container.textContent).not.toContain('NEVER_RENDER');
- fireEvent.click(screen.getByRole('button',{name:'Charger la suite'}));await screen.findByText('changed-last');
+ fireEvent.click(screen.getByRole('button',{name:'Load more'}));await screen.findByText('changed-last');
  expect(mocks.list).toHaveBeenNthCalledWith(2,'team-a',{target:'forge_integration',target_id:'resource-a',offset:25,limit:25});
- expect(screen.queryByRole('button',{name:'Charger la suite'})).toBeNull();
+ expect(screen.queryByRole('button',{name:'Load more'})).toBeNull();
 });
 it('late A page cannot appear under team or resource B',async()=>{
  let resolveA!: (value: {events: ReturnType<typeof row>[]; next_offset: number}) => void; mocks.list.mockImplementation((team:string)=>team==='team-a'?new Promise(r=>resolveA=r):Promise.resolve({events:[{...row('b'),tenant_id:'team-b',target:'webhook',target_id:'resource-b'}],next_offset:1}));
@@ -36,16 +36,16 @@ it('late A page cannot appear under team or resource B',async()=>{
 });
 it('request failure does not masquerade as an empty history',async()=>{
  mocks.list.mockRejectedValue(new Error('Fixture unavailable'));
- render(wrap());await open();await screen.findByText('Impossible de charger l’audit de cette ressource.');
- expect(screen.queryByText('Aucune opération enregistrée dans le journal disponible.')).toBeNull();
- expect(screen.getByText('Indisponible')).toBeTruthy();
+ render(wrap());await open();await screen.findByText('Could not load this resource’s audit.');
+ expect(screen.queryByText('No operations recorded in the available log.')).toBeNull();
+ expect(screen.getByText('Unavailable')).toBeTruthy();
 });
 
 for(const mismatch of [{target:'webhook'},{target_id:'other'},{tenant_id:'other-team'}])it('refuses an unscoped page '+JSON.stringify(mismatch),async()=>{
  mocks.list.mockResolvedValue({events:[{...row('mismatch'),...mismatch}],next_offset:1});
- render(wrap());await open();await screen.findByText('Impossible de charger l’audit de cette ressource.');
+ render(wrap());await open();await screen.findByText('Could not load this resource’s audit.');
  expect(screen.queryByText('changed-mismatch')).toBeNull();
- expect(screen.queryByText('Aucune opération enregistrée dans le journal disponible.')).toBeNull();
+ expect(screen.queryByText('No operations recorded in the available log.')).toBeNull();
 });
 for(const change of [{teamID:'team-b'},{target:'webhook'},{targetID:'resource-b'}])it('isolates one changed axis '+JSON.stringify(change),async()=>{
  let resolveA!: (value: {events: ReturnType<typeof row>[]; next_offset: number}) => void; const next={...props,...change};
@@ -61,5 +61,5 @@ it('hides late results when management permission is withdrawn',async()=>{
  view.rerender(wrap({...props,canManage:false}));
  await act(async()=>resolve({events:[row('forbidden')],next_offset:1}));
  expect(screen.queryByText('changed-forbidden')).toBeNull();
- expect(screen.getByText('Réservé aux administrateurs de l’équipe.')).toBeTruthy();
+ expect(screen.getByText('Available to team administrators.')).toBeTruthy();
 });

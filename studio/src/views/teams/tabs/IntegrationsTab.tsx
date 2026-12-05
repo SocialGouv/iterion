@@ -2,11 +2,11 @@ import { errorMessage } from "@/lib/errorHints";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useSearch } from "wouter";
-import { repoDetailPath } from "@/views/RepoDetail/repoKey";
 import { ChevronRight } from "lucide-react";
 
 import { FeatureUnavailableError } from "@/api/client";
 import {
+  forgeTeamRepoKey,
   listForgeConnections,
   listForgeIntegrations,
   listForgeOAuthApps,
@@ -14,6 +14,8 @@ import {
 import { listTeamProvisionApprovals } from "@/api/orgGovernance";
 import { InlineBanner } from "@/components/ui/InlineBanner";
 import { Button } from "@/components/ui/Button";
+import { SettingsDetails } from "@/components/shared/SettingsDetails";
+import { installationHref } from "@/views/botWiring/model";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { useConfirm } from "@/hooks/useConfirm";
 import { isRepoCapable } from "@/lib/triggers";
@@ -28,9 +30,13 @@ import SchedulesSection from "./integrations/SchedulesSection";
 export default function IntegrationsTab({
   teamID,
   canManage,
+  repoKey,
+  repositoryScopeAvailable = true,
 }: {
   teamID: string;
   canManage: boolean;
+  repoKey?: string;
+  repositoryScopeAvailable?: boolean;
 }) {
   const queryClient = useQueryClient();
   // Mutations in the child sections report through setActionErr; load
@@ -63,6 +69,7 @@ export default function IntegrationsTab({
   const pendingApprovals = pendingApprovalsQuery.data ?? [];
   const connections = connectionsQuery.data ?? [];
   const integrations = integrationsQuery.data ?? [];
+  const visibleIntegrations = integrations.filter((i) => !repoKey || forgeTeamRepoKey(i) === repoKey);
   const oauthApps = oauthAppsQuery.data ?? [];
   const fetching =
     connectionsQuery.isFetching || integrationsQuery.isFetching || oauthAppsQuery.isFetching;
@@ -126,6 +133,7 @@ export default function IntegrationsTab({
     setActionErr(null);
     void queryClient.invalidateQueries({ queryKey: ["forge-connections", teamID] });
     void queryClient.invalidateQueries({ queryKey: ["forge-integrations", teamID] });
+    void queryClient.invalidateQueries({ queryKey: ["team-forge-repos", teamID] });
     void queryClient.invalidateQueries({ queryKey: ["forge-oauth-apps", teamID] });
     void queryClient.invalidateQueries({ queryKey: ["team-provision-approvals", teamID] });
   };
@@ -193,7 +201,7 @@ export default function IntegrationsTab({
 
       {/* Repo-centric summary first: repositories are the operator's
           mental model; connections are plumbing one section below. */}
-      <div>
+      {repositoryScopeAvailable && <div>
         <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
           <h3 className="font-medium">Repositories</h3>
           {canManage && (
@@ -206,9 +214,9 @@ export default function IntegrationsTab({
           Each connected repo carries its enabled bots — webhook, token and schedules are
           provisioned automatically.
         </p>
-        {integrations.length === 0 ? (
+        {integrationsQuery.isPending ? <p className="text-sm text-fg-muted">Loading repositories…</p> : integrationsQuery.isError ? null : visibleIntegrations.length === 0 ? (
           <EmptyState
-            title="No repository connected yet"
+            title={repoKey ? "No installation for this repository" : "No repository connected yet"}
             message="The guided flow connects your forge account and enables bots on a repo in one pass."
             action={
               canManage ? (
@@ -220,16 +228,16 @@ export default function IntegrationsTab({
           />
         ) : (
           <ul className="divide-y divide-border-subtle border-y border-border-subtle">
-            {integrations.map((i) => {
+            {visibleIntegrations.map((i) => {
               const conn = connections.find((c) => c.id === i.connection_id);
               return (
                 <li key={i.id} className="flex flex-wrap items-center gap-3 px-1 py-4">
-                  <Link href={repoDetailPath(i)} aria-label={`Settings for ${i.repo_full_name}`} className="min-w-0 flex-1 break-all text-sm font-medium text-accent-text underline">
+                  <Link href={installationHref(i)} aria-label={`Settings for ${i.repo_full_name}`} className="min-w-0 flex-1 break-all text-sm font-medium text-accent-text underline">
                     {i.repo_full_name}
                   </Link>
                   <span className="text-caption text-fg-muted">
-                    {i.bot_ids.length > 0
-                      ? i.bot_ids.map((id) => allBots?.find((b) => b.name === id)?.display_name || id).join(", ")
+                    {(i.bot_ids ?? []).length > 0
+                      ? (i.bot_ids ?? []).map((id) => allBots?.find((b) => b.name === id)?.display_name || id).join(", ")
                       : "no bots"}
                   </span>
                   <span className="rounded bg-surface-2 px-1.5 py-0.5 text-caption text-fg-muted">
@@ -243,16 +251,13 @@ export default function IntegrationsTab({
             })}
           </ul>
         )}
-      </div>
+      </div>}
 
-      <SchedulesSection teamID={teamID} canManage={canManage} />
+      {repositoryScopeAvailable && <SchedulesSection teamID={teamID} canManage={canManage} installationIDs={repoKey ? visibleIntegrations.map((i) => i.id) : undefined} />}
 
-      <div>
-        <h3 className="font-medium mb-1">Connected accounts</h3>
+      <SettingsDetails title="Connected accounts" description={`${connections.length} connections · team-wide settings`} defaultOpen={oauthReturn}>
         <p className="text-xs text-fg-muted mb-3">
-          The forge accounts behind those repositories. Connect once, then enable bots per
-          repository — iterion creates the webhook on the forge and wires the bot's token
-          for you.
+          These accounts can serve several repositories. Account actions affect the whole connection, regardless of the repository selected above.
         </p>
         {connections.length === 0 ? (
           <EmptyState
@@ -271,6 +276,7 @@ export default function IntegrationsTab({
             {connections.map((c) => (
               <ConnectionCard
                 key={c.id}
+                compact
                 teamID={teamID}
                 conn={c}
                 // The RAW answer, not `?? []`: undefined means the team's
@@ -293,7 +299,7 @@ export default function IntegrationsTab({
             ))}
           </div>
         )}
-      </div>
+      </SettingsDetails>
 
       <div id="connect-forge-form">
         <button

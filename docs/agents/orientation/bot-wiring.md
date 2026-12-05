@@ -1,10 +1,31 @@
 # Bot wiring — installations, scopes and resource audit
 
-Studio **Integrations → Branchements** (`tab=wiring`) reads the existing
+Studio **Integrations → Bot wiring** (`tab=wiring`) reads the existing
 forge integrations, schedules, inbound webhooks and trigger subscriptions.
 The repository and bot groupings link to the same `/repos/:key` page, with
 `installation` and optional `bot` query parameters. Bot Home links to the
 bot-filtered inventory. No second wiring store or execution resolver is added.
+
+## Repository-first navigation and search
+
+Ordinary Integrations visits start at Bot wiring. The repository selector in
+Bot wiring and Repositories uses the same per-user/team context as the sidebar;
+"All repositories" restores the overview. Filtering uses connection + full
+repository name, never a basename or provider alone. Linked schedules and
+webhooks use installation/webhook IDs; subscriptions with only a repo name
+remain in the explicit team overview. Account settings remain team-wide and
+collapsed, with per-connection counts instead of a second prominent repo list.
+OAuth/App returns and the manual setup anchor keep their accounts destination.
+An initial repository-inventory failure hides scoped lists, not team accounts
+or connection setup. A failed background refresh keeps the last known scope
+with an explicit warning and preserves mounted forms and their drafts.
+The interface labels and messages are English.
+
+Bots and Marketplace share `catalogSearch`: exact title/name, prefix, substring,
+then description/tags. Search results are flat so category or team/catalog
+buckets cannot override relevance. Marketplace fetches the complete permitted
+matching list before ranking; explicit Popular, Recent and Name sorts remain
+available. Without a search, existing browse groupings remain.
 
 ## Identity and scope
 

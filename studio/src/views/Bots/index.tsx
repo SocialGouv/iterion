@@ -1,3 +1,4 @@
+import { rankCatalog, titleRelevance } from "@/lib/catalogSearch";
 import { ClampText } from "@/components/ui/ClampText";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { attachReferenceById } from "@/lib/chatDock/attachToAssistant";
@@ -271,12 +272,10 @@ export default function BotsView() {
   const rows = useMemo(() => {
     const all = bots ?? [];
     const q = query.trim().toLowerCase();
-    return all.filter((b) => {
+    return rankCatalog(all.filter((b) => {
       if (
         q &&
-        ![b.name, b.display_name ?? "", b.description ?? ""].some((s) =>
-          s.toLowerCase().includes(q),
-        )
+        titleRelevance(b, q) === 0
       ) {
         return false;
       }
@@ -297,7 +296,7 @@ export default function BotsView() {
       // Tags narrow (AND): a bot must carry every active tag.
       if (activeTags.some((t) => !(b.tags ?? []).includes(t))) return false;
       return true;
-    });
+    }), q);
   }, [bots, query, activeCategory, activeTags]);
 
   const groups = useMemo(() => groupBotsByCategory(rows), [rows]);
@@ -462,7 +461,16 @@ export default function BotsView() {
           />
         )
       ) : (
-        hub ? (
+        query.trim() ? (
+          <section aria-label="Search results" className="space-y-3">
+            <h2 className="text-sm font-medium">Search results · title matches first</h2>
+            <ul className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(260px,1fr))]">
+              {rows.map((b) => <BotCard key={b.name} bot={b} triggerCount={triggerCounts?.[b.name] ?? 0}
+                chip={hub ? setupChipFor(summary, b.name, b.origin === "tenant") : null}
+                onOpen={() => setLocation(`/bots/${encodeURIComponent(b.name)}`)} />)}
+            </ul>
+          </section>
+        ) : hub ? (
           <>
             {(
               [
