@@ -1,12 +1,12 @@
-import { botSetupKey, getBotSetup, invalidateBotSetup } from "@/api/botSetup";
+import { botSetupKey, getBotSetup } from "@/api/botSetup";
 import { useAuth } from "@/auth/AuthContext";
-import BotSecretSources from "./BotSecretSources";
+import BotSecretSources from "@/components/shared/BotSecretSources";
 
 import { errorMessage } from "@/lib/errorHints";
 import { formatDateTime } from "@/lib/format";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
 import { InlineBanner } from "@/components/ui/InlineBanner";
 
 import {
@@ -14,6 +14,8 @@ import {
   effectiveKind,
   type BindingKind,
   type BotSecretBinding,
+  botSecretsHref,
+  invalidateBotSecretViews,
   createBinding,
   deleteBinding,
   listBindings,
@@ -41,19 +43,26 @@ interface Props {
 export default function BindingsTab(props: Props) {
   const { user } = useAuth();
   const callerID = user?.id ?? "anonymous";
-  return <TeamBindingsTab key={`${props.teamID}:${callerID}`} {...props} callerID={callerID} />;
+  const firstBot = useBotsStore((s) => s.bots?.[0]?.name ?? "");
+  const selectedBot = new URLSearchParams(useSearch()).get("bot") ?? firstBot;
+  return <TeamBindingsTab key={`${props.teamID}:${callerID}:${selectedBot}`} {...props} callerID={callerID} />;
 }
 
-function TeamBindingsTab({ teamID, canManage, callerID }: Props & { callerID: string }) {
+function TeamBindingsTab({ teamID, canManage: canManageTeam, callerID }: Props & { callerID: string }) {
   // Bots come from the shared catalog cache so a manifest edit elsewhere
-  // re-renders the picker. We default `activeBot` to the first entry the
-  // first time the catalog resolves.
+  // re-renders the picker. Without a deep link the first entry is selected;
+  // the wrapper remounts if that default changes, closing any stale dialog.
   const bots = useBotsStore((s) => s.bots) ?? [];
   const botsLoading = useBotsStore((s) => s.loading);
   const botsError = useBotsStore((s) => s.error);
   const fetchBots = useBotsStore((s) => s.fetch);
   const queryClient = useQueryClient();
-  const [activeBot, setActiveBot] = useState<string>("");
+  const search = useSearch();
+  const selectedBot = new URLSearchParams(search).get("bot");
+  // URL selection wins, including an unknown name: never silently switch a
+  // deep link to the first bot and then mutate the wrong one.
+  const activeBot = selectedBot === null ? (bots[0]?.name ?? "") : selectedBot;
+  const canManage = canManageTeam && bots.some((bot) => bot.name === activeBot);
   // Mutation failures report through setActionErr; load failures surface
   // from the bindings query. One banner shows whichever is current.
   const [actionErr, setActionErr] = useState<string | null>(null);
@@ -67,15 +76,9 @@ function TeamBindingsTab({ teamID, canManage, callerID }: Props & { callerID: st
     void fetchBots();
   }, [fetchBots]);
 
-  // Pick the first bot once the catalog resolves. Guarded against a
-  // user-set value so we don't clobber a manual pick on later re-renders.
-  useEffect(() => {
-    if (bots.length > 0 && activeBot === "") setActiveBot(bots[0]!.name);
-  }, [bots, activeBot]);
-
   // Personal secrets are shown by the setup view, never offered as a team binding.
   const secretsQuery = useQuery({
-    queryKey: ["team-secrets", teamID],
+    queryKey: ["team-secrets", teamID, callerID],
     queryFn: () => listTeamSecrets(teamID),
   });
   const secrets = (secretsQuery.data ?? []).filter((s) => !s.scope_user_id);
@@ -104,9 +107,7 @@ function TeamBindingsTab({ teamID, canManage, callerID }: Props & { callerID: st
 
   const reload = () => {
     setActionErr(null);
-    void queryClient.invalidateQueries({ queryKey: ["bot-bindings", teamID] });
-    void queryClient.invalidateQueries({ queryKey: ["bot-secret-bindings", teamID, activeBot] });
-    invalidateBotSetup(queryClient, teamID, activeBot);
+    invalidateBotSecretViews(queryClient, teamID, activeBot);
   };
 
   const doDelete = async () => {
@@ -125,6 +126,7 @@ function TeamBindingsTab({ teamID, canManage, callerID }: Props & { callerID: st
 
   return (
     <div className="space-y-4">
+      {selectedBot && !botsLoading && !bots.some((bot) => bot.name === selectedBot) && <InlineBanner tone="warning" layout="inline">This bot is not in the current catalog. Pick a bot to manage its bindings.</InlineBanner>}
       {unavailable && <InlineBanner tone="warning" layout="inline">Explicit bindings are not enabled on this server. Inherited sources can still be inspected.</InlineBanner>}
       {botsError && <InlineBanner tone="warning" layout="inline">The bot catalog could not be loaded.</InlineBanner>}
       {err && (
@@ -145,7 +147,7 @@ function TeamBindingsTab({ teamID, canManage, callerID }: Props & { callerID: st
             <button
               type="button"
               className="text-accent-text hover:underline"
-              onClick={() => navigate("/integrations?tab=secrets")}
+              onClick={() => navigate(`/integrations?tab=secrets&bot=${encodeURIComponent(activeBot)}`)}
             >
               Secrets
             </button>
@@ -159,7 +161,7 @@ function TeamBindingsTab({ teamID, canManage, callerID }: Props & { callerID: st
             onChange={(e) => {
               // A stale mutation error doesn't apply to the newly-picked bot.
               setActionErr(null);
-              setActiveBot(e.target.value);
+              navigate(botSecretsHref(e.target.value));
               setCreating(false);
               setEditing(null);
               setDeleting(null);
@@ -169,6 +171,7 @@ function TeamBindingsTab({ teamID, canManage, callerID }: Props & { callerID: st
             <option value="" disabled>
               — select a bot —
             </option>
+            {selectedBot && !bots.some((b) => b.name === selectedBot) && <option value={selectedBot}>{selectedBot} (not in catalog)</option>}
             {bots.map((b) => (
               <option key={b.name} value={b.name}>
                 {b.display_name ? `${b.display_name} (${b.name})` : b.name}

@@ -6,12 +6,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 
-import { effectiveKind, listBindings, type BotSecretBinding } from "@/api/botBindings";
+import { botSecretsHref, effectiveKind, listBindings, type BotSecretBinding } from "@/api/botBindings";
 import { FeatureUnavailableError } from "@/api/client";
 import { useAuth } from "@/auth/AuthContext";
 import { Badge, Card, InlineBanner, Spinner } from "@/components/ui";
 import { errorMessage } from "@/lib/errorHints";
 
+import BotSecretSources from "@/components/shared/BotSecretSources";
+import { useBotSetup } from "./setup/useBotSetup";
 import SectionTitle from "./SectionTitle";
 
 export default function SecretBindingsCard({ botName }: { botName: string }) {
@@ -22,6 +24,7 @@ export default function SecretBindingsCard({ botName }: { botName: string }) {
     queryFn: () => listBindings(teamID ?? "", botName),
     enabled: !!teamID,
   });
+  const setupQuery = useBotSetup(teamID ?? "", botName);
   const bindings = bindingsQuery.data ?? null;
   // No binding store wired (FeatureUnavailableError) stays silent.
   const err =
@@ -34,27 +37,29 @@ export default function SecretBindingsCard({ botName }: { botName: string }) {
   return (
     <Card>
       <div className="flex items-center justify-between">
-        <SectionTitle flush>Bindings</SectionTitle>
+        <SectionTitle flush>Secrets & context</SectionTitle>
         <Link
-          href="/integrations?tab=bindings"
+          href={botSecretsHref(botName)}
           className="text-caption text-accent-text hover:underline"
         >
           Manage →
         </Link>
       </div>
+      {setupQuery.data && <BotSecretSources step={setupQuery.data.secrets} bindings={bindings ?? []} canManage={false} onBind={() => {}} onEdit={() => {}} />}
+      {setupQuery.isError && <InlineBanner tone="warning">Secret origins could not be loaded.</InlineBanner>}
+      <details className="mt-3"><summary className="cursor-pointer text-xs">Explicit bindings and context documents</summary>
       {err && (
         <InlineBanner tone="danger" title="Couldn't load bindings">
           {err}
         </InlineBanner>
       )}
-      {bindings === null && !err ? (
+      {bindingsQuery.error instanceof FeatureUnavailableError ? <p className="text-xs text-fg-muted">Explicit bindings are not enabled.</p> : bindings === null && !err ? (
         <div className="flex items-center gap-2 py-2 text-sm text-fg-muted">
           <Spinner /> Loading bindings…
         </div>
       ) : (bindings ?? []).length === 0 && !err ? (
         <p className="py-1 text-xs text-fg-subtle">
-          Nothing bound to this bot — bind a secret or a context document from Integrations →
-          Bindings.
+          No explicit bindings. Inherited secrets are shown above.
         </p>
       ) : (
         <ul className="mt-1 space-y-1">
@@ -79,6 +84,7 @@ export default function SecretBindingsCard({ botName }: { botName: string }) {
           ))}
         </ul>
       )}
+      </details>
     </Card>
   );
 }

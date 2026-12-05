@@ -800,6 +800,21 @@ binding dialogs. **Advanced settings** retains explicit secret/context
 bindings, host restrictions and their existing permissions. Removing a binding
 does not delete its stored secret and may restore a same-name team fallback.
 
+The bot's setup step and its secrets/context card reuse that same presentation.
+Management links preserve the bot (`/integrations?tab=bindings&bot=<slug>`),
+including navigation back to Bot secrets from the stored-secret list. An
+unknown bot stays explicit and offers no mutation of another bot. The legacy
+`?bot=<slug>` / `tab=forges` link still opens the add-to-repository flow.
+
+**Integrations → Secrets** separates team records from personal records visible
+to the caller. Personal inventory errors are shown, not replaced with an empty
+list; this screen and the setup pickers also omit suffixes and fingerprints.
+Personal records cannot be selected as team bindings. Caller-scoped caches and
+form remounts keep account/team/bot changes from carrying over a previous
+selection. Secret mutations invalidate setup coverage, catalog indicators and
+binding views together; deleting a stored secret may expose a fallback, and
+does not promise to erase a secret already supplied to an existing run.
+
 ## Layer 2 — TLS-inspection egress (default on for sandboxed runs)
 
 Layer 2 guards secrets; it is not an egress allowlist. A sandboxed run's

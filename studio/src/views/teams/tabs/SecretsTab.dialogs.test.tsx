@@ -18,7 +18,9 @@ vi.mock("@/api/secrets", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/api/secrets")>();
   return { ...actual, ...api };
 });
-vi.mock("wouter", () => ({ useLocation: () => ["/integrations", vi.fn()] }));
+vi.mock("wouter", () => ({ useSearch: () => "", useLocation: () => ["/integrations", vi.fn()] }));
+
+vi.mock("@/auth/AuthContext", () => ({ useAuth: () => ({ user: { id: "alice" } }) }));
 
 import SecretsTab from "./SecretsTab";
 

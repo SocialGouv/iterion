@@ -1,9 +1,11 @@
+import { useAuth } from "@/auth/AuthContext";
+import BotSecretSources from "@/components/shared/BotSecretSources";
 import { useState } from "react";
 import { Link } from "wouter";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { createBinding, deleteBinding, updateBinding } from "@/api/botBindings";
-import { type BotSetup, invalidateBotSetup } from "@/api/botSetup";
+import { botSecretsHref, invalidateBotSecretViews, listBindings, createBinding, deleteBinding, updateBinding } from "@/api/botBindings";
+import { type BotSetup } from "@/api/botSetup";
 import { createTeamSecret, isValidSecretName, listTeamSecrets } from "@/api/secrets";
 import { Badge, Button, Dialog, InlineBanner, Input } from "@/components/ui";
 import { Combobox } from "@/components/ui/Combobox";
@@ -15,17 +17,20 @@ import { useUIStore } from "@/store/ui";
  *  pick an existing one, or create it and bind it in one go. A binding whose
  *  secret the launch drops is rebound or unbound here; context bindings and
  *  allowed hosts live in the Bot secrets tab. */
-export default function SecretsStep({
-  setup,
-  teamID,
-  botName,
-  canManage,
-}: {
+interface SecretsStepProps {
   setup: BotSetup;
   teamID: string;
   botName: string;
   canManage: boolean;
-}) {
+}
+
+export default function SecretsStep(props: SecretsStepProps) {
+  const { user } = useAuth();
+  const callerID = user?.id ?? "anonymous";
+  return <ScopedSecretsStep key={`${props.teamID}:${props.botName}:${callerID}`} {...props} callerID={callerID} />;
+}
+
+function ScopedSecretsStep({ setup, teamID, botName, canManage, callerID }: SecretsStepProps & { callerID: string }) {
   const s = setup.secrets;
   const queryClient = useQueryClient();
   const addToast = useUIStore((st) => st.addToast);
@@ -34,17 +39,21 @@ export default function SecretsStep({
   const [busy, setBusy] = useState(false);
 
   const secretsQuery = useQuery({
-    queryKey: ["team-secrets", teamID],
+    queryKey: ["team-secrets", teamID, callerID],
     queryFn: () => listTeamSecrets(teamID),
     enabled:
       canManage &&
       (s.unbound.length > 0 || s.unbound_optional.length > 0 || s.dangling.length > 0),
   });
 
-  const refresh = () => {
-    invalidateBotSetup(queryClient, teamID, botName);
-    void queryClient.invalidateQueries({ queryKey: ["bot-secret-bindings", teamID, botName] });
-  };
+  const bindingsQuery = useQuery({
+    queryKey: ["bot-secret-bindings", teamID, botName],
+    queryFn: () => listBindings(teamID, botName),
+    enabled: canManage,
+  });
+  const contexts = new Set((bindingsQuery.data ?? []).filter((b) => b.kind === "context").map((b) => b.secret_name_for_workflow));
+  const teamSecrets = (secretsQuery.data ?? []).filter((secret) => !secret.scope_user_id);
+  const refresh = () => invalidateBotSecretViews(queryClient, teamID, botName);
 
   // A name that already has a dangling binding is rebound in place: a second
   // binding on the same name is refused by the server.
@@ -75,7 +84,7 @@ export default function SecretsStep({
   const unbind = async (name: string, bindingID: string) => {
     const ok = await confirm({
       title: `Unbind ${name}?`,
-      message: `${botName} stops receiving this secret on its next run. The team secret itself is kept.`,
+      message: `Remove the explicit binding for ${name}? The stored secret is kept. A same-name team secret or a launch override may still supply future runs.`,
       confirmLabel: "Unbind",
       confirmVariant: "danger",
     });
@@ -96,72 +105,41 @@ export default function SecretsStep({
   const tabLink = (
     <p className="text-caption text-fg-muted">
       Context bindings and allowed hosts are set in{" "}
-      <Link href="/integrations?tab=bindings" className="text-accent underline">
+      <Link href={botSecretsHref(botName)} className="text-accent underline">
         Bot secrets
       </Link>
       .
     </p>
   );
-  if (
-    s.required.length === 0 &&
-    s.optional.length === 0 &&
-    s.bound.length === 0 &&
-    s.dangling_bindings.length === 0
-  ) {
-    return (
-      <>
-        <p className="text-xs text-fg-muted">This bot declares no secret.</p>
-        {tabLink}
-      </>
-    );
-  }
-
-  return (
-    <>
-      {dialog}
-      {err && (
-        <InlineBanner tone="danger" layout="inline">
-          {err}
-        </InlineBanner>
-      )}
-      {secretsQuery.isError && (
-        <InlineBanner
-          tone="danger"
-          layout="inline"
-          title="Couldn't load the team's secrets"
-          action={
-            <Button variant="secondary" size="sm" onClick={() => void secretsQuery.refetch()}>
-              Retry
-            </Button>
-          }
-        >
-          {errorMessage(secretsQuery.error)}
-        </InlineBanner>
-      )}
+  const repairCount = new Set([...s.unbound, ...s.unbound_optional, ...s.dangling]).size;
+  const controls = (
       <ul className="space-y-1.5">
         {[
           ...s.unbound.map((name) => ({ name, optional: false })),
           ...s.unbound_optional.map((name) => ({ name, optional: true })),
-        ].map(({ name, optional }) => (
+        ].map(({ name, optional }) => contexts.has(name) ? (
+          <li key={name} className="text-xs"><span className="font-mono">{name}</span> is occupied by a context binding. <Link href={botSecretsHref(botName)} className="text-accent underline">Manage context binding</Link></li>
+        ) : (
           <UnboundRow
             key={name}
             name={name}
             optional={optional}
             teamID={teamID}
             canManage={canManage}
-            busy={busy}
-            secrets={secretsQuery.data ?? []}
+            busy={busy || !bindingsQuery.isSuccess}
+            secrets={teamSecrets}
             onBind={(id) => void bind(name, id)}
             onCreated={(id) => {
               void queryClient.invalidateQueries({ queryKey: ["team-secrets", teamID] });
+              invalidateBotSecretViews(queryClient, teamID);
               void bind(name, id);
             }}
           />
         ))}
-        {s.bound.map(({ name, secret_name: secretName, binding_id: bindingID, webhook_name: webhookName, subscription_id: subscriptionID, repo_full_name: repoFullName }) => (
+        {(s.sources == null ? s.bound : []).map(({ name, secret_name: secretName, binding_id: bindingID, webhook_name: webhookName, subscription_id: subscriptionID, repo_full_name: repoFullName }) => (
           <li key={bindingID ?? `resolved:${name}`} className="flex flex-wrap items-center gap-2 text-xs">
             <Badge variant="success" size="sm">
-              {bindingID ? "bound" : "resolved"}
+              {bindingID ? "Explicit binding" : "Configured · origin unavailable"}
             </Badge>
             <span className="font-mono text-fg-default">{name}</span>
             <span className="text-fg-muted">← {secretName}</span>
@@ -205,7 +183,7 @@ export default function SecretsStep({
                   label={`Team secret to rebind ${name} to`}
                   name={name}
                   busy={busy}
-                  secrets={secretsQuery.data ?? []}
+                  secrets={teamSecrets}
                   action="Rebind"
                   onPick={(id) => void bind(name, id)}
                 />
@@ -223,6 +201,60 @@ export default function SecretsStep({
           </li>
         ))}
       </ul>
+  );
+  if (
+    s.state !== "unknown" &&
+    s.required.length === 0 &&
+    s.optional.length === 0 &&
+    s.bound.length === 0 &&
+    s.dangling_bindings.length === 0
+  ) {
+    return (
+      <>
+        <p className="text-xs text-fg-muted">This bot declares no secret.</p>
+        {tabLink}
+      </>
+    );
+  }
+
+  return (
+    <>
+      {dialog}
+      {err && (
+        <InlineBanner tone="danger" layout="inline">
+          {err}
+        </InlineBanner>
+      )}
+      {secretsQuery.isError && (
+        <InlineBanner
+          tone="danger"
+          layout="inline"
+          title="Couldn't load the team's secrets"
+          action={
+            <Button variant="secondary" size="sm" onClick={() => void secretsQuery.refetch()}>
+              Retry
+            </Button>
+          }
+        >
+          {errorMessage(secretsQuery.error)}
+        </InlineBanner>
+      )}
+      {bindingsQuery.isError && <InlineBanner tone="warning" layout="inline">Bindings could not be checked. Open Bot secrets to manage this configuration.</InlineBanner>}
+      {s.sources != null && <BotSecretSources
+        step={s}
+        bindings={bindingsQuery.data ?? []} canManage={false} onBind={() => {}} onEdit={() => {}}
+        renderActions={canManage && s.bound.some((binding) => binding.binding_id) ? (name) => {
+          const bindingID = s.bound.find((b) => b.name === name)?.binding_id;
+          return bindingID ? <Button size="sm" variant="ghost" disabled={busy} aria-label={`Unbind ${name}`} onClick={() => void unbind(name, bindingID)}>Unbind</Button> : null;
+        } : undefined}
+      />}
+      {s.state === "unknown" && <InlineBanner tone="warning" layout="inline">Secret configuration could not be checked.</InlineBanner>}
+      {s.sources == null ? controls : repairCount > 0 ? (
+        <details>
+          <summary className="cursor-pointer text-xs text-accent-text">Configure missing or unavailable bindings ({repairCount})</summary>
+          <div className="mt-3">{controls}</div>
+        </details>
+      ) : null}
       {tabLink}
       {!canManage && s.unbound.length > 0 && (
         <p className="text-caption text-fg-muted">Ask a team admin to bind the missing secrets.</p>
@@ -267,7 +299,7 @@ function SecretPicker({
           options={secrets.map((x) => ({
             value: x.id,
             label: x.name,
-            description: x.last4 ? `…${x.last4}` : undefined,
+
           }))}
           onChange={(v) => setPicked(v)}
           disabled={busy}

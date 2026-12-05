@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, waitFor, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getBotSetup } from "@/api/botSetup";
 import { FeatureUnavailableError, listBindings } from "@/api/botBindings";
 import { listTeamSecrets } from "@/api/secrets";
+import { Router } from "wouter";
+import { memoryLocation } from "wouter/memory-location";
 import type { BotSecretBinding } from "@/api/botBindings";
 import type { BotEntryWithSchema } from "@/api/bots";
 import { useBotsStore } from "@/store/bots";
@@ -170,4 +172,47 @@ it("does not reuse another caller's personal origins while the new request is pe
   vi.mocked(getBotSetup).mockImplementation(() => new Promise(() => {}));
   view.rerender(ui());
   expect(screen.queryByText(/your launches only/)).toBeNull();
+});
+
+
+it("uses the URL bot, updates it on selection and follows history without carrying a dialog", async () => {
+  useBotsStore.setState({ bots: [{ name: "doki" }, { name: "feed-watch" }] as unknown as BotEntryWithSchema[], loading: false, error: null });
+  const loc=memoryLocation({path:"/integrations?tab=bindings&bot=feed-watch",record:true});
+  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+  render(<QueryClientProvider client={client}><Router hook={loc.hook} searchHook={loc.searchHook}><BindingsTab teamID="t1" canManage /></Router></QueryClientProvider>);
+  await screen.findByDisplayValue("feed-watch");
+  expect(listBindings).toHaveBeenCalledWith("t1","feed-watch");
+  fireEvent.change(screen.getByRole("combobox"),{target:{value:"doki"}});
+  await screen.findByDisplayValue("doki");
+  expect(loc.history?.slice(-1)[0]).toBe("/integrations?tab=bindings&bot=doki");
+  const add=await screen.findByRole("button",{name:"Add binding"});
+  await waitFor(()=>expect((add as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(add);
+  await screen.findByRole("dialog");
+  act(()=>loc.navigate("/integrations?tab=bindings&bot=feed-watch"));
+  await screen.findByDisplayValue("feed-watch");
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("keeps an unknown URL bot explicit and disables mutation instead of picking another bot", async () => {
+  useBotsStore.setState({ bots: [{ name: "doki" }] as unknown as BotEntryWithSchema[], loading:false,error:null });
+  const loc=memoryLocation({path:"/integrations?tab=bindings&bot=missing"});
+  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><Router hook={loc.hook} searchHook={loc.searchHook}><BindingsTab teamID="t1" canManage /></Router></QueryClientProvider>);
+  await screen.findByText(/This bot is not in the current catalog/);
+  expect(screen.queryByRole("button",{name:"Add binding"})).toBeNull();
+  expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("missing");
+});
+
+
+it("closes a dialog if a catalog refresh changes the implicit default bot", async () => {
+  useBotsStore.setState({ bots: [{ name: "doki" }, { name: "feed-watch" }] as unknown as BotEntryWithSchema[], loading: false, error: null });
+  const loc=memoryLocation({path:"/integrations?tab=bindings"});
+  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><Router hook={loc.hook} searchHook={loc.searchHook}><BindingsTab teamID="t1" canManage /></Router></QueryClientProvider>);
+  const add=await screen.findByRole("button",{name:"Add binding"});
+  await waitFor(()=>expect((add as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(add);
+  await screen.findByRole("dialog");
+  act(()=>useBotsStore.setState({bots:[{name:"feed-watch"},{name:"doki"}] as unknown as BotEntryWithSchema[]}));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("feed-watch");
 });

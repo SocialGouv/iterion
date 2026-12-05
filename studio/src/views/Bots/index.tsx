@@ -88,12 +88,13 @@ export default function BotsView() {
   );
   const triggersEnabled = useServerInfoStore((s) => s.info?.triggers_enabled === true);
   const botEditingEnabled = useServerInfoStore((s) => s.info?.bot_editing_enabled === true);
-  const teamID = useMaybeAuth()?.activeTeamID ?? "";
+  const auth = useMaybeAuth();
+  const teamID = auth?.activeTeamID ?? "";
   // Cloud with a team: the list splits the team's own bots from the catalog,
   // and each card carries its setup chip from the team's summary.
   const hub = cloud && !!teamID;
   const summaryQuery = useQuery<BotSetupSummary>({
-    queryKey: botSetupSummaryKey(teamID),
+    queryKey: [...botSetupSummaryKey(teamID), auth?.user?.id ?? "anonymous"],
     queryFn: () => getBotSetupSummary(teamID),
     enabled: hub,
   });

@@ -8,7 +8,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 vi.mock("@/api/botBindings", async () => {
   const actual = await vi.importActual<typeof import("@/api/botBindings")>("@/api/botBindings");
-  return { ...actual, createBinding: vi.fn(), deleteBinding: vi.fn(), updateBinding: vi.fn() };
+  return { ...actual, listBindings: vi.fn(async () => []), createBinding: vi.fn(), deleteBinding: vi.fn(), updateBinding: vi.fn() };
 });
 vi.mock("@/api/secrets", async () => {
   const actual = await vi.importActual<typeof import("@/api/secrets")>("@/api/secrets");
@@ -22,8 +22,10 @@ vi.mock("@/api/secrets", async () => {
   };
 });
 
-import { createBinding, deleteBinding, updateBinding } from "@/api/botBindings";
-import { createTeamSecret } from "@/api/secrets";
+vi.mock("@/auth/AuthContext", () => ({ useAuth: () => ({ user: { id: "alice" } }) }));
+
+import { listBindings, createBinding, deleteBinding, updateBinding } from "@/api/botBindings";
+import { listTeamSecrets, createTeamSecret } from "@/api/secrets";
 
 import { setupWith } from "../../__fixtures__/botSetup";
 import SecretsStep from "./SecretsStep";
@@ -53,6 +55,8 @@ beforeAll(() => {
 });
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(listBindings).mockResolvedValue([]);
+  vi.mocked(listTeamSecrets).mockResolvedValue([{ id: "s1", name: "slack-hook", created_at: "" }, { id: "s2", name: "slack", created_at: "" }]);
   bindMock.mockResolvedValue({} as never);
   unbindMock.mockResolvedValue(undefined);
   updateMock.mockResolvedValue({} as never);
@@ -92,6 +96,7 @@ describe("SecretsStep — bind a required name", () => {
     mount({ required: ["slack"], unbound: ["slack"] });
     const picker = await screen.findByLabelText("Team secret for slack");
     await screen.findByText("slack", { selector: "button span" });
+    await waitFor(() => expect((picker as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(picker);
     fireEvent.mouseDown(await screen.findByText("slack-hook"));
     fireEvent.click(screen.getByRole("button", { name: "Bind" }));
@@ -107,7 +112,9 @@ describe("SecretsStep — bind a required name", () => {
   it("creates the secret, then binds it", async () => {
     createSecretMock.mockResolvedValue({ id: "s9", name: "slack", created_at: "" });
     mount({ required: ["slack"], unbound: ["slack"] });
-    fireEvent.click(await screen.findByRole("button", { name: "Create secret…" }));
+    const createButton = await screen.findByRole("button", { name: "Create secret…" });
+    await waitFor(() => expect((createButton as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(createButton);
     fireEvent.change(await screen.findByLabelText("Value"), { target: { value: "xoxb-1" } });
     fireEvent.click(screen.getByRole("button", { name: "Create and bind" }));
     await waitFor(() =>
@@ -162,6 +169,7 @@ describe("SecretsStep — a dangling binding", () => {
   it("rebinds the dangling binding in place", async () => {
     mount(dangling);
     const picker = await screen.findByLabelText("Team secret to rebind GH_TOKEN to");
+    await waitFor(() => expect((picker as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(picker);
     fireEvent.mouseDown(await screen.findByText("slack-hook"));
     fireEvent.click(screen.getByRole("button", { name: "Rebind" }));
@@ -174,6 +182,7 @@ describe("SecretsStep — a dangling binding", () => {
   it("binds a name with a dangling binding by updating it, never by a second binding", async () => {
     mount(dangling);
     const picker = await screen.findByLabelText("Team secret for GH_TOKEN");
+    await waitFor(() => expect((picker as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(picker);
     fireEvent.mouseDown(await screen.findByText("slack"));
     fireEvent.click(screen.getByRole("button", { name: "Bind" }));
@@ -186,7 +195,7 @@ describe("SecretsStep — a dangling binding", () => {
   it("links to the Bot secrets tab", () => {
     mount(dangling);
     expect(screen.getByRole("link", { name: "Bot secrets" }).getAttribute("href")).toBe(
-      "/integrations?tab=bindings",
+      "/integrations?tab=bindings&bot=triage-bot",
     );
   });
 
@@ -214,4 +223,52 @@ describe("SecretsStep — a dangling binding", () => {
     });
     screen.getByText("pinned by every launch on acme/api");
   });
+});
+
+
+it("shows the same inherited origins and scoped overrides as Integrations", async () => {
+  mount({ optional: ["webhooks"], bound: [{ name: "webhooks", secret_name: "webhooks" }], sources: [
+    { name: "webhooks", secret_name: "webhooks", origin: "team" },
+    { name: "webhooks", secret_name: "repo1", origin: "repository", repo_full_name: "org/one" },
+    { name: "webhooks", secret_name: "repo2", origin: "repository", repo_full_name: "org/two" },
+  ] });
+  expect(screen.getByText("Inherited from team")).toBeTruthy();
+  expect(screen.queryByText("resolved")).toBeNull();
+  fireEvent.click(screen.getByText("2 alternatives"));
+  expect(screen.getByText("Repository · org/one")).toBeTruthy();
+  expect(screen.getByText("Repository · org/two")).toBeTruthy();
+});
+
+it("never offers a personal secret or suffix as a team binding", async () => {
+  vi.mocked(listTeamSecrets).mockResolvedValue([
+    { id: "personal", name: "PERSONAL_ONLY", scope_user_id: "alice", created_at: "", last4: "HIDE_SUFFIX" },
+    { id: "team", name: "slack", created_at: "", last4: "HIDE_TEAM_SUFFIX" },
+  ]);
+  mount({ required: ["slack"], unbound: ["slack"] });
+  const picker = await screen.findByLabelText("Team secret for slack");
+  await waitFor(() => expect((picker as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(picker);
+  expect(screen.queryByText("PERSONAL_ONLY")).toBeNull();
+  expect(document.body.textContent).not.toContain("HIDE_");
+});
+
+it("routes a context collision to management instead of creating a conflicting binding", async () => {
+  vi.mocked(listBindings).mockResolvedValue([{ id: "ctx", kind: "context", secret_name_for_workflow: "slack" } as never]);
+  mount({ required: ["slack"], unbound: ["slack"] });
+  const link=await screen.findByRole("link", { name: "Manage context binding" });
+  expect(link.getAttribute("href")).toBe("/integrations?tab=bindings&bot=triage-bot");
+  expect(screen.queryByRole("button", { name: "Bind" })).toBeNull();
+  expect(bindMock).not.toHaveBeenCalled();
+});
+
+
+it("keeps broken overrides visible even when no source currently binds the name", async () => {
+  mount({ required: ["webhooks"], bound: [], unbound: ["webhooks"], sources: [
+    { name: "webhooks", secret_name: "", origin: "subscription", subscription_id: "broken-subscription", unavailable: true },
+  ] });
+  fireEvent.click(screen.getByText("1 alternative"));
+  expect(screen.getByText("Unavailable secret · check this override")).toBeTruthy();
+  expect(screen.getByText("Subscription · broken-subscription")).toBeTruthy();
+  fireEvent.click(screen.getByText(/Configure missing or unavailable bindings/));
+  await screen.findByRole("button", { name: "Bind" });
 });

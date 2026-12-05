@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { SetupSecretsStep } from "@/api/botSetup";
 import type { BotSecretBinding } from "@/api/botBindings";
 import { Badge, Button, InlineBanner } from "@/components/ui";
@@ -18,12 +19,13 @@ function scope(source: Source): string {
 }
 
 /** A configuration inventory, not a credential preview for an unspecified run. */
-export default function BotSecretSources({ step, bindings, canManage, onBind, onEdit }: {
+export default function BotSecretSources({ step, bindings, canManage, onBind, onEdit, renderActions }: {
   step: SetupSecretsStep;
   bindings: BotSecretBinding[];
   canManage: boolean;
   onBind: (name: string) => void;
   onEdit: (binding: BotSecretBinding) => void;
+  renderActions?: (name: string) => ReactNode;
 }) {
   if (step.state === "unknown" || step.sources == null) {
     return <InlineBanner tone="warning" layout="inline">
@@ -38,7 +40,7 @@ export default function BotSecretSources({ step, bindings, canManage, onBind, on
         Team defaults and launch-specific overrides. Only names are shown; the launch context determines which source is used.
       </p>
       <Table caption="Secrets to supply to this bot" className="block [&_tbody]:block sm:table sm:[&_tbody]:table-row-group">
-        <THead className="sr-only sm:not-sr-only"><Th>Workflow name</Th><Th>Team source</Th><Th>Overrides &amp; fallback</Th>{canManage && <Th align="right">Actions</Th>}</THead>
+        <THead className="sr-only sm:not-sr-only"><Th>Workflow name</Th><Th>Team source</Th><Th>Overrides &amp; fallback</Th>{(canManage || renderActions) && <Th align="right">Actions</Th>}</THead>
         <TBody>{names.map((name) => {
           const sources = (step.sources ?? []).filter((s) => s.name === name);
           const base = sources.find((s) => s.origin === "binding") ?? sources.find((s) => s.origin === "team");
@@ -67,7 +69,7 @@ export default function BotSecretSources({ step, bindings, canManage, onBind, on
                 <p className="mt-2 text-caption text-fg-muted">Launch overrides take priority over your personal secret, then the bot binding, then the same-name team secret. Each exception applies only to its own context.</p>
               </details> : <span className="text-fg-muted">None configured</span>}
             </Td>
-            {canManage && <Td align="right" className="block align-top sm:table-cell"><Button size="sm" variant="ghost" onClick={() => binding ? onEdit(binding) : onBind(name)}>{contextCollision ? "Edit context binding" : binding ? "Edit binding" : "Set binding"}</Button></Td>}
+            {(canManage || renderActions) && <Td align="right" className="block align-top sm:table-cell">{renderActions ? renderActions(name) : <Button size="sm" variant="ghost" onClick={() => binding ? onEdit(binding) : onBind(name)}>{contextCollision ? "Edit context binding" : binding ? "Edit binding" : "Set binding"}</Button>}</Td>}
           </Tr>;
         })}</TBody>
       </Table>
