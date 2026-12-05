@@ -3,6 +3,18 @@
 Generated from Conventional Commits at each release. Older majors are archived
 under [docs/changelog/](https://github.com/SocialGouv/iterion/tree/main/docs/changelog).
 
+## [7.50.3](https://github.com/SocialGouv/iterion/compare/v7.50.2...v7.50.3) (2026-12-05)
+
+### Bug Fixes
+
+* **studio:** lighten integrations and bot configuration ([#4122](https://github.com/SocialGouv/iterion/issues/4122)) ([a2301a2](https://github.com/SocialGouv/iterion/commit/a2301a28d3d7c5285e92fdba53e2ee371188ffc1))
+
+    <details><summary>why</summary>
+
+    Keep actions visible at rest and reveal technical settings progressively while preserving drafts and save feedback in collapsed summaries.
+
+    </details>
+
 ## [7.50.2](https://github.com/SocialGouv/iterion/compare/v7.50.1...v7.50.2) (2026-12-05)
 
 ### Bug Fixes
