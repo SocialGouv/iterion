@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { listForgeIntegrations, type ForgeIntegration } from "@/api/forgeConnections";
+import { listWebhooks, type WebhookConfig } from "@/api/webhooks";
 import { listTriggers } from "@/api/triggers";
 import { useServerInfoStore } from "@/store/serverInfo";
 import WiringOverview from "./WiringOverview";
@@ -14,7 +15,7 @@ vi.mock("@/api/forgeConnections", async () => ({ ...await vi.importActual<typeof
 vi.mock("@/api/schedules", () => ({ listTeamSchedules: vi.fn(async () => []) }));
 vi.mock("@/api/webhooks", () => ({ listWebhooks: vi.fn(async () => []) }));
 vi.mock("@/api/triggers", () => ({ listTriggers: vi.fn(async () => []) }));
-afterEach(() => { cleanup(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); vi.clearAllMocks(); vi.mocked(listWebhooks).mockResolvedValue([]); });
 const rows = ["a", "b"].map((id) => ({ id, webhook_id: `w-${id}`, hook_id: `h-${id}`, created_at: "2026-12-05", connection_id: `c-${id}`, repo_full_name: `org/${id}`, provider: "github", bot_ids: ["review-pr"], events_normalized: ["pr"], launch_vars: { review_tier: id === "a" ? "audit" : "guard" } }) as ForgeIntegration);
 function mount(path = "/integrations?tab=wiring&bot=review-pr", triggersEnabled = false) {
   useServerInfoStore.setState({ info: { triggers_enabled: triggersEnabled } as never });
@@ -23,6 +24,33 @@ function mount(path = "/integrations?tab=wiring&bot=review-pr", triggersEnabled 
   return render(<Router hook={location.hook} searchHook={location.searchHook}><QueryClientProvider client={client}><WiringOverview teamID="team" canManage={false} /></QueryClientProvider></Router>);
 }
 describe("wiring inventory", () => {
+  it.each([null, undefined])("handles absent webhook bot lists (%s) in both groupings and filters", async (botIDs) => {
+    vi.mocked(listForgeIntegrations).mockResolvedValue(rows);
+    // Connector ingress serializes nil slices as null despite the client type.
+    vi.mocked(listWebhooks).mockResolvedValue([
+      { id: "ingress", name: "Connector ingress", enabled: true, bot_ids: botIDs },
+      { id: "default", name: "Default bot webhook", enabled: true, bot_ids: botIDs, default_bot_id: "review-pr" },
+      { id: "wildcard", name: "Wildcard webhook", enabled: true, bot_ids: botIDs, wildcard_bots: true },
+    ] as unknown as WebhookConfig[]);
+    mount("/integrations?tab=wiring");
+    await screen.findByText("org/a");
+    fireEvent.click(screen.getByText("Autres points d’entrée et ressources liées"));
+    await screen.findByText("Connector ingress · Webhook actif");
+    expect(screen.getAllByRole("link", { name: "Gérer ce webhook" })).toHaveLength(3);
+    fireEvent.change(screen.getByLabelText("Lecture des branchements"), { target: { value: "bot" } });
+    fireEvent.change(screen.getByLabelText("Filtrer les branchements par bot"), { target: { value: "review-pr" } });
+    expect(screen.getAllByRole("link", { name: "Gérer ce webhook" }).map((l) => l.getAttribute("href"))).toEqual([
+      "/integrations?tab=webhooks&webhook=default", "/integrations?tab=webhooks&webhook=wildcard",
+    ]);
+  });
+  it("handles empty installation slices without inventing bot bindings", async () => {
+    vi.mocked(listForgeIntegrations).mockResolvedValue([{ ...rows[0], bot_ids: null, events_normalized: null }] as unknown as ForgeIntegration[]);
+    mount("/integrations?tab=wiring");
+    await screen.findByText("org/a");
+    expect(screen.getByText(/aucun événement déclaré/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Lecture des branchements"), { target: { value: "bot" } });
+    expect(screen.queryByRole("link", { name: "Ouvrir le branchement" })).toBeNull();
+  });
   it("reports unavailable subscription audit instead of offering an empty history", async () => {
     vi.mocked(listForgeIntegrations).mockResolvedValue([]);
     vi.mocked(listTriggers).mockResolvedValue([{ id: "sub-a", bot_id: "review-pr", invocation: "forge", enabled: true, match: { kinds: ["issue"] } }]);

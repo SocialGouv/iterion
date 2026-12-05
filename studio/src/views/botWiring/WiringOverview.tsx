@@ -27,9 +27,10 @@ export default function WiringOverview({ teamID, canManage }: { teamID: string; 
   const schedules = useQuery({ queryKey: [...prefix, "schedules"], queryFn: () => listTeamSchedules(teamID) });
   const webhooks = useQuery({ queryKey: [...prefix, "webhooks"], queryFn: () => listWebhooks(teamID) });
   const triggers = useQuery({ queryKey: [...prefix, "triggers"], queryFn: () => listTriggers(), enabled: triggersEnabled });
-  const all = integrations.isError ? [] : integrations.data ?? [];
+  // Go nil slices may arrive as null (notably connector ingress bot_ids).
+  const all = (integrations.isError ? [] : integrations.data ?? []).map((i) => ({ ...i, bot_ids: i.bot_ids ?? [], events_normalized: i.events_normalized ?? [] }));
   const allSchedules = schedules.isError ? [] : schedules.data ?? [];
-  const allWebhooks = webhooks.isError ? [] : webhooks.data ?? [];
+  const allWebhooks = (webhooks.isError ? [] : webhooks.data ?? []).map((w) => ({ ...w, bot_ids: w.bot_ids ?? [] }));
   const allTriggers = triggers.isError ? [] : triggers.data ?? [];
   const botNames = [...new Set([bot, ...all.flatMap((i) => i.bot_ids), ...allSchedules.map((s) => s.bot_id), ...allWebhooks.flatMap((w) => [...w.bot_ids, ...(w.default_bot_id ? [w.default_bot_id] : [])]), ...allTriggers.map((s) => s.bot_id)])].filter(Boolean).sort();
   const visible = all.filter((i) => !bot || i.bot_ids.includes(bot));

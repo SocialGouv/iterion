@@ -13,7 +13,10 @@ installation link must not silently open its replacement. RepoDetail refuses
 an explicit installation ID that no longer matches; its selector never falls
 back to another ID. A bot filter changes the reading, not the scope of shared
 settings. Forms remount at installation/team boundaries; per-bot forms also
-remount on bot changes.
+remount on bot changes. The inventory normalizes null or omitted bot/event
+lists to empty lists: connector-ingress webhooks legitimately have no direct
+bot list. This does not invent a binding; default-bot and wildcard webhook
+rules still participate in the bot filter.
 
 - `launch_vars` and `routing` belong to the integration and affect its bots.
   Variable writes keep the existing drop-pin refusal and explicit replacement
