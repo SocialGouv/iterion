@@ -155,16 +155,43 @@ it("keeps an earlier attempt's budget_exceeded out of the whole-run budget state
     ({ run_id: "r", seq, type, node_id, timestamp: iso(at), data }) as RunEvent;
   runStore.getState().applySnapshot(snapshot([first]));
   runStore.getState().applyEventsBatch([
-    meter(4, "budget_exceeded", "", { dimension: "cost", used: 11, limit: 10 }, 1000),
-    meter(5, "run_resumed", "", { attempt: second, cause: { kind: "operator_resume" } }, 100000),
-    meter(6, "node_finished", "work", { output: { _cost_usd: 1, _tokens: 5 } }, 101000),
+    meter(4, "budget_warning", "", { dimension: "cost", used: 9, limit: 10 }, 900),
+    meter(5, "budget_exceeded", "", { dimension: "cost", used: 11, limit: 10 }, 1000),
+    meter(6, "run_resumed", "", { attempt: second, cause: { kind: "operator_resume" } }, 100000),
+    meter(7, "node_finished", "work", { output: { _cost_usd: 1, _tokens: 5 } }, 101000),
   ] as RunEvent[]);
-  const whole = renderHook(() => useRunMetrics(Date.parse(iso(105000))));
-  expect(whole.result.current.budgetExceeded).toBe(false);
-  expect(whole.result.current.costUsd).toBe(1);
-  whole.unmount();
-  // The earlier attempt, selected, still shows that it exceeded its cap.
+  const read = () => renderHook(() => useRunMetrics(Date.parse(iso(105000)))).result.current;
+  // Whole run: the earlier attempt's exceeded cap and warning are off, and the
+  // cost totals every attempt.
+  const whole = read();
+  expect(whole.budgetExceeded).toBe(false);
+  expect(whole.budgetWarning).toBeNull();
+  expect(whole.costUsd).toBe(1);
+  // The earlier attempt, selected, still shows what it hit.
   runStore.getState().setSelectedAttemptID("a");
-  const one = renderHook(() => useRunMetrics(Date.parse(iso(105000))));
-  expect(one.result.current.budgetExceeded).toBe(true);
+  const one = read();
+  expect(one.budgetExceeded).toBe(true);
+  expect(one.budgetWarning).toMatchObject({ dimension: "cost" });
+});
+
+// A resumed run worked 20 s before its resume and 5 s since. In the whole-run
+// view the budget's duration meter reads 25 s: useRunMetrics already totals
+// every attempt, so the latest attempt's opening clock must not be added on
+// top. Found by Revi (R3a2884), and listed here as a low "partial history
+// only" before that — it is every resumed run. Mutation: add the opening
+// clock in the whole-run scope, and the meter reads 45 s.
+it("counts a resumed run's budget duration once in the whole-run view", () => {
+  const first = { id: "a", started_at: iso(0) } as RunAttempt;
+  const second = { id: "b", started_at: iso(100000) } as RunAttempt;
+  const snap = snapshot([first, second]);
+  snap.run.status = "running";
+  snap.run.budget = { max_duration: "60s" };
+  runStore.getState().applySnapshot(snap);
+  runStore.getState().applyEventsBatch([
+    { run_id: "r", seq: 4, type: "run_resumed", timestamp: iso(100000), active_ms: 20000, data: { attempt: second } },
+  ] as RunEvent[]);
+  const metrics = { costUsd: 0, totalTokens: 0, durationMs: 25000 } as import("@/hooks/useRunMetrics").RunMetrics;
+  const { container } = render(<BudgetSection run={snap.run} metrics={metrics} />);
+  expect(container.textContent).toContain("25s");
+  expect(container.textContent).not.toContain("45s");
 });
