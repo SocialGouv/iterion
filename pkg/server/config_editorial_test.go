@@ -40,7 +40,9 @@ type editorialWindowProbe struct {
 
 func (p *editorialWindowProbe) Unwrap() store.RunStore { return p.RunStore }
 
-func (p *editorialWindowProbe) ListRunWindow(ctx context.Context, w store.RunWindow) ([]*store.Run, []store.SkippedRun, error) {
+// ObserveRunWindow is the indexed listing's seam (store.RunWindowObservingStore):
+// the probe answers it itself, so the route is seen narrowing before it loads.
+func (p *editorialWindowProbe) ObserveRunWindow(ctx context.Context, w store.RunWindow) ([]store.ListedRun, []store.SkippedRun, error) {
 	p.window = w
 	p.tenant, _ = store.TenantFromContext(ctx)
 	return nil, nil, nil
