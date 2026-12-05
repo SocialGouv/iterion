@@ -628,6 +628,9 @@ func TestBrowserCDP_ARemovedMemberClosesAtItsNextStandingTick(t *testing.T) {
 	stopped := false
 	for time.Now().Before(deadline) {
 		if err := driveCDPCommand(t, conn, chromium, 2); err != nil {
+			// Kept for a red run: a refused write and a closed pipe tell two
+			// different stories about how the drive ended.
+			t.Logf("the drive stopped with: %v", err)
 			stopped = true
 			break
 		}
@@ -671,6 +674,9 @@ func TestBrowserCDP_ADemotedSuperAdminClosesAtItsNextStandingTick(t *testing.T) 
 	stopped := false
 	for time.Now().Before(deadline) {
 		if err := driveCDPCommand(t, conn, chromium, 2); err != nil {
+			// Kept for a red run: a refused write and a closed pipe tell two
+			// different stories about how the drive ended.
+			t.Logf("the drive stopped with: %v", err)
 			stopped = true
 			break
 		}
