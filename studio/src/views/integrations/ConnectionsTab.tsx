@@ -38,8 +38,8 @@ const STATUS_VARIANT: Record<string, "success" | "warning" | "neutral" | "danger
 // does not know is shown as the server names it.
 const STATUS_LABEL: Record<string, string> = {
   active: "active",
-  degraded: "dégradée",
-  revoked: "révoquée",
+  degraded: "degraded",
+  revoked: "revoked",
 };
 
 // The select's "another connector" choice. A connector id never starts with a
@@ -90,7 +90,7 @@ export default function ConnectionsTab({
     setErr(null);
     try {
       await revokeConnection(teamID, c.id, "revoked from the studio");
-      addToast(`Connexion ${c.alias} révoquée.`, "success");
+      addToast(`Connection ${c.alias} revoked.`, "success");
       refresh();
     } catch (e) {
       setErr(errorMessage(e));
@@ -102,9 +102,9 @@ export default function ConnectionsTab({
   const remove = async (c: ConnectorConnection) => {
     if (
       !(await confirm({
-        title: `Supprimer « ${c.alias} »`,
-        message: `Supprimer la connexion ${c.connector} « ${c.alias} » ? Les workflows qui la nomment ne pourront plus la résoudre. Cette action est définitive.`,
-        confirmLabel: "Supprimer",
+        title: `Delete “${c.alias}”`,
+        message: `Delete the ${c.connector} connection “${c.alias}”? Workflows using this alias will no longer resolve it. This action is permanent.`,
+        confirmLabel: "Delete",
         confirmVariant: "danger",
       }))
     ) {
@@ -114,7 +114,7 @@ export default function ConnectionsTab({
     setErr(null);
     try {
       await deleteConnection(teamID, c.id);
-      addToast(`Connexion ${c.alias} supprimée.`, "success");
+      addToast(`Connection ${c.alias} deleted.`, "success");
       refresh();
     } catch (e) {
       setErr(errorMessage(e));
@@ -128,18 +128,18 @@ export default function ConnectionsTab({
       {returnTo && (
         <div>
           <Link href={returnTo} className="text-sm text-accent-text underline underline-offset-2">
-            ← {returnTo.startsWith("/sources/plug") ? "Revenir au branchement de la source" : "Revenir"}
+            ← {returnTo.startsWith("/sources/plug") ? "Back to source setup" : "Back"}
           </Link>
         </div>
       )}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <p className="text-sm text-fg-muted">
-          Connectez les services utilisés par les bots de cette équipe.
-          Les secrets d&apos;accès restent protégés et ne sont jamais affichés.
+          Connect the services used by this team’s bots.
+          Credentials remain protected and are never displayed.
         </p>
         {canManage && (
           <Button variant="primary" className="shrink-0 min-h-11" onClick={() => setShowForm((v) => !v)}>
-            {showForm ? "Fermer" : "Ajouter une connexion"}
+            {showForm ? "Close" : "Add connection"}
           </Button>
         )}
       </div>
@@ -169,15 +169,15 @@ export default function ConnectionsTab({
         <PanelLoading />
       ) : (query.data ?? []).length === 0 ? (
         <EmptyState
-          title="Aucune connexion pour l'instant"
-          message="Une connexion authentifie une instance d'un connecteur pour cette équipe — par exemple votre Forgejo. Ajoutez-en une pour que les workflows et les agents puissent l'appeler."
+          title="No connections yet"
+          message="A connection authenticates a connector instance for this team, such as your Forgejo server. Add one so workflows and agents can use it."
         />
       ) : (
-        <Table caption="Connexions aux connecteurs" className="block [&_tbody]:block sm:table sm:[&_tbody]:table-row-group">
+        <Table caption="Connector connections" className="block [&_tbody]:block sm:table sm:[&_tbody]:table-row-group">
           <THead className="sr-only sm:not-sr-only">
               <Th>Alias</Th>
-              <Th>Connexion</Th>
-              <Th>État</Th>
+              <Th>Connection</Th>
+              <Th>Status</Th>
               {canManage && <Th aria-label="Actions" />}
           </THead>
           <TBody>
@@ -196,10 +196,10 @@ export default function ConnectionsTab({
                 <Td className="block sm:table-cell">
                   <div className="break-all text-fg-muted">{c.base_url}</div>
                   <details className="mt-2">
-                    <summary className="cursor-pointer py-1 text-sm text-accent-text">Détails de connexion</summary>
+                    <summary className="cursor-pointer py-1 text-sm text-accent-text">Connection details</summary>
                     <dl className="mt-2 space-y-2 text-xs text-fg-muted">
-                      <div><dt className="font-medium">Usages autorisés</dt><dd>{(c.capabilities ?? []).join(" + ") || "Aucun"}</dd></div>
-                      <div><dt className="font-medium">Créée le</dt><dd>{formatDateTime(c.created_at)}</dd></div>
+                      <div><dt className="font-medium">Allowed uses</dt><dd>{(c.capabilities ?? []).join(" + ") || "None"}</dd></div>
+                      <div><dt className="font-medium">Created</dt><dd>{formatDateTime(c.created_at)}</dd></div>
                     </dl>
                   </details>
                 </Td>
@@ -218,7 +218,7 @@ export default function ConnectionsTab({
                           disabled={busy === c.id}
                           onClick={() => void revoke(c)}
                         >
-                          Révoquer
+                          Revoke
                         </Button>
                       )}
                       <Button
@@ -226,7 +226,7 @@ export default function ConnectionsTab({
                         disabled={busy === c.id}
                         onClick={() => void remove(c)}
                       >
-                        Supprimer
+                        Delete
                       </Button>
                     </div>
                   </Td>
@@ -311,7 +311,7 @@ function AddConnectionForm({
         capabilities: caps,
         ...(shape ? credentialFields(shape, { token, username, password }) : {}),
       });
-      addToast(`${created.connector} connecté sous l'alias « ${created.alias} ».`, "success");
+      addToast(`${created.connector} connected as “${created.alias}”.`, "success");
       (created.warnings ?? []).forEach((w) => addToast(w, "warning"));
       onDone();
     } catch (e) {
@@ -331,13 +331,13 @@ function AddConnectionForm({
     >
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
-          <FieldLabel htmlFor="conn-connector">Connecteur</FieldLabel>
+          <FieldLabel htmlFor="conn-connector">Connector</FieldLabel>
           {sources.isError ? (
             <Input
               id="conn-connector"
               value={connector}
               onChange={(e) => pickConnector(e.target.value)}
-              placeholder="identifiant du paquet, ex. jira"
+              placeholder="package ID, e.g. jira"
               required
             />
           ) : (
@@ -353,18 +353,18 @@ function AddConnectionForm({
               required
             >
               {sources.isPending ? (
-                <option value={connector.trim()}>Chargement du catalogue…</option>
+                <option value={connector.trim()}>Loading catalog…</option>
               ) : (
                 <>
                   {!typedConnector && connector.trim() === "" && (
-                    <option value="">— choisir un connecteur —</option>
+                    <option value="">— choose a connector —</option>
                   )}
                   {catalogue.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.display_name} ({s.id})
                     </option>
                   ))}
-                  <option value={OTHER_CONNECTOR}>Autre connecteur, par identifiant…</option>
+                  <option value={OTHER_CONNECTOR}>Other connector, by ID…</option>
                 </>
               )}
             </Select>
@@ -372,7 +372,7 @@ function AddConnectionForm({
           {typedConnector && (
             <Input
               className="mt-1"
-              aria-label="Identifiant du connecteur"
+              aria-label="Connector ID"
               value={connector}
               // Typing commits to « Autre connecteur »: a field shown because
               // the requested connector is not in the catalogue would otherwise
@@ -381,15 +381,15 @@ function AddConnectionForm({
                 setOtherConnector(true);
                 pickConnector(e.target.value);
               }}
-              placeholder="identifiant du paquet"
+              placeholder="package ID"
               required
             />
           )}
           {sources.isError && (
             <p className="mt-1 text-xs text-warning-fg">
-              Le catalogue des connecteurs n&apos;a pas pu être chargé ({errorMessage(sources.error)}) :
-              saisissez l&apos;identifiant du connecteur. Sans le catalogue, le champ du secret ne peut
-              pas suivre la méthode d&apos;authentification : il demande un jeton.
+              The connector catalog could not be loaded ({errorMessage(sources.error)}).
+              Enter the connector ID. Without the catalog, the credential field cannot
+              follow the authentication method and asks for a token.
             </p>
           )}
         </div>
@@ -399,11 +399,11 @@ function AddConnectionForm({
             id="conn-alias"
             value={alias}
             onChange={(e) => setAlias(e.target.value)}
-            placeholder="main (par défaut)"
+            placeholder="main (default)"
           />
         </div>
         <div>
-          <FieldLabel htmlFor="conn-base-url">URL de l&apos;instance</FieldLabel>
+          <FieldLabel htmlFor="conn-base-url">Instance URL</FieldLabel>
           <Input
             id="conn-base-url"
             value={baseURL}
@@ -413,7 +413,7 @@ function AddConnectionForm({
         </div>
         <div>
           <FieldLabel htmlFor="conn-scheme">
-            Méthode d&apos;authentification (si le paquet en déclare plusieurs)
+            Authentication method (if the package declares several)
           </FieldLabel>
           {schemes.length > 0 ? (
             <Select
@@ -422,7 +422,7 @@ function AddConnectionForm({
               onChange={(e) => setSchemeID(e.target.value)}
               required
             >
-              {schemes.length > 1 && <option value="">— choisir une méthode —</option>}
+              {schemes.length > 1 && <option value="">— choose a method —</option>}
               {schemes.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.display_name ? `${a.display_name} (${a.kind})` : `${a.id} (${a.kind})`}
@@ -434,29 +434,29 @@ function AddConnectionForm({
               id="conn-scheme"
               value={schemeID}
               onChange={(e) => setSchemeID(e.target.value)}
-              placeholder="identifiant de la méthode, ex. token"
+              placeholder="method ID, e.g. token"
             />
           )}
         </div>
         <div>
-          <FieldLabel htmlFor="conn-name">Nom affiché</FieldLabel>
+          <FieldLabel htmlFor="conn-name">Display name</FieldLabel>
           <Input
             id="conn-name"
             value={displayName}
             onChange={(e) => setDisplayName(e.target.value)}
-            placeholder="Forgejo de production"
+            placeholder="Production Forgejo"
           />
         </div>
         {shape === "none" && (
           <p className="text-xs text-fg-muted self-end">
-            Cette méthode ne présente aucun secret : une ressource publique. La connexion fixe tout
-            de même l&apos;URL de son instance et ce à quoi elle peut servir.
+            This method requires no credentials for a public resource. The connection still
+            defines the instance URL and its allowed uses.
           </p>
         )}
         {shape === "basic" && (
           <>
             <div>
-              <FieldLabel htmlFor="conn-username">Nom d&apos;utilisateur</FieldLabel>
+              <FieldLabel htmlFor="conn-username">Username</FieldLabel>
               <Input
                 id="conn-username"
                 value={username}
@@ -466,7 +466,7 @@ function AddConnectionForm({
               />
             </div>
             <div>
-              <FieldLabel htmlFor="conn-password">Mot de passe</FieldLabel>
+              <FieldLabel htmlFor="conn-password">Password</FieldLabel>
               <Input
                 id="conn-password"
                 type="password"
@@ -480,7 +480,7 @@ function AddConnectionForm({
         )}
         {shape === "token" && (
           <div>
-            <FieldLabel htmlFor="conn-token">Jeton d&apos;accès</FieldLabel>
+            <FieldLabel htmlFor="conn-token">Access token</FieldLabel>
             <Input
               id="conn-token"
               type="password"
@@ -493,7 +493,7 @@ function AddConnectionForm({
         )}
       </div>
       <fieldset>
-        <legend className="text-sm text-fg-muted">Peut servir à</legend>
+        <legend className="text-sm text-fg-muted">Allowed uses</legend>
         <div className="flex gap-4">
           {CAPABILITIES.map((cap) => (
             <Checkbox
@@ -510,9 +510,9 @@ function AddConnectionForm({
         </div>
         {pollGrantsMissing && (
           <p className="mt-1 text-xs text-warning-fg">
-            {card?.display_name ?? connector} déclare des déclencheurs interrogés (
-            {polled.map((t) => t.display_name || t.id).join(", ")}) : l&apos;interrogation lit par la
-            connexion et livre ce qu&apos;elle lit, accordez donc action et trigger.
+            {card?.display_name ?? connector} declares polled triggers (
+            {polled.map((t) => t.display_name || t.id).join(", ")}). Polling reads through the
+            connection and delivers events: grant both action and trigger.
           </p>
         )}
       </fieldset>
@@ -527,7 +527,7 @@ function AddConnectionForm({
           type="submit"
           disabled={busy || caps.length === 0 || connector.trim() === ""}
         >
-          {busy ? "Connexion…" : "Connecter"}
+          {busy ? "Connecting…" : "Connect"}
         </Button>
       </div>
     </form>
