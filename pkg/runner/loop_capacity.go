@@ -498,16 +498,51 @@ func (g *capacityGuard) reassertForClaim(ctx context.Context, run *store.Run) er
 // refusal are acked; an interruption, a node's failure or timeout is
 // re-offered, so the queue redelivers it. A provider usage window is read
 // before the classifier, by the usage-window road, which arms the retry and
-// acks: it counts as acked here. A run whose usage-window policy is off is
-// re-offered instead, without a hold from this hook.
+// acks — when it takes the park; that verdict depends on the run, so the
+// hook reads it through usageWindowRoadTakes.
 func engineParkIsAckedOnTheSpot(code store.FailureCode, returned error) bool {
-	if code == store.FailureUsageLimitBlocked {
-		return true
-	}
 	if returned == nil {
 		returned = &runtime.RuntimeError{Code: code}
 	}
 	return !isNakAction(classifyExecResult(returned, "").action)
+}
+
+// usageWindowRoadTakes reports whether the usage-window road
+// (parkUsageLimitRetry) will take a USAGE_LIMIT_BLOCKED park: it needs a
+// durable retry surface, and a retry under the run's own policy, read with
+// the road's own predicate (usageWindowRetryAt). The road then arms the
+// retry and acks the delivery, and the hook holds nothing. When it will not
+// — the policy is off (`usage_window: off`), there is no retry surface, the
+// run cannot be read — the delivery falls through to the classifier, is
+// re-offered, and the hook holds the run's places for that redelivery as for
+// any park the queue takes back (#3922). A road that declines after all
+// (its own write fails) ends a hold it does not need through
+// endUnlessRedelivered; one that takes a park the hook held ends it the same
+// way, since it acks the delivery.
+func (g *capacityGuard) usageWindowRoadTakes(ctx context.Context, code store.FailureCode, returned error) bool {
+	if store.AsRunRetryStore(g.r.cfg.Store) == nil {
+		return false
+	}
+	if returned == nil {
+		returned = &runtime.RuntimeError{Code: code}
+	}
+	sctx, cancel := g.storeCtx(ctx)
+	defer cancel()
+	run, err := readRun(sctx, g.r.cfg.Store, g.msg.RunID)
+	if err != nil {
+		g.logger.Warn("runner: run %s: read its retry policy for a usage-window park: %v — holding it as a park the queue re-offers", g.msg.RunID, err)
+		return false
+	}
+	var skipped time.Time
+	if run.SkippedCredReopensAt != nil {
+		skipped = *run.SkippedCredReopensAt
+	}
+	attempts := 0
+	if run.RetryState != nil {
+		attempts = run.RetryState.Attempts
+	}
+	_, _, ok := usageWindowRetryAt(returned, runRetryPolicy(run), time.Now().UTC(), skipped, attempts)
+	return ok
 }
 
 // onResumablePark is the engine's park hook (runtime.WithOnResumablePark): a
@@ -519,7 +554,11 @@ func engineParkIsAckedOnTheSpot(code store.FailureCode, returned error) bool {
 // verdict: a park it held that the delivery then acks has its transit ended
 // by endUnlessRedelivered, so the hold never outlives the delivery.
 func (g *capacityGuard) onResumablePark(ctx context.Context, code store.FailureCode, returned error) {
-	if engineParkIsAckedOnTheSpot(code, returned) || g.maxDeliver <= 0 || g.delivered >= g.maxDeliver {
+	acked := engineParkIsAckedOnTheSpot(code, returned)
+	if code == store.FailureUsageLimitBlocked && g.usageWindowRoadTakes(ctx, code, returned) {
+		acked = true
+	}
+	if acked || g.maxDeliver <= 0 || g.delivered >= g.maxDeliver {
 		return
 	}
 	sctx, cancel := g.storeCtx(ctx)

@@ -60,12 +60,20 @@ func (s *Server) resumeSourceFiller(ctx context.Context, run *store.Run, spec *r
 // One launched before any of them was stamped reads as loose: it resumes on
 // its recorded text or, having none (a cloud launch from before the source
 // was recorded), is refused.
+//
+// A sub-bot child's BotID is not a bot its launch resolved: it is the
+// child's memory scope (runview.SubbotChildBotIdentity), stamped on every
+// child with no source tier and no tenant (#3930). Read as a bot, it
+// resolved a platform or stored bot of the same name — another program — for
+// a child that was not launched from it. A child names a bot through its
+// source tier or tenant alone.
 func launchNamesNoBot(identity []*store.Run) bool {
 	if len(identity) == 0 || identity[0] == nil {
 		return false
 	}
 	r := identity[0]
-	return r.BotID == "" && r.BotSourceTier == "" && r.BotSourceTenant == ""
+	namesBot := (r.BotID != "" && r.ParentRunID == "") || r.BotSourceTier != "" || r.BotSourceTenant != ""
+	return !namesBot
 }
 
 // resolveResumeSource turns a run's persisted file path (plus any inline
@@ -102,7 +110,12 @@ func (s *Server) resolveResumeSource(ctx context.Context, botSourceTenant, fileP
 // snapshot; an explicitly supplied file_path must be authoritative and must
 // fail closed when it cannot be resolved.
 func (s *Server) resolveResumeSourceWithFallback(ctx context.Context, botSourceTenant, filePath, source, persistedSource string, allowPersistedFallback bool, identity ...*store.Run) (string, string, *launchBot, error) {
-	if filePath == "" && source == "" {
+	// A loose `.bot` resolved no bot at its launch: in the cloud it resumes
+	// on the text its launch recorded, and a launch that sent its source
+	// without a path recorded no path (#3924). For such a run both may be
+	// missing here; the persisted source answers below.
+	loose := s.cfg.Mode == "cloud" && launchNamesNoBot(identity)
+	if filePath == "" && source == "" && (!loose || !allowPersistedFallback || persistedSource == "") {
 		return "", "", nil, fmt.Errorf("file_path or source is required (run has no persisted FilePath)")
 	}
 	if s.cfg.Mode != "cloud" && source == "" && len(identity) > 0 && identity[0] != nil {
@@ -121,7 +134,7 @@ func (s *Server) resolveResumeSourceWithFallback(ctx context.Context, botSourceT
 		// never the one this run was launched with, so no bot is resolved for
 		// it, whatever path or source the resume brings. It resumes on the
 		// caller's source, or on the text its launch recorded, or not at all.
-		if !launchNamesNoBot(identity) {
+		if !loose {
 			resolved, rerr := s.resolveResumeBot(ctx, botSourceTenant, filePath, source)
 			switch {
 			case rerr == nil:

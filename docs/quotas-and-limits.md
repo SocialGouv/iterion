@@ -1125,8 +1125,8 @@ fires:
 - **IterionBotShadowCheckUnavailable** when `max(iterion_bot_shadow_check_unavailable) == 1` for 30 minutes: while it fires, no override can be certified current.
 - **IterionCapacityReassertErrors** at `sum by (stage) (increase(iterion_capacity_reassert_total{outcome="error"}[15m])) > 0` for 15 minutes: the run-admission ledger is not answering the runners' re-assertions, so redeliveries are re-offered every 30 s and parked on their last delivery. The wait equals the window, so it pages on errors that recur — two or more, at least a minute apart, such as a delivery failing on three of its re-offers, on whichever pods take them — and not on one error the next re-offer cured.
 - **IterionCapacityLaunchReassertErrors** at `sum(increase(iterion_capacity_launch_reassert_total{outcome="error"}[15m])) > 0` for 10 minutes: launches fail on the re-assertion right before they publish.
-- **IterionFrozenProgramNotRecorded** on `sum by (source, outcome) (increase(iterion_capacity_frozen_program_total{outcome=~"freeze_failed|hash_mismatch"}[1h])) > 0`: a started run was parked without its program, and its re-admission takes the current bot.
-- The recording rule **`iterion:capacity_reassert_legacy:increase24h`** (`sum(increase(iterion_capacity_reassert_total{outcome="legacy"}[24h]))`), not an alert: `legacy` is expected during a rolling deploy, and the version checklist reads it at 0 before a per-gateway bound moves to `enforce`. `expired` and `unheld_out_of_transit` page nobody.
+- **IterionFrozenProgramNotRecorded** on `sum by (source, outcome) ((max_over_time(FROZEN[1h]) unless present_over_time(FROZEN[1h] offset 1h)) or increase(FROZEN[1h])) > 0`, where `FROZEN` is `iterion_capacity_frozen_program_total{outcome=~"freeze_failed|hash_mismatch"}`: a started run was parked without its program, and its re-admission takes the current bot.
+- The recording rule **`iterion:capacity_reassert_legacy:increase24h`** (`sum((max_over_time(LEGACY[24h]) unless present_over_time(LEGACY[24h] offset 24h)) or increase(LEGACY[24h]))`, `LEGACY` being `iterion_capacity_reassert_total{outcome="legacy"}`), not an alert: `legacy` is expected during a rolling deploy, and the version checklist reads it at 0 before a per-gateway bound moves to `enforce`. `expired` and `unheld_out_of_transit` page nobody.
 
 Every child these rules read through `increase()` or `rate()` — each
 denial reason, each accepted webhook provider under each throttle reason,
@@ -1135,8 +1135,16 @@ under `freeze_failed` and `hash_mismatch`, each fail-open arm of the gate
 and each rate-limit bucket's fail-open child — is served at 0 by every pod
 from its boot: a child created by its first increment is first scraped at
 1, and `increase()` never sees that event, so a single freeze failure
-would not page and a single legacy resume per pod would record 0. An event
-before a pod's first scrape stays invisible all the same.
+would not page and a single legacy resume per pod would record 0.
+
+The two any-event rules — that alert and the legacy recording — also see
+an event counted **before a fresh pod's first scrape**, which `increase()`
+misses as well: under KEDA a runner pod's first pickup counts within
+seconds, and its first sample is already 1. Each counts a series with no
+sample in the previous window by its whole value, and an older series by
+its `increase()` over the window. The residual is named: a relabel change,
+or an outage longer than the window, counts a series' lifetime value
+once.
 
 The thresholds are deliberately conservative starting points — tune
 them per deployment.

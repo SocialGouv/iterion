@@ -556,7 +556,9 @@ observe-phase stance on a mixed fleet; the version checklist before a
 per-gateway bound moves to `enforce` requires every runner upgraded and the
 `legacy` series at 0 (messages already in the stream age out at its
 `MaxAge`) — the chart's alert pack records it as
-`iterion:capacity_reassert_legacy:increase24h`.
+`iterion:capacity_reassert_legacy:increase24h`, an event a fresh runner pod
+counted before its first scrape included (a relabel change, or an outage
+longer than 24 h, counts a series' lifetime value once).
 
 ## Rollout procedure for a schema bump vN → vN+1
 

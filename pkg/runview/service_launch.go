@@ -1062,8 +1062,10 @@ func (s *Service) PreflightResume(parent context.Context, spec ResumeSpec) error
 	if spec.RunID == "" {
 		return errors.New("runview: run_id is required")
 	}
-	if spec.FilePath == "" {
-		return errors.New("runview: file_path is required")
+	// A source with no path resumes, as it launches (#3924): a cloud launch
+	// may send its source alone.
+	if spec.FilePath == "" && spec.Source == "" {
+		return errors.New("runview: file_path or source is required")
 	}
 	parent, r, err := store.LoadRunWithValueFormat(parent, s.store, spec.RunID)
 	if err != nil {
@@ -1141,9 +1143,10 @@ func (s *Service) Resume(parent context.Context, spec ResumeSpec) (*LaunchResult
 	if spec.ExpectedStatus == store.RunStatusCancelled {
 		return nil, fmt.Errorf("runview: durable resume refuses cancelled run %q", spec.RunID)
 	}
-	// A frozen re-admission carries its program, not a path to compile.
-	if spec.FilePath == "" && spec.Frozen == nil {
-		return nil, errors.New("runview: file_path is required")
+	// A frozen re-admission carries its program, not a path to compile, and
+	// a source with no path resumes as it launches (#3924).
+	if spec.FilePath == "" && spec.Source == "" && spec.Frozen == nil {
+		return nil, errors.New("runview: file_path or source is required")
 	}
 	if spec.Frozen != nil {
 		if s.publisher == nil {

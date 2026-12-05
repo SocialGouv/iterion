@@ -16,6 +16,9 @@ import (
 type PreparedStopOptions struct {
 	MaxAttempts int
 	Timeout     time.Duration
+	// onResumablePark is wired by the engine alone (Engine.stopPreparedEntry):
+	// a stop that parks the run fires the park hook, like every engine park.
+	onResumablePark func(ctx context.Context, code store.FailureCode, returned error)
 }
 
 func preparedStopOptions(all []PreparedStopOptions) (PreparedStopOptions, error) {
@@ -156,7 +159,13 @@ func stopPreparedSnapshot(ctx context.Context, runs store.RunStore, id string, o
 			return err
 		}
 		if changed {
-			return setupErrFrom(status, code, cause)
+			returned := setupErrFrom(status, code, cause)
+			if status == store.RunStatusFailedResumable && opts.onResumablePark != nil {
+				// On no budget of the stop's own: the hook bounds its write
+				// itself, and this one has just been spent.
+				opts.onResumablePark(context.WithoutCancel(stopCtx), code, returned)
+			}
+			return returned
 		}
 	}
 	// A metadata conflict is distinct from an epoch or status takeover.
@@ -219,6 +228,7 @@ func (e *Engine) stopPreparedEntry(ctx context.Context, id string, p *store.Prep
 	if p == nil || !preparedCancellation(ctx, cause) {
 		return cause
 	}
+	opts.onResumablePark = e.resumablePark
 	if x := correctionExecutionFromContext(ctx); x != nil {
 		if x.authority.RunID != id {
 			return errCorrectionOwnershipLost

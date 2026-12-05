@@ -809,8 +809,43 @@ func TestChartRenderCapacityAlerts(t *testing.T) {
 	if recorded == nil {
 		t.Fatal("no recording of the legacy series: the version checklist has nothing to read")
 	}
-	if expr := fmt.Sprint(recorded["expr"]); expr != fmt.Sprintf("sum(increase(iterion_capacity_reassert_total{outcome=%q}[24h]))", metrics.CapacityLegacy) {
+	if expr := fmt.Sprint(recorded["expr"]); expr != fmt.Sprintf("sum((max_over_time(iterion_capacity_reassert_total{outcome=%q}[24h]) unless present_over_time(iterion_capacity_reassert_total{outcome=%q}[24h] offset 24h)) or increase(iterion_capacity_reassert_total{outcome=%q}[24h]))", metrics.CapacityLegacy, metrics.CapacityLegacy, metrics.CapacityLegacy) {
 		t.Errorf("legacy recording expr = %q", expr)
+	}
+}
+
+// The two any-event reads — the freeze alert and the legacy recording —
+// must see an event counted before a fresh pod's first scrape (#3876). A pod
+// KEDA adds for a pending message counts its first pickup within seconds,
+// and Prometheus first scrapes it up to 30 s after discovery: the first
+// sample is already 1, and increase() over a window that holds one sample
+// counts nothing. Each expression counts a series with no sample in the
+// previous window by its whole value, and an older series by its increase()
+// over the window; neither tests freshness on the series' first sample
+// alone (`offset w`), which one failed scrape would turn into a page on a
+// lifetime count. Red when either rule goes back to a bare increase().
+func TestChartRenderAnyEventRulesSeeAnEventBeforeAFreshPodsFirstScrape(t *testing.T) {
+	docs := manifests(t, mustRender(t, "-f", "values-prod.yaml", "--set", "metrics.prometheusRule.enabled=true"))
+	rules := ruleGroups(t, docs)["iterion.cloud"]
+	frozen := fmt.Sprintf("iterion_capacity_frozen_program_total{outcome=~\"%s|%s\"}", metrics.FrozenProgramFreezeFailed, metrics.FrozenProgramHashMismatch)
+	legacy := fmt.Sprintf("iterion_capacity_reassert_total{outcome=%q}", metrics.CapacityLegacy)
+	for _, tc := range []struct{ name, expr, series, window string }{
+		{"IterionFrozenProgramNotRecorded", "sum by (source, outcome) ((", frozen, "1h"},
+		{"iterion:capacity_reassert_legacy:increase24h", "sum((", legacy, "24h"},
+	} {
+		var expr string
+		for _, r := range rules {
+			if r["alert"] == tc.name || r["record"] == tc.name {
+				expr = fmt.Sprint(r["expr"])
+			}
+		}
+		want := tc.expr + "max_over_time(" + tc.series + "[" + tc.window + "]) unless present_over_time(" + tc.series + "[" + tc.window + "] offset " + tc.window + ")) or increase(" + tc.series + "[" + tc.window + "]))"
+		if tc.name == "IterionFrozenProgramNotRecorded" {
+			want += " > 0"
+		}
+		if expr != want {
+			t.Errorf("%s expr = %q, want %q", tc.name, expr, want)
+		}
 	}
 }
 

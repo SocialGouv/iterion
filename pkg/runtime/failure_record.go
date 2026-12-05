@@ -75,11 +75,20 @@ func (e *Engine) recordedFailureText(msg string) string {
 // carries nothing beyond code): the park hook reads it as the engine's caller
 // will (WithOnResumablePark).
 func (e *Engine) recordFailureResumable(ctx context.Context, runID string, cp *store.Checkpoint, msg string, code store.FailureCode, returned error) error {
-	if err := e.store.FailRunResumable(ctx, runID, cp, e.recordedFailureText(msg), code); err != nil {
+	if err := e.writeResumablePark(ctx, runID, cp, msg, code); err != nil {
 		return err
 	}
 	e.resumablePark(ctx, code, returned)
 	return nil
+}
+
+// writeResumablePark is recordFailureResumable's write, alone, for a park
+// its caller must announce (run_failed) before the hook runs: the hook
+// shares the park's write budget, and a slow hold must not cost the run its
+// event. Such a caller fires the hook itself, after its announce — every
+// one of them does (TestEveryEngineParkFiresTheHook).
+func (e *Engine) writeResumablePark(ctx context.Context, runID string, cp *store.Checkpoint, msg string, code store.FailureCode) error {
+	return e.store.FailRunResumable(ctx, runID, cp, e.recordedFailureText(msg), code)
 }
 
 // resumablePark tells the caller of WithOnResumablePark that the engine just

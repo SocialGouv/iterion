@@ -275,6 +275,10 @@ func (s *Server) resumeDueRetry(ctx context.Context, retryStore store.RunRetrySt
 		// its binding again on the documents they act on.
 		Frozen: frozen,
 	}
+	// resolved stays true unless the frozen usage program was resumed in
+	// place of a source the resolver could not provide: nothing is then
+	// left to resume below.
+	resolved := true
 	if frozen == nil {
 		// The run's recorded source is the persisted fallback, as in the
 		// HTTP resume: a launch that names no bot (a `.bot` uploaded at
@@ -285,45 +289,64 @@ func (s *Server) resumeDueRetry(ctx context.Context, retryStore store.RunRetrySt
 		if run != nil {
 			recorded = run.WorkflowSource
 		}
-		filePath, source, lb, err := s.resolveResumeSource(runCtx, ref.BotSourceTenant, ref.FilePath, "", recorded, run)
-		if err != nil {
-			adm.rollback(s.logger)
-			if errors.Is(err, errResumeResolveTransient) {
-				// A store blip is not "the bot is gone" — re-arm within the
-				// attempt budget instead of permanently discarding a paid
-				// usage-window retry.
-				s.reArmRetry(runCtx, retryStore, ref, err)
-				return
+		filePath, source, lb, rerr := s.resolveResumeSource(runCtx, ref.BotSourceTenant, ref.FilePath, "", recorded, run)
+		switch {
+		case rerr == nil:
+			defer lb.Cleanup()
+			retrySpec.FilePath, retrySpec.Source = filePath, source
+			if lb != nil {
+				lb.stampResumeBundle(&retrySpec)
 			}
+		case errors.Is(rerr, errResumeResolveTransient):
+			// A store blip is not "the bot is gone" — re-arm within the
+			// attempt budget instead of permanently discarding a paid
+			// usage-window retry.
+			adm.rollback(s.logger)
+			s.reArmRetry(runCtx, retryStore, ref, rerr)
+			return
+		case usageFrozen == nil:
 			// A bot whose row is gone never resolves; re-arming would just
 			// re-fail every 15 minutes forever.
-			s.abandonRetry(runCtx, retryStore, ref, fmt.Sprintf("auto-retry abandoned: %v", err))
+			adm.rollback(s.logger)
+			s.abandonRetry(runCtx, retryStore, ref, fmt.Sprintf("auto-retry abandoned: %v", rerr))
+			return
+		default:
+			// A usage-window park froze the program this run was launched
+			// with. A loose run whose source was too large to be recorded
+			// has no source to resolve, and that frozen program is the only
+			// text of it there is (#3930): it is resumed here, on this
+			// admission, as it is when the bot's current program is refused.
+			resolved = false
+			frozen, err = s.resumeUsageFrozen(runCtx, resumer, ref, run, usageFrozen, retrySpec.Admitted, rerr)
+			if frozen == nil && err == rerr {
+				// The frozen program is gone or corrupt: the refusal stands,
+				// and re-arming would re-fail every cycle.
+				adm.rollback(s.logger)
+				s.abandonRetry(runCtx, retryStore, ref, fmt.Sprintf("auto-retry abandoned: %v", rerr))
+				return
+			}
+		}
+	}
+	if resolved {
+		// Narrow the race window: read the run right before the resume and refuse
+		// if it is no longer auto-resumable (cancelled by stop-on-close, moved
+		// to a paused state by another writer). The SubmitResume CAS is the
+		// authoritative close, but this pre-check spares the queue publish + a
+		// rollback on the common case.
+		if r, lerr := s.cfg.Store.LoadRun(runCtx, ref.ID); lerr == nil && r != nil && !r.Status.CanAutoResume() {
+			adm.rollback(s.logger)
+			s.abandonRetry(runCtx, retryStore, ref,
+				fmt.Sprintf("auto-retry abandoned: run is %s (%s)", r.Status, strings.TrimSpace(r.Error)))
 			return
 		}
-		defer lb.Cleanup()
-		retrySpec.FilePath, retrySpec.Source = filePath, source
-		if lb != nil {
-			lb.stampResumeBundle(&retrySpec)
+		_, err = resumer.Resume(runCtx, retrySpec)
+		if err != nil && usageFrozen != nil && (errors.Is(err, runtime.ErrWorkflowSourceChanged) || errors.Is(err, runview.ErrCurrentProgramUnloadable)) {
+			// The bot changed during the usage wait — its source, or into a
+			// program that no longer compiles: its current program was refused
+			// before anything moved or was published, so the program the park
+			// froze is resumed instead, in this pass and on this admission.
+			frozen, err = s.resumeUsageFrozen(runCtx, resumer, ref, run, usageFrozen, retrySpec.Admitted, err)
 		}
-	}
-	// Narrow the race window: read the run right before the resume and refuse
-	// if it is no longer auto-resumable (cancelled by stop-on-close, moved
-	// to a paused state by another writer). The SubmitResume CAS is the
-	// authoritative close, but this pre-check spares the queue publish + a
-	// rollback on the common case.
-	if r, err := s.cfg.Store.LoadRun(runCtx, ref.ID); err == nil && r != nil && !r.Status.CanAutoResume() {
-		adm.rollback(s.logger)
-		s.abandonRetry(runCtx, retryStore, ref,
-			fmt.Sprintf("auto-retry abandoned: run is %s (%s)", r.Status, strings.TrimSpace(r.Error)))
-		return
-	}
-	_, err = resumer.Resume(runCtx, retrySpec)
-	if err != nil && usageFrozen != nil && (errors.Is(err, runtime.ErrWorkflowSourceChanged) || errors.Is(err, runview.ErrCurrentProgramUnloadable)) {
-		// The bot changed during the usage wait — its source, or into a
-		// program that no longer compiles: its current program was refused
-		// before anything moved or was published, so the program the park
-		// froze is resumed instead, in this pass and on this admission.
-		frozen, err = s.resumeUsageFrozen(runCtx, resumer, ref, run, usageFrozen, retrySpec.Admitted, err)
 	}
 	if err != nil {
 		// Could be transient (a publish blip) or permanent (the bot was
