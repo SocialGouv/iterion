@@ -5,6 +5,9 @@
 chunks) with an **axis-driven work-list sweep**. ADR-055's landing/convergence
 machinery (per-item verify gate, incremental commit, bounded loops) is kept;
 what changes is the **unit of work** and how it is discovered.
+- **Amended by**: [ADR-058](058-minimal-framing-lean-on-the-agent.md)
+- **Supersedes**: [ADR-011](011-whole-improve-loop-context-chunking.md) and [ADR-045](045-whole-improve-loop-progressive-context-disclosure.md)
+- **Amends**: [ADR-055](055-unit-convergent-adaptive-improve-loop.md) — ADR-055's unit of work
 
 > Superseded for the improve loops by
 > [ADR-058](058-minimal-framing-lean-on-the-agent.md): the encoded

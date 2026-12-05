@@ -1,6 +1,6 @@
 # ADR-135 — A client's sign-out is a machine, not a flag: OWED until the server confirms, abandoned only in the open
 
-- **Status**: Proposed (2026-10-23; lands with the #1668 PR and is reviewed there. The operator chose the replacement approach on 2026-10-22 after rounds 6 and 7 each regressed the previous round's sign-out patches — "stop patching; write one machine whose invariants are the tests")
+- **Status**: Accepted (2026-10-23; landed with the #1668 PR, #2715, and was reviewed there. The operator chose the replacement approach on 2026-10-22 after rounds 6 and 7 each regressed the previous round's sign-out patches — "stop patching; write one machine whose invariants are the tests")
 - **Date**: 2026-10-23
 - **Deciders**: jo (the new-approach arbitration), Claude (the machine's design, its implementation, the rounds that forced it)
 - **Extends**: [ADR-134](134-identity-tree-read-separately-credentials-derive-at-the-chokepoint.md) — the session lineage the machine binds to, and `/api/auth/me`'s `expires_at` it holds

@@ -1,6 +1,6 @@
 # ADR-051 — In-bot event-driven primitives (`emit` / `wait`)
 
-- **Status**: Proposed → Brick 1 implemented (2026-06-30). The intra-run
+- **Status**: Accepted — Brick 1 implemented (2026-06-30). The intra-run
 `emit`/`wait` pair backed by a run-local reliable event registry, with a
 mandatory `wait` timeout, ships first. External-event resume of a parked run
 (via the ADR-046 trigger spine) and a cross-process `paused_waiting_event`

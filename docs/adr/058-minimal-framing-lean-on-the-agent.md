@@ -1,10 +1,12 @@
 # ADR-058 — Minimal framing: lean on the agent, don't cage it in a graph
 
-- **Status**: Accepted (2026-07-03). Amends the improve-loop lineage
-(ADR-011 chunking → ADR-055 per-unit convergence → ADR-057 axis-sweep) with the
+- **Status**: Accepted (2026-07-03). Amends the improve-loop lineage still in
+force (ADR-055 per-unit convergence → ADR-057 axis-sweep, which superseded
+ADR-011's chunking) with the
 lesson those three iterations kept re-learning the hard way: for a code-writing
 campaign bot, **the deficit is framing, not capability**. Piloted by rewriting
 `whole_improve_loop` v1 (axis-sweep, ~16 nodes) → v2 (campaign, 8 nodes).
+- **Amends**: [ADR-055](055-unit-convergent-adaptive-improve-loop.md) and [ADR-057](057-axis-driven-work-list-sweep.md) — the improve-loop lineage, for the improve loops
 
 ## Context
 

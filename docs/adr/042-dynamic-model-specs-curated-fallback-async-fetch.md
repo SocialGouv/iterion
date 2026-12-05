@@ -1,6 +1,7 @@
 # ADR-042: Dynamic model specs over a curated fallback, fetched async
 
 - **Status**: Accepted
+- **Amended by**: [ADR-122](122-gateway-models-resolved-exactly.md)
 - **Date**: 2026-06-23
 - **Authors**: Featurly
 - **Code**: [pkg/backend/modelspecs/modelspecs.go](../../pkg/backend/modelspecs/modelspecs.go), [pkg/backend/model/capabilities.go](../../pkg/backend/model/capabilities.go)

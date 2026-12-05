@@ -1,6 +1,6 @@
 # ADR-137 — The local gate is hermetic by default
 
-- **Status**: Proposed (2026-10-24; implementation and review in #2585)
+- **Status**: Accepted (2026-10-24; landed in `2f1060e75` with the kubernetes exec tests and the flake register, review in #2585, closed)
 - **Date**: 2026-10-24
 - **Deciders**: jo (gate posture), Codex (implementation)
 - **Serves**: [#2585](https://github.com/SocialGouv/iterion/issues/2585)

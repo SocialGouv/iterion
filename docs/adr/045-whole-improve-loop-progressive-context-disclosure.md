@@ -1,6 +1,7 @@
 # 045 — whole-improve-loop: progressive context disclosure for the reviewer
 
-- **Status**: Accepted (2026-06-23) — implemented behind `context_mode`, default `explore`, validated by run (see docs/bot-runs/whole-improve-loop.md).
+- **Status**: Superseded (2026-12-03) — implemented behind `context_mode` from 2026-06-23; no code carries `context_mode` or `snapshot_chunk` any more, and ADR-057 retired the chunked review it refined.
+- **Superseded by**: [ADR-057](057-axis-driven-work-list-sweep.md)
 
 ## Context
 

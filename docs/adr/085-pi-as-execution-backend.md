@@ -1,6 +1,6 @@
 # ADR-085: pi as an execution backend
 
-- **Status**: Accepted
+- **Status**: Deprecated — ADR-178 retires this backend in the v8 pruning release; the record stays in force until that release ships
 - **Date**: 2026-07-27
 - **Amended by**: [ADR-178](178-claw-is-the-only-harness.md)
 - **Code**: [pkg/backend/delegate/pi.go](../../pkg/backend/delegate/pi.go) (`BackendPi`, `piProtocol`, `PiBackend`), [pkg/backend/delegate/pisdk/](../../pkg/backend/delegate/pisdk/) (ported client surface), [pkg/backend/delegate/cliagent.go](../../pkg/backend/delegate/cliagent.go) (`ExtraArgsFor`, `ParseOutputRich`, `SystemPromptViaFile`)

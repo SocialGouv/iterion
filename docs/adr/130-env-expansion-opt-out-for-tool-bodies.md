@@ -4,7 +4,7 @@ A tool node's body gains a property that tells the engine to stand back from
 its braced environment forms, and a lint that names the bodies where the
 engine's answering defeats an assignment the body makes itself.
 
-- **Status**: Proposed
+- **Status**: Accepted (shipped in #2694, the `env_expansion` property)
 - **Date**: 2026-10-12
 - **Deciders**: jo (direction: the authored body must be able to BE what executes, and the gap must be visible before a run), Claude (measurements, analysis)
 - Relates to:

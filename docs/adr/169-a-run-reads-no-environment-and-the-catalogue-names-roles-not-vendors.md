@@ -1,6 +1,7 @@
 # ADR-169 — A run's settings come from the database, and the catalogue names roles, not vendors
 
 - **Status**: Proposed
+- **Amends**: [ADR-052](052-review-topology-mono-dual.md) — the topology's mode names and the `mono_family` var
 - **Date**: 2026-11-18
 - **Extends**: ADR-132 (a run reads no environment), ADR-129 (typed
   per-integration routing overrides), ADR-093 (the bot-var overlay),

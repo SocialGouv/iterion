@@ -2,6 +2,7 @@
 
 - **Status**: Accepted (2026-10-12 — the operator chose options 2+3 of § Options; this record designs
   them, amended by three adversarial reviews of the first draft, § Objections)
+- **Amended by**: [ADR-131](131-tenant-gateway-credential.md)
 - **Date**: 2026-10-12
 - **Deciders**: jo (direction, arbitration), Claude (analysis, design)
 - **Note on the number**: 124 is the highest published ADR; 125 is free. The live collision is open
