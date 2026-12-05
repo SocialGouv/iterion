@@ -1,13 +1,14 @@
 import { useMemo, useState } from "react";
 
 import { CaretSortIcon, ChevronRightIcon, PlusIcon } from "@radix-ui/react-icons";
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
 
 import { forgeTeamRepoKey, type ForgeTeamRepo } from "@/api/forgeConnections";
 import { Input } from "@/components/ui/Input";
 import { Popover, PopoverClose } from "@/components/ui/Popover";
 import { useActiveRepo } from "@/hooks/useActiveRepo";
 import { repoDetailPath } from "@/views/RepoDetail/repoKey";
+import { workspaceOwnsContext } from "@/views/botWorkspace/context";
 
 // Repository switcher, pinned right below the OrgSwitcher: the studio is
 // repo-first — one concrete connected repo scopes most views and
@@ -34,7 +35,8 @@ function statusTone(status?: string): string | null {
 
 export default function RepoSwitcher({ collapsed = false }: { collapsed?: boolean }) {
   const { activeRepo, overview, repos, enabled, choose } = useActiveRepo();
-  const [, navigate] = useLocation();
+  const [location, navigate] = useLocation();
+  const searchParams = useSearch();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
 
@@ -52,7 +54,7 @@ export default function RepoSwitcher({ collapsed = false }: { collapsed?: boolea
     return groups;
   }, [repos, search]);
 
-  if (!enabled) return null;
+  if (!enabled || workspaceOwnsContext(location, searchParams)) return null;
 
   const connectHref = "/integrations/connect";
   const goConnect = () => {

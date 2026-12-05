@@ -53,6 +53,7 @@ var botSetupSummaryPartial = []string{botsetup.StepSecrets, botsetup.StepFunding
 
 func (s *Server) registerBotSetupRoutes() {
 	s.mux.Handle("GET /api/teams/{id}/bots/{bot_id}/setup", s.requireAuth(http.HandlerFunc(s.handleBotSetup)))
+	s.mux.Handle("GET /api/teams/{id}/bots/{bot_id}/workspace", s.requireAuth(http.HandlerFunc(s.handleBotWorkspace)))
 	s.mux.Handle("GET /api/teams/{id}/bots/setup-summary", s.requireAuth(http.HandlerFunc(s.handleBotSetupSummary)))
 }
 

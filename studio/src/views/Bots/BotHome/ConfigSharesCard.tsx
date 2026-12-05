@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
-import { Link } from "wouter";
+import { Link, useSearch } from "wouter";
+import { withBotWorkspace, workspaceFromSearch } from "@/views/botWorkspace/context";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { BotEntryWithSchema, ConfigShareSpec } from "@/api/bots";
@@ -47,6 +48,8 @@ import { ShareDeliveriesDrawer } from "./ShareDeliveriesDrawer";
  * missing.
  */
 export function ConfigSharesCard({ entry }: { entry: BotEntryWithSchema }) {
+  const workspace = workspaceFromSearch(useSearch());
+  const editorHref = `/config-editor?bot=${encodeURIComponent(entry.name)}`;
   const { activeTeam } = useAuth();
   const teamID = activeTeam?.team_id;
 
@@ -154,7 +157,7 @@ export function ConfigSharesCard({ entry }: { entry: BotEntryWithSchema }) {
               signed-in config editor (pre-filtered to this bot). */}
           {(shares ?? []).length > 0 && (
             <Link
-              href={`/config-editor?bot=${encodeURIComponent(entry.name)}`}
+              href={workspace ? withBotWorkspace(editorHref, workspace) : editorHref}
               className="text-sm text-accent-text underline underline-offset-2"
             >
               Open in config editor →

@@ -6,6 +6,7 @@ import BootLoading from "@/components/shared/BootLoading";
 import KeychainLocked from "@/components/shared/KeychainLocked";
 import ServerUnreachable from "@/components/shared/ServerUnreachable";
 import SignedOutNotice from "@/components/shared/SignedOutNotice";
+import WorkspaceBoundary from "@/views/botWorkspace/WorkspaceBoundary";
 import SignOutUnconfirmed from "@/components/shared/SignOutUnconfirmed";
 
 // Routes are React.lazy'd so each view ships its own chunk and the
@@ -25,6 +26,7 @@ const LaunchDocStoreProvider = lazy(
 const RunsTabsView = lazy(() => import("@/components/Runs/RunsTabsView"));
 const BotsView = lazy(() => import("@/views/Bots"));
 const BotHomeView = lazy(() => import("@/views/Bots/BotHome"));
+const BotWorkspaceView = lazy(() => import("@/views/botWorkspace"));
 const BotBuilderView = lazy(() => import("@/views/Bots/BotBuilder"));
 const BoardView = lazy(() => import("@/views/Board"));
 const PipelineBoardView = lazy(() => import("@/views/PipelineBoard"));
@@ -737,7 +739,7 @@ function AuthedApp() {
           </Route>
           <Route path="/runs/:id">
             <ErrorBoundary area="Run view">
-              <RunsTabsView />
+              <WorkspaceBoundary><RunsTabsView /></WorkspaceBoundary>
             </ErrorBoundary>
           </Route>
           <Route path="/runs">
@@ -751,9 +753,12 @@ function AuthedApp() {
               <BotBuilderView />
             </ErrorBoundary>
           </Route>
+          <Route path="/bots/:name/workspace">
+            <ErrorBoundary area="Bot workspace"><BotWorkspaceView /></ErrorBoundary>
+          </Route>
           <Route path="/bots/:name">
             <ErrorBoundary area="Bot home view">
-              <BotHomeView />
+              <WorkspaceBoundary><BotHomeView /></WorkspaceBoundary>
             </ErrorBoundary>
           </Route>
           <Route path="/bots">
@@ -769,7 +774,7 @@ function AuthedApp() {
           <Route path="/integrations" component={IntegrationsPage} />
           <Route path="/repos/:key">
             <ErrorBoundary area="Repository view">
-              <RepoDetailView />
+              <WorkspaceBoundary><RepoDetailView /></WorkspaceBoundary>
             </ErrorBoundary>
           </Route>
           {/* The whole admin console behind one authorization gate
@@ -979,7 +984,7 @@ function AuthedApp() {
           </Route>
           <Route path="/config-editor">
             <ErrorBoundary area="Config editor view">
-              <ConfigEditorView />
+              <WorkspaceBoundary><ConfigEditorView /></WorkspaceBoundary>
             </ErrorBoundary>
           </Route>
           <Route path="/" component={HomeView} />

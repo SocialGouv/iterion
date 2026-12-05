@@ -224,6 +224,15 @@ func routeSchemas() map[string]routeOp {
 				http.StatusServiceUnavailable: "the bot list did not answer",
 			},
 		},
+		"GET /api/teams/{id}/bots/{bot_id}/workspace": {
+			response:    botWorkspace{},
+			description: "Team-viewer bot workspace. target is all (default), none (recorded schedules without a repository), or an exact installation ID. Recorded bot identity and source attribution are filtered before limit (default 20). Missing historical source associations are excluded with a notice. No secret or source text is returned.",
+			query: []queryParam{
+				{name: "target", schemaType: "string", description: "all, none, or an exact installation ID"},
+				{name: "limit", schemaType: "integer", description: "Positive result limit; has_more reports remaining attributed runs"},
+			},
+			errors: map[int]string{http.StatusBadRequest: "invalid limit", http.StatusForbidden: "team viewer required", http.StatusNotFound: "bot or installation unavailable", http.StatusServiceUnavailable: "context or history unavailable"},
+		},
 		"POST /api/teams/{id}/bot-sources/{slug}/import": {
 			response:    botSourceView{},
 			description: "Import a team bot from a .botz archive or a folder. The body is multipart/form-data with exactly one of `file` (one .botz archive, zip or tar.gz) or `files` (a folder: one part per file, each part's filename its slash-separated path relative to the folder's root), plus `replace` (\"true\" overwrites an existing bot) and, with it, optional `version` and `id`: the row the caller read, refused with 409 when the stored row is another or is gone. The body is capped at 16 MiB; an archive is extracted under the store's own limits (6 MiB, its file and entry caps) and a folder is counted before anything is written. Both land in a private temporary directory and are read back by botsource.ReadBundleDir (its skip rules; a symlink, a non-UTF-8 file, a path deeper than 16 segments or longer than 512 bytes, a .git segment and control or bidi characters refused by name), then written through the same path as PUT /bot-sources/{slug} (Validate, compile, fold check, version pin). A warning names a manifest whose name differs from the slug.",
