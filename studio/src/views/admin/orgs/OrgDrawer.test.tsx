@@ -98,6 +98,13 @@ describe("OrgDrawer — teams drill-down", () => {
     expect(listAdminOrgTeams).toHaveBeenCalled();
   });
 
+  it("names the usage reads that failed above the figures", async () => {
+    getAdminOrgUsage.mockReset().mockResolvedValue({ ...USAGE, read_errors: ["the org's month could not be read: down"] });
+    mountDrawer();
+    expect(await screen.findByText("the org's month could not be read: down")).toBeTruthy();
+    expect(screen.getByText("Some figures are incomplete")).toBeTruthy();
+  });
+
   it("says so, rather than showing an empty table, when the org has no team", async () => {
     listAdminOrgTeams.mockResolvedValue([]);
     mountDrawer();

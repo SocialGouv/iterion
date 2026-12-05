@@ -53,6 +53,7 @@ import { listOrgTeamSummaries } from "@/api/orgGovernance";
 import { createOrgTeam } from "@/api/orgs";
 import { fmtBytes, fmtUSD, getOrgUsage } from "@/api/usage";
 import GovernanceTab from "@/views/orgs/GovernanceTab";
+import { UsageReadErrors } from "@/views/orgs/UsageReadErrors";
 import PoolSection from "@/views/orgs/PoolSection";
 import SSOTab from "@/views/teams/tabs/SSOTab";
 import UsageTab from "@/views/teams/tabs/UsageTab";
@@ -713,7 +714,7 @@ function OrgMembers({
 // OrgBilling is a read-only plan/quota summary for org members. Editing
 // the caps is super-admin only (the platform admin console at
 // /admin/orgs). The data comes from the org usage view.
-function OrgBilling({ orgID }: { orgID: string }) {
+export function OrgBilling({ orgID }: { orgID: string }) {
   const usageQuery = useQuery({
     queryKey: ["org-usage", orgID],
     queryFn: () => getOrgUsage(orgID),
@@ -753,6 +754,7 @@ function OrgBilling({ orgID }: { orgID: string }) {
         The monthly budget is shared across every team in this organization. Caps
         are managed by platform admins.
       </p>
+      <UsageReadErrors usage={usage} />
       <div className="bg-surface-1 border border-border-subtle rounded-[var(--radius-lg)] shadow-[var(--shadow-sm)] divide-y divide-border-subtle overflow-hidden">
         {rows.map(([k, v]) => (
           <div key={k} className="flex items-center justify-between px-4 py-2 text-sm">

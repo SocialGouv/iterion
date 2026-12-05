@@ -51,6 +51,10 @@ export interface OrgUsage {
   // partial.
   team_usage?: TeamUsage[];
   teams_error?: string;
+  // read_errors names the org's own reads that failed (members, its
+  // month, webhook calls): the field it feeds is partial. A team's reads
+  // that failed are on its row (TeamUsage.count_errors).
+  read_errors?: string[];
 }
 
 // TeamUsage mirrors pkg/server.teamUsageView: what the gate charged on the
@@ -67,6 +71,10 @@ export interface TeamUsage {
   monthly_run_quota: number;
   monthly_cost_cap_usd: number;
   usage_error?: string;
+  // The team's other reads that failed (active runs, memory, keys,
+  // secrets, bindings, webhooks). They ride the row, so they reach only
+  // whom the row reaches.
+  count_errors?: string[];
 }
 
 // getOrgUsage is the org-admin self-serve consumption view (any member of
