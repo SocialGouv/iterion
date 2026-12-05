@@ -107,7 +107,7 @@ inter-format comparison after deletion.
 ## Run listings
 
 The run listings (`/api/runs`, `/api/admin/runs`) ask Mongo one indexed
-question per page (`store.RunWindowListingStore`, #3822, #3831): status,
+question per page (`store.RunWindowObservingStore`, #3822, #3831): status,
 workflow, `updated_at >= since`, a tenant set and the `(created_at, _id)`
 keyset, newest first, through `created_id_desc`, `tenant_created_id_desc`,
 `tenant_status_created_id_desc` and `tenant_workflow_created_id_desc`. A page

@@ -401,7 +401,7 @@ func (s *Store) EnsureSchema(ctx context.Context, eventsTTLDays int) error {
 		{Keys: bson.D{{Key: "warm_hold.pool", Value: 1}, {Key: "warm_hold.since", Value: 1}}, Options: options.Index().SetName("warm_hold_pool_since").SetPartialFilterExpression(bson.M{"warm_hold": bson.M{"$exists": true}})},
 		{Keys: bson.D{{Key: "workflow_name", Value: 1}, {Key: "created_at", Value: -1}}, Options: options.Index().SetName("workflow_created_desc")},
 		{Keys: bson.D{{Key: "updated_at", Value: -1}}, Options: options.Index().SetName("updated_desc")},
-		// The run listings' order (ListRunWindow): newest first, the id
+		// The run listings' order (ObserveRunWindow): newest first, the id
 		// breaking ties. created_id_desc serves the cross-tenant window and
 		// its keyset without a sort stage, and hands ListRuns its order;
 		// tenant_created_id_desc does the same for a team's window, which

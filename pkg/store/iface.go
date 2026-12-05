@@ -66,7 +66,7 @@ type RunStore interface {
 	// of mongod CPU at ten thousand runs) — so it serves operator-driven
 	// one-offs (inspect, migrate, bench), boot-time rebuilds, and the rare
 	// request path that has no indexed question yet. The run listings have
-	// one: they ask RunWindowListingStore where the store implements it.
+	// one: they ask RunWindowObservingStore where the store implements it.
 	// A periodic worker does not run it on its tick: it asks the store the
 	// question it has (ListRunsBySourceIssue, ListDeliverableWatchers, …),
 	// which an index answers; the two workers that still reach it do so on

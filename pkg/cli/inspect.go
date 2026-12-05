@@ -259,9 +259,9 @@ func listRuns(s store.RunStore, p *Printer) error {
 	if p.Format == OutputJSON {
 		var runs []any
 		for _, id := range ids {
-			r, err := s.LoadRun(context.Background(), id)
+			listed, err := store.ObserveListedRun(context.Background(), s, id)
 			if err == nil {
-				runs = append(runs, store.RedactRunForOutput(r))
+				runs = append(runs, store.RedactRunForOutput(listed.Run))
 			}
 		}
 		p.JSON(runs)
@@ -271,11 +271,12 @@ func listRuns(s store.RunStore, p *Printer) error {
 	p.Header("Runs")
 	rows := make([][]string, 0, len(ids))
 	for _, id := range ids {
-		r, err := s.LoadRun(context.Background(), id)
+		listed, err := store.ObserveListedRun(context.Background(), s, id)
 		if err != nil {
 			rows = append(rows, []string{"?", id, "?", "?", "?"})
 			continue
 		}
+		r := listed.Run
 		name := r.Name
 		if name == "" {
 			name = "—"

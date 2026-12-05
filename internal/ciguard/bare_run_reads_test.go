@@ -69,7 +69,6 @@ import (
 var bareRunReads = map[string]string{
 	"LoadRun":                "store.RunStore.LoadRun, and every method of that name that serves it (a decorator, runview.Service.LoadRun)",
 	"LoadRunForListing":      "store.RunListingStore.LoadRunForListing: LoadRun without the recorded source",
-	"ListRunWindow":          "store.RunWindowListingStore.ListRunWindow: a page of run records in one read",
 	"LoadRunWithValueFormat": "store.LoadRunWithValueFormat: loads first, then binds the loaded format",
 }
 
@@ -740,10 +739,10 @@ func TestBareRunReadDetectorSeesEveryReach(t *testing.T) {
 		{"method value as argument", "package p\nfunc g(fn func()) {}\nfunc f(rs interface{ LoadRunForListing() }) { g(rs.LoadRunForListing) }\n", map[string]int{"f LoadRunForListing": 1}},
 		{"package function", "package p\nimport \"x/store\"\nfunc f() { store.LoadRunWithValueFormat() }\n", map[string]int{"f LoadRunWithValueFormat": 1}},
 		{"package function named bare", "package store\nfunc LoadRunWithValueFormat() {}\nfunc f() { LoadRunWithValueFormat() }\n", map[string]int{"f LoadRunWithValueFormat": 1}},
-		{"method expression", "package p\ntype S struct{}\nfunc (*S) ListRunWindow() {}\nvar g = (*S).ListRunWindow\n", map[string]int{"- ListRunWindow": 1}},
+		{"method expression", "package p\ntype S struct{}\nfunc (*S) LoadRunForListing() {}\nvar g = (*S).LoadRunForListing\n", map[string]int{"- LoadRunForListing": 1}},
 		{"inside a closure", "package p\ntype S struct{ rs interface{ LoadRun() } }\nfunc (s *S) M() { go func() { s.rs.LoadRun() }() }\n", map[string]int{"(*S).M LoadRun": 1}},
 		{"local declared then called", "package p\nfunc f(g func()) { LoadRun := g; LoadRun() }\n", map[string]int{"f LoadRun": 1}},
-		{"declarations only", "package p\ntype S struct{ LoadRun func() }\ntype I interface{ ListRunWindow() }\nfunc (S) LoadRunForListing() {}\nfunc f(LoadRun func()) {}\nvar _ = S{LoadRun: nil}\n", map[string]int{}},
+		{"declarations only", "package p\ntype S struct{ LoadRun func() }\ntype I interface{ LoadRunForListing() }\nfunc (S) LoadRunForListing() {}\nfunc f(LoadRun func()) {}\nvar _ = S{LoadRun: nil}\n", map[string]int{}},
 		{"comment and string only", "package p\n// LoadRun reads the run.\nvar _ = \"rs.LoadRun(ctx)\"\n", map[string]int{}},
 		{"other methods", "package p\nfunc f(rs interface{ LoadRunGitMeta(); ObserveRunDataHeader() }) { rs.LoadRunGitMeta(); rs.ObserveRunDataHeader() }\n", map[string]int{}},
 	}

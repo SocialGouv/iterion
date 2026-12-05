@@ -83,7 +83,8 @@ func (s *FilesystemRunStore) ReserveCredSlot(ctx context.Context, fingerprint, r
 // still to come (Run.CredSlotAdoptable) and that the row does not name —
 // the adoption store.CredSlotStore's admission performs before it decides,
 // outside the cap. The adopted entry carries no admission identity. Called
-// under credSlotMu; the scan takes no store lock.
+// under credSlotMu; the scan takes no store lock: each run is read as a
+// listed record (ObserveListedRun), without its write lock.
 func (s *FilesystemRunStore) adoptUnledgeredCredSlotHolders(ctx context.Context, fingerprint, runID string, now time.Time) error {
 	spenders, err := s.filterRunsSorted(ctx, func(r *Run) bool {
 		return r.ID != runID && r.CredSlotAdoptable(fingerprint, now)

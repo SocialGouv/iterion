@@ -12,7 +12,7 @@ import (
 	"github.com/SocialGouv/iterion/pkg/store"
 )
 
-var _ store.RunWindowListingStore = (*Store)(nil)
+var _ store.RunWindowObservingStore = (*Store)(nil)
 
 // runWindowSort is the listing order: newest first, the id breaking ties so
 // the order is total and a keyset page boundary is reproducible. The
@@ -45,21 +45,23 @@ type windowBound struct {
 	inclusive bool
 }
 
-// ListRunWindow answers a listing window with one indexed Find
-// (store.RunWindowListingStore). Records are decoded by decodeRunValueRecord —
-// the very decode LoadRun runs — and refused by listingRecord, so a document
-// LoadRunForListing would refuse comes back as a SkippedRun, never as a record
-// and never as a failure of the page.
+// ObserveRunWindow answers a listing window with one indexed Find
+// (store.RunWindowObservingStore). Each document is read as one listed record
+// (observeWindowRecord): the header it holds is bound before its data is
+// decoded, by decodeRunValueRecord — the very decode LoadRun runs — under that
+// binding, and listingRecord applies LoadRun's refusals. A protocol-1 run is
+// listed with its observation; a document ObserveRun would refuse comes back
+// as a SkippedRun, never as a record and never as a failure of the page.
 //
 // A window continues from the last document it saw until it holds w.Limit
 // records or the collection is exhausted — the continuation that covers the
 // slots skipped documents consumed; a batchedWindow also asks at most
 // runWindowBatch documents per Find. A window with no limit is one stream.
-func (s *Store) ListRunWindow(ctx context.Context, w store.RunWindow) ([]*store.Run, []store.SkippedRun, error) {
+func (s *Store) ObserveRunWindow(ctx context.Context, w store.RunWindow) ([]store.ListedRun, []store.SkippedRun, error) {
 	if w.Limit < 0 {
 		return nil, nil, fmt.Errorf("store/mongo: list run window: negative limit %d", w.Limit)
 	}
-	out := []*store.Run{}
+	out := []store.ListedRun{}
 	var skipped []store.SkippedRun
 	bound := keyBound(w.Before)
 	for {
@@ -114,7 +116,7 @@ func tenantLedWindow(ctx context.Context, w store.RunWindow) bool {
 
 // readRunWindow drains one Find into out / skipped and reports how many
 // documents it saw and the keyset position of the last one.
-func (s *Store) readRunWindow(ctx context.Context, filter bson.M, opts *options.FindOptionsBuilder, out *[]*store.Run, skipped *[]store.SkippedRun) (int, *windowBound, error) {
+func (s *Store) readRunWindow(ctx context.Context, filter bson.M, opts *options.FindOptionsBuilder, out *[]store.ListedRun, skipped *[]store.SkippedRun) (int, *windowBound, error) {
 	cur, err := s.runs.Find(ctx, filter, opts)
 	if err != nil {
 		return 0, nil, fmt.Errorf("store/mongo: list run window: %w", err)
@@ -142,22 +144,40 @@ func (s *Store) readRunWindow(ctx context.Context, filter bson.M, opts *options.
 			*skipped = append(*skipped, store.SkippedRun{ID: idValue.String(), Err: store.RunMetadataUndecodable(idValue.String(), fmt.Errorf("run _id is BSON %s, not a string", idValue.Type))})
 			continue
 		}
-		r, err := decodeRunValueRecord(ctx, id, raw, cur.Decode)
+		listed, err := observeWindowRecord(ctx, id, raw, cur.Decode)
 		if err != nil {
 			*skipped = append(*skipped, store.SkippedRun{ID: id, Err: err})
 			continue
 		}
-		rec, err := listingRecord(id, r)
-		if err != nil {
-			*skipped = append(*skipped, store.SkippedRun{ID: id, Err: err})
-			continue
-		}
-		*out = append(*out, rec)
+		*out = append(*out, listed)
 	}
 	if err := cur.Err(); err != nil {
 		return 0, nil, fmt.Errorf("store/mongo: list run window: %w", err)
 	}
 	return seen, last, nil
+}
+
+// observeWindowRecord reads one document of a window as a listed record
+// (store.ObserveListedRecord): the header is parsed from the document and
+// bound, then decodeRunValueRecord decodes the same document under that
+// binding and listingRecord applies LoadRun's deleted and schema-version
+// refusals. Both read the bytes the cursor returned, so the header and the
+// data are one incarnation's, and both run under the context the seam hands
+// them, without the binding ctx carries. A document whose header does not
+// parse is refused as that decode refuses it, unbound:
+// ErrRunMetadataUndecodable.
+func observeWindowRecord(ctx context.Context, id string, raw bson.Raw, decodeLegacy func(any) error) (store.ListedRun, error) {
+	return store.ObserveListedRecord(ctx, id,
+		func(fresh context.Context) (store.RunDataHeader, error) {
+			return store.RunDataHeaderFromBSON(fresh, raw)
+		},
+		func(bound context.Context) (*store.Run, error) {
+			r, err := decodeRunValueRecord(bound, id, raw, decodeLegacy)
+			if err != nil {
+				return nil, err
+			}
+			return listingRecord(id, r)
+		})
 }
 
 // cloneRawValue detaches a value from the cursor's buffer, which the next
@@ -196,7 +216,7 @@ func ceilMillisecond(t time.Time) time.Time {
 	return floor.Add(time.Millisecond)
 }
 
-// runWindowQuery is the exact Find ListRunWindow sends for w from bound,
+// runWindowQuery is the exact Find ObserveRunWindow sends for w from bound,
 // capped at limit documents (0 = none). Exposed to the plan tests, which
 // explain this very query.
 func runWindowQuery(ctx context.Context, w store.RunWindow, bound *windowBound, limit int) (bson.M, *options.FindOptionsBuilder) {

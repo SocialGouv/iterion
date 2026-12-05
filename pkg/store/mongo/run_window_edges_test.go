@@ -13,7 +13,7 @@ import (
 	"github.com/SocialGouv/iterion/pkg/store"
 )
 
-// TestListRunWindow_ContinuationEdgesKeepEveryRun cuts a window at every
+// TestObserveRunWindow_ContinuationEdgesKeepEveryRun cuts a window at every
 // position of a stream whose instants are shared by several runs, by a
 // document refused by listingRecord and by a deleted run. Two edges are
 // pinned. A document whose _id is an ObjectId or a number is skipped, yet it
@@ -24,7 +24,7 @@ import (
 // is a caller's key like any other, never a field path. Each window, with and
 // without `since` (which reads in batches of runWindowBatch), must equal the
 // full stream cut after the caller's key.
-func TestListRunWindow_ContinuationEdgesKeepEveryRun(t *testing.T) {
+func TestObserveRunWindow_ContinuationEdgesKeepEveryRun(t *testing.T) {
 	s := watchersTestStore(t)
 	ctx := context.Background()
 	base := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
@@ -66,7 +66,7 @@ func TestListRunWindow_ContinuationEdgesKeepEveryRun(t *testing.T) {
 		name string
 		ctx  context.Context
 	}{{"team", store.WithIdentity(ctx, "team", "owner")}, {"blind", store.TeamBlind(ctx)}} {
-		full, _, err := s.ListRunWindow(scope.ctx, store.RunWindow{})
+		full, _, err := runWindowRecords(scope.ctx, s, store.RunWindow{})
 		if err != nil {
 			t.Fatalf("%s: full stream: %v", scope.name, err)
 		}
@@ -91,7 +91,7 @@ func TestListRunWindow_ContinuationEdgesKeepEveryRun(t *testing.T) {
 			for _, limit := range []int{1, 2, 3, 4, 99, 100, 101, 102, 150} {
 				want := rest[:min(limit, len(rest))]
 				for _, w := range []store.RunWindow{{Before: before, Limit: limit}, {Before: before, Limit: limit, Since: since}} {
-					got, _, err := s.ListRunWindow(scope.ctx, w)
+					got, _, err := runWindowRecords(scope.ctx, s, w)
 					if err != nil {
 						t.Fatalf("%s %+v: %v", scope.name, w, err)
 					}
