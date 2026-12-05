@@ -160,7 +160,7 @@ function BotHome({ entry }: { entry: BotEntryWithSchema }) {
         teamBot={hub && entry.origin === "tenant"}
         attentionCount={hub && setupQuery.data ? setupQuery.data.attention_count : 0}
       />
-      {hub && !workspace && <Link href={botWorkspaceHref({ team: teamID, bot: entry.name, target: "all", tab: "activity" })} className="rounded border border-border-control px-4 py-3 text-accent-text">Open workspace · activity, runs and configuration →</Link>}
+      {hub && !workspace && <Link href={botWorkspaceHref({ team: teamID, bot: entry.name, target: "all", tab: "activity" })} className="rounded border border-border-control px-4 py-3 text-accent-text underline underline-offset-2">Open workspace · activity, runs and configuration →</Link>}
       <ActionsRow
         entry={entry}
         launch={launch}

@@ -66,7 +66,7 @@ function Workspace({ context }: { context: BotWorkspaceContext }) {
     {data && !query.error && (context.tab === "configuration" ? <section className="space-y-4">
       <h2 className="text-base font-medium">{selected ? "Repository configuration" : "Bot configuration"}</h2>
       <p className="text-sm text-fg-muted">{selected ? "Shared installation settings and bot-specific overrides keep their existing permissions and scope." : "Bot-wide settings apply across contexts. Editable content uses its existing configuration permissions."}</p>
-      <Link href={withBotWorkspace(configLink, context)} className="inline-block rounded border border-border-control px-3 py-2 text-sm text-accent-text">{selected ? "Open installation settings" : "Open bot settings"} →</Link>
+      <Link href={withBotWorkspace(configLink, context)} className="inline-block rounded border border-border-control px-3 py-2 text-sm text-accent-text underline underline-offset-2">{selected ? "Open installation settings" : "Open bot settings"} →</Link>
       {!selected && <div><Link href={withBotWorkspace(`/config-editor?${new URLSearchParams({ bot: context.bot })}`, context)} className="text-sm text-accent-text underline">Open editable configurations →</Link></div>}
     </section> : <WorkspaceRuns data={data} context={context} onMore={() => setLimit(n => n + 20)} />)}
   </div></div>;
