@@ -42,19 +42,14 @@ func pageHeadings(t *testing.T) []removed.Heading {
 var htmlCommentRe = regexp.MustCompile(`<!--.*?-->`)
 
 // headingsOf returns the headings of a migration page's markdown as Check
-// reads them. docsguard keeps every line that looks like a heading, an
-// indented code block's included, so that a link checker never reports a
-// live anchor as broken; Check needs the converse, a heading GitHub renders,
-// so a heading indented four spaces or more (code outside a list, and the
-// page nests no heading in a list) and one inside a list marker are refused,
-// and the text Check reads has its HTML comments removed.
+// reads them. docsguard reads a heading where GitHub renders one, so a `#`
+// line in an indented code block is none; a heading that is not an ATX
+// heading is refused, and the text Check reads has its HTML comments
+// removed.
 func headingsOf(content []byte) ([]removed.Heading, error) {
 	var out []removed.Heading
 	for _, h := range docsguard.Parse(removed.PagePath, content).Headings {
 		text := strings.TrimLeft(h.Raw, " ")
-		if indent := len(h.Raw) - len(text); indent >= 4 {
-			return nil, fmt.Errorf("%s:%d: heading %q is indented %d spaces, an indented code block GitHub renders as code; the registry guard reads headings at the margin only", removed.PagePath, h.Line, h.Raw, indent)
-		}
 		level := len(text) - len(strings.TrimLeft(text, "#"))
 		if level == 0 {
 			return nil, fmt.Errorf("%s:%d: heading %q is not an ATX heading; the registry guard levels `#` headings only", removed.PagePath, h.Line, h.Raw)
@@ -107,9 +102,13 @@ func TestTheGuardReadsTheHeadingsGitHubRenders(t *testing.T) {
 	}
 
 	t.Run("a heading in an indented code block", func(t *testing.T) {
-		_, err := headingsOf(edit("    ### Backend `codex`"))
-		if err == nil || !strings.Contains(err.Error(), "is indented 4 spaces, an indented code block") {
-			t.Fatalf("headingsOf = %v; want the indented heading refused", err)
+		page, err := headingsOf(edit("    ### Backend `codex`"))
+		if err != nil {
+			t.Fatalf("headingsOf: %v", err)
+		}
+		err = removed.Check(removed.All(), page)
+		if err == nil || !strings.Contains(err.Error(), "anchor #backend-codex is no heading of") {
+			t.Fatalf("Check = %v; want the codex entry refused, its heading being code", err)
 		}
 	})
 	t.Run("a name only an HTML comment carries", func(t *testing.T) {

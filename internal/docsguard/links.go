@@ -270,9 +270,10 @@ var (
 	// text; an underscore inside a word (claude_code) is a character.
 	underscoreEmphasisRe = regexp.MustCompile(`(^|[\s(])_{1,2}([^_\s][^_]*?[^_\s]|[^_\s])_{1,2}($|[\s).,;:!?])`)
 
-	// Indentation is not bounded: GitHub renders a `##` continued inside a
-	// list item (four spaces in) as a heading, and a phantom anchor from an
-	// indented code block costs less than a phantom broken link.
+	// Indentation is judged by headingIndentOK, not here: a `##` is a heading
+	// up to three spaces past the content column of the list item it
+	// continues (or past the margin outside a list), and an indented code
+	// block from four spaces on, which carries no anchor.
 	atxHeadingRe  = regexp.MustCompile(`^\s*(?:(?:>|[-*+]|\d+[.)])\s+)*(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$`)
 	setextLineRe  = regexp.MustCompile(`^\s{0,3}(=+|-{3,})\s*$`)
 	htmlHeadingRe = regexp.MustCompile(`(?i)<h[1-6][^>]*>(.*?)</h[1-6]>`)
@@ -281,6 +282,7 @@ var (
 	htmlHrefRe    = regexp.MustCompile(`(?i)<(?:a|img)\b[^>]*\s(?:href|src)="([^"]+)"`)
 	schemeRe      = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:`)
 	blockquoteRe  = regexp.MustCompile(`^\s{0,3}(?:>\s?)+`)
+	listItemRe    = regexp.MustCompile(`^([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+)\S`)
 	listOrHeadRe  = regexp.MustCompile(`^\s{0,3}(?:[-*+]\s|\d+[.)]\s|#|\||>)`)
 )
 
@@ -326,6 +328,7 @@ func Parse(name string, content []byte) *Document {
 		inComment  bool
 		prevText   string // previous non-skipped line, for setext headings
 		prevIsText bool
+		lists      listState // the list items the current line may continue
 	)
 	refDefs := map[string]Link{}
 
@@ -364,7 +367,9 @@ func Parse(name string, content []byte) *Document {
 		for _, m := range htmlAnchorRe.FindAllStringSubmatch(line, -1) {
 			doc.Anchors[m[1]] = true
 		}
-		if m := atxHeadingRe.FindStringSubmatch(line); m != nil {
+		heading := atxHeadingRe.FindStringSubmatch(line)
+		lists.advance(line, heading != nil)
+		if m := heading; m != nil && lists.headingIndentOK(line) {
 			doc.addHeading(lineNo, raw, m[2], &slugger)
 			prevIsText = false
 			continue
@@ -695,4 +700,106 @@ func NewSince(head, base []Broken) []Broken {
 		}
 	}
 	return out
+}
+
+// indentWidth is a line's leading indentation in columns.
+func indentWidth(line string) int {
+	return columnsOf(0, leadingSpace(line))
+}
+
+// leadingSpace is a line's leading run of spaces and tabs.
+func leadingSpace(line string) string {
+	return line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+}
+
+// columnsOf is the column a run of spaces and tabs ends on, given the column
+// it starts from: a tab advances to the next multiple of four from THERE.
+func columnsOf(from int, space string) int {
+	w := from
+	for _, r := range space {
+		switch r {
+		case ' ':
+			w++
+		case '\t':
+			w += 4 - w%4
+		}
+	}
+	return w
+}
+
+// listState is the stack of content columns of the list items a line may
+// continue, the outermost first: a nested item pushes its column, and a line
+// that sits left of an item's column leaves it, unless it is a lazy
+// continuation of the paragraph above.
+type listState struct {
+	cols []int
+	lazy bool // the previous line was paragraph text inside an item
+}
+
+// advance moves the stack past one line: a list marker opens an item at its
+// text's column (closing the items it is not inside), a blank line keeps
+// every item, a line indented to an item stays in it, a non-blank line right
+// under paragraph text is a lazy continuation of its item, and any other
+// line leaves the items it sits left of.
+func (l *listState) advance(line string, isHeading bool) {
+	if strings.TrimSpace(line) == "" {
+		l.lazy = false
+		return
+	}
+	if m := listItemRe.FindStringSubmatch(line); m != nil {
+		at := indentWidth(m[1])
+		if at <= l.top()+3 {
+			for len(l.cols) > 0 && l.top() > at {
+				l.cols = l.cols[:len(l.cols)-1]
+			}
+			l.cols = append(l.cols, listContentColumn(at, m[2], m[3]))
+			l.lazy = !isHeading
+			return
+		}
+	}
+	n := indentWidth(line)
+	lazyContinuation := l.lazy && n < l.top()
+	if !lazyContinuation {
+		for len(l.cols) > 0 && l.top() > n {
+			l.cols = l.cols[:len(l.cols)-1]
+		}
+	}
+	l.lazy = len(l.cols) > 0 && !isHeading
+}
+
+// listContentColumn is the content column of a list item: the column the
+// marker's text starts on. The padding after the marker is measured from
+// where it starts, so a tab advances from after the marker, not from the
+// margin; and five or more spaces after the marker are a single one, as
+// CommonMark reads them (the rest belongs to the item's first block).
+func listContentColumn(at int, marker, padding string) int {
+	// Spaces only, five or more: one of indentation, the rest is the item's
+	// own content (a code block, or an indented paragraph).
+	if !strings.Contains(padding, "\t") && len(padding) >= 5 {
+		padding = padding[:1]
+	}
+	return columnsOf(at+len(marker), padding)
+}
+
+// top is the innermost item's content column, 0 outside a list.
+func (l *listState) top() int {
+	if len(l.cols) == 0 {
+		return 0
+	}
+	return l.cols[len(l.cols)-1]
+}
+
+// headingIndentOK says whether an ATX heading line sits where CommonMark
+// reads a heading: at most three columns past the content column of the
+// deepest list item it is indented into, or past the margin outside a list.
+// Four columns more is an indented code block, whose `#` lines are text, not
+// anchors.
+func (l *listState) headingIndentOK(line string) bool {
+	n, base := indentWidth(line), 0
+	for _, c := range l.cols {
+		if c <= n {
+			base = c
+		}
+	}
+	return n-base <= 3
 }
