@@ -106,16 +106,145 @@ func readRunBound(ctx context.Context, runs store.RunStore, id string) (context.
 	return store.ObserveRun(rctx, runs, id)
 }
 
-// incarnationChanged reports whether err says the run reading now is another
-// incarnation than the one this delivery picked up: the run was deleted and
-// born again under its ID.
-func incarnationChanged(err error) bool {
+// identityRefused reports whether err is a store's refusal of the run's data
+// identity (store.ErrRunDataIdentityChanged): a read made under the picked
+// binding found another incarnation, or the store could not tell — the
+// filesystem store joins an I/O error of its incarnation walk into the same
+// sentinel. On its own it is no evidence of a rebirth: the attempt stops
+// (stoppedAttempt), and confirmRebirth weighs it before anything acts on a
+// rebirth.
+func identityRefused(err error) bool {
 	return errors.Is(err, store.ErrRunDataIdentityChanged)
+}
+
+// incarnationChanged reports whether err carries a rebirth confirmRebirth
+// confirmed: the run this delivery picked up was deleted, or deleted and born
+// again under its ID. Only such an error drops the delivery as
+// incarnation_changed.
+func incarnationChanged(err error) bool {
+	var born *runBornAgain
+	return errors.As(err, &born)
+}
+
+// runBornAgain is an identity refusal confirmed on positive evidence: the
+// run's data header, read with no binding, names another birth than the one
+// the delivery picked up (successor), or the run is gone (successor empty).
+type runBornAgain struct {
+	runID, picked, successor string
+	cause                    error
+}
+
+func (e *runBornAgain) Error() string {
+	if e.successor == "" {
+		return fmt.Sprintf("runner: run %s: the run this delivery picked up (birth %q) is gone: %v", e.runID, e.picked, e.cause)
+	}
+	return fmt.Sprintf("runner: run %s was born again under its ID: this delivery picked up birth %q, the ID holds birth %q: %v", e.runID, e.picked, e.successor, e.cause)
+}
+
+func (e *runBornAgain) Unwrap() error { return e.cause }
+
+// rebirthUnconfirmed is an identity refusal no evidence confirms: the run's
+// header names the birth the delivery picked up (pickedBirth), it could not
+// be read, or the delivery holds no birth to compare it with. It is a
+// transient refusal, a read failure like any other: the delivery is never
+// dropped as incarnation_changed.
+type rebirthUnconfirmed struct {
+	runID, why  string
+	pickedBirth bool
+	cause       error
+}
+
+func (e *rebirthUnconfirmed) Error() string {
+	return fmt.Sprintf("runner: run %s: refused as another incarnation, and nothing confirms a rebirth (%s): %v", e.runID, e.why, e.cause)
+}
+
+func (e *rebirthUnconfirmed) Unwrap() error { return e.cause }
+
+// onPickedBirth reports whether err, a confirmRebirth verdict, is an
+// unconfirmed refusal whose header names the birth this delivery picked up:
+// the one verdict after which an unbound write lands on that birth's
+// timeline. A rebirth, a header that could not be read, or no picked birth to
+// compare it with leaves the timeline to whichever birth the ID holds.
+func onPickedBirth(err error) bool {
+	var unconfirmed *rebirthUnconfirmed
+	return errors.As(err, &unconfirmed) && unconfirmed.pickedBirth
+}
+
+// confirmRebirth is the one judge of an identity refusal (identityRefused).
+// It reads the run's data header with no binding and returns err as its
+// verdict: a *runBornAgain when the header names another birth than the one
+// ctx's delivery picked up, or the run is not found or deleted; a
+// *rebirthUnconfirmed otherwise — the header names the picked birth, cannot
+// be read, or there is no picked birth to compare it with. An error that is
+// no identity refusal, or already a verdict, is returned as is. The read
+// takes ctx's values, never its cancellation.
+func (r *Runner) confirmRebirth(ctx context.Context, msg *queue.RunMessage, err error) error {
+	if !identityRefused(err) {
+		return err
+	}
+	var born *runBornAgain
+	var unconfirmed *rebirthUnconfirmed
+	if errors.As(err, &born) || errors.As(err, &unconfirmed) {
+		return err
+	}
+	pickedBirth, picked := "", false
+	if b, ok := pickedRunFrom(ctx); ok && b.Header().RunID == msg.RunID {
+		pickedBirth, picked = b.Header().BirthID, true
+	}
+	if r.cfg.Store == nil {
+		return &rebirthUnconfirmed{runID: msg.RunID, why: "no run store to read its header", cause: err}
+	}
+	hctx, cancel := context.WithTimeout(store.WithoutRunDataBinding(store.WithIdentity(context.WithoutCancel(ctx), msg.TenantID, msg.OwnerID)), parkStoreOpTimeout)
+	defer cancel()
+	h, herr := store.ObserveRunDataHeader(hctx, r.cfg.Store, msg.RunID)
+	switch {
+	case herr == nil && !picked:
+		return &rebirthUnconfirmed{runID: msg.RunID, why: fmt.Sprintf("its header names birth %q, and this delivery holds no picked birth to compare it with", h.BirthID), cause: err}
+	case herr == nil && h.BirthID == pickedBirth:
+		return &rebirthUnconfirmed{runID: msg.RunID, why: fmt.Sprintf("its header names birth %q, the one this delivery picked up", h.BirthID), pickedBirth: true, cause: err}
+	case herr == nil:
+		return &runBornAgain{runID: msg.RunID, picked: pickedBirth, successor: h.BirthID, cause: err}
+	case errors.Is(herr, store.ErrRunNotFound) || errors.Is(herr, store.ErrRunDeleted):
+		return &runBornAgain{runID: msg.RunID, picked: pickedBirth, cause: err}
+	}
+	return &rebirthUnconfirmed{runID: msg.RunID, why: fmt.Sprintf("its header could not be read: %v", herr), cause: err}
+}
+
+// rebirthOutcome is the disposition of a delivery whose read of its run was
+// refused as another incarnation (identityRefused), judged by confirmRebirth:
+// dropped when a rebirth is confirmed (incarnationChangedOutcome), re-offered
+// otherwise (identityUnconfirmedOutcome).
+func (r *Runner) rebirthOutcome(ctx context.Context, msg *queue.RunMessage, err error) preconditionOutcome {
+	err = r.confirmRebirth(ctx, msg, err)
+	if incarnationChanged(err) {
+		return incarnationChangedOutcome(msg, err)
+	}
+	return identityUnconfirmedOutcome(msg, err)
 }
 
 // incarnationChangedStatus is the final status of a delivery dropped because
 // its run was born again under its ID after the pickup observed it.
 const incarnationChangedStatus = "incarnation_changed"
+
+// identityUnconfirmedStatus is the final status of a delivery re-offered
+// because a read of its run was refused as another incarnation that nothing
+// confirms (rebirthUnconfirmed).
+const identityUnconfirmedStatus = "identity_unconfirmed"
+
+// identityUnconfirmedOutcome re-offers a delivery whose read of its run was
+// refused as another incarnation that nothing confirms: a transient refusal.
+// The run is not written; the redelivery reads it again, and the queue
+// sweeper takes a run whose redeliveries run out.
+func identityUnconfirmedOutcome(msg *queue.RunMessage, err error) preconditionOutcome {
+	return preconditionOutcome{
+		finalStatus: identityUnconfirmedStatus,
+		op:          "nak-identity-unconfirmed",
+		action:      actionNak,
+		level:       logWarn,
+		logFmt:      "runner: run %s: %v — naking, the run untouched: the redelivery reads it again",
+		logArgs:     []any{msg.RunID, err},
+	}
+}
 
 // incarnationChangedOutcome drops a delivery whose run was born again under
 // its ID after the pickup observed it: the successor carries its own
@@ -126,7 +255,7 @@ func incarnationChangedOutcome(msg *queue.RunMessage, err error) preconditionOut
 		op:          "ack-incarnation-changed",
 		action:      actionAck,
 		level:       logWarn,
-		logFmt:      "runner: run %s was deleted and born again under its ID since this delivery picked it up (%v) — dropping the delivery; the successor carries its own",
+		logFmt:      "runner: run %s was deleted, or deleted and born again under its ID, since this delivery picked it up (%v) — dropping the delivery; a successor carries its own",
 		logArgs:     []any{msg.RunID, err},
 	}
 }

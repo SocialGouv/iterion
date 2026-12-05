@@ -606,7 +606,14 @@ func (r *Runner) finishUnappliedQuotaUsageRefusal(ctx context.Context, msg *queu
 //
 // A run born again under its ID since the delivery's pickup is handled too:
 // the delivery is acked as incarnation_changed, nothing armed and nothing
-// re-offered — a redelivery would observe the successor afresh.
+// re-offered — a redelivery would observe the successor afresh. A read of the
+// run refused as another incarnation that nothing confirms is re-offered,
+// nothing armed and the run untouched (usageRetryIdentityUnconfirmed).
+//
+// A handled delivery's credential-pool lease is reported here
+// (reportDeliveryPoolSpend): closed on a park, final for this bundle — an
+// attempt refused before it executed anything included — and kept on a
+// re-offer the queue redelivers.
 func (r *Runner) parkUsageLimitRetry(
 	ctx context.Context,
 	execErr error,
@@ -616,19 +623,27 @@ func (r *Runner) parkUsageLimitRetry(
 	logger *iterlog.Logger,
 ) (bool, string) {
 	outcome := r.armUsageWindowRetry(ctx, execErr, msg, usage.spentOnTheProvider(), logger)
+	var status string
 	switch outcome {
 	case usageRetryNotApplicable:
 		return false, ""
+	case usageRetryIdentityUnconfirmed:
+		nakTerminal(logger, delivery, "nak-identity-unconfirmed", msg.RunID)
+		r.reportDeliveryPoolSpend(ctx, msg, usage, execErr, r.maxDeliver() > 0 && delivery.NumDelivered() < r.maxDeliver())
+		return true, identityUnconfirmedStatus
 	case usageRetryIncarnationChanged:
 		ackTerminal(logger, delivery, "ack-incarnation-changed", msg.RunID)
-		return true, incarnationChangedStatus
+		status = incarnationChangedStatus
 	case usageRetryExhausted:
 		ackTerminal(logger, delivery, "ack-usage-limit-exhausted", msg.RunID)
-		return true, "usage_limit_exhausted"
+		status = "usage_limit_exhausted"
 	default:
 		ackTerminal(logger, delivery, "ack-usage-limit-retry", msg.RunID)
-		return true, "usage_limit_retry"
+		status = "usage_limit_retry"
 	}
+	// A park is final for this bundle: its pool lease is closed.
+	r.reportDeliveryPoolSpend(ctx, msg, usage, execErr, false)
+	return true, status
 }
 
 // usageRetryOutcome is what armUsageWindowRetry decided, so the delivery
@@ -649,6 +664,10 @@ const (
 	// since the delivery's pickup — nothing armed, and the caller acks
 	// rather than re-offer the delivery onto the successor.
 	usageRetryIncarnationChanged
+	// usageRetryIdentityUnconfirmed: the read of the run was refused as
+	// another incarnation that nothing confirms (rebirthUnconfirmed) —
+	// nothing armed, nothing parked, and the caller re-offers the delivery.
+	usageRetryIdentityUnconfirmed
 )
 
 // armUsageWindowRetry is the decide-and-persist half: everything except
@@ -690,9 +709,13 @@ func (r *Runner) armUsageWindowRetry(
 	defer cancel()
 
 	runMeta, err := readRun(ctx, r.cfg.Store, runID)
-	if incarnationChanged(err) {
-		logger.Warn("runner: run %s was deleted and born again under its ID since this delivery picked it up (%v) — NOT arming a retry: the successor carries its own delivery", runID, err)
-		return usageRetryIncarnationChanged
+	if identityRefused(err) {
+		if err = r.confirmRebirth(ctx, msg, err); incarnationChanged(err) {
+			logger.Warn("runner: run %s: %v — NOT arming a retry: a successor carries its own delivery", runID, err)
+			return usageRetryIncarnationChanged
+		}
+		logger.Warn("runner: run %s: %v — NOT arming a retry, NOT parking: re-offering the delivery, the run untouched", runID, err)
+		return usageRetryIdentityUnconfirmed
 	}
 	if err != nil {
 		// Without the run doc we cannot read the policy; treating that as

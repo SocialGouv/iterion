@@ -1126,8 +1126,8 @@ func (r *Runner) storedLaunchVars(ctx context.Context, msg *queue.RunMessage, lo
 	defer cancel()
 	rctx = store.WithIdentity(rctx, msg.TenantID, msg.OwnerID)
 	run, err := readRun(rctx, r.cfg.Store, msg.RunID)
-	if incarnationChanged(err) {
-		return nil, false, fmt.Errorf("runner: run %s: read the launch inputs for the usage-cap walk: %w", msg.RunID, err)
+	if identityRefused(err) {
+		return nil, false, fmt.Errorf("runner: run %s: read the launch inputs for the usage-cap walk: %w", msg.RunID, r.confirmRebirth(ctx, msg, err))
 	}
 	if err != nil || run == nil {
 		if logger != nil {

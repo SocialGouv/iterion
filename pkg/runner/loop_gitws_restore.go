@@ -70,8 +70,8 @@ func (r *Runner) findBankedChain(ctx context.Context, runID string) (bankedChain
 // stops, and nothing is put on the successor's timeline.
 func (r *Runner) restoreBankedChain(ctx context.Context, msg *queue.RunMessage, dir, tok string, gitEnv []string) (string, error) {
 	chain, err := r.findBankedChain(ctx, msg.RunID)
-	if incarnationChanged(err) {
-		return "", fmt.Errorf("runner: run %s: look for a banked chain to restore: %w", msg.RunID, err)
+	if identityRefused(err) {
+		return "", fmt.Errorf("runner: run %s: look for a banked chain to restore: %w", msg.RunID, r.confirmRebirth(ctx, msg, err))
 	}
 	if err != nil {
 		r.cfg.Logger.Warn("runner: run %s: could not look for a banked chain to restore (%v) — continuing on the fresh clone", msg.RunID, err)
