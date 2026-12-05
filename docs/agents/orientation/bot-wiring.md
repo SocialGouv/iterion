@@ -16,6 +16,9 @@ webhooks use installation/webhook IDs; subscriptions with only a repo name
 remain in the explicit team overview. Account settings remain team-wide and
 collapsed, with per-connection counts instead of a second prominent repo list.
 OAuth/App returns and the manual setup anchor keep their accounts destination.
+An initial repository-inventory failure hides scoped lists, not team accounts
+or connection setup. A failed background refresh keeps the last known scope
+with an explicit warning and preserves mounted forms and their drafts.
 The interface labels and messages are English.
 
 Bots and Marketplace share `catalogSearch`: exact title/name, prefix, substring,

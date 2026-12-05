@@ -23,6 +23,8 @@ export interface UseActiveRepoResult {
   repos: ForgeTeamRepo[];
   loading: boolean;
   error: Error | null;
+  /** Includes cached data after a failed background refetch. */
+  hasData: boolean;
   /** Cloud mode with a team context — false hides every repo affordance. */
   enabled: boolean;
   /** Pick a repo key (forgeTeamRepoKey), or null for "All repos". */
@@ -78,6 +80,7 @@ export function useActiveRepo(): UseActiveRepoResult {
     repos,
     loading: query.isLoading,
     error: query.error,
+    hasData: query.data !== undefined,
     enabled,
     choose,
     teamID,

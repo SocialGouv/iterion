@@ -31,10 +31,12 @@ export default function IntegrationsTab({
   teamID,
   canManage,
   repoKey,
+  repositoryScopeAvailable = true,
 }: {
   teamID: string;
   canManage: boolean;
   repoKey?: string;
+  repositoryScopeAvailable?: boolean;
 }) {
   const queryClient = useQueryClient();
   // Mutations in the child sections report through setActionErr; load
@@ -131,6 +133,7 @@ export default function IntegrationsTab({
     setActionErr(null);
     void queryClient.invalidateQueries({ queryKey: ["forge-connections", teamID] });
     void queryClient.invalidateQueries({ queryKey: ["forge-integrations", teamID] });
+    void queryClient.invalidateQueries({ queryKey: ["team-forge-repos", teamID] });
     void queryClient.invalidateQueries({ queryKey: ["forge-oauth-apps", teamID] });
     void queryClient.invalidateQueries({ queryKey: ["team-provision-approvals", teamID] });
   };
@@ -198,7 +201,7 @@ export default function IntegrationsTab({
 
       {/* Repo-centric summary first: repositories are the operator's
           mental model; connections are plumbing one section below. */}
-      <div>
+      {repositoryScopeAvailable && <div>
         <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
           <h3 className="font-medium">Repositories</h3>
           {canManage && (
@@ -248,9 +251,9 @@ export default function IntegrationsTab({
             })}
           </ul>
         )}
-      </div>
+      </div>}
 
-      <SchedulesSection teamID={teamID} canManage={canManage} installationIDs={repoKey ? visibleIntegrations.map((i) => i.id) : undefined} />
+      {repositoryScopeAvailable && <SchedulesSection teamID={teamID} canManage={canManage} installationIDs={repoKey ? visibleIntegrations.map((i) => i.id) : undefined} />}
 
       <SettingsDetails title="Connected accounts" description={`${connections.length} connections · team-wide settings`} defaultOpen={oauthReturn}>
         <p className="text-xs text-fg-muted mb-3">

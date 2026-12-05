@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
@@ -8,12 +8,13 @@ import { useActiveRepoStore } from "@/store/activeRepo";
 import { useBotsStore } from "@/store/bots";
 import { useServerInfoStore } from "@/store/serverInfo";
 import { listTeamForgeRepos } from "@/api/forgeConnections";
+import { FeatureUnavailableError } from "@/api/client";
 import { setupMatchMedia } from "@/__tests__/a11y/axeHelpers";
 import IntegrationsPage from "./IntegrationsPage";
 
-const mocks = vi.hoisted(() => ({ team: "domifa" }));
+const mocks = vi.hoisted(() => ({ team: "domifa", manage: false }));
 vi.mock("@/auth/AuthContext", () => ({ useAuth: () => ({ user: { id: "reader" }, activeTeam: { team_id: mocks.team, team_name: mocks.team } }) }));
-vi.mock("@/hooks/useCanManageTeam", () => ({ useCanManageTeam: () => false }));
+vi.mock("@/hooks/useCanManageTeam", () => ({ useCanManageTeam: () => mocks.manage }));
 vi.mock("@/api/forgeConnections", async () => ({
   ...await vi.importActual<typeof import("@/api/forgeConnections")>("@/api/forgeConnections"),
   listTeamForgeRepos: vi.fn(async (team: string) => team === "domifa" ? [
@@ -50,6 +51,7 @@ setupMatchMedia();
 Element.prototype.scrollIntoView = vi.fn();
 beforeEach(() => {
   mocks.team = "domifa";
+  mocks.manage = false;
   useActiveRepoStore.getState().reset();
   localStorage.clear();
   useServerInfoStore.setState({ info: { mode: "cloud" } as never });
@@ -61,7 +63,7 @@ function mount(path = "/integrations") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const tree = () => <Router hook={loc.hook} searchHook={loc.searchHook}><QueryClientProvider client={client}><IntegrationsPage /></QueryClientProvider></Router>;
   const view = render(tree());
-  return { ...view, refresh: () => view.rerender(tree()) };
+  return { ...view, client, refresh: () => view.rerender(tree()) };
 }
 const wiringLinks = () => screen.queryAllByRole("link", { name: "Open wiring" }).map((link) => link.getAttribute("href"));
 it("filters by exact connection+repo across tabs and clears the scope on a team switch", async () => {
@@ -91,6 +93,32 @@ it("does not fall back to all repositories when the scope inventory fails", asyn
   mount();
   await screen.findByText(/Repository scope unavailable/);
   expect(wiringLinks()).toHaveLength(0);
+});
+
+it("keeps a connection draft and the exact cached scope after a failed repository refetch", async () => {
+  mocks.manage = true;
+  const { client } = mount("/integrations?tab=forges&connected=gl");
+  const input = await screen.findByLabelText("Forge base URL");
+  fireEvent.change(input, { target: { value: "https://draft.example" } });
+  await screen.findByRole("link", { name: "Settings for org/domifa" });
+  fireEvent.change(screen.getByLabelText("Repository", { selector: "select" }), { target: { value: "gl::org/domifa" } });
+  await waitFor(() => expect(screen.getByRole("link", { name: "Settings for org/domifa" }).getAttribute("href")).toContain("gl%3A%3Aorg%2Fdomifa?installation=i-gl"));
+  vi.mocked(listTeamForgeRepos).mockRejectedValueOnce(new Error("temporary outage"));
+  await act(async () => { await client.refetchQueries({ queryKey: ["team-forge-repos", "domifa"] }); });
+  expect(screen.getByLabelText("Forge base URL")).toBe(input);
+  expect((input as HTMLInputElement).value).toBe("https://draft.example");
+  expect(screen.getByRole("link", { name: "Settings for org/domifa" }).getAttribute("href")).toContain("gl%3A%3Aorg%2Fdomifa?installation=i-gl");
+  expect(await screen.findByText(/Showing the last loaded repository scope/)).toBeTruthy();
+});
+
+it("keeps OAuth account management available when repository filtering is unsupported", async () => {
+  mocks.manage = true;
+  vi.mocked(listTeamForgeRepos).mockRejectedValueOnce(new FeatureUnavailableError("repositories"));
+  mount("/integrations?connected=gl");
+  await screen.findByLabelText("Forge base URL");
+  await screen.findByText(/Repository filtering is unavailable on this server/);
+  expect(screen.getByText("Connected accounts", { selector: "summary" }).closest("details")?.open).toBe(true);
+  expect(screen.queryByRole("link", { name: "Settings for org/domifa" })).toBeNull();
 });
 
 it.each(["connected=gl", "installed=app-gl"])("keeps account return %s visible", async (query) => {

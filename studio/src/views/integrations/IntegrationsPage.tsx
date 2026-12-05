@@ -4,6 +4,7 @@ import { Tabs } from "@/components/ui/Tabs";
 import { Select } from "@/components/ui/Select";
 import { useActiveRepo } from "@/hooks/useActiveRepo";
 import { forgeTeamRepoKey } from "@/api/forgeConnections";
+import { FeatureUnavailableError } from "@/api/client";
 import { InlineBanner } from "@/components/ui/InlineBanner";
 import { useAuth } from "@/auth/AuthContext";
 import { useCanManageTeam } from "@/hooks/useCanManageTeam";
@@ -141,9 +142,12 @@ export default function IntegrationsPage() {
             </Select>
             <p className="text-xs text-fg-muted">{repoContext.loading ? "Loading repositories…" : "Shared with the sidebar selection. Team secrets, providers and accounts keep their team-wide scope."}</p>
           </div>}
-          {(tab === "wiring" || tab === "forges") && repoContext.error && <InlineBanner tone="warning" layout="inline">Repository scope unavailable. Refresh to retry; no unfiltered inventory is shown.</InlineBanner>}
-          {tab === "wiring" && !repoContext.loading && !repoContext.error && <WiringOverview key={teamID} teamID={teamID} canManage={canManage} repoKey={repoKey} onShowAll={() => repoContext.choose(null)} />}
-          {tab === "forges" && !repoContext.loading && !repoContext.error && <IntegrationsTab key={teamID} teamID={teamID} canManage={canManage} repoKey={repoKey} />}
+          {(tab === "wiring" || tab === "forges") && repoContext.error && <InlineBanner tone="warning" layout="inline">
+            {repoContext.error instanceof FeatureUnavailableError ? "Repository filtering is unavailable on this server." : "Repository scope unavailable."}{" "}
+            {repoContext.hasData ? "Showing the last loaded repository scope; your open forms are preserved." : "Repository lists are hidden. Team accounts and connection setup remain available under Repositories."}
+          </InlineBanner>}
+          {tab === "wiring" && repoContext.hasData && <WiringOverview key={teamID} teamID={teamID} canManage={canManage} repoKey={repoKey} onShowAll={() => repoContext.choose(null)} />}
+          {tab === "forges" && <IntegrationsTab key={teamID} teamID={teamID} canManage={canManage} repoKey={repoKey} repositoryScopeAvailable={repoContext.hasData} />}
           {tab === "connectors" && <ConnectionsTab teamID={teamID} canManage={canManage} />}
           {tab === "webhooks" && <WebhooksTab key={`${teamID}:${new URLSearchParams(search).get("webhook") ?? ""}`} teamID={teamID} canManage={canManage} />}
           {tab === "secrets" && <SecretsTab teamID={teamID} canManage={canManage} />}
