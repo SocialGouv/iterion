@@ -329,7 +329,9 @@ resumed by that retry only, never by a redelivery. A message from a publisher
 older than the field resumes unguarded, as before, and is counted
 `iterion_capacity_reassert_total{outcome="legacy"}`; that series must read 0
 before the per-gateway bound moves to `enforce` (the chart's alert pack records
-it as `iterion:capacity_reassert_legacy:increase24h`). A launch, too, re-asserts its
+it as `iterion:capacity_reassert_legacy:increase24h`, an event a fresh runner
+pod counted before its first scrape included; a relabel change, or an outage
+longer than 24 h, counts a series' lifetime value once). A launch, too, re-asserts its
 slots right before it publishes: one lost while the launch stalled past the
 ledger's grace is asked for again, and the launch parks when none is free.
 

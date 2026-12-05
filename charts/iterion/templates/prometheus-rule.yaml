@@ -118,10 +118,18 @@ spec:
         # Every child these rules (and the counter rules above) read through
         # increase() or rate() is served at 0 from a pod's boot
         # (pkg/cloud/metrics.New): a child born by its first increment is
-        # scraped at 1 and its event never counts. An event before a pod's
-        # first scrape stays invisible all the same. The reassert-error wait
-        # equals its window: one error the next re-offer cured never pages;
-        # errors that recur, at least a minute apart, do.
+        # scraped at 1 and its event never counts. An event counted before a
+        # fresh pod's first scrape would stay invisible all the same, so the
+        # two any-event reads — the freeze alert and the legacy recording —
+        # count a series with no sample in the previous window by its whole
+        # value, and an older series by its increase(). No freshness test on
+        # `offset w`: one failed scrape, or an outage longer than five
+        # minutes, would reclassify an old series as fresh and page on its
+        # lifetime count. The residual is named: a relabel change, or an
+        # outage longer than the window, counts a series' lifetime value
+        # once. The reassert-error wait equals its window: one error the
+        # next re-offer cured never pages; errors that recur, at least a
+        # minute apart, do.
         - alert: IterionCapacityReassertErrors
           expr: sum by (stage) (increase(iterion_capacity_reassert_total{outcome="error"}[15m])) > 0
           for: 15m
@@ -139,7 +147,7 @@ spec:
             summary: "Launches fail on the re-assertion of their capacity places"
             description: "The ledger did not answer a launch's re-assertion right before it published, so that launch failed. Check the Mongo primary and the server logs."
         - alert: IterionFrozenProgramNotRecorded
-          expr: sum by (source, outcome) (increase(iterion_capacity_frozen_program_total{outcome=~"freeze_failed|hash_mismatch"}[1h])) > 0
+          expr: sum by (source, outcome) ((max_over_time(iterion_capacity_frozen_program_total{outcome=~"freeze_failed|hash_mismatch"}[1h]) unless present_over_time(iterion_capacity_frozen_program_total{outcome=~"freeze_failed|hash_mismatch"}[1h] offset 1h)) or increase(iterion_capacity_frozen_program_total{outcome=~"freeze_failed|hash_mismatch"}[1h])) > 0
           labels:
             severity: warning
           annotations:
@@ -149,7 +157,7 @@ spec:
         # publishers' messages. The version checklist reads it at 0 before a
         # per-gateway bound moves to enforce.
         - record: iterion:capacity_reassert_legacy:increase24h
-          expr: sum(increase(iterion_capacity_reassert_total{outcome="legacy"}[24h]))
+          expr: sum((max_over_time(iterion_capacity_reassert_total{outcome="legacy"}[24h]) unless present_over_time(iterion_capacity_reassert_total{outcome="legacy"}[24h] offset 24h)) or increase(iterion_capacity_reassert_total{outcome="legacy"}[24h]))
     {{- if .Values.backup.enabled }}
     {{- $fullname := include "iterion.fullname" . }}
     # The off-cluster copy (#2013): a failed Job, a tier without a success
