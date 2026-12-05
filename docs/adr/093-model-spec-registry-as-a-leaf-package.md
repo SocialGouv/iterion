@@ -1,6 +1,7 @@
 # ADR-093: The model-spec registry is a leaf package, and its published prices are a cost tier
 
 - **Status**: Accepted
+- **Amended by**: [ADR-122](122-gateway-models-resolved-exactly.md)
 - **Date**: 2026-08-27
 - **Authors**: Claude
 - **Completes**: [ADR-042](042-dynamic-model-specs-curated-fallback-async-fetch.md)

@@ -1,6 +1,6 @@
 # ADR-065: Dedicated CLI-agent backend for non-claude-code argument protocols
 
-- **Status**: Accepted
+- **Status**: Deprecated — ADR-178 retires this backend in the v8 pruning release; the record stays in force until that release ships
 - **Date**: 2026-07-09
 - **Amended by**: [ADR-178](178-claw-is-the-only-harness.md)
 - **Code**: [pkg/backend/delegate/cliagent.go](../../pkg/backend/delegate/cliagent.go) (`CLIAgentBackend`, `CLIAgentProtocol`), [pkg/backend/delegate/kimi.go](../../pkg/backend/delegate/kimi.go) (`BackendKimi`, `kimiProtocol`), [pkg/backend/delegate/grok.go](../../pkg/backend/delegate/grok.go) (`BackendGrok`, `grokProtocol`)

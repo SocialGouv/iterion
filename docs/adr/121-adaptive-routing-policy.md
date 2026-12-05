@@ -1,6 +1,7 @@
 # ADR-121: adaptive routing — a multi-level policy that picks the (harness, credential) pair, at launch and mid-run
 
 - **Status**: Accepted (2026-10-02 — the operator's four decisions recorded in § Arbitrated; the design ticket gates implementation)
+- **Amended by**: [ADR-131](131-tenant-gateway-credential.md)
 - **Date**: 2026-10-02
 - **Authors**: Claude (draft), Jo (arbitration recorded 2026-10-02, § Arbitrated)
 - **Extends**: [ADR-087](087-cross-backend-model-fallback-chain.md) (cross-backend fallback routes), [ADR-091](091-fallback-skip-route-and-plan-peer-review.md) (`action: skip`, `when:` gates), [ADR-090](090-runtime-operational-settings-db-backed.md) (db-backed operational settings — the record the facade and keys-first knobs ride), #1956 (route-aware shared tiers)

@@ -1,6 +1,6 @@
 # ADR-119 — `ambient_context`: what an agent node inherits besides its prompt, declared and the same on every backend
 
-- **Status**: Proposed
+- **Status**: Accepted (shipped in #2101; claw reads the repository's AGENTS.md since #2616)
 - **Amends**: [ADR-061](061-per-backend-system-prompt-composition-mode.md)
 - Date: 2026-10-01
 - Deciders: jo (direction: neither interactive-session doctrine nor the

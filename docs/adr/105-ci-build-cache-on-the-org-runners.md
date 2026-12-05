@@ -1,6 +1,6 @@
 # ADR-105 — CI build cache on the org's runners: cold, measured, and never a shared writable store
 
-- **Status**: Proposed — superseded in part on 2026-12-01 by [#3757](https://github.com/SocialGouv/iterion/issues/3757): `main` has no merge queue any more, so the passages on `merge_group` runs and on the queue's critical path describe a pipeline that is gone; the cache-trust rule (never a shared writable store) stands.
+- **Status**: Accepted (decisions 1 and 2 ship in `.github/workflows/tests.yml`: `-count=1`, `setup-go`'s cache off on the scale set) — superseded in part on 2026-12-01 by [#3757](https://github.com/SocialGouv/iterion/issues/3757): `main` has no merge queue any more, so the passages on `merge_group` runs and on the queue's critical path describe a pipeline that is gone; the cache-trust rule (never a shared writable store) stands.
 - Date: 2026-09-30
 - Deciders: jo (direction), Claude (analysis)
 - Relates to: [066-runner-build-cache-architecture.md](066-runner-build-cache-architecture.md)

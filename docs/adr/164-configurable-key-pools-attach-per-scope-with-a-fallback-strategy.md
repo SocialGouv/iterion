@@ -1,6 +1,7 @@
 # ADR-164 — Configurable key pools: named pools attach at every cascade level over a default, with a forfait-first fallback strategy; an explicit credential always wins
 
 - **Status**: Accepted — the operator decided it on 2026-11-08 (three arbitrations: full cascade, BYO users, one big-bang PR; re-precised the same day — free keys are opt-in, confidentiality is not negotiable, an explicitly configured key always takes precedence, the fallback policy is finely configurable)
+- **Amends**: [ADR-131](131-tenant-gateway-credential.md) — §5's lending ban
 - **Date**: 2026-11-08
 - **Deciders**: jo (architecture, the four laws), Claude (exploration, design, adversarial review)
 - **Relates to**: [ADR-131](131-tenant-gateway-credential.md) (the gateway credential; §5's lending ban is amended by this ADR, dated below) · [ADR-121](121-adaptive-routing-policy.md) (the fallback door, the trigger vocabulary, the platform ceiling) · [ADR-161](161-one-resolver-decides-the-credential-a-call-spends.md) (one resolver; pool grants ride their slot's channel) · [ADR-163](163-the-gateway-price-feed-syncs-into-the-database-and-rides-the-ipc.md) (the scope-doc + elected reconciler template) · ADR-154/ADR-155 (the CAPACITY pools — a different "pool"; see Terminology)

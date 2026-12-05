@@ -15,6 +15,7 @@ and manages every subscription by repo/by bot with a create form per source.
 Staged follow-ons: the forge *cutover* (spine becomes the forge launcher,
 inline path retired behind a parity flag), forge-derived subscription
 provisioning, and dispatcher `EngineRunner` convergence.
+- **Amended by**: [ADR-172](172-a-forge-delivery-is-routed-by-the-subscriptions-its-integration-projects.md)
 
 ## Context
 

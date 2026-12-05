@@ -1,12 +1,13 @@
 # ADR-071 — Board as a projection of a pipeline (additive)
 
-- **Status**: Proposed (2026-07-12). Records the target direction from
+- **Status**: Accepted (2026-07-12; the first increment shipped as the global pipeline board, #193). Records the target direction from
 [issue #125](https://github.com/SocialGouv/iterion/issues/125) and the
 decisions taken on its load-bearing forks. Frames the shift **additively**:
 the pipeline view is a projection layered over the existing shared board, not
 a replacement of it. The first concrete increment (a short-term slice on
 existing seams) ships alongside this ADR; the deeper inversion (a ticket that
 *is* a pipeline instance with a child/shards tree) stays an open tension.
+- **Amended by**: [ADR-074](074-dedicated-pipeline-board-projection.md)
 
 **Refined by [ADR-074](074-dedicated-pipeline-board-projection.md):** its
 dedicated bot-bound surface and named interaction columns supersede D1–D2 here.

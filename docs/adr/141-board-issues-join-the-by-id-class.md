@@ -2,6 +2,7 @@
 
 - **Status**: Accepted (2026-10-28, the #1849 epic's lane; the operator's arbitration of 2026-10-27 — "lane dédiée maintenant" — commissioned it)
 **Relates to:** [103-run-addressed-by-id-across-teams.md](103-run-addressed-by-id-across-teams.md) (this amends its "What is not promised": board issues no longer keep their active-team rules)
+- **Amends**: [ADR-103](103-run-addressed-by-id-across-teams.md) — its "What is not promised"
 
 ## Context
 
