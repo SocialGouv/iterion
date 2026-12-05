@@ -48,7 +48,9 @@ export function ConnectionCard({
   onError,
   confirm,
   logoUploadURL,
+  compact = false,
 }: {
+  compact?: boolean;
   teamID: string;
   conn: ForgeConnection;
   /** The connection's integrations, or undefined when the team's list is
@@ -106,6 +108,27 @@ export function ConnectionCard({
     }
   };
 
+  const repoList = <div>
+        {!compact && <div className="text-sm font-medium text-fg-muted mb-3">Enabled repos</div>}
+        {!integrations ? <p className="text-sm text-fg-muted">Repositories not checked.</p> : enabledRepos.length === 0 ? (
+          <div className="text-fg-muted text-sm">None yet.</div>
+        ) : (
+          <ul className="space-y-4">
+            {enabledRepos.map((i) => (
+              <RepoRow
+                key={i.id}
+                teamID={teamID}
+                integration={i}
+                canManage={canManage}
+                onChanged={onChanged}
+                onDisable={() => disable(i)}
+                onError={onError}
+              />
+            ))}
+          </ul>
+        )}
+  </div>;
+
   return (
     <section className="border-t border-border-subtle py-5 space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -147,6 +170,7 @@ export function ConnectionCard({
 
       {conn.avatar_error && <InlineBanner tone="warning" layout="inline">Account appearance needs attention: {conn.avatar_error}</InlineBanner>}
       <SettingsDetails title="Connection settings" description="Account appearance and webhook address">
+      <p className="text-xs text-fg-muted break-all">Connection ID: {conn.id}</p>
       <AvatarRow
         teamID={teamID}
         conn={conn}
@@ -174,26 +198,7 @@ export function ConnectionCard({
         onError={onError}
       />
 
-      <div>
-        <div className="text-sm font-medium text-fg-muted mb-3">Enabled repos</div>
-        {!integrations ? <p className="text-sm text-fg-muted">Repositories not checked.</p> : enabledRepos.length === 0 ? (
-          <div className="text-fg-muted text-sm">None yet.</div>
-        ) : (
-          <ul className="space-y-4">
-            {enabledRepos.map((i) => (
-              <RepoRow
-                key={i.id}
-                teamID={teamID}
-                integration={i}
-                canManage={canManage}
-                onChanged={onChanged}
-                onDisable={() => disable(i)}
-                onError={onError}
-              />
-            ))}
-          </ul>
-        )}
-      </div>
+      {compact ? <SettingsDetails title="Repositories on this connection" description={integrations ? `${enabledRepos.length} enabled` : "Not checked"}>{repoList}</SettingsDetails> : repoList}
 
       {canManage &&
         (enabling ? (

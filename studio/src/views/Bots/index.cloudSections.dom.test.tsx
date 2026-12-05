@@ -3,7 +3,7 @@
 // card with its setup chip from the team's summary — and no chip at all when
 // the summary is not there, never a guessed one.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
@@ -116,4 +116,24 @@ describe("Bots list (cloud) — sections and setup chips", () => {
       expect(within(card(name)).queryByText(/Not set up|Wired|Needs attention/)).toBeNull();
     }
   });
+});
+
+// A title match must survive both category and ownership grouping.
+it("ranks an exact catalog title above a team description in another category", async () => {
+  summaryMock.mockResolvedValue({ team_id: "t1", observed_at: "", bots: {} });
+  useBotsStore.setState({ bots: [
+    { ...bot("team-helper", "tenant"), category: "build", description: "Works with Revi" },
+    { ...bot("revi-converse", "catalog"), category: "steer", display_name: "Revi (converse)" },
+    { ...bot("review-pr", "catalog"), category: "verify", display_name: "Revi" },
+  ] });
+  mount();
+  fireEvent.change(screen.getByLabelText("Search bots"), { target: { value: "revi" } });
+  const results = screen.getByRole("region", { name: "Search results" });
+  const cards = within(results).getAllByRole("listitem");
+  expect(cards[0]!.textContent).toContain("review-pr");
+  expect(cards[1]!.textContent).toContain("revi-converse");
+  expect(cards[2]!.textContent).toContain("team-helper");
+  expect(screen.queryByRole("region", { name: "Team bots" })).toBeNull();
+  fireEvent.change(screen.getByLabelText("Search bots"), { target: { value: "" } });
+  expect(screen.getByRole("region", { name: "Team bots" })).toBeTruthy();
 });

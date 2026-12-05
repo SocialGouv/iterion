@@ -22,6 +22,7 @@ export interface UseActiveRepoResult {
   overview: boolean;
   repos: ForgeTeamRepo[];
   loading: boolean;
+  error: Error | null;
   /** Cloud mode with a team context — false hides every repo affordance. */
   enabled: boolean;
   /** Pick a repo key (forgeTeamRepoKey), or null for "All repos". */
@@ -76,6 +77,7 @@ export function useActiveRepo(): UseActiveRepoResult {
     overview: selection.kind === "all",
     repos,
     loading: query.isLoading,
+    error: query.error,
     enabled,
     choose,
     teamID,

@@ -414,22 +414,22 @@ function RepoDetail({ repo, teamID }: { repo: ForgeTeamRepo; teamID: string }) {
 
         <AddToRepoDrawer mode="repo-first" teamID={teamID} repoKey={forgeTeamRepoKey(repo)} />
 
-        {integration && <section className="space-y-3 border-b border-border-subtle pb-4" aria-label="Portée du branchement">
+        {integration && <section className="space-y-3 border-b border-border-subtle pb-4" aria-label="Wiring scope">
           <div className="flex flex-wrap gap-2">
-            <Link href={wiringHref(selectedBot || undefined)} className="rounded border border-border-control bg-surface-2 px-3 py-2 text-sm">Tous les branchements{selectedBot ? ` de ${selectedBot}` : " de l’équipe"}</Link>
-            <label className="text-sm">Bot sur ce dépôt
-              <Select aria-label="Bot sur ce dépôt" value={botParam} onChange={(e) => { navigateToBot(e.target.value); }}>
-                <option value="">Tous les bots</option>
-                {botParam && !botInScope && <option value={botParam}>{botParam} · absent de cette installation</option>}
+            <Link href={wiringHref(selectedBot || undefined)} className="rounded border border-border-control bg-surface-2 px-3 py-2 text-sm">Back to bot wiring</Link>
+            <label className="text-sm">Bot on this repository
+              <Select aria-label="Bot on this repository" value={botParam} onChange={(e) => { navigateToBot(e.target.value); }}>
+                <option value="">All bots</option>
+                {botParam && !botInScope && <option value={botParam}>{botParam} · not on this installation</option>}
                 {integration.bot_ids.map((id) => <option key={id} value={id}>{botLabelFor(id)}</option>)}
               </Select>
             </label>
           </div>
-          <p className="text-sm"><strong>{declaredOverrides(integration)} surcharge(s) déclarée(s)</strong> · équipe {teamID} · connexion {integration.connection_id}</p>
-          <p className="text-sm text-fg-muted">Les réglages partagés ci-dessous concernent les {integration.bot_ids.length} bots de cette installation : {integration.bot_ids.map(botLabelFor).join(", ")}. Choisir un bot ne réduit pas leur portée. Les autres installations restent distinctes.</p>
-          {integration.provision_pending && <InlineBanner tone="warning" layout="inline">Installation en cours de provisionnement.</InlineBanner>}
-          {integration.subscriptions_sync_error && <InlineBanner tone="warning" layout="inline">La synchronisation des abonnements est en erreur ; vérifier les automatismes avant de conclure que les réglages sont appliqués.</InlineBanner>}
-          {botParam && !botInScope && <InlineBanner tone="warning" layout="inline">Ce bot n’est pas branché sur cette installation.</InlineBanner>}
+          <p className="text-sm"><strong>{declaredOverrides(integration)} declared override(s)</strong> · team {teamID} · connection {integration.connection_id}</p>
+          <p className="text-sm text-fg-muted">Shared settings below apply to all {integration.bot_ids.length} bots on this installation: {integration.bot_ids.map(botLabelFor).join(", ")}. Selecting a bot does not narrow their scope. Other installations remain separate.</p>
+          {integration.provision_pending && <InlineBanner tone="warning" layout="inline">Installation provisioning in progress.</InlineBanner>}
+          {integration.subscriptions_sync_error && <InlineBanner tone="warning" layout="inline">Subscription sync failed; check automations before assuming these settings are applied.</InlineBanner>}
+          {botParam && !botInScope && <InlineBanner tone="warning" layout="inline">This bot is not wired to this installation.</InlineBanner>}
         </section>}
 
         {/* Bots */}
@@ -502,7 +502,7 @@ function RepoDetail({ repo, teamID }: { repo: ForgeTeamRepo; teamID: string }) {
           )}
         </Card>
 
-        <SettingsDetails title="Réglages de revue et de fusion" description="Portée : toute l’installation">
+        <SettingsDetails title="Review and merge settings" description="Scope: entire installation">
         {/* Review tier (review-pr only) */}
         {installedBots.includes("review-pr") && (
           <Card flush>
@@ -578,7 +578,7 @@ function RepoDetail({ repo, teamID }: { repo: ForgeTeamRepo; teamID: string }) {
         )}
 
         {integration && botInScope && <details key={`${integration.id}:${selectedBot}`} className="border-t border-border-subtle py-3" onToggle={(e) => setSecretsOpen(e.currentTarget.open)}>
-          <summary className="cursor-pointer py-2 text-sm font-medium">Secrets et origines · {botLabelFor(selectedBot)}</summary>
+          <summary className="cursor-pointer py-2 text-sm font-medium">Secrets and sources · {botLabelFor(selectedBot)}</summary>
           {secretsOpen && <InstallationSecrets teamID={teamID} integration={integration} bot={selectedBot} />}
         </details>}
         {integration && <ResourceAudit key={`${teamID}:${integration.id}`} teamID={teamID} target="forge_integration" targetID={integration.id} canManage={canManage} />}

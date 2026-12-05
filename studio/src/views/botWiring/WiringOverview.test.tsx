@@ -34,12 +34,12 @@ describe("wiring inventory", () => {
     ] as unknown as WebhookConfig[]);
     mount("/integrations?tab=wiring");
     await screen.findByText("org/a");
-    fireEvent.click(screen.getByText("Autres points d’entrée et ressources liées"));
-    await screen.findByText("Connector ingress · Webhook actif");
-    expect(screen.getAllByRole("link", { name: "Gérer ce webhook" })).toHaveLength(3);
-    fireEvent.change(screen.getByLabelText("Lecture des branchements"), { target: { value: "bot" } });
-    fireEvent.change(screen.getByLabelText("Filtrer les branchements par bot"), { target: { value: "review-pr" } });
-    expect(screen.getAllByRole("link", { name: "Gérer ce webhook" }).map((l) => l.getAttribute("href"))).toEqual([
+    fireEvent.click(screen.getByText("Related resources"));
+    await screen.findByText("Connector ingress · Webhook active");
+    expect(screen.getAllByRole("link", { name: "Manage webhook" })).toHaveLength(3);
+    fireEvent.change(screen.getByLabelText("Group bot wiring"), { target: { value: "bot" } });
+    fireEvent.change(screen.getByLabelText("Filter wiring by bot"), { target: { value: "review-pr" } });
+    expect(screen.getAllByRole("link", { name: "Manage webhook" }).map((l) => l.getAttribute("href"))).toEqual([
       "/integrations?tab=webhooks&webhook=default", "/integrations?tab=webhooks&webhook=wildcard",
     ]);
   });
@@ -47,38 +47,38 @@ describe("wiring inventory", () => {
     vi.mocked(listForgeIntegrations).mockResolvedValue([{ ...rows[0], bot_ids: null, events_normalized: null }] as unknown as ForgeIntegration[]);
     mount("/integrations?tab=wiring");
     await screen.findByText("org/a");
-    expect(screen.getByText(/aucun événement déclaré/)).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Lecture des branchements"), { target: { value: "bot" } });
-    expect(screen.queryByRole("link", { name: "Ouvrir le branchement" })).toBeNull();
+    expect(screen.getByText(/no events declared/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Group bot wiring"), { target: { value: "bot" } });
+    expect(screen.queryByRole("link", { name: "Open wiring" })).toBeNull();
   });
   it("reports unavailable subscription audit instead of offering an empty history", async () => {
     vi.mocked(listForgeIntegrations).mockResolvedValue([]);
     vi.mocked(listTriggers).mockResolvedValue([{ id: "sub-a", bot_id: "review-pr", invocation: "forge", enabled: true, match: { kinds: ["issue"] } }]);
     mount("/integrations?tab=wiring&bot=review-pr", true);
-    fireEvent.click(screen.getByText("Autres points d’entrée et ressources liées"));
-    const link = await screen.findByRole("link", { name: "Gérer cet abonnement" });
+    fireEvent.click(screen.getByText("Related resources"));
+    const link = await screen.findByRole("link", { name: "Manage subscription" });
     expect(link.getAttribute("href")).toBe("/triggers?tab=automations&subscription=sub-a");
-    expect(screen.getByText("L’audit des abonnements n’est pas encore disponible.")).toBeTruthy();
-    expect(screen.queryByText("Audit de cette ressource")).toBeNull();
+    expect(screen.getByText("Subscription audit is not available yet.")).toBeTruthy();
+    expect(screen.queryByText("Resource audit")).toBeNull();
   });
   it("offers the same exact installation links from repository and bot groupings", async () => {
     vi.mocked(listForgeIntegrations).mockResolvedValue(rows); mount();
     await screen.findByText("org/a");
-    const hrefs = () => screen.getAllByRole("link", { name: "Ouvrir le branchement" }).map((l) => l.getAttribute("href"));
+    const hrefs = () => screen.getAllByRole("link", { name: "Open wiring" }).map((l) => l.getAttribute("href"));
     expect(hrefs()).toEqual(["/repos/c-a%3A%3Aorg%2Fa?installation=a&bot=review-pr", "/repos/c-b%3A%3Aorg%2Fb?installation=b&bot=review-pr"]);
-    fireEvent.change(screen.getByLabelText("Lecture des branchements"), { target: { value: "bot" } });
+    fireEvent.change(screen.getByLabelText("Group bot wiring"), { target: { value: "bot" } });
     expect(hrefs()).toHaveLength(2);
-    expect(screen.getAllByText(/Réglages d’installation partagés/)).toHaveLength(2);
+    expect(screen.getAllByText(/Installation settings shared/)).toHaveLength(2);
   });
   it("does not present a failed inventory as no installations", async () => {
     vi.mocked(listForgeIntegrations).mockRejectedValue(new Error("offline")); mount();
-    await waitFor(() => expect(screen.getByText(/Installations : inventaire indisponible/)).toBeTruthy());
-    expect(screen.queryByText(/Aucune installation de dépôt/)).toBeNull();
+    await waitFor(() => expect(screen.getByText(/Installations : inventory unavailable/)).toBeTruthy());
+    expect(screen.queryByText(/No repository installation/)).toBeNull();
   });
   it("keeps an unknown bot selection without silently substituting another bot", async () => {
     vi.mocked(listForgeIntegrations).mockResolvedValue(rows); mount("/integrations?tab=wiring&bot=missing");
-    await screen.findByText("Aucune installation de dépôt pour cette sélection.");
-    expect(screen.queryByRole("link", { name: "Ouvrir le branchement" })).toBeNull();
-    expect((screen.getByLabelText("Filtrer les branchements par bot") as HTMLSelectElement).value).toBe("missing");
+    await screen.findByText("No repository installation matches this selection.");
+    expect(screen.queryByRole("link", { name: "Open wiring" })).toBeNull();
+    expect((screen.getByLabelText("Filter wiring by bot") as HTMLSelectElement).value).toBe("missing");
   });
 });

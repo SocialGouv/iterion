@@ -1,3 +1,4 @@
+import { rankCatalog } from "@/lib/catalogSearch";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -98,8 +99,9 @@ function parseKind(v: string | null): MarketplaceKind | "" {
   return v === "bot" || v === "plugin" ? v : "";
 }
 
-function parseSort(v: string | null): MarketplaceSort {
-  return v === "recent" || v === "name" ? v : "popular";
+type BrowseSort = MarketplaceSort | "relevance";
+function parseSort(v: string | null): BrowseSort {
+  return v === "popular" || v === "recent" || v === "name" ? v : "relevance";
 }
 
 // Stable empty install-state map for the anonymous / still-loading
@@ -138,7 +140,7 @@ export default function MarketplaceView() {
   const [search, setSearch] = useState("");
   const [tag, setTag] = useState("");
   const [kind, setKind] = useState<MarketplaceKind | "">(initial.kind);
-  const [sort, setSort] = useState<MarketplaceSort>(initial.sort);
+  const [sort, setSort] = useState<BrowseSort>(initial.sort);
   const [activeSlug, setActiveSlug] = useState<string | null>(null);
   const [installing, setInstalling] = useState<string | null>(null);
 
@@ -149,7 +151,7 @@ export default function MarketplaceView() {
     const p = new URLSearchParams(window.location.search);
     if (kind) p.set("kind", kind);
     else p.delete("kind");
-    if (sort !== "popular") p.set("sort", sort);
+    if (sort !== "relevance") p.set("sort", sort);
     else p.delete("sort");
     const qs = p.toString();
     navigate(qs ? `${locationPath}?${qs}` : locationPath, { replace: true });
@@ -228,10 +230,12 @@ export default function MarketplaceView() {
   const entriesQuery = useQuery<MarketplaceEntry[]>({
     queryKey: ["marketplace", filters.search, filters.tag, filters.kind, filters.sort],
     queryFn: () =>
-      listMarketplace(filters.search, filters.tag, filters.kind, filters.sort),
+      listMarketplace(filters.search.trim(), filters.tag, filters.kind, filters.sort === "relevance" ? "popular" : filters.sort),
     placeholderData: keepPreviousData,
   });
-  const entries = entriesQuery.data ?? null;
+  const entries = useMemo(() => entriesQuery.data
+    ? (filters.sort === "relevance" && filters.search.trim() ? rankCatalog(entriesQuery.data, filters.search) : entriesQuery.data)
+    : null, [entriesQuery.data, filters.sort, filters.search]);
   const loading = entriesQuery.isFetching;
 
   // Load failures surface as a toast (the browse list is the page's core
@@ -422,9 +426,10 @@ export default function MarketplaceView() {
               <Select
                 id="marketplace-sort"
                 value={sort}
-                onChange={(e) => setSort(e.target.value as MarketplaceSort)}
+                onChange={(e) => setSort(e.target.value as BrowseSort)}
                 aria-label="Sort entries"
               >
+                <option value="relevance">{search.trim() ? "Relevance" : "Recommended"}</option>
                 <option value="popular">Popular</option>
                 <option value="recent">Recent</option>
                 <option value="name">Name</option>
@@ -551,7 +556,7 @@ export default function MarketplaceView() {
                   </ul>
                 </section>
               )}
-              {groupByCategory(entries).map(({ key, label, entries: catEntries }) => (
+              {(filters.search.trim() ? [{ key: "results", label: filters.sort === "relevance" ? "Search results · title matches first" : "Search results", entries }] : groupByCategory(entries)).map(({ key, label, entries: catEntries }) => (
                 <section key={key} className="flex flex-col gap-2">
                   <div className="flex items-baseline gap-2 border-b border-border-default pb-1">
                     <h3

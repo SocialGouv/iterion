@@ -97,16 +97,16 @@ afterEach(cleanup);
 it("uses the fresh installation for a newly attached bot",async()=>{
  integrations=[{...integration(),bot_ids:["review-pr","feature-dev"]}];
  renderPage();
- await screen.findByLabelText("Bot sur ce dépôt");
- expect(screen.queryByText("Ce bot n’est pas branché sur cette installation.")).toBeNull();
+ await screen.findByLabelText("Bot on this repository");
+ expect(screen.queryByText("This bot is not wired to this installation.")).toBeNull();
  expect(screen.getByRole("option",{name:"feature-dev"})).toBeTruthy();
- expect(screen.getByLabelText("Surcharges du déclenchement d’issues")).toBeTruthy();
+ expect(screen.getByLabelText("Issue trigger overrides")).toBeTruthy();
 });
 it("refuses an editor for a bot removed from the fresh installation",async()=>{
  repoRow={...row(),bot_ids:["review-pr","feature-dev"]};
  integrations=[integration()];
  renderPage();
- await screen.findByLabelText("Bot sur ce dépôt");
- expect(screen.getByText("Ce bot n’est pas branché sur cette installation.")).toBeTruthy();
- expect(screen.queryByLabelText("Surcharges du déclenchement d’issues")).toBeNull();
+ await screen.findByLabelText("Bot on this repository");
+ expect(screen.getByText("This bot is not wired to this installation.")).toBeTruthy();
+ expect(screen.queryByLabelText("Issue trigger overrides")).toBeNull();
 });
