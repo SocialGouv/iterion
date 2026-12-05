@@ -56,7 +56,7 @@ export default function WiringOverview({ teamID, canManage }: { teamID: string; 
     {integrations.isPending && <p>Chargement des installations…</p>}
     {integrations.isSuccess && visible.length === 0 && <p>Aucune installation de dépôt pour cette sélection.</p>}
     {groups.filter((g) => g.rows.length).map((g) => <section key={g.label} className="space-y-3" aria-label={g.label}>
-      {byBot && <h2 className="font-medium"><Link href={`/bots/${encodeURIComponent(g.bot)}`} className="text-accent-text">{g.label}</Link></h2>}
+      {byBot && <h2 className="font-medium"><Link href={`/bots/${encodeURIComponent(g.bot)}`} className="text-accent-text underline underline-offset-2">{g.label}</Link></h2>}
       {g.rows.map((i) => <article key={i.id} className="border-b border-border-subtle py-4 space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0"><h3 className="font-medium break-words">{i.repo_full_name}</h3><p className="text-xs text-fg-muted break-all">{i.provider} · connexion {i.connection_id} · installation {i.id}</p></div>

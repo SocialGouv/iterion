@@ -32,7 +32,7 @@ export default function InstallationSecrets({ teamID, integration, bot }: {
       </div>)}
       {!(step.sources ?? []).some((s) => s.name === name) && <p className="text-warning-fg">Aucune source inventoriée pour ce contexte.</p>}
     </li>)}</ul>
-    <Link href={botSecretsHref(bot)} className="inline-block rounded border border-border-control px-3 py-2 text-accent-text">Gérer les liaisons de {bot} dans l’équipe</Link>
-    <Link href={`/integrations?tab=webhooks&webhook=${encodeURIComponent(integration.webhook_id)}`} className="ml-2 inline-block rounded border border-border-control px-3 py-2 text-accent-text">Gérer les surcharges du webhook</Link>
+    <Link href={botSecretsHref(bot)} className="inline-block rounded border border-border-control px-3 py-2 text-accent-text underline underline-offset-2">Gérer les liaisons de {bot} dans l’équipe</Link>
+    <Link href={`/integrations?tab=webhooks&webhook=${encodeURIComponent(integration.webhook_id)}`} className="ml-2 inline-block rounded border border-border-control px-3 py-2 text-accent-text underline underline-offset-2">Gérer les surcharges du webhook</Link>
   </div>;
 }
