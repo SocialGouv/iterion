@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useEffect } from "react";
 
 import { listEditorShareRuns, type EditorShare } from "@/api/configEditor";
 import { Badge } from "@/components/ui/Badge";
@@ -20,9 +21,11 @@ import { formatRelative } from "@/lib/format";
 export function RecentRunsCard({
   teamID,
   share,
+  onAvailability,
 }: {
   teamID: string;
   share: EditorShare;
+  onAvailability?: (available: boolean) => void;
 }) {
   const runsQuery = useQuery({
     queryKey: ["config-editor-runs", teamID, share.id],
@@ -33,6 +36,10 @@ export function RecentRunsCard({
   });
 
   const runs = runsQuery.data;
+  const available = !!runs?.length;
+  useEffect(() => {
+    onAvailability?.(available);
+  }, [available, onAvailability]);
   // Self-hide while loading, on error (incl. FeatureUnavailable), or when the
   // config has never run — there is nothing useful to show.
   if (!runs || runs.length === 0) return null;

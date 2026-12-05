@@ -48,6 +48,8 @@ export function ShareEditor({ teamID, share, surface = "native" }: { teamID: str
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [cadenceFeedback, setCadenceFeedback] = useState<string | null>(null);
+  const [cadenceAvailable, setCadenceAvailable] = useState(false);
+  const [activityAvailable, setActivityAvailable] = useState(false);
   const [accessDenied, setAccessDenied] = useState(false);
   const [status, setStatus] = useState<SaveStatus>({ kind: "idle" });
   const [conflict, setConflict] = useState<{ serverDraft: Draft; serverSha: string } | null>(
@@ -209,8 +211,8 @@ export function ShareEditor({ teamID, share, surface = "native" }: { teamID: str
           <details className="py-4"><summary className="cursor-pointer py-1 font-medium">Sources de cette veille</summary>
             <div className="mt-3"><NativeShareFields fields={fields.filter(f => f !== editorialField)} draft={baseline} disabled onChange={() => {}} /></div>
           </details>
-          <details className="py-4"><summary className="cursor-pointer py-1 font-medium">Cadence <span className="ml-2 text-xs font-normal" role="status">{cadenceFeedback}</span></summary><div className="mt-3"><CadenceCard teamID={teamID} share={share} readOnly={readOnly} onFeedback={setCadenceFeedback} /></div></details>
-          <details className="py-4"><summary className="cursor-pointer py-1 font-medium">Activité de la veille</summary><div className="mt-3"><RecentRunsCard teamID={teamID} share={share} /></div></details>
+          <details hidden={!cadenceAvailable} className="py-4"><summary className="cursor-pointer py-1 font-medium">Cadence <span className="ml-2 text-xs font-normal" role="status">{cadenceFeedback}</span></summary><div className="mt-3"><CadenceCard teamID={teamID} share={share} readOnly={readOnly} onFeedback={setCadenceFeedback} onAvailability={setCadenceAvailable} /></div></details>
+          <details hidden={!activityAvailable} className="py-4"><summary className="cursor-pointer py-1 font-medium">Activité de la veille</summary><div className="mt-3"><RecentRunsCard teamID={teamID} share={share} onAvailability={setActivityAvailable} /></div></details>
           <details className="py-4"><summary className="cursor-pointer py-1 font-medium">Configuration de référence</summary><p className="mt-3 text-sm text-fg-muted">{share.category} · {meta.config_path} · révision {sha.slice(0, 12)}</p><p className="mt-3 whitespace-pre-wrap text-sm leading-relaxed">{baseline[editorialField.path] as string}</p></details>
         </aside>
       </> : <>
@@ -249,8 +251,8 @@ export function ShareEditor({ teamID, share, surface = "native" }: { teamID: str
       )}
 
       <aside aria-label="Configuration details">
-        <SettingsDetails title="Cadence" feedback={cadenceFeedback}><CadenceCard teamID={teamID} share={share} readOnly={readOnly} onFeedback={setCadenceFeedback} /></SettingsDetails>
-        <SettingsDetails title="Recent activity"><RecentRunsCard teamID={teamID} share={share} /></SettingsDetails>
+        <SettingsDetails title="Cadence" available={cadenceAvailable} feedback={cadenceFeedback}><CadenceCard teamID={teamID} share={share} readOnly={readOnly} onFeedback={setCadenceFeedback} onAvailability={setCadenceAvailable} /></SettingsDetails>
+        <SettingsDetails title="Recent activity" available={activityAvailable}><RecentRunsCard teamID={teamID} share={share} onAvailability={setActivityAvailable} /></SettingsDetails>
         <SettingsDetails title="Configuration reference" description={share.category || undefined}>
           <p className="break-all text-sm text-fg-muted">{meta.config_path || share.config_path} · revision {sha.slice(0, 12)}</p>
         </SettingsDetails>

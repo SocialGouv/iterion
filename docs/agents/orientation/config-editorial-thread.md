@@ -191,3 +191,6 @@ changer les commandes ni leur autorisation. Les actions de ces vues utilisent
 un bouton avec fond et bordure au repos ; le composant Button global reste
 inchangé. Les liens profonds et l’inventaire des origines de secrets conservent
 leurs périmètres équipe/bot/dépôt.
+
+Sans données, cadence et activité restent masquées. `onAvailability` révèle
+la section sans démonter son enfant.
