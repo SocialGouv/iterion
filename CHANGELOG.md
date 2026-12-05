@@ -3,6 +3,49 @@
 Generated from Conventional Commits at each release. Older majors are archived
 under [docs/changelog/](https://github.com/SocialGouv/iterion/tree/main/docs/changelog).
 
+## [7.52.0](https://github.com/SocialGouv/iterion/compare/v7.51.0...v7.52.0) (2026-12-05)
+
+### Features
+
+* **store:** a listing captures one observation per record, and never files an Exact run as skipped (Exact P5d) ([#4096](https://github.com/SocialGouv/iterion/issues/4096)) ([b58afca](https://github.com/SocialGouv/iterion/commit/b58afca53c6d6c7f9eaeb6793cf9942ca41e41c4)), references [#3951](https://github.com/SocialGouv/iterion/issues/3951) [#3013](https://github.com/SocialGouv/iterion/issues/3013)
+
+    <details><summary>why</summary>
+
+    A listing captures one observation per record, and never files an Exact run as skipped. ObserveListedRun is the door's listing read: it observes the header, binds it, then loads the listing projection, without the caller's binding and without taking the run's write lock. The run window binds each record's header before its data is decoded (RunWindowObservingStore, ObserveRunWindow); the old bare window is gone. Every listing caller is migrated, the team cutover backstop reads each run without…
+
+    </details>
+
+### Bug Fixes
+
+* **docsguard:** a '#' line in an indented code block is not a heading, and a list item's content column follows CommonMark ([#4070](https://github.com/SocialGouv/iterion/issues/4070)) ([a4082e7](https://github.com/SocialGouv/iterion/commit/a4082e7178d06d6c99b4bf0ea5d0d251ded8a4ba)), closes [#4044](https://github.com/SocialGouv/iterion/issues/4044)
+
+    <details><summary>why</summary>
+
+    docsguard reads a heading where GitHub renders one. A `#` line in an indented code block carries no anchor, so no link resolves to a phantom one; list items are a stack of content columns, with lazy continuations, and an item's padding is measured from the column it starts on (a tab from after the marker, five or more spaces as one), as CommonMark reads them. pkg/removed's registry guard takes its headings from docsguard instead of duplicating the rule. The corpus stays at 0 broken links over…
+
+    </details>
+* **runner:** a delivery is acked as born again only on positive evidence, and a pool lease that ran nothing is closed at its exit (Exact P5c follow-up) ([#4095](https://github.com/SocialGouv/iterion/issues/4095)) ([46b2464](https://github.com/SocialGouv/iterion/commit/46b246432a17d41111bcbae9bf4f3ab925c2d64b)), references [#3950](https://github.com/SocialGouv/iterion/issues/3950)
+
+    <details><summary>why</summary>
+
+    A delivery is acked as born again only on positive evidence. One check, confirmRebirth, reads the run's data header with no binding: a header that names another birth, or a run that is gone, is a rebirth (typed runBornAgain); the identity sentinel alone, or an unreadable header, is not (rebirthUnconfirmed). Every site that stopped a delivery on the sentinel, the stopped-attempt classification and the post-engine chokepoint go through it: a store fault on a run never born again is handed back…
+
+    </details>
+* **server:** the org usage view names every read that failed, never a silent zero ([#4100](https://github.com/SocialGouv/iterion/issues/4100)) ([75c3ed5](https://github.com/SocialGouv/iterion/commit/75c3ed5169f3b199e98e3558cb6f342bd6fc9c01)), references [#4022](https://github.com/SocialGouv/iterion/issues/4022) [#4090](https://github.com/SocialGouv/iterion/issues/4090) [#3748](https://github.com/SocialGouv/iterion/issues/3748)
+
+    <details><summary>why</summary>
+
+    Revealed by #4022, a sibling of lot A (#4090). buildOrgUsageView served zero whenever one of these reads failed: the org's members, its month, its webhook calls, or a team's active runs, memory, keys, secrets, bindings or webhooks. An org admin read a partial view as a complete one.
+
+    </details>
+* **studio:** repository-scoped integrations, title relevance and English UI ([#4129](https://github.com/SocialGouv/iterion/issues/4129)) ([f4b965a](https://github.com/SocialGouv/iterion/commit/f4b965a1c1ceb01efe70fc5a8c5e0e2a57afb3bf)), closes [#4127](https://github.com/SocialGouv/iterion/issues/4127), references [#4127](https://github.com/SocialGouv/iterion/issues/4127)
+
+    <details><summary>why</summary>
+
+    Keep repository context across wiring and repositories, distinguish team-wide account actions, retain exact installation links, and preserve OAuth returns. Use English throughout the wiring surfaces and retain explicit catalog sorts.
+
+    </details>
+
 ## [7.51.0](https://github.com/SocialGouv/iterion/compare/v7.50.3...v7.51.0) (2026-12-05)
 
 ### Features
