@@ -41,7 +41,9 @@ this lot does not add a generic editor for every backend policy.
 
 `GET /api/teams/{id}/audit?target=forge_integration&target_id=…` intersects
 target kind and ID with the existing team/admin gate **before pagination**,
-in both memory and Mongo. The same optional filters work on existing org and
+in both memory and Mongo. Mongo uses a tenant/resource/recent compound index
+so a short or empty resource history does not scan the tenant’s whole log.
+The same optional filters work on existing org and
 platform routes without weakening their gates. The resource satellite loads
 on expansion, paginates, and renders only action, actor and timestamp. It
 rejects an unscoped page from an older server instead of displaying it.
@@ -49,8 +51,10 @@ rejects an unscoped page from an older server instead of displaying it.
 The journal is best-effort, with existing retention and writers. It shows
 recorded operations, not a transactional ledger, a complete before/after
 history, or a run's sealed configuration. A missing store/failing inventory
-is unavailable, never evidence of no activity. In particular, not every
-subscription operation currently emits a control-plane audit row.
+is unavailable, never evidence of no activity. Subscription routes currently
+emit no control-plane audit rows, so the
+inventory explicitly marks their audit unavailable instead of offering an
+empty history.
 
 ## Proof
 

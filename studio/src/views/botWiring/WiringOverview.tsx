@@ -88,7 +88,7 @@ export default function WiringOverview({ teamID, canManage }: { teamID: string; 
         <p className="font-medium">{s.bot_id} · {s.invocation} · {s.enabled ? "Actif" : "En pause"}</p>
         <p className="text-sm">{s.repo || "Sans dépôt fixé"} · {Object.keys(s.vars ?? {}).length} variable(s) · abonnement {s.id}</p>
         <Link className={actionClass} href={`/triggers?tab=automations&subscription=${encodeURIComponent(s.id)}`}>Gérer cet abonnement</Link>
-        <ResourceAudit teamID={teamID} target="trigger" targetID={s.id} canManage={canManage} />
+        <p className="text-xs text-fg-muted">L’audit des abonnements n’est pas encore disponible.</p>
       </div>)}
     </SettingsDetails>
     {bot && <Link href={wiringHref()} className={actionClass}>Voir tous les branchements de l’équipe</Link>}

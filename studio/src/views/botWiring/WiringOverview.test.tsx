@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { listForgeIntegrations, type ForgeIntegration } from "@/api/forgeConnections";
+import { listTriggers } from "@/api/triggers";
 import { useServerInfoStore } from "@/store/serverInfo";
 import WiringOverview from "./WiringOverview";
 
@@ -15,13 +16,23 @@ vi.mock("@/api/webhooks", () => ({ listWebhooks: vi.fn(async () => []) }));
 vi.mock("@/api/triggers", () => ({ listTriggers: vi.fn(async () => []) }));
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 const rows = ["a", "b"].map((id) => ({ id, webhook_id: `w-${id}`, hook_id: `h-${id}`, created_at: "2026-12-05", connection_id: `c-${id}`, repo_full_name: `org/${id}`, provider: "github", bot_ids: ["review-pr"], events_normalized: ["pr"], launch_vars: { review_tier: id === "a" ? "audit" : "guard" } }) as ForgeIntegration);
-function mount(path = "/integrations?tab=wiring&bot=review-pr") {
-  useServerInfoStore.setState({ info: { triggers_enabled: false } as never });
+function mount(path = "/integrations?tab=wiring&bot=review-pr", triggersEnabled = false) {
+  useServerInfoStore.setState({ info: { triggers_enabled: triggersEnabled } as never });
   const location = memoryLocation({ path });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(<Router hook={location.hook} searchHook={location.searchHook}><QueryClientProvider client={client}><WiringOverview teamID="team" canManage={false} /></QueryClientProvider></Router>);
 }
 describe("wiring inventory", () => {
+  it("reports unavailable subscription audit instead of offering an empty history", async () => {
+    vi.mocked(listForgeIntegrations).mockResolvedValue([]);
+    vi.mocked(listTriggers).mockResolvedValue([{ id: "sub-a", bot_id: "review-pr", invocation: "forge", enabled: true, match: { kinds: ["issue"] } }]);
+    mount("/integrations?tab=wiring&bot=review-pr", true);
+    fireEvent.click(screen.getByText("Autres points d’entrée et ressources liées"));
+    const link = await screen.findByRole("link", { name: "Gérer cet abonnement" });
+    expect(link.getAttribute("href")).toBe("/triggers?tab=automations&subscription=sub-a");
+    expect(screen.getByText("L’audit des abonnements n’est pas encore disponible.")).toBeTruthy();
+    expect(screen.queryByText("Audit de cette ressource")).toBeNull();
+  });
   it("offers the same exact installation links from repository and bot groupings", async () => {
     vi.mocked(listForgeIntegrations).mockResolvedValue(rows); mount();
     await screen.findByText("org/a");

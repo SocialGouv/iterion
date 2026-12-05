@@ -29,6 +29,7 @@ func EnsureSchema(ctx context.Context, db *mongo.Database) error {
 	col := db.Collection(colAudit)
 	if _, err := col.Indexes().CreateMany(ctx, []mongo.IndexModel{
 		{Keys: bson.D{{Key: "tenant_id", Value: 1}, {Key: "created_at", Value: -1}}, Options: options.Index().SetName("tenant_recent")},
+		{Keys: bson.D{{Key: "tenant_id", Value: 1}, {Key: "scope", Value: 1}, {Key: "target", Value: 1}, {Key: "target_id", Value: 1}, {Key: "created_at", Value: -1}}, Options: options.Index().SetName("tenant_resource_recent")},
 		{Keys: bson.D{{Key: "scope", Value: 1}, {Key: "created_at", Value: -1}}, Options: options.Index().SetName("scope_recent")},
 		{Keys: bson.D{{Key: "action", Value: 1}, {Key: "created_at", Value: -1}}, Options: options.Index().SetName("action_recent")},
 		{Keys: bson.D{{Key: "created_at", Value: 1}}, Options: options.Index().SetName("audit_ttl").SetExpireAfterSeconds(int32(RetentionDays * 24 * 60 * 60))},
