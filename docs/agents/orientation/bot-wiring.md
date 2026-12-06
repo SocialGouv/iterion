@@ -50,9 +50,12 @@ a shared Go predicate, not a new persistent installation index.
 
 The workspace Configuration view loads `/workspace/configuration` only when
 opened. It shares the history view's exact team/bot/installation validation.
-Its webhook must belong to that team, name the active installation epoch,
-allow the bot and name the same single literal repository. Frozen projections
-are unavailable. No repository-name fallback or personal funding substitution.
+Its webhook must be the exact ID retained by that installation, belong to that
+team, allow the bot and name the same single literal repository. A stored
+reverse installation marker must agree; legacy webhooks without that marker
+remain readable, matching inbound admission. Reads never migrate or
+re-provision them. Frozen projections are unavailable. No repository-name
+fallback or personal funding substitution.
 
 The webhook view compares inherited `LaunchVars` and `OperatorLaunchVars`
 through `applyWebhookVarLayers`; an explicit empty override remains distinct

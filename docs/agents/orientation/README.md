@@ -5,7 +5,7 @@
 | [Bot secret origins](../../secrets.md#studio--bot-secret-origins) | Studio inherited secrets, explicit bindings and scoped overrides; metadata inventory rather than run resolution. |
 | [portal-rich-surfaces.md](portal-rich-surfaces.md) | Configuration/dashboard: native primitives versus json-render, proof limits. |
 | [portal-prototype.md](portal-prototype.md) | Portal P0: Studio, assistant-ui and json-render comparison. |
-| [bot-wiring.md](bot-wiring.md) | Bot workspace context, configuration origins, funding observations, wiring provenance and audit limits. |
+| [bot-wiring.md](bot-wiring.md) | Bot workspace context, configuration origins, funding observations, legacy webhook identity, wiring provenance and audit limits. |
 | [graphify.md](graphify.md) | The operator-local knowledge graph — what it serves, and its measured value for agents (none over grep and the map). |
 
 Exact questions (where, impact, path) go to `iterion map` and the committed
