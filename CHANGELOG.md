@@ -3,6 +3,18 @@
 Generated from Conventional Commits at each release. Older majors are archived
 under [docs/changelog/](https://github.com/SocialGouv/iterion/tree/main/docs/changelog).
 
+## [7.53.1](https://github.com/SocialGouv/iterion/compare/v7.53.0...v7.53.1) (2026-12-06)
+
+### Bug Fixes
+
+* **studio:** preserve scheduled run installation provenance ([#4141](https://github.com/SocialGouv/iterion/issues/4141)) ([779d864](https://github.com/SocialGouv/iterion/commit/779d86414c4799b8348e570eb6e690994ec89348)), references [#4137](https://github.com/SocialGouv/iterion/issues/4137)
+
+    <details><summary>why</summary>
+
+    Record installation binding provenance at schedule launch, independently of the technical clone repository. Preserve frozen plans and let users recover ambiguous historical runs through All contexts.
+
+    </details>
+
 ## [7.53.0](https://github.com/SocialGouv/iterion/compare/v7.52.0...v7.53.0) (2026-12-06)
 
 ### Features
