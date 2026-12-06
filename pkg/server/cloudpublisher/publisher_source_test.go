@@ -31,9 +31,11 @@ func TestSubmitLaunchStampsSourceRef(t *testing.T) {
 		FilePath: "wf.bot",
 		Source:   "workflow wf:\n  start -> done\n",
 		SourceRef: &store.RunSource{
-			Kind:         store.RunSourceKindSchedule,
-			ScheduleID:   "sched-42",
-			ScheduleName: "feed-watch",
+			Kind:            store.RunSourceKindSchedule,
+			ScheduleID:      "sched-42",
+			ScheduleName:    "feed-watch",
+			RepoBindingKind: store.RunRepoBindingIntegration,
+			RepoBindingID:   "installation-a",
 		},
 	}
 	if _, err := p.SubmitLaunch(ctx, "run-1", spec, wf, &runview.CompiledSource{Hash: "hash"}); err != nil {
@@ -46,12 +48,13 @@ func TestSubmitLaunchStampsSourceRef(t *testing.T) {
 	if r.Source == nil {
 		t.Fatal("run.Source = nil, want the schedule provenance")
 	}
-	if r.Source.Kind != store.RunSourceKindSchedule || r.Source.ScheduleID != "sched-42" || r.Source.ScheduleName != "feed-watch" {
+	if r.Source.Kind != store.RunSourceKindSchedule || r.Source.ScheduleID != "sched-42" || r.Source.ScheduleName != "feed-watch" || r.Source.RepoBindingKind != store.RunRepoBindingIntegration || r.Source.RepoBindingID != "installation-a" {
 		t.Fatalf("run.Source = %+v, want {schedule sched-42 feed-watch}", r.Source)
 	}
 	// The persisted copy must be independent of the caller's pointer.
 	spec.SourceRef.ScheduleID = "mutated"
-	if r.Source.ScheduleID == "mutated" {
+	spec.SourceRef.RepoBindingID = "mutated"
+	if r.Source.ScheduleID == "mutated" || r.Source.RepoBindingID != "installation-a" {
 		t.Fatal("run.Source aliases the caller's RunSource pointer")
 	}
 }

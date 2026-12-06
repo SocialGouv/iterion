@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/SocialGouv/iterion/pkg/bundle"
+	"github.com/SocialGouv/iterion/pkg/store"
 )
 
 // The prefixes of a forge binding and of the origin of a projected forge
@@ -29,6 +30,21 @@ func ForgeBindingForIntegration(id string) string { return forgeIntegrationBindi
 // ForgeBindingForWebhook is the binding of the subscriptions of a webhook
 // created by hand, which no integration owns.
 func ForgeBindingForWebhook(id string) string { return forgeWebhookBindingPrefix + id }
+
+// snapshotForgeBinding preserves hand-created webhook bindings as distinct
+// from integrations. Unsupported/invalid bindings remain unknown, never none.
+func snapshotForgeBinding(binding string) (kind, id string) {
+	if binding == "" {
+		return store.RunRepoBindingNone, ""
+	}
+	if id, ok := strings.CutPrefix(binding, forgeIntegrationBindingPrefix); ok && id != "" {
+		return store.RunRepoBindingIntegration, id
+	}
+	if id, ok := strings.CutPrefix(binding, forgeWebhookBindingPrefix); ok && id != "" {
+		return store.RunRepoBindingWebhook, id
+	}
+	return "", ""
+}
 
 // ForgeOrigin is the Origin of the subscriptions projected from a forge
 // repository integration: the rows its projector rewrites and deletes.

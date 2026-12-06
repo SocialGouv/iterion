@@ -66,10 +66,20 @@ it("admits Vigie without a repository and never mounts a satellite after a team 
   vi.mocked(getBotWorkspace).mockResolvedValue({ ...response("none"), bot: "feed-watch", installations: [] });
   const c = { team: "t1", bot: "feed-watch", target: "none", tab: "configuration" as const };
   const app = mount(botWorkspaceHref(c));
-  await screen.findByText("No target repository is required. Configuration storage and publishing destinations remain separate.");
+  await screen.findByText("No repository installation is attached. A technical repository may still store configuration or state.");
   expect((await screen.findByRole("link", { name: "Open editable configurations →" })).getAttribute("href")).toContain("workspace_target=none");
   auth.activeTeamID = "t2";
   await act(async () => app.loc.navigate(withBotWorkspace("/runs/run-1", c)));
   await screen.findByText("Workspace team changed");
   expect(screen.queryByText("Run console")).toBeNull();
+});
+
+
+it("links ambiguous older Vigie runs to all contexts without losing bot or team", async () => {
+  vi.mocked(getBotWorkspace).mockImplementation(async (_t, _b, target) => ({ ...response(target), bot: "feed-watch", runs: target === "none" ? [] : response(target).runs }));
+  mount(botWorkspaceHref({ team: "t1", bot: "feed-watch", target: "none", tab: "runs" }));
+  await screen.findByText("No attributed runs yet");
+  fireEvent.click(screen.getByRole("link", { name: "View all contexts →" }));
+  await screen.findByText("Review all");
+  expect(getBotWorkspace).toHaveBeenLastCalledWith("t1", "feed-watch", "all", 20);
 });

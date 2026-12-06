@@ -236,6 +236,16 @@ func TestBuildScheduledLaunchSpec(t *testing.T) {
 	if spec.RepoURL != "https://example.com/repo.git" || spec.RepoRef != "feat/x" {
 		t.Errorf("repo fields not threaded: %+v", spec)
 	}
+	if spec.SourceRef == nil || spec.SourceRef.RepoBindingKind != store.RunRepoBindingNone || spec.SourceRef.RepoBindingID != "" {
+		t.Fatalf("technical clone became an installation: %+v", spec.SourceRef)
+	}
+	sb.RepoIntegrationID = "installation-a"
+	bound := buildScheduledLaunchSpec(sb, "", "", nil, nil)
+	sb.RepoIntegrationID = "installation-b"
+	if bound.SourceRef.RepoBindingKind != store.RunRepoBindingIntegration || bound.SourceRef.RepoBindingID != "installation-a" {
+		t.Fatalf("binding was not snapshotted: %+v", bound.SourceRef)
+	}
+
 	// The scheduled path snapshots the route policy like every other
 	// launch surface — a cron bot's run doc must answer "why did this run
 	// route this way" too.
