@@ -4386,18 +4386,28 @@ func deliveryResumeCause(spec *queue.ResumeSpec) store.AttemptCauseKind {
 }
 
 // redeliveredLaunchCause is why a launch delivery that reached a run with
-// resumable state resumes it (ADR-184): a run a capacity park left waiting
-// (a usage window, a credential slot, a rate limit, sandbox capacity) is a
-// capacity retry; any other is a recovery — the runner that executed it
-// was lost.
+// resumable state resumes it (ADR-184), and only what the run's code proves:
+// a capacity park (a usage window, a credential slot, a rate limit, sandbox
+// capacity) is a capacity retry; a runner the run's owner lost (interrupted,
+// orphaned) is a recovery. Any other park names nothing — the claim path
+// does, since the redelivery resumes a run that failed.
 func redeliveredLaunchCause(run *store.Run) store.AttemptCauseKind {
-	if run != nil {
-		switch run.FailureCode {
-		case store.FailureUsageLimitBlocked, store.FailureCredSlotWait, store.FailureRateLimited, store.FailureSandboxCapacity:
-			return store.AttemptCapacityRetry
-		}
+	if run == nil {
+		return ""
 	}
-	return store.AttemptRecovered
+	switch run.FailureCode {
+	case store.FailureUsageLimitBlocked, store.FailureCredSlotWait, store.FailureRateLimited, store.FailureSandboxCapacity:
+		return store.AttemptCapacityRetry
+	case store.FailureInterrupted, store.FailureProcessOrphaned:
+		// The two codes that say the runner executing the run was lost: a
+		// liveness probe found its owner dead, or a stop of the runner
+		// itself parked the run.
+		return store.AttemptRecovered
+	}
+	// Any other park — a node that failed, a network blip, a timeout — says
+	// nothing about a runner: the redelivery resumes a run that failed, and
+	// the claim path names why.
+	return ""
 }
 
 // recordRunnerBuildOnResume is the delivery's claim callback: the runner's
