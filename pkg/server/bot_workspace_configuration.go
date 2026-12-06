@@ -100,7 +100,11 @@ func (s *Server) handleBotWorkspaceConfiguration(w http.ResponseWriter, r *http.
 		return
 	}
 	cfg, err := s.readWebhookForTenant(ctx, team, selected.WebhookID)
-	if err != nil || selected.WebhookID == "" || cfg.ProvisionIntegrationID != selected.ID || cfg.ProvisionFrozen || !cfg.AllowsBot(bot.entry.Name) || len(cfg.ProjectAllowlist) != 1 || strings.TrimSpace(cfg.ProjectAllowlist[0]) != selected.RepoFullName {
+	// Legacy active webhooks predate the reverse authority marker, as in
+	// webhookLiveness. The selected installation still names this exact config;
+	// a present marker must agree. Reading never migrates or re-provisions it.
+	authorityMatches := cfg.ProvisionIntegrationID == "" || cfg.ProvisionIntegrationID == selected.ID
+	if err != nil || selected.WebhookID == "" || cfg.ID != selected.WebhookID || !authorityMatches || cfg.ProvisionFrozen || !cfg.AllowsBot(bot.entry.Name) || len(cfg.ProjectAllowlist) != 1 || strings.TrimSpace(cfg.ProjectAllowlist[0]) != selected.RepoFullName {
 		s.httpErrorFor(w, r, http.StatusServiceUnavailable, "installation webhook context unavailable")
 		return
 	}

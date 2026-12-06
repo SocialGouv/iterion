@@ -94,29 +94,92 @@ func mustConfig(t *testing.T, f *botSetupFixture, id string) webhooks.Config {
 	return c
 }
 
+func TestWorkspaceConfiguration_LegacyAuthorityUsesExactInstallationWithoutWriting(t *testing.T) {
+	f, pub := configurationFixture(t)
+	cfg := mustConfig(t, f, "wh-one")
+	cfg.ProvisionIntegrationID = ""
+	if err := f.hooks.Update(t.Context(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	before := mustConfig(t, f, "wh-one")
+	if status, _ := f.s.webhookLiveness(t.Context(), before); status != 0 {
+		t.Fatalf("fixture is not a live legacy webhook: %d", status)
+	}
+	out, code, body := workspaceConfigGet(t, f, f.viewer, "target=one")
+	if code != 200 || out.Target != "one" || out.Funding == nil || out.SourceVersion != before.Version {
+		t.Fatalf("legacy observation %d: %s", code, body)
+	}
+	if pub.preview.OwnerID != "webhook:wh-one" || pub.preview.Launch.KeyOverrides["openai"] != "pin-one" || pub.preview.Launch.Vars["mode"] != "one" {
+		t.Fatal("legacy observation lost exact installation settings or funding")
+	}
+	if !reflect.DeepEqual(before, mustConfig(t, f, "wh-one")) {
+		t.Fatal("reading configuration mutated the legacy webhook")
+	}
+	if strings.Contains(body, "NEVER-EXPOSE") || strings.Contains(body, "pin-one") || strings.Contains(body, "private-default") {
+		t.Fatal("legacy observation bypassed credential or authoring projection")
+	}
+}
+
+type workspaceWrongIDConfig struct{ webhooks.ConfigStore }
+
+func (s workspaceWrongIDConfig) Get(ctx context.Context, id string) (webhooks.Config, error) {
+	cfg, err := s.ConfigStore.Get(ctx, id)
+	cfg.ID = "different-id"
+	return cfg, err
+}
+
+func TestWorkspaceConfiguration_LegacyRejectsWrongReadIdentity(t *testing.T) {
+	f, pub := configurationFixture(t)
+	cfg := mustConfig(t, f, "wh-one")
+	cfg.ProvisionIntegrationID = ""
+	if err := f.hooks.Update(t.Context(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	f.s.webhookConfigs = workspaceWrongIDConfig{f.hooks}
+	if _, code, _ := workspaceConfigGet(t, f, f.viewer, "target=one"); code != 503 {
+		t.Fatalf("wrong read identity accepted: HTTP%d", code)
+	}
+	if pub.preview.OwnerID != "" {
+		t.Fatal("funding evaluated wrong read identity")
+	}
+}
+
 func TestWorkspaceConfiguration_RefusesStaleEpochForeignAndNonViewer(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		mutate func(*webhooks.Config)
-	}{
-		{"frozen", func(c *webhooks.Config) { c.ProvisionFrozen = true }},
-		{"wrong epoch", func(c *webhooks.Config) { c.ProvisionIntegrationID = "two" }},
-		{"foreign", func(c *webhooks.Config) { c.TenantID = "t2" }},
-		{"different repo", func(c *webhooks.Config) { c.ProjectAllowlist = []string{"org/two"} }},
-		{"different bot", func(c *webhooks.Config) { c.BotIDs = []string{"other"} }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f, pub := configurationFixture(t)
-			c := mustConfig(t, f, "wh-one")
-			tc.mutate(&c)
-			if err := f.hooks.Update(t.Context(), c); err != nil {
-				t.Fatal(err)
-			}
-			if _, code, _ := workspaceConfigGet(t, f, f.viewer, "target=one"); code != 503 {
-				t.Fatalf("bad context=%d", code)
-			}
-			if pub.preview.OwnerID != "" {
-				t.Fatal("funding evaluated unauthorized context")
+	for _, legacy := range []bool{false, true} {
+		name := "bound"
+		if legacy {
+			name = "legacy"
+		}
+		t.Run(name, func(t *testing.T) {
+			for _, tc := range []struct {
+				name   string
+				mutate func(*webhooks.Config)
+			}{
+				{"frozen", func(c *webhooks.Config) { c.ProvisionFrozen = true }},
+				{"wrong epoch", func(c *webhooks.Config) { c.ProvisionIntegrationID = "two" }},
+				{"foreign", func(c *webhooks.Config) { c.TenantID = "t2" }},
+				{"different repo", func(c *webhooks.Config) { c.ProjectAllowlist = []string{"org/two"} }},
+				{"multiple repos", func(c *webhooks.Config) { c.ProjectAllowlist = []string{"org/one", "org/two"} }},
+				{"wildcard repo", func(c *webhooks.Config) { c.ProjectAllowlist = []string{"org/*"} }},
+				{"different bot", func(c *webhooks.Config) { c.BotIDs = []string{"other"} }},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					f, pub := configurationFixture(t)
+					c := mustConfig(t, f, "wh-one")
+					if legacy {
+						c.ProvisionIntegrationID = ""
+					}
+					tc.mutate(&c)
+					if err := f.hooks.Update(t.Context(), c); err != nil {
+						t.Fatal(err)
+					}
+					if _, code, _ := workspaceConfigGet(t, f, f.viewer, "target=one"); code != 503 {
+						t.Fatalf("bad context=%d", code)
+					}
+					if pub.preview.OwnerID != "" {
+						t.Fatal("funding evaluated unauthorized context")
+					}
+				})
 			}
 		})
 	}
