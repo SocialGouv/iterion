@@ -1,0 +1,17 @@
+{"op":"update","update":{"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn","background":[]}}
+{"op":"begin"}
+{"op":"ack","messageId":"u1"}
+{"op":"update","update":{"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn","background":[]}}
+{"op":"update","update":{"sessionUpdate":"state_update","state":"running","background":[]}}
+{"op":"update","update":{"sessionUpdate":"user_message","messageId":"u1","content":[{"type":"text","text":"fixture"}]}}
+{"op":"update","update":{"sessionUpdate":"agent_message_chunk","messageId":"a1","content":{"type":"text","text":"provisional"}}}
+{"op":"update","update":{"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn","background":[{"type":"subagent","sessionId":"child"}]}}
+{"op":"update","update":{"sessionUpdate":"state_update","state":"unknown","background":[]}}
+{"op":"update","update":{"sessionUpdate":"state_update","state":"future_state","background":[]}}
+{"op":"update","update":{"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn"}}
+{"op":"update","update":{"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn","background":null}}
+{"op":"update","update":{"sessionUpdate":"state_update","state":"running","background":[]}}
+{"op":"update","update":{"sessionUpdate":"agent_message","messageId":"a1","content":[{"type":"text","text":"final"}]}}
+{"op":"update","update":{"sessionUpdate":"state_update","state":"idle","background":[]}}
+{"op":"update","update":{"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn","background":[]},"candidate":true,"text":"final"}
+{"op":"update","update":{"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn","background":[]},"candidate":true,"text":"final"}

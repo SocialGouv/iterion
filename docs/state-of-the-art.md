@@ -190,13 +190,14 @@ closes.
 
 ## The chantier map
 
-The 23 open epics, their mark, and where the detail lives. Counts are board
+The 24 open epics, their mark, and where the detail lives. Historical counts are board
 items (closed + open) carrying the epic's `Epic` value, the epic issue
 excluded, as of 2026-11-23 — the day the board went from 34 epics to 23; a
 closed epic's items keep its option and are not counted here.
 
 | epic | mark | items | what it is |
 |---|---|---|---|
+| 🔗 [ACP parity](https://github.com/SocialGouv/iterion/issues/4149) | 🟠 | 2 (2026-12-06) | v2 client and [Claude qualification](acp-client-qualification.md); local scripted-provider proof, native policy and auxiliary accounting gaps; no production backend |
 | 🔀 [Adaptive routing](https://github.com/SocialGouv/iterion/issues/2000) | 🟠 | 45 | on claw, the model / provider / credential route chosen and switched under an explicit policy — allowed destinations, payer, budgets, resume conditions |
 | 🔌 [Backends](https://github.com/SocialGouv/iterion/issues/1404) | 🟠 | 111 | claw: a reliable, efficient and modular execution |
 | 🌱 [Bots prometteurs](https://github.com/SocialGouv/iterion/issues/3526) | 🟠 | 11 | Vetty, Doki, Seki, Appy from demonstrator to product: a real consumer, a measured cost, on claw — absorbed Seki, auto-maintenance and Doki × TPE |
