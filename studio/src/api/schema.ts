@@ -9068,6 +9068,8 @@ export interface components {
             issue_title?: string;
             kind?: string;
             pair_id?: string;
+            repo_binding_id?: string;
+            repo_binding_kind?: string;
             schedule_id?: string;
             schedule_name?: string;
         };

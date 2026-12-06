@@ -91,10 +91,10 @@ func TestBotWorkspace_NoRepositoryAndTeamAuthorization(t *testing.T) {
 			t.Fatal(err)
 		}
 		saveSetupRun(t, rs, sb.ID, func(r *store.Run) {
-			r.TenantID = "t1"
+			r.TenantID = sb.TenantID
 			r.BotID = "reviewer"
 			r.BotSourceTenant = "t1"
-			r.Source = &store.RunSource{Kind: store.RunSourceKindSchedule, ScheduleID: sb.ID}
+			r.Source = buildScheduledLaunchSpec(sb, "", "", nil, nil).SourceRef
 		})
 	}
 	out, code := workspaceGet(t, f, f.viewer, "target=none")

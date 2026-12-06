@@ -11,7 +11,6 @@ import (
 	"github.com/SocialGouv/iterion/pkg/forge"
 	"github.com/SocialGouv/iterion/pkg/runview"
 	"github.com/SocialGouv/iterion/pkg/store"
-	"github.com/SocialGouv/iterion/pkg/trigger"
 )
 
 // Workspace is a read model, not a second binding store. An installation ID
@@ -120,7 +119,7 @@ func (s *Server) handleBotWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 	out.HistoryNotice = "Only runs with a recorded bot identity are included."
 	if target != "all" {
-		out.HistoryNotice += " This view uses recorded webhook or schedule identities. Runs with missing, deleted or unproven source associations are not included; repository names alone are not used."
+		out.HistoryNotice += " This view uses retained webhook deliveries or repository bindings recorded at launch. Older schedules without a binding snapshot remain in All contexts; repository names and current schedule settings cannot prove historical scope."
 	}
 	s.writeJSONFor(w, r, out)
 }
@@ -145,49 +144,18 @@ func (s *Server) workspaceRunTarget(ctx context.Context, team, target string, se
 			deliveries[id] = struct{}{}
 		}
 	}
-	schedules := map[string]bool{}
-	if s.scheduledBots != nil {
-		rows, err := s.scheduledBots.ListByTenant(ctx, team)
-		if err != nil {
-			return nil, err
-		}
-		for _, row := range rows {
-			if row.TenantID != team {
-				continue
-			}
-			schedules[row.ID] = (selected != nil && row.RepoIntegrationID == selected.ID) || (target == "none" && row.RepoIntegrationID == "")
-		}
-	}
-	if s.cfg.TriggerStore != nil {
-		rows, err := s.cfg.TriggerStore.ListByTenant(ctx, team)
-		if err != nil {
-			return nil, err
-		}
-		for _, row := range rows {
-			if row.TenantID != team {
-				continue
-			}
-			match := (selected != nil && row.ForgeBinding == trigger.ForgeBindingForIntegration(selected.ID)) || (target == "none" && row.ForgeBinding == "")
-			// An ambiguous ID across the two schedule stores is not proof.
-			if _, collision := schedules[row.ID]; collision {
-				schedules[row.ID] = false
-			} else {
-				schedules[row.ID] = match
-			}
-		}
-	}
 	return func(run *store.Run) bool {
 		if run.Source == nil {
 			return false
 		}
 		src := run.Source
 		if src.Kind == store.RunSourceKindSchedule && src.ScheduleID != "" {
-			// The schedule's repository is editable. Classify the run's sealed
-			// target, never today's schedule; editing it must not rewrite history.
-			if target == "none" && (run.RepoURL != "" || run.ProjectPath != "") {
-				return false
+			// Launch provenance survives edits/deletion of the schedule. A clone
+			// URL may be technical state storage, not an installed repository.
+			if target == "none" {
+				return src.RepoBindingKind == store.RunRepoBindingNone && src.RepoBindingID == ""
 			}
-			return schedules[src.ScheduleID]
+			return selected != nil && src.RepoBindingKind == store.RunRepoBindingIntegration && src.RepoBindingID == selected.ID
 		}
 		if selected == nil || selected.WebhookID == "" || src.Kind != store.RunSourceKindWebhook || src.DeliveryID == "" {
 			return false

@@ -1654,6 +1654,10 @@ func (s *Server) judgeScheduleKeyPins(ctx context.Context, sb cloudsched.Schedul
 // the pinned repo (mandatory for stateful bots persisting state to git) and
 // stamps the BotID for the publisher's credential-resolution path.
 func buildScheduledLaunchSpec(sb cloudsched.ScheduledBot, path, source string, retry *store.RunRetryPolicy, route *store.RunLLMRoutePolicy) runview.LaunchSpec {
+	bindingKind := store.RunRepoBindingNone
+	if sb.RepoIntegrationID != "" {
+		bindingKind = store.RunRepoBindingIntegration
+	}
 	// A schedule row mints no grant: the publish bearer and the endpoints it
 	// is presented to are the server's own, minted per launch (for a bot
 	// declaring a schedule-lane capability, by scheduledRunGrant at the
@@ -1691,9 +1695,11 @@ func buildScheduledLaunchSpec(sb cloudsched.ScheduledBot, path, source string, r
 		// Typed provenance: the schedgate overlap gate counts this
 		// schedule's live runs through source.schedule_id.
 		SourceRef: &store.RunSource{
-			Kind:         store.RunSourceKindSchedule,
-			ScheduleID:   sb.ID,
-			ScheduleName: sb.BotID,
+			Kind:            store.RunSourceKindSchedule,
+			ScheduleID:      sb.ID,
+			ScheduleName:    sb.BotID,
+			RepoBindingKind: bindingKind,
+			RepoBindingID:   sb.RepoIntegrationID,
 		},
 	}
 }

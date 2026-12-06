@@ -2234,6 +2234,12 @@ type RunSource struct {
 	// ScheduleName is the human label of the schedule when it differs
 	// from ScheduleID (display only).
 	ScheduleName string `json:"schedule_name,omitempty" bson:"schedule_name,omitempty"`
+	// RepoBindingKind/ID snapshot the installation attached at launch, not
+	// the repository cloned to execute or persist state. Empty kind means
+	// unknown legacy provenance; explicit "none" is a known absence.
+	// Scalars deliberately survive the source's value-copy handoffs.
+	RepoBindingKind string `json:"repo_binding_kind,omitempty" bson:"repo_binding_kind,omitempty"`
+	RepoBindingID   string `json:"repo_binding_id,omitempty" bson:"repo_binding_id,omitempty"`
 	// ClientID and ConversationID identify one browser profile's durable chat
 	// tab when Kind == studio_chat. They are launch provenance only: the engine
 	// treats them as opaque metadata, while the Studio uses them to recover a

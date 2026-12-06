@@ -23,16 +23,22 @@ The team-viewer `/api/teams/{id}/bots/{bot_id}/workspace` projection filters
 recorded bot identities and source associations **before** its result limit,
 through the same runview predicate on filesystem and indexed stores. It joins
 typed webhook deliveries to the installation's current webhook epoch, and
-typed schedules to their owning installation. The `none` context includes
-standalone schedules whose **run snapshot**, not today's editable schedule,
-records no target repository. Repository slugs and the bot's code origin are
-never evidence of an installation. Legacy name-only bot identities, deleted
-source records, manual and dispatcher runs without exact source associations
-are excluded from installation history; the view names this limitation.
-All-context history still includes recorded bot runs from other producers.
-Store failures are unavailable, not proof of empty history. No new persisted
-binding or permission is introduced; config editors retain their restricted
-shell and cannot use this team-viewer endpoint.
+typed schedules by the installation snapshot sealed at launch (`source.repo_binding_kind`
++ `source.repo_binding_id`). `none` means **no repository installation attached**;
+a technical clone may still hold state or configuration. A storage repository
+that is installed can itself acquire a binding through schedule creation's
+existing resolver; this is not a new business-target/storage purpose model.
+
+Cloud schedules and trigger schedule plans stamp none/integration/webhook;
+missing fields mean unknown legacy provenance. Replayed frozen plans keep their
+original snapshot, including legacy unknown. Host-cron remains unknown in this
+cloud-focused change. Scalars survive value-copy handoffs and JSON/BSON storage.
+Editing/deleting a schedule never moves historical runs. Names, clone URLs and
+today's schedule binding cannot reconstruct missing provenance. Legacy schedules,
+manual and dispatcher runs remain available in All contexts when their bot
+identity is recorded; scoped views link there visibly. No new permission or
+binding resolver is introduced; config editors retain their restricted shell
+and cannot use this team-viewer endpoint.
 
 Webhook membership is loaded once per request as retained delivery IDs for
 the exact team/webhook, with no recent-window limit. Mongo projects only IDs;

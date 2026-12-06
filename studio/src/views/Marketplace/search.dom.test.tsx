@@ -33,7 +33,7 @@ it("ranks titles across kinds, shows each result once, and honors an explicit so
   expect(results()[0]).toContain("ReviPlugin");
   expect(results()[1]).toContain("Revi (converse)");
   expect(results()[2]).toContain("Helper");
-  expect(listMarketplace).toHaveBeenLastCalledWith("revi", "", "", "popular");
+  await waitFor(() => expect(listMarketplace).toHaveBeenLastCalledWith("revi", "", "", "popular"));
   fireEvent.change(screen.getByLabelText("Sort entries"), { target: { value: "popular" } });
   await waitFor(() => expect(results()[0]).toContain("Helper"));
   expect(screen.getByText("Search results")).toBeTruthy();

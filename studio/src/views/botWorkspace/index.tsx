@@ -55,7 +55,7 @@ function Workspace({ context }: { context: BotWorkspaceContext }) {
         </Select>
       </label>}
       {selected && <p className="text-sm text-fg-muted">{selected.repository} · {selected.provider}</p>}
-      {context.target === "none" && <p className="text-sm text-fg-muted">No target repository is required. Configuration storage and publishing destinations remain separate.</p>}
+      {context.target === "none" && <p className="text-sm text-fg-muted">No repository installation is attached. A technical repository may still store configuration or state.</p>}
     </header>
     <nav aria-label="Bot workspace" className="flex gap-5 border-b border-border-subtle">
       {(["activity", "runs", "configuration"] as const).map(tab => <Link key={tab} href={tabLink(tab)} aria-current={context.tab === tab ? "page" : undefined} className={`border-b-2 py-2 text-sm ${context.tab === tab ? "border-accent text-fg-default" : "border-transparent text-fg-muted"}`}>{tab === "activity" ? "Activity" : tab === "runs" ? "Runs" : "Configuration"}</Link>)}
@@ -76,7 +76,7 @@ function WorkspaceRuns({ data, context, onMore }: { data: BotWorkspace; context:
   const visible = context.tab === "activity" ? data.runs.slice(0, 5) : data.runs;
   return <section className="space-y-3">
     <h2 className="text-base font-medium">{context.tab === "activity" ? "Recent activity" : "Related runs"}</h2>
-    <p className="text-sm text-fg-muted">{context.target === "all" ? "This bot across its contexts." : context.target === "none" ? "Recorded schedules without a repository target." : "Runs attributed to this installation's webhook or schedules."}</p>
+    <p className="text-sm text-fg-muted">{context.target === "all" ? "This bot across its contexts." : context.target === "none" ? "Schedules launched without a repository installation." : "Runs attributed to this installation's webhook or schedules."}</p>
     {visible.length === 0 ? <EmptyState title="No attributed runs yet" message="There may be older activity without enough source information to attach it to this context." /> : <ul className="divide-y divide-border-subtle">
       {visible.map(run => <li key={run.id}><Link href={withBotWorkspace(`/runs/${encodeURIComponent(run.id)}${typeof run.birth_id === "string" ? `?${new URLSearchParams({ [EXPECTED_BIRTH_PARAM]: expectedBirthWire(run.birth_id) })}` : ""}`, context)} state={navigationBirthState(run.id, run.birth_id)} className="flex flex-wrap items-center gap-3 rounded py-3 hover:bg-surface-1">
         <Badge variant={STATUS_VARIANT[run.status] ?? "neutral"}>{labelForStatus(run.status)}</Badge>
@@ -86,6 +86,7 @@ function WorkspaceRuns({ data, context, onMore }: { data: BotWorkspace; context:
     </ul>}
     {context.tab === "activity" && <Link href={botWorkspaceHref({ ...context, tab: "runs" })} className="inline-block text-sm text-accent-text underline">All related runs →</Link>}
     {context.tab === "runs" && data.has_more && <Button variant="secondary" onClick={onMore}>Show more runs</Button>}
+    {context.target !== "all" && <p className="text-sm text-fg-muted">Older runs may lack a recorded repository binding. <Link href={botWorkspaceHref({ ...context, target: "all" })} className="text-accent-text underline">View all contexts →</Link></p>}
     <details className="border-t border-border-subtle py-3 text-sm"><summary className="cursor-pointer text-fg-muted">About this history</summary><p className="mt-2 text-fg-muted">{data.history_notice}</p></details>
   </section>;
 }

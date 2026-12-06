@@ -4438,6 +4438,12 @@
           "pair_id": {
             "type": "string"
           },
+          "repo_binding_id": {
+            "type": "string"
+          },
+          "repo_binding_kind": {
+            "type": "string"
+          },
           "schedule_id": {
             "type": "string"
           },
