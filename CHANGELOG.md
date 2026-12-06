@@ -3,6 +3,18 @@
 Generated from Conventional Commits at each release. Older majors are archived
 under [docs/changelog/](https://github.com/SocialGouv/iterion/tree/main/docs/changelog).
 
+## [7.54.1](https://github.com/SocialGouv/iterion/compare/v7.54.0...v7.54.1) (2026-12-06)
+
+### Bug Fixes
+
+* **studio:** inspect legacy webhook configuration without reprovisioning ([#4152](https://github.com/SocialGouv/iterion/issues/4152)) ([707e5a2](https://github.com/SocialGouv/iterion/commit/707e5a26422b364a457e8296c944271230e77239)), references [#4146](https://github.com/SocialGouv/iterion/issues/4146) [#4137](https://github.com/SocialGouv/iterion/issues/4137)
+
+    <details><summary>why</summary>
+
+    A valid legacy repository webhook can predate `ProvisionIntegrationID`. The workspace configuration added by #4146 returned 503 for that installation even though inbound admission still accepted it. This was reproduced on DomiFa's GitHub installation after deploying v7.54.0; the GitLab installation with an explicit authority marker worked.
+
+    </details>
+
 ## [7.54.0](https://github.com/SocialGouv/iterion/compare/v7.53.1...v7.54.0) (2026-12-06)
 
 ### Features
