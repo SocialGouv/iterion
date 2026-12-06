@@ -538,6 +538,14 @@ func cmdClean(ctx context.Context, args []string, stderr io.Writer) error {
 // sandboxed session a deny path, so a finished train does not leave one.
 func removeWorktree(ctx context.Context, g *gitRunner, root string) error {
 	dir := filepath.Join(root, "tree")
+	// git lists a worktree under its real path, and the state base may be
+	// reached through a symlink ($XDG_STATE_HOME, $HOME): the path is matched
+	// resolved. A tree that is not there keeps its own name for the message.
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real
+	} else if !os.IsNotExist(err) {
+		return err
+	}
 	wd, err := os.Getwd()
 	if err != nil {
 		return err

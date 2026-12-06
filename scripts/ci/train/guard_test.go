@@ -254,6 +254,31 @@ func TestALandedLotIsNotUnsaidByAFailedCleanup(t *testing.T) {
 	}
 }
 
+// The state base may be reached through a symlink ($XDG_STATE_HOME, $HOME).
+// git registers a worktree under its real path, and clean finds it there.
+func TestCleanFindsTheWorktreeUnderASymlinkedStateBase(t *testing.T) {
+	isolateGit(t)
+	repo := t.TempDir()
+	mustGit(t, repo, "init", "--quiet")
+	writeFiles(t, repo, map[string]string{"a.txt": "a\n"})
+	mustGit(t, repo, "add", "--", "a.txt")
+	mustGit(t, repo, "commit", "--quiet", "-m", "base")
+	t.Chdir(repo)
+	real := filepath.Join(t.TempDir(), "real")
+	tree := filepath.Join(real, "tree")
+	mustGit(t, repo, "worktree", "add", "--quiet", tree)
+	link := filepath.Join(filepath.Dir(real), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeWorktree(context.Background(), &gitRunner{}, link); err != nil {
+		t.Fatalf("removeWorktree under a symlinked state base: %v", err)
+	}
+	if list := mustGit(t, repo, "worktree", "list", "--porcelain"); strings.Contains(list, tree) {
+		t.Fatalf("the worktree is still registered:\n%s", list)
+	}
+}
+
 // fakeGhAPI puts on PATH a gh that answers `gh api <path>` with the file
 // answers[path] and fails on any other call.
 func fakeGhAPI(t *testing.T, answers map[string]string) {

@@ -259,20 +259,50 @@ func readMatrix(path string) ([]matrixRow, error) {
 	return rows, sc.Err()
 }
 
-// refusingMembers reads the gate map's refusing_members: the members whose
-// exit 2 means "a precondition is unmet", not "red".
-func refusingMembers(dir string) ([]string, error) {
+// gateMap is what the train reads of .github/ci-gate-map.yaml.
+type gateMap struct {
+	// Refusing are the members whose exit 2 means "a precondition is
+	// unmet", not "red".
+	Refusing []string `yaml:"refusing_members"`
+	// Mutating holds the members of the rows marked mutates: they rewrite
+	// tracked files, and the runner orders them last.
+	Mutating []string `yaml:"-"`
+	// Jobs are the map's rows, by job name.
+	Jobs map[string]struct {
+		Members []string `yaml:"members"`
+		Mutates bool     `yaml:"mutates"`
+	} `yaml:"jobs"`
+}
+
+func readGateMap(dir string) (gateMap, error) {
 	b, err := os.ReadFile(filepath.Join(dir, ".github", "ci-gate-map.yaml"))
 	if err != nil {
-		return nil, err
+		return gateMap{}, err
 	}
-	var m struct {
-		Refusing []string `yaml:"refusing_members"`
-	}
+	var m gateMap
 	if err := yaml.Unmarshal(b, &m); err != nil {
-		return nil, fmt.Errorf(".github/ci-gate-map.yaml: %w", err)
+		return gateMap{}, fmt.Errorf(".github/ci-gate-map.yaml: %w", err)
 	}
-	return m.Refusing, nil
+	for _, j := range m.Jobs {
+		if j.Mutates {
+			m.Mutating = append(m.Mutating, j.Members...)
+		}
+	}
+	slices.Sort(m.Mutating)
+	m.Mutating = slices.Compact(m.Mutating)
+	return m, nil
+}
+
+// refusingMembers reads the gate map's refusing_members.
+func refusingMembers(dir string) ([]string, error) {
+	m, err := readGateMap(dir)
+	return m.Refusing, err
+}
+
+// mutatingMembers reads the gate map's mutating members.
+func mutatingMembers(dir string) ([]string, error) {
+	m, err := readGateMap(dir)
+	return m.Mutating, err
 }
 
 // derivedPrefixSuffix names the files a generator writes from the tree: a
@@ -317,10 +347,37 @@ func (r commandRegen) Regenerate(ctx context.Context, dir string) error {
 		cmd.Env = prCodeEnv(r.EmptyDir)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
+			// ExitCode is -1 for a process that died of a signal, and for
+			// no exited process otherwise. One the context killed is the
+			// run ending, not a generator that died on its own.
+			var ee *exec.ExitError
+			if ctx.Err() == nil && errors.As(err, &ee) && ee.ExitCode() == -1 {
+				return &generatorKilled{command: strings.Join(c, " "), err: err, output: string(out)}
+			}
 			return fmt.Errorf("%s: %w: %s", strings.Join(c, " "), err, tail(string(out), 20))
 		}
 	}
 	return nil
+}
+
+// generatorKilled says a generator process died of a signal — an
+// out-of-memory kill, usually — rather than failing on the tree it ran on:
+// the tree said nothing, and the train judges nothing on it.
+type generatorKilled struct {
+	command string
+	err     error
+	output  string
+}
+
+func (e *generatorKilled) Error() string {
+	return fmt.Sprintf("%s: %v: %s", e.command, e.err, tail(e.output, 20))
+}
+
+func (e *generatorKilled) Unwrap() error { return e.err }
+
+func killedGenerator(err error) bool {
+	var k *generatorKilled
+	return errors.As(err, &k)
 }
 
 func tail(s string, n int) string {
