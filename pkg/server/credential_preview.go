@@ -63,6 +63,20 @@ func (s *Server) handleCredentialPreview(w http.ResponseWriter, r *http.Request)
 // status is the HTTP status a failure maps to; it is meaningful only when the
 // error is non-nil.
 func (s *Server) previewCredentials(ctx context.Context, id auth.Identity, teamID string, req runview.CredentialPreviewRequest) (runview.CredentialPreview, int, error) {
+	return s.previewCredentialsWithObservation(ctx, id, teamID, req, nil)
+}
+
+// A workspace observation reuses its authorized webhook and resolved policies.
+// This keeps the displayed settings and funding on the same read, even when
+// an operator edits the source between resolutions. Nil policies are resolved
+// results too. Public previews resolve their own source and policies as before.
+type credentialPreviewObservation struct {
+	Webhook webhooks.Config
+	Routing *store.RunLLMRoutePolicy
+	Pool    *store.RunPoolAttachment
+}
+
+func (s *Server) previewCredentialsWithObservation(ctx context.Context, id auth.Identity, teamID string, req runview.CredentialPreviewRequest, observation *credentialPreviewObservation) (runview.CredentialPreview, int, error) {
 	req.BotID = strings.TrimSpace(req.BotID)
 	spec := runview.CredentialPreviewSpec{Context: runview.CredentialPreviewContext{TeamID: teamID, Source: req.Source}, OwnerID: id.UserID}
 	// The run-level permission knob rides to the preview's screen, so it
@@ -143,7 +157,16 @@ func (s *Server) previewCredentials(ctx context.Context, id auth.Identity, teamI
 		// and a foreign config answer the same 404. A read that failed is
 		// NOT a refusal — it answers 503, which is why this lane reads the
 		// error rather than the CRUD's collapsed form.
-		cfg, err := s.readWebhookForTenant(ctx, teamID, req.Source.ID)
+		var cfg webhooks.Config
+		var err error
+		if observation != nil {
+			if observation.Webhook.TenantID != teamID || observation.Webhook.ID != req.Source.ID {
+				return runview.CredentialPreview{}, http.StatusNotFound, errors.New("webhook not found")
+			}
+			cfg = observation.Webhook
+		} else {
+			cfg, err = s.readWebhookForTenant(ctx, teamID, req.Source.ID)
+		}
 		if errors.Is(err, webhooks.ErrNotFound) {
 			return runview.CredentialPreview{}, http.StatusNotFound, errors.New("webhook not found")
 		}
@@ -251,19 +274,22 @@ func (s *Server) previewCredentials(ctx context.Context, id auth.Identity, teamI
 	// webhook's routing block), the bot's manifest layer and the team
 	// beneath (a ("","") resolution would drop them and preview a policy
 	// the launch never folds).
-	routePolicy, routeErr := s.resolveRunLLMRoutePolicy(ctx, spec.Context.TeamID, spec.Context.BotID, routeLayers...)
-	if routeErr != nil {
-		return runview.CredentialPreview{}, http.StatusUnprocessableEntity, routeErr
+	if observation != nil {
+		spec.LLMRoutePolicy = observation.Routing
+		spec.PoolAttachment = observation.Pool
+	} else {
+		routePolicy, routeErr := s.resolveRunLLMRoutePolicy(ctx, spec.Context.TeamID, spec.Context.BotID, routeLayers...)
+		if routeErr != nil {
+			return runview.CredentialPreview{}, http.StatusUnprocessableEntity, routeErr
+		}
+		spec.LLMRoutePolicy = routePolicy
+		// Resolve the pool exactly as the launch site does, refusals included.
+		poolAttachment, poolErr := s.resolveRunPoolAttachment(ctx, spec.Context.TeamID, spec.Context.BotID, previewPoolLayers...)
+		if poolErr != nil {
+			return runview.CredentialPreview{}, http.StatusUnprocessableEntity, poolErr
+		}
+		spec.PoolAttachment = poolAttachment
 	}
-	spec.LLMRoutePolicy = routePolicy
-	// The pool attachment resolves exactly as the launch site does (ADR-164
-	// preview parity): the preview's pool answers what the launch will
-	// draw, refusals included.
-	poolAttachment, poolErr := s.resolveRunPoolAttachment(ctx, spec.Context.TeamID, spec.Context.BotID, previewPoolLayers...)
-	if poolErr != nil {
-		return runview.CredentialPreview{}, http.StatusUnprocessableEntity, poolErr
-	}
-	spec.PoolAttachment = poolAttachment
 	out, err := s.runs.PreviewCredentials(ctx, spec)
 	if errors.Is(err, runview.ErrCredentialPreviewUnavailable) {
 		return runview.CredentialPreview{}, http.StatusServiceUnavailable, runview.ErrCredentialPreviewUnavailable

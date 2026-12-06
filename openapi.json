@@ -4362,6 +4362,62 @@
         ],
         "type": "object"
       },
+      "RunPoolAttachment": {
+        "properties": {
+          "limits": {
+            "$ref": "#/components/schemas/RunPoolDrawLimits"
+          },
+          "pool_id": {
+            "type": "string"
+          },
+          "scope_id": {
+            "type": "string"
+          },
+          "strategy": {
+            "$ref": "#/components/schemas/RunPoolStrategy"
+          }
+        },
+        "required": [
+          "pool_id",
+          "strategy",
+          "limits"
+        ],
+        "type": "object"
+      },
+      "RunPoolDrawLimits": {
+        "properties": {
+          "max_runs_per_day": {
+            "type": "integer"
+          },
+          "max_usd_per_day": {
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "RunPoolStrategy": {
+        "properties": {
+          "margin_pct": {
+            "type": "number"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "reset_hold": {
+            "type": "boolean"
+          },
+          "triggers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "triggers"
+        ],
+        "type": "object"
+      },
       "RunRef": {
         "properties": {
           "at": {
@@ -9629,6 +9685,77 @@
         ],
         "type": "object"
       },
+      "workspaceConfiguration": {
+        "properties": {
+          "bot": {
+            "type": "string"
+          },
+          "can_manage": {
+            "type": "boolean"
+          },
+          "defaults_visible": {
+            "type": "boolean"
+          },
+          "funding": {
+            "$ref": "#/components/schemas/CredentialPreview"
+          },
+          "funding_notice": {
+            "type": "string"
+          },
+          "inherited_routing": {
+            "$ref": "#/components/schemas/RunLLMRoutePolicy"
+          },
+          "notices": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "pool": {
+            "$ref": "#/components/schemas/RunPoolAttachment"
+          },
+          "routing": {
+            "$ref": "#/components/schemas/RunLLMRoutePolicy"
+          },
+          "settings": {
+            "items": {
+              "$ref": "#/components/schemas/workspaceSetting"
+            },
+            "type": "array"
+          },
+          "source": {
+            "type": "string"
+          },
+          "source_version": {
+            "type": "integer"
+          },
+          "target": {
+            "type": "string"
+          },
+          "team_id": {
+            "type": "string"
+          },
+          "webhook_enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "team_id",
+          "bot",
+          "target",
+          "source",
+          "observed_at",
+          "can_manage",
+          "defaults_visible",
+          "settings",
+          "notices"
+        ],
+        "type": "object"
+      },
       "workspaceInstallation": {
         "properties": {
           "connection_id": {
@@ -9649,6 +9776,30 @@
           "connection_id",
           "repository",
           "provider"
+        ],
+        "type": "object"
+      },
+      "workspaceSetting": {
+        "properties": {
+          "inherited": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "override": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "source"
         ],
         "type": "object"
       }
@@ -18473,6 +18624,78 @@
           }
         },
         "summary": "GET /api/teams/{id}/bots/{bot_id}/workspace",
+        "tags": [
+          "teams"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "bot_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/teams/{id}/bots/{bot_id}/workspace/configuration": {
+      "get": {
+        "description": "Read-only configured webhook values, routing provenance and conditional credential preview for an exact bot installation. Inherited source values require bot authoring rights. Issue declarations are separate and do not claim effective funding. No secret values or durable writes.",
+        "operationId": "getTeamsByIdBotsByBotIdWorkspaceConfiguration",
+        "parameters": [
+          {
+            "description": "all, none, or exact installation ID",
+            "in": "query",
+            "name": "target",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "webhook (default) or issue",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/workspaceConfiguration"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "invalid source"
+          },
+          "403": {
+            "description": "team viewer required"
+          },
+          "404": {
+            "description": "bot or installation unavailable"
+          },
+          "503": {
+            "description": "context unavailable"
+          }
+        },
+        "summary": "GET /api/teams/{id}/bots/{bot_id}/workspace/configuration",
         "tags": [
           "teams"
         ]

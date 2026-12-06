@@ -87,14 +87,14 @@ function ScopedCredentialPreview({ teamID }: { teamID: string }) {
       {[...new Set((result.candidates ?? []).map((candidate) => candidate.wire))].map((wire) => <div key={wire} className="space-y-2">
         <h4 className="text-sm font-medium">{wire}</h4>
         <ol className="space-y-2">
-          {(result.candidates ?? []).filter((candidate) => candidate.wire === wire).map((candidate) => <Candidate key={candidate.id} candidate={candidate} shared={!!candidate.account_group && (result.candidates ?? []).filter((other) => other.account_group === candidate.account_group).length > 1} />)}
+          {(result.candidates ?? []).filter((candidate) => candidate.wire === wire).map((candidate) => <CredentialCandidate key={candidate.id} candidate={candidate} shared={!!candidate.account_group && (result.candidates ?? []).filter((other) => other.account_group === candidate.account_group).length > 1} />)}
         </ol>
       </div>)}
     </div>}
   </section>;
 }
 
-function Candidate({ candidate: c, shared }: { candidate: CredentialPreviewCandidate; shared: boolean }) {
+export function CredentialCandidate({ candidate: c, shared }: { candidate: CredentialPreviewCandidate; shared: boolean }) {
   const blocked = ["blocked", "window_closed", "at_capacity", "restored"].includes(c.state);
   return <li className="rounded border border-border-subtle p-3 text-sm space-y-1">
     <div className="flex flex-wrap items-center gap-2">

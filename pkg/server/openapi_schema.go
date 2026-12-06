@@ -224,6 +224,12 @@ func routeSchemas() map[string]routeOp {
 				http.StatusServiceUnavailable: "the bot list did not answer",
 			},
 		},
+		"GET /api/teams/{id}/bots/{bot_id}/workspace/configuration": {
+			response:    workspaceConfiguration{},
+			description: "Read-only configured webhook values, routing provenance and conditional credential preview for an exact bot installation. Inherited source values require bot authoring rights. Issue declarations are separate and do not claim effective funding. No secret values or durable writes.",
+			query:       []queryParam{{name: "target", schemaType: "string", description: "all, none, or exact installation ID"}, {name: "source", schemaType: "string", description: "webhook (default) or issue"}},
+			errors:      map[int]string{http.StatusBadRequest: "invalid source", http.StatusForbidden: "team viewer required", http.StatusNotFound: "bot or installation unavailable", http.StatusServiceUnavailable: "context unavailable"},
+		},
 		"GET /api/teams/{id}/bots/{bot_id}/workspace": {
 			response:    botWorkspace{},
 			description: "Team-viewer bot workspace. target is all (default), none (recorded schedules without a repository), or an exact installation ID. Recorded bot identity and source attribution are filtered before limit (default 20). Missing historical source associations are excluded with a notice. No secret or source text is returned.",

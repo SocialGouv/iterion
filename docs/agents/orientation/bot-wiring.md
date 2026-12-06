@@ -46,6 +46,42 @@ the run predicate performs no per-run delivery reads. A failed membership
 read refuses the response before scanning runs. The run scan itself remains
 a shared Go predicate, not a new persistent installation index.
 
+## Configuration and funding observation
+
+The workspace Configuration view loads `/workspace/configuration` only when
+opened. It shares the history view's exact team/bot/installation validation.
+Its webhook must belong to that team, name the active installation epoch,
+allow the bot and name the same single literal repository. Frozen projections
+are unavailable. No repository-name fallback or personal funding substitution.
+
+The webhook view compares inherited `LaunchVars` and `OperatorLaunchVars`
+through `applyWebhookVarLayers`; an explicit empty override remains distinct
+from absence. These are **static configured values**, before delivery inputs
+and workflow-default evaluation. Source-derived inherited values additionally
+require `canEditBots`; a viewer can inspect existing installation overrides
+without gaining access to private bot source. Fork launches withhold both layers.
+The current webhook projection is authoritative for this observation; a mismatch
+with saved installation overrides is reported, not silently reconciled.
+
+Routing and pool provenance use the launch's existing resolvers. The comparison
+without webhook overrides removes that whole layer, not just one field. Funding
+reuses the existing preview path with the same authorized webhook, routing
+and pool observation, so funding cannot silently re-read another policy or
+projection. The inherited comparison is a separate read, not an atomic
+cross-store snapshot. Selected credential slots are conditional on materialization/admission;
+actual model routing decides which slot is spent. No secret is opened, provider
+probed, lease acquired or run launched. Failures are unavailable, never "no keys".
+
+Issue overrides remain explicitly stored declarations: spine subscriptions use
+a different composition from webhook defaults. Their effective funding is not
+implemented here, nor is a schedule adapter for No repository. Both keep useful
+navigation without pretending that a personal/webhook preview answers for them.
+The source travels through tabs and satellite return links; an unsupported source
+is refused rather than silently converted. Team model-provider inventory stays
+team-wide, wrapped in the same team boundary and return context. Audit retains
+its existing lazy resource-scoped reader. Existing editors own writes, approvals,
+concurrent-edit handling and override removal; this view adds no writer.
+
 ## Repository-first navigation and search
 
 Ordinary Integrations visits start at Bot wiring. The repository selector in
@@ -85,7 +121,8 @@ rules still participate in the bot filter.
   approval and warning responses.
 - `bot_triggers[bot]` belongs to the **issue lane** of one bot on one
   installation, not its PR-review lane. Its variables override shared ones
-  on that lane. PATCH sends only that bot entry; other bot entries are kept
+  in the legacy lane; spine also reads the active subscription and invocation.
+  PATCH sends only that bot entry; other bot entries are kept
   by the server. `labels: null` follows the manifest, `[]` accepts any label.
 - The secret satellite reads setup metadata, restricted to the exact
   installation/webhook IDs plus team/bot defaults. It omits personal and
