@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -347,17 +348,32 @@ func (r commandRegen) Regenerate(ctx context.Context, dir string) error {
 		cmd.Env = prCodeEnv(r.EmptyDir)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
-			// ExitCode is -1 for a process that died of a signal, and for
-			// no exited process otherwise. One the context killed is the
-			// run ending, not a generator that died on its own.
-			var ee *exec.ExitError
-			if ctx.Err() == nil && errors.As(err, &ee) && ee.ExitCode() == -1 {
+			// A process the context killed is the run ending, not a
+			// generator that died on its own.
+			if ctx.Err() == nil && signalDeathOf(err, out) {
 				return &generatorKilled{command: strings.Join(c, " "), err: err, output: string(out)}
 			}
 			return fmt.Errorf("%s: %w: %s", strings.Join(c, " "), err, tail(string(out), 20))
 		}
 	}
 	return nil
+}
+
+// signalDeath is how a command dies of SIGKILL or SIGTERM: `signal: killed`,
+// `signal: terminated`, as the error of the command itself, or as a line of
+// its output when the command is `go run` and its child was the one that
+// died — the go command reports the child's death and exits 1. An interrupt
+// is the operator's, and is not one of these.
+var signalDeath = regexp.MustCompile(`(?m)(?:^|[^\n]*: )signal: (?:killed|terminated)\s*$`)
+
+// signalDeathOf reports whether a failed generator command died of SIGKILL
+// or SIGTERM, itself or through a process the go command drove.
+func signalDeathOf(err error, out []byte) bool {
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) {
+		return false
+	}
+	return signalDeath.MatchString(ee.Error()) || signalDeath.MatchString(string(out))
 }
 
 // generatorKilled says a generator process died of a signal — an

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -214,31 +215,60 @@ func TestTheMutatingMemberAndItsPathsAreTheGateS(t *testing.T) {
 }
 
 // A generator process that dies of a signal is not a generator that fails on
-// the tree: ExitCode is -1 for it, and the train reads no verdict from it.
+// the tree, and the train reads no verdict from it. The production generator
+// is a `go run`: when its child is the one that died — an out-of-memory kill
+// hits the generator binary or a compiler — the go command reports the
+// child's death and exits 1, which is told from a failure by its wording.
 func TestARegeneratorCommandKilledByASignalSaysSo(t *testing.T) {
-	run := func(command string) error {
-		regen := commandRegen{Commands: [][]string{{"sh", "-c", command}}, Log: io.Discard, EmptyDir: t.TempDir()}
-		return regen.Regenerate(context.Background(), t.TempDir())
+	regen := func(command ...string) commandRegen {
+		return commandRegen{Commands: [][]string{command}, Log: io.Discard, EmptyDir: t.TempDir()}
 	}
-	killed := run("kill -9 $$")
+	dir := t.TempDir()
+	killed := regen("sh", "-c", "kill -9 $$").Regenerate(context.Background(), dir)
 	if !killedGenerator(killed) || !strings.Contains(fmt.Sprint(killed), "signal: killed") {
-		t.Fatalf("a killed generator: %v (killed: %v) — want a generatorKilled naming the signal", killed, killedGenerator(killed))
+		t.Fatalf("a generator that killed itself: %v (killed: %v) — want a generatorKilled naming the signal", killed, killedGenerator(killed))
 	}
-	// A process the context killed is the run ending, not a generator that
-	// died on its own: it is not read as one.
+	// selfKill is a program that kills itself with a signal; it runs as the
+	// child of a real `go run`.
+	const selfKill = "package main\n\nimport (\n\t\"os\"\n\t\"syscall\"\n)\n\nfunc main() {\n\tp, _ := os.FindProcess(os.Getpid())\n\t_ = p.Signal(syscall.%s)\n\tselect {}\n}\n"
+	goBin, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatalf("no go command on PATH to run the production generator's shape: %v", err)
+	}
+	goRun := func(t *testing.T, body string) error {
+		t.Helper()
+		mod := t.TempDir()
+		writeFiles(t, mod, map[string]string{"go.mod": "module selfkill\n\ngo 1.21\n", "main.go": body})
+		return commandRegen{Commands: [][]string{{goBin, "run", "."}}, Log: io.Discard, EmptyDir: t.TempDir()}.Regenerate(context.Background(), mod)
+	}
+	for sig, wording := range map[string]string{"SIGKILL": "signal: killed", "SIGTERM": "signal: terminated"} {
+		under := goRun(t, fmt.Sprintf(selfKill, sig))
+		if !killedGenerator(under) || !strings.Contains(fmt.Sprint(under), wording) {
+			t.Errorf("go run whose child died of %s: %v (killed: %v) — want a generatorKilled: the child is what an out-of-memory kill hits", sig, under, killedGenerator(under))
+		}
+	}
+	// An interrupt is the operator's: the run is ending, the generator did
+	// not die on its own.
+	if interrupted := goRun(t, fmt.Sprintf(selfKill, "SIGINT")); killedGenerator(interrupted) {
+		t.Errorf("a generator the operator interrupted: %v — want an ordinary error", interrupted)
+	}
+	if exited := goRun(t, "package main\n\nimport \"os\"\n\nfunc main() { os.Exit(7) }\n"); killedGenerator(exited) || !strings.Contains(fmt.Sprint(exited), "exit status 1") {
+		t.Errorf("a generator under go run that fails: %v (killed: %v) — want an ordinary failure", exited, killedGenerator(exited))
+	}
+	// A process the context killed is the run ending too: it is not read as
+	// a generator that died on its own. The process itself, through no
+	// shell: a shell's child would hold the pipes after the context killed
+	// the shell.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() { time.Sleep(200 * time.Millisecond); cancel() }()
-	// The process itself, through no shell: a shell's child would hold the
-	// pipes after the context killed the shell.
-	regen := commandRegen{Commands: [][]string{{"sleep", "30"}}, Log: io.Discard, EmptyDir: t.TempDir()}
 	start := time.Now()
-	ctxErr := regen.Regenerate(ctx, t.TempDir())
+	ctxErr := regen("sleep", "30").Regenerate(ctx, dir)
 	cancel()
 	if ctxErr == nil || killedGenerator(ctxErr) || time.Since(start) > 20*time.Second {
 		t.Fatalf("a generator the context killed: %v (killed: %v, after %s) — want an ordinary error, promptly", ctxErr, killedGenerator(ctxErr), time.Since(start).Round(time.Millisecond))
 	}
-	failed := run("echo broken >&2; exit 7")
+	failed := regen("sh", "-c", "echo broken >&2; exit 7").Regenerate(context.Background(), dir)
 	if killedGenerator(failed) || !strings.Contains(fmt.Sprint(failed), "exit status 7") || !strings.Contains(fmt.Sprint(failed), "broken") {
 		t.Fatalf("a failing generator: %v (killed: %v) — want an ordinary failure with its output", failed, killedGenerator(failed))
 	}
