@@ -1,11 +1,11 @@
 # Backends and execution — the domain
 
-Execution, tools and harness contracts. One line per page:
+Execution contracts:
 
 | Leaf | Read it when |
 |---|---|
 | [backend-selection.md](backend-selection.md) | Wrong backend; leaving a bridge. |
-| [ACP v2](../../acp-parity-profile.md) | Parity design; not shipped. |
+| [ACP](../../acp-parity-profile.md) / [proof](../../acp-client-qualification.md) | v2 qualification; no production backend. |
 | [Capabilities](../../backend-capability-registry.md) | Facts, proofs and registry guards. |
 | [gateway.md](gateway.md) | Serving `openai_compatible/…`: catalog, price feed seats (platform/org/team), declarations, accepted efforts, refusals, images; [image-acceptance](image-acceptance.md). |
 | [key-pools.md](key-pools.md) | Named credential pools attached per scope, the fallback strategy, an entry that never serves, debugging the margins (ADR-164). |

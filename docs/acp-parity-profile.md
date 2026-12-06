@@ -3,7 +3,7 @@
 Contrat de conception : couverture ACP v2, adaptations iterion, extensions
 des harnesses et preuves exigées pour une substitution de claw.
 
-- **Statut : contrat de conception, non implémenté et non qualifié.**
+- **Statut : profil de conception ; [client et première qualification Claude](acp-client-qualification.md) implémentés. Aucun backend de production ni parité complète qualifiés.**
 - **Décision opérateur, 2026-12-06 :** utiliser ACP v2 dès maintenant lorsque
   ses garanties satisfont le besoin ; son statut Preview ne bloque pas le travail.
 - **Profil proposé :** `iterion-acp/1`, cible `protocolVersion: 2`.
