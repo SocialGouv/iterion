@@ -3,6 +3,18 @@
 Generated from Conventional Commits at each release. Older majors are archived
 under [docs/changelog/](https://github.com/SocialGouv/iterion/tree/main/docs/changelog).
 
+## [7.54.0](https://github.com/SocialGouv/iterion/compare/v7.53.1...v7.54.0) (2026-12-06)
+
+### Features
+
+* **studio:** inspect configuration and funding per bot installation ([#4146](https://github.com/SocialGouv/iterion/issues/4146)) ([0c2c6fd](https://github.com/SocialGouv/iterion/commit/0c2c6fdf307a9683286494383be101547920b98e)), references [#4137](https://github.com/SocialGouv/iterion/issues/4137)
+
+    <details><summary>why</summary>
+
+    The bot workspace now explains the selected repository installation’s configuration: inherited webhook values, installation overrides, resolved routing, and the credential candidates that may fund its PR/command launches. Operators can expand provenance, alternatives and resource audit, then open the existing settings or team provider inventory and return with the same team/bot/repository/source context.
+
+    </details>
+
 ## [7.53.1](https://github.com/SocialGouv/iterion/compare/v7.53.0...v7.53.1) (2026-12-06)
 
 ### Bug Fixes
