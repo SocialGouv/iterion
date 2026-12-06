@@ -52,6 +52,7 @@ type fixtureGitHub struct {
 	mainRuns []Run                    // override of testdata/main-runs.json
 	compares map[string][]Commit      // "<base>...<head>" overrides of testdata/compare
 	list     string                   // the quarantine list on main
+	atCut    string                   // the quarantine list where the branches left main
 	history  map[int][]AutoMergeEvent // the auto-merge timeline of each pull request
 	reopened map[int][]time.Time      // when each pull request was reopened
 	clock    int64                    // seconds past fixtureEpoch of the last write
@@ -96,7 +97,7 @@ func newFixture(t *testing.T) *fixtureGitHub {
 		comments: map[int][]Comment{}, branches: map[string]bool{}, onBranch: map[string]string{},
 		pulls: map[int]PullRequest{}, notPulls: map[int]bool{}, byHead: map[string]int{}, failOnce: map[string]error{}, failAll: map[string]error{},
 		history: map[int][]AutoMergeEvent{}, subs: map[int][]int64{}, compares: map[string][]Commit{},
-		list: string(list), next: 7001,
+		list: string(list), atCut: string(list), next: 7001,
 	}
 }
 
@@ -230,11 +231,21 @@ func (f *fixtureGitHub) Comments(_ context.Context, n int) ([]Comment, error) {
 
 const fixtureMainSHA = "8568ab11dfeedfacefeedfacefeedfacefeedfac"
 
+// fixtureCutSHA is where every branch of the fixture left main: its merge base.
+const fixtureCutSHA = "0c0ffee0d15ea5ed0c0ffee0d15ea5ed0c0ffee0"
+
 func (f *fixtureGitHub) MainSHA(context.Context) (string, error) { return fixtureMainSHA, nil }
+
+func (f *fixtureGitHub) MergeBase(_ context.Context, _, _ string) (string, error) {
+	return fixtureCutSHA, nil
+}
 
 func (f *fixtureGitHub) File(_ context.Context, path, ref string) ([]byte, string, error) {
 	if path == quarantineFile && ref == fixtureMainSHA {
 		return []byte(f.list), "blob-sha", nil
+	}
+	if path == quarantineFile && ref == fixtureCutSHA {
+		return []byte(f.atCut), "cut-blob-sha", nil
 	}
 	if list, ok := f.onBranch[ref]; ok && path == quarantineFile {
 		return []byte(list), "branch-blob-sha", nil

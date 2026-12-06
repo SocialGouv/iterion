@@ -133,6 +133,8 @@ type GitHub interface {
 	// repository: callers filter through eligible or witness.
 	MainRuns(ctx context.Context) ([]Run, error)
 	Compare(ctx context.Context, base, head string) ([]Commit, error)
+	// MergeBase returns the commit where head and base last diverged.
+	MergeBase(ctx context.Context, base, head string) (string, error)
 	PullRequest(ctx context.Context, number int) (PullRequest, error)
 	OpenIssues(ctx context.Context) ([]Issue, error)
 	Comments(ctx context.Context, number int) ([]Comment, error)
@@ -366,6 +368,23 @@ func (c *restClient) Compare(ctx context.Context, base, head string) ([]Commit, 
 		out[i] = Commit{SHA: cm.SHA, Message: cm.Commit.Message}
 	}
 	return out, nil
+}
+
+// MergeBase returns the commit where head and base last diverged: what a
+// branch carries beyond it is the branch's own change.
+func (c *restClient) MergeBase(ctx context.Context, base, head string) (string, error) {
+	var v struct {
+		MergeBase struct {
+			SHA string `json:"sha"`
+		} `json:"merge_base_commit"`
+	}
+	if err := c.get(ctx, c.repoPath("/compare/%s...%s?per_page=1", base, head), &v); err != nil {
+		return "", err
+	}
+	if v.MergeBase.SHA == "" {
+		return "", fmt.Errorf("compare %s...%s: the answer names no merge base commit", base, head)
+	}
+	return v.MergeBase.SHA, nil
 }
 
 func (c *restClient) PullRequest(ctx context.Context, number int) (PullRequest, error) {
