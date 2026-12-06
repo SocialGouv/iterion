@@ -1108,7 +1108,8 @@ What it does with a classification:
 - a test fixture or a false positive becomes a dismissal with a factual
   reason (`false positive`, `used in tests`, `inaccurate`, `not_used`):
   proposed in `dry_run`, made by the server in `enforce`. A critical or
-  unrated alert is never dismissed;
+  unrated alert is never dismissed, and a dismissal is made only while
+  every file the triage cited is unchanged on the default branch;
 - a deprecated component, a real alert that needs a decision, or an alert
   it cannot classify becomes a board issue for a person;
 - the whole picture goes to one pinned posture issue: counts by tool and
@@ -1128,7 +1129,7 @@ leased at the start of a run so two runs never interleave.
   Declare the scanners you expect (`expected_channels`) so a scanner that
   stops reporting is noticed.
 - **Tags**: security, scheduled, board, triage
-- **Vars**: `board_label` (string), `expected_channels` (json), `experimental_enforce` (bool), `forge_dismiss_alerts_url` (string), `forge_publish_token` (string), `forge_security_alerts_url` (string), `github_api_url` (string), `max_triage_per_run` (int), `repo` (string), `report_issue_title` (string), `scratch_dir` (string), `security_alerts_mode` (string), `stale_after_days` (int), `state_branch` (string)
+- **Vars**: `board_label` (string), `expected_channels` (json), `forge_dismiss_alerts_url` (string), `forge_publish_token` (string), `forge_security_alerts_url` (string), `github_api_url` (string), `max_triage_per_run` (int), `repo` (string), `report_issue_title` (string), `scratch_dir` (string), `security_alerts_mode` (string), `stale_after_days` (int), `state_branch` (string)
 - **Path**: `bots/security-posture/main.bot`
 
 ### `test-coverage` — Testy

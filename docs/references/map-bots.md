@@ -41,7 +41,7 @@ The bundles under `bots/`, then the skills they carry.
 | `sec-audit-deps` | 📦 Depsy | Universal supply-chain malware auditor. | 0.1.5 |
 | `sec-audit-source` | 🛡️ Seki | Universal source-code security auditor. | 0.1.11 |
 | `secured-renovacy` | ⬆️ Renovacy | Multi-stack agentic dependency upgrade pipeline. | 0.3.6 |
-| `security-posture` | 🟨 Yellow Card | Keeps a repository's security posture in view, every week. | 0.1.0 |
+| `security-posture` | 🟨 Yellow Card | Keeps a repository's security posture in view, every week. | 0.2.0 |
 | `supply-shield` | ⛓️ Shieldy | Global supply-chain MALWARE shield. | 0.1.6 |
 | `supply-shield-cve` | 🚨 Code Red | Global supply-chain CVE shield. | 0.1.6 |
 | `test-coverage` | 🧪 Testy | Autonomous test-coverage augmentation — one capable agent, its natural flow, minimal framing. | 2.5.0 |
