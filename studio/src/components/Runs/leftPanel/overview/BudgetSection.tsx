@@ -24,7 +24,7 @@ interface BudgetSectionProps {
 // budget — without caps, the header vitals already carry raw cost/tokens
 // and a bare-stat repeat here would just be noise.
 export function BudgetSection({ run, metrics }: BudgetSectionProps) {
-  const { attempt, isCurrent, events } = useRunAttempt();
+  const { attempt, isCurrent, whole, events } = useRunAttempt();
   const caps = useRunBudgetCaps(isCurrent ? run : { ...run, budget: attempt?.budget });
   const cp = useRunCheckpointBudget(isCurrent ? run : null);
   const [raiseOpen, setRaiseOpen] = useState(false);
@@ -36,9 +36,14 @@ export function BudgetSection({ run, metrics }: BudgetSectionProps) {
   const cost = cp?.costUsd ?? metrics.costUsd;
   const tokens = cp?.tokensUsed ?? metrics.totalTokens;
   const iters = cp?.iterationsUsed ?? 0;
-  const durationMs = isCurrent
-    ? Math.max(cp?.elapsedMs ?? 0, run.active_duration_ms ?? 0, (events[0]?.active_ms ?? 0) + metrics.durationMs)
-    : (events[0]?.active_ms ?? 0) + metrics.durationMs;
+  // The whole run's duration is already cumulative (useRunMetrics): adding
+  // the latest attempt's opening clock would count the earlier attempts
+  // twice. One attempt's is its own slice, offset by the clock it opened at.
+  const durationMs = whole
+    ? Math.max(cp?.elapsedMs ?? 0, run.active_duration_ms ?? 0, metrics.durationMs)
+    : isCurrent
+      ? Math.max(cp?.elapsedMs ?? 0, run.active_duration_ms ?? 0, (events[0]?.active_ms ?? 0) + metrics.durationMs)
+      : (events[0]?.active_ms ?? 0) + metrics.durationMs;
   const intFmt = (v: number) => String(Math.round(v));
 
   const rows = [
@@ -113,6 +118,12 @@ export function BudgetSection({ run, metrics }: BudgetSectionProps) {
           <div key={r.key}>{r.node}</div>
         ))}
       </div>
+      {/* The budget's scope (ADR-184): a resume restores the spend from the
+          checkpoint, so it counts for the whole run, while each attempt
+          re-reads its caps. */}
+      <p className="text-micro text-fg-subtle pt-1" data-testid="budget-scope">
+        Spend counts for the whole run, across attempts; each attempt re-reads the caps.
+      </p>
       {steerable && (
         <RaiseBudgetDialog
           open={raiseOpen}

@@ -272,11 +272,35 @@ export interface RunPausedEvent extends RunEventBase {
 
 export interface RunResumedEvent extends RunEventBase {
   type: "run_resumed";
-  // A plain human-pause resume carries no data. The failure path stamps
-  // {resumed_from: "failed", restart_node, from_entry?}; a recovery-pause
-  // resume (a FAILED node acknowledged by the operator, re-executed) stamps
-  // {resumed_from: "recovery_pause", restart_node, recovery_code}.
-  data?: Record<string, unknown>;
+  // Every resume carries its cause (ADR-184), written by the producer. The
+  // failure path also stamps {resumed_from: "failed", restart_node,
+  // from_entry?}; a recovery-pause resume {resumed_from: "recovery_pause",
+  // restart_node, recovery_code}. A warm continuation (ADR-183) carries
+  // in_place, paused_at and waited_ms, and opens no attempt; any other
+  // resume carries the attempt it opened.
+  data?: {
+    cause?: import("./types").AttemptCause;
+    in_place?: boolean;
+    paused_at?: string;
+    waited_ms?: number;
+    attempt?: import("./types").RunAttempt;
+    receipt_id?: string;
+    [key: string]: unknown;
+  };
+}
+
+// A run held warm at a human gate (ADR-183): its runner keeps its sandbox
+// until `until`.
+export interface RunWarmHeldEvent extends RunEventBase {
+  type: "run_warm_held";
+  data?: { until?: string; node_id?: string; interaction_id?: string; pool?: string; [key: string]: unknown };
+}
+
+// The end of a warm hold: continued (in place), expired, evicted, drained,
+// superseded, cancelled or refused; held_ms is the wait alone.
+export interface RunWarmReleasedEvent extends RunEventBase {
+  type: "run_warm_released";
+  data?: { outcome?: string; held_ms?: number; [key: string]: unknown };
 }
 
 export interface RunFinishedEvent extends RunEventBase {
@@ -549,6 +573,8 @@ export type RunEvent =
   | InteractionAnsweredEvent
   | RunPausedEvent
   | RunResumedEvent
+  | RunWarmHeldEvent
+  | RunWarmReleasedEvent
   | RunFinishedEvent
   | RunFailedEvent
   | RunCancelledEvent

@@ -1,3 +1,4 @@
+import { useServerInfoStore } from "@/store/serverInfo";
 import { errorMessage } from "@/lib/errorHints";
 import { useRunCanAct } from "@/hooks/useRunCanAct";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -486,6 +487,7 @@ export default function HumanPromptForm({
           instructionsText={instructions ?? shownPrompt}
         />
       )}
+      {!deferSubmission && <ResumeEffect runId={runId} />}
       {staleHash && (
         <div className="text-caption text-warning-fg" role="status">
           The workflow source changed since this run started. Submit will still
@@ -696,4 +698,33 @@ function quickActionTitle(qa: "skip" | "idk" | "later"): string {
     case "later":
       return "Ask the bot to come back to this question later.";
   }
+}
+
+// ResumeEffect says what submitting does (ADR-184): a run held warm
+// (ADR-183) continues in place, in the sandbox its pause kept; any other
+// paused cloud run resumes in a new sandbox, after a restart of about a
+// minute. A local run has no sandbox: submitting resumes it at once.
+export function ResumeEffect({ runId }: { runId: string }) {
+  // The hold of THIS run only: a surface without its own run store (the
+  // board, the pipeline) reads the default one, which may hold another run.
+  const hold = useRunStore((s) => (s.runId === runId ? s.snapshot?.run.warm_hold : undefined));
+  const cloud = useServerInfoStore((s) => s.info?.mode === "cloud");
+  const [now, setNow] = useState(() => Date.now());
+  const until = hold ? Date.parse(hold.until) : NaN;
+  useEffect(() => {
+    if (!Number.isFinite(until) || until <= now) return;
+    // Re-render when the window ends: the copy follows the hold.
+    const t = setTimeout(() => setNow(Date.now()), Math.min(until - now + 50, 2 ** 31 - 1));
+    return () => clearTimeout(t);
+  }, [until, now]);
+  const held = Number.isFinite(until) && until > now;
+  return (
+    <p className="text-micro text-fg-subtle" data-testid="resume-effect">
+      {held
+        ? "Submitting continues the run in place, in the sandbox its pause kept."
+        : cloud
+          ? "Submitting resumes the run in a new sandbox, after a restart of about a minute."
+          : "Submitting resumes the run at once, where it paused."}
+    </p>
+  );
 }

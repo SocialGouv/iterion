@@ -339,6 +339,19 @@ export function reduceEvents(
     lastSeq = evt.seq;
     appended.push(evt);
 
+    // The run's warm hold (ADR-183) follows the stream: held while the
+    // runner keeps the sandbox, gone once released or the run moves — so
+    // the pause form's copy (ResumeEffect) never reads a stale hold.
+    if (snapshot && evt.type === "run_warm_held") {
+      const d = evt.data ?? {};
+      snapshot = { ...snapshot, run: { ...snapshot.run, warm_hold: {
+        since: evt.timestamp, until: String(d.until ?? ""), node_id: String(d.node_id ?? ""),
+        interaction_id: d.interaction_id as string | undefined, pool: d.pool as string | undefined, pause_seq: 0,
+      } } };
+    } else if (snapshot?.run.warm_hold && (evt.type === "run_warm_released" || evt.type === "run_resumed" ||
+      evt.type === "run_failed" || evt.type === "run_cancelled" || evt.type === "run_finished")) {
+      snapshot = { ...snapshot, run: { ...snapshot.run, warm_hold: undefined } };
+    }
     if (snapshot && (evt.type === "run_started" || evt.type === "run_resumed")) {
       const attempt = evt.data?.attempt as RunAttempt | undefined;
       if (attempt?.id && !snapshot.run.attempts?.some((a) => a.id === attempt.id)) {

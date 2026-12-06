@@ -1244,6 +1244,14 @@ being parked at once:
   `held_ms` is the wait alone; the run document's `warm_hold` records it (since, until, node,
   runner, pool) while it is live.
 
+**Why an attempt was opened (ADR-184).** Every attempt carries its cause,
+written by the producer that opened it: `started`, `resumed_after_answer` (with
+the gate, its interaction and when the run paused there),
+`resumed_after_failure`, `operator_resume`, `capacity_retry` or `recovered` (a
+runner was lost). The same cause rides on `run_resumed`, with `warm` set for a
+continuation in place, which opens no attempt. The studio opens a run on its
+whole story (totals over every attempt) and labels each attempt by its cause.
+
 Only a pause the run reached at a `human` node stays warm, a review gate's
 every turn included: a reply that leaves the gate waiting again ends its resume
 on that pause, and the next turn is held in the same sandbox. An agent's

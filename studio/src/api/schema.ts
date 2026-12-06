@@ -7688,6 +7688,14 @@ export interface components {
             value_from_revision?: boolean;
             version: number;
         };
+        AttemptCause: {
+            interaction_id?: string;
+            kind: string;
+            node_id?: string;
+            /** Format: date-time */
+            paused_at?: string;
+            warm?: boolean;
+        };
         Audience: {
             all_teams?: boolean;
             contributors?: boolean;
@@ -8002,6 +8010,8 @@ export interface components {
                 };
             };
             parallel?: components["schemas"]["ParallelCheckpoint"];
+            /** Format: date-time */
+            paused_at?: string;
             recovery_code?: string;
             recovery_pause?: boolean;
             resume_pause_cost_readings?: components["schemas"]["ResumePauseCostReading"][];
@@ -8884,6 +8894,7 @@ export interface components {
         };
         RunAttempt: {
             budget?: components["schemas"]["RunBudget"];
+            cause?: components["schemas"]["AttemptCause"];
             id: string;
             /** Format: date-time */
             started_at: string;
@@ -8976,6 +8987,7 @@ export interface components {
             tenant_id?: string;
             /** Format: date-time */
             updated_at: string;
+            warm_hold?: components["schemas"]["WarmHold"];
             watched_issue_ids?: string[];
             watcher_cursors?: {
                 [key: string]: components["schemas"]["WatcherCursor"];
@@ -9431,6 +9443,17 @@ export interface components {
             name?: string;
             status: string;
             updated_at?: string;
+        };
+        WarmHold: {
+            interaction_id?: string;
+            node_id: string;
+            pause_seq: number;
+            pool?: string;
+            runner_id?: string;
+            /** Format: date-time */
+            since: string;
+            /** Format: date-time */
+            until: string;
         };
         WatcherCursor: {
             consecutive_no_progress?: number;

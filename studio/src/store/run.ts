@@ -1,3 +1,4 @@
+import { WHOLE_RUN } from "@/lib/runAttempt";
 import { createContext, useContext, type ReactNode, createElement } from "react";
 import { create, useStore } from "zustand";
 
@@ -410,7 +411,8 @@ const initialLogState: RunLogState = {
 // multiple stores).
 function freshInitial() {
   return {
-    selectedAttemptID: null as string | null,
+    // One run, one story (ADR-184): the run view opens on every attempt.
+    selectedAttemptID: WHOLE_RUN as string | null,
     runId: null as string | null,
     snapshot: null as RunSnapshot | null,
     viewer: null,

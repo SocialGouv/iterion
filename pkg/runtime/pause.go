@@ -23,6 +23,10 @@ func (e *Engine) pauseOperatorWithCheckpoint(rs *runState, nodeID, reason, detai
 	defer cancel()
 
 	cp := buildCheckpoint(rs, nodeID)
+	// Whole milliseconds: what every store keeps, so the time a resume
+	// reads back is the one the pause wrote.
+	pausedAt := time.Now().UTC().Truncate(time.Millisecond)
+	cp.PausedAt = &pausedAt
 	if err := e.store.SaveCheckpoint(storeCtx, rs.runID, cp); err != nil {
 		e.logger.Error("failed to save checkpoint on %s pause: %v", reason, err)
 	}

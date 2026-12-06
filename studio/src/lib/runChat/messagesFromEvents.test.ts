@@ -1,3 +1,4 @@
+import { scopeAttempt } from "@/lib/runAttempt";
 import { describe, it, expect } from "vitest";
 
 import type { RunEvent, WireWorkflow } from "@/api/runs";
@@ -687,5 +688,142 @@ describe("runChat messagesFromEvents — resume & review gate", () => {
     expect(out.find((m) => m.kind === "human-question")).toMatchObject({
       prompt: "Pick the deploy window for this rollout.",
     });
+  });
+});
+
+// ADR-184: the timeline draws a pause and a resume where they happened, in
+// the producer's words — a gate's wait, a warm hold, a continuation in place,
+// or a cold resume with the restart it paid.
+describe("run-gap markers", () => {
+  const at = (s: number) => `2026-12-03T18:00:${String(s).padStart(2, "0")}Z`;
+  const ev = (seq: number, type: string, node_id: string, data: Record<string, unknown>, s: number) =>
+    ({ run_id: "r", seq, timestamp: at(s), type, node_id, data }) as unknown as import("@/api/runs").RunEvent;
+  const gaps = (events: import("@/api/runs").RunEvent[]) =>
+    messagesFromEvents({ events, snapshot: null, resolver: irKindResolver(fixtureWorkflow) } as never).filter((m) => m.kind === "run-gap").map((m) => (m as { text: string }).text);
+
+  it("marks a cold resume after an answer with its restart", () => {
+    expect(gaps([
+      ev(1, "run_paused", "approval", {}, 0),
+      ev(2, "run_resumed", "", { cause: { kind: "resumed_after_answer", node_id: "approval" } }, 10),
+      ev(3, "node_started", "publish", { iteration: 0 }, 57),
+    ])).toEqual(["⏸ Waiting for your answer on approval: sandbox saved", "▶ Resumed after your answer: new sandbox (47 s)"]);
+  });
+
+  it("marks a warm hold and a continuation in place", () => {
+    expect(gaps([
+      ev(1, "run_paused", "approval", {}, 0),
+      ev(2, "run_warm_held", "", { node_id: "approval", until: "2026-12-03T18:15:00Z" }, 1),
+      ev(3, "run_resumed", "", { in_place: true, cause: { kind: "resumed_after_answer", node_id: "approval", warm: true } }, 30),
+      ev(4, "node_started", "publish", { iteration: 0 }, 31),
+    ])).toEqual([expect.stringMatching(/^⏸ Waiting for your answer on approval: sandbox kept warm/), "▶ Continued in place"]);
+  });
+
+  it("names an operator's pause and resume", () => {
+    expect(gaps([
+      ev(1, "run_paused", "step2", { reason: "operator" }, 0),
+      ev(2, "run_resumed", "", { cause: { kind: "operator_resume" } }, 5),
+    ])).toEqual(["⏸ Paused by an operator", "▶ Resumed by an operator: new sandbox"]);
+  });
+});
+
+describe("run-gap markers — review round 1", () => {
+  const at = (s: number) => new Date(Date.UTC(2026, 11, 3, 18, 0, 0) + s * 1000).toISOString();
+  const ev = (seq: number, type: string, node_id: string, data: Record<string, unknown>, s: number) =>
+    ({ run_id: "r", seq, timestamp: at(s), type, node_id, data }) as unknown as import("@/api/runs").RunEvent;
+  const gaps = (events: import("@/api/runs").RunEvent[]) =>
+    messagesFromEvents({ events, snapshot: null, resolver: irKindResolver(fixtureWorkflow) } as never).filter((m) => m.kind === "run-gap").map((m) => (m as { text: string }).text);
+
+  // A gate inside a parallel branch pauses the whole run.
+  it("marks a branch gate's pause", () => {
+    expect(gaps([
+      ev(1, "run_paused", "approval", { branch_id: "b1" }, 0),
+      ev(2, "run_warm_held", "", { node_id: "approval", until: "2026-12-03T18:15:00Z" }, 1),
+      ev(3, "run_resumed", "", { in_place: true, cause: { kind: "resumed_after_answer", warm: true } }, 9),
+    ])).toEqual([expect.stringMatching(/kept warm/), "▶ Continued in place"]);
+  });
+
+  // An in-place resume recorded before causes is a continuation, with no restart.
+  it("keeps a legacy in-place resume a continuation", () => {
+    expect(gaps([
+      ev(1, "run_paused", "approval", {}, 0),
+      ev(2, "run_resumed", "", { in_place: true }, 9),
+      ev(3, "node_started", "publish", { iteration: 0 }, 10),
+    ])).toEqual(["⏸ Waiting for your answer on approval: sandbox saved", "▶ Continued in place"]);
+  });
+});
+
+describe("run-gap markers — review round 1", () => {
+  const at = (s: number) => new Date(Date.UTC(2026, 11, 3, 18, 0, 0) + s * 1000).toISOString();
+  const ev = (seq: number, type: string, node_id: string, data: Record<string, unknown>, s: number) =>
+    ({ run_id: "r", seq, timestamp: at(s), type, node_id, data }) as unknown as import("@/api/runs").RunEvent;
+  const gaps = (events: import("@/api/runs").RunEvent[]) =>
+    messagesFromEvents({ events, snapshot: null, resolver: irKindResolver(fixtureWorkflow) } as never).filter((m) => m.kind === "run-gap").map((m) => (m as { text: string }).text);
+
+  // A hold that ended before any resume says so: the next answer resumes cold.
+  it("says a warm hold ended when it expired", () => {
+    expect(gaps([
+      ev(1, "run_paused", "approval", {}, 0),
+      ev(2, "run_warm_held", "", { node_id: "approval", until: "2026-12-03T18:15:00Z" }, 1),
+      ev(3, "run_warm_released", "", { outcome: "expired" }, 900),
+      ev(4, "run_resumed", "", { cause: { kind: "resumed_after_answer", node_id: "approval" } }, 1000),
+      // A node the fixture knows: a node it does not is resolved as silent,
+      // and a silent node's start measures no restart.
+      ev(5, "node_started", "compute_step", { iteration: 0 }, 1057),
+    ])).toEqual([expect.stringMatching(/kept warm until .* — expired$/), "▶ Resumed after your answer: new sandbox (57 s)"]);
+  });
+});
+
+describe("the default conversation is one attempt's (review round 2, codex)", () => {
+  const a = { id: "a", started_at: "2026-10-25T10:00:00Z", workflow_hash: "old" } as import("@/api/runs").RunAttempt;
+  const b = { id: "b", started_at: "2026-10-25T10:01:00Z", workflow_hash: "new" } as import("@/api/runs").RunAttempt;
+  let seq = 0;
+  const ev = (type: string, node_id: string, data: Record<string, unknown> = {}) =>
+    ({ run_id: "r", seq: ++seq, timestamp: "2026-10-25T10:00:00Z", type, node_id, data }) as unknown as import("@/api/runs").RunEvent;
+  const fold = (events: import("@/api/runs").RunEvent[], wf: unknown) =>
+    messagesFromEvents({ events, snapshot: null, resolver: irKindResolver(wf as never) } as never);
+
+  // A cold retry re-executes a node at the same iteration: in the run's
+  // default view its second execution has its own banner and card.
+  it("shows a cold retry's second execution", () => {
+    seq = 0;
+    const all = [
+      ev("run_started", "", { attempt: a }),
+      ev("node_started", "work", { iteration: 0, kind: "agent" }),
+      ev("node_finished", "work", { output: { text: "first" } }),
+      ev("run_failed", "", { error: "x" }),
+      ev("run_resumed", "", { attempt: b, cause: { kind: "resumed_after_failure" } }),
+      ev("node_started", "work", { iteration: 0, kind: "agent" }),
+      ev("node_finished", "work", { output: { text: "second" } }),
+    ];
+    const wf = { name: "w", entry: "work", nodes: [{ id: "work", kind: "agent" }, { id: "done", kind: "done" }], edges: [] };
+    // The default view folds the latest attempt's events (scopeAttempt).
+    const out = fold(scopeAttempt(all, [a, b], "all").events, wf);
+    const ids = out.map((m) => m.id);
+    expect(out.map((m) => m.kind)).toEqual(["run-gap", "banner", "node-output"]);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  // A forced resume may run an edited source: a node the older attempt ran
+  // as an agent is a router in the newest. The older attempt's conversation
+  // is not folded with the newest attempt's workflow.
+  it("keeps the older attempt's conversation across an edited source", () => {
+    seq = 0;
+    const all = [
+      ev("run_started", "", { attempt: a }),
+      ev("node_started", "step", { iteration: 0, kind: "agent" }),
+      ev("node_finished", "step", { output: { text: "the first attempt's work" } }),
+      ev("run_failed", "", { error: "x" }),
+      ev("run_resumed", "", { attempt: b, cause: { kind: "resumed_after_failure" } }),
+    ];
+    const newest = { name: "w", entry: "step", nodes: [{ id: "step", kind: "router" }, { id: "done", kind: "done" }], edges: [] };
+    const older = { name: "w", entry: "step", nodes: [{ id: "step", kind: "agent" }, { id: "done", kind: "done" }], edges: [] };
+    // Default view: the latest attempt, folded with its own workflow.
+    expect(fold(scopeAttempt(all, [a, b], "all").events, newest).map((m) => m.kind)).toEqual(["run-gap"]);
+    // The older attempt, selected, is folded with ITS workflow, and closes
+    // on its own failure.
+    const picked = fold(scopeAttempt(all, [a, b], "a").events, older);
+    expect(picked.map((m) => m.kind)).toEqual(["banner", "node-output", "session-closed"]);
+    const card = picked[1];
+    expect(card?.kind === "node-output" ? card.output : null).toMatchObject({ text: "the first attempt's work" });
   });
 });

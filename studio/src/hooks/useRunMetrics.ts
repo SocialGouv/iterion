@@ -57,12 +57,19 @@ export interface RunMetrics extends EventDrivenMetrics {
 }
 
 export function useEventDrivenMetrics(): EventDrivenMetrics {
-  const { events, executionsById } = useRunAttempt();
+  const { events, allEvents, executionsById } = useRunAttempt();
+  // The whole run (ADR-184): cost and tokens total every attempt. The budget's
+  // state — a warning, an exceeded cap — is the latest attempt's: a run that
+  // paused at its cap, had it raised and resumed is no longer over it.
+  const scoped = allEvents ?? events;
 
-  return useMemo(() => computeEventDrivenMetrics(events, executionsById), [events, executionsById]);
+  return useMemo(() => computeEventDrivenMetrics(scoped, executionsById, events), [scoped, events, executionsById]);
 }
 
-export function computeEventDrivenMetrics(events: RunEvent[], executionsById: Map<string, ExecutionState>): EventDrivenMetrics {
+// budgetEvents, when given, is the stream the budget's state — a warning, an
+// exceeded cap — is read from: the latest attempt's, while the totals are read
+// from every attempt's.
+export function computeEventDrivenMetrics(events: RunEvent[], executionsById: Map<string, ExecutionState>, budgetEvents?: RunEvent[]): EventDrivenMetrics {
     const m: EventDrivenMetrics = {
       costUsd: 0,
       totalTokens: 0,
@@ -152,6 +159,12 @@ export function computeEventDrivenMetrics(events: RunEvent[], executionsById: Ma
       if (ex.status === "paused_waiting_human") m.pausedCount += 1;
     }
 
+    if (budgetEvents && budgetEvents !== events) {
+      // The budget's state is the latest attempt's, read from its own stream.
+      const latest = computeEventDrivenMetrics(budgetEvents, new Map());
+      m.budgetWarning = latest.budgetWarning;
+      m.budgetExceeded = latest.budgetExceeded;
+    }
     return m;
 }
 
@@ -187,6 +200,29 @@ export function useRunMetrics(nowMs: number): RunMetrics {
   const base = snapshot?.run.active_duration_ms ?? 0;
 
   const durationMs = useMemo(() => {
+    if (scope.whole) {
+      // The whole run (ADR-184): the engine's active clock is cumulative over
+      // every attempt, so its latest sample is the run's total, extrapolated
+      // while the run is running.
+      // Every attempt's events: the clock is cumulative, so its latest
+      // sample anywhere in the run is the run's.
+      const all = scope.allEvents ?? scope.events;
+      let clock: (typeof scope.events)[number] | undefined;
+      for (let i = all.length - 1; i >= 0; i--) {
+        if ((all[i]?.active_ms ?? 0) > 0) { clock = all[i]; break; }
+      }
+      const running = snapshot?.run.status === "running";
+      let total = Math.max(base, clock?.active_ms ?? 0);
+      if (running && clock) total = Math.max(total, (clock.active_ms ?? 0) + Math.max(0, nowMs - Date.parse(clock.timestamp)));
+      // The header's anchor counts only when it postdates the last pause or
+      // resume: an older snapshot would count the pause as active time.
+      let lastGapMs = -Infinity;
+      for (const e of all) {
+        if (e.type === "run_paused" || e.type === "run_resumed") lastGapMs = Math.max(lastGapMs, Date.parse(e.timestamp));
+      }
+      if (running && anchorMs !== null && anchorMs >= lastGapMs) total = Math.max(total, base + Math.max(0, nowMs - anchorMs));
+      return total;
+    }
     if (scope.start) {
       const first = scope.events[0];
       const last = scope.events[scope.events.length - 1];

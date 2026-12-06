@@ -24,6 +24,8 @@
 // the UI would render the answered first iteration in place of the
 // pending second one.
 
+import type { AttemptCause } from "@/api/runs/types";
+import { heldText, pausedText, restartSuffix, resumedText } from "./runGap";
 import type { NodeFinishedEvent, RunEvent, RunSnapshot } from "@/api/runs";
 import { isAsyncHumanInput } from "@/api/runs";
 import { ASK_USER_RESPONSE_KEY } from "@/lib/askUserOptions";
@@ -195,6 +197,10 @@ export interface FolderState {
   // can flip the existing card's status in place without re-ordering
   // the transcript or duplicating the entry.
   userMessageIdx: Map<string, number>;
+  // The latest pause marker (a warm hold rewrites it), and the latest cold
+  // resume marker still waiting for its first node to measure the restart.
+  pausedGapIdx: number | null;
+  restartGap: { idx: number; at: string } | null;
 }
 
 export function newFolderState(): FolderState {
@@ -206,6 +212,8 @@ export function newFolderState(): FolderState {
     nodeIteration: new Map(),
     latestPendingHumanKey: null,
     userMessageIdx: new Map(),
+    pausedGapIdx: null,
+    restartGap: null,
   };
 }
 
@@ -333,7 +341,39 @@ function processEvent(
   let latestPendingHumanKey = state.latestPendingHumanKey;
 
   if (!evt.type) return;
+  if (evt.type === "node_started" && state.restartGap) {
+    const { idx, at } = state.restartGap;
+    const gap = out[idx];
+    if (gap?.kind === "run-gap") out[idx] = { ...gap, text: gap.text + restartSuffix(at, evt.timestamp) };
+    state.restartGap = null;
+  }
   switch (evt.type) {
+    case "run_paused": {
+      // A branch's gate pauses the whole run: only the branch that won the
+      // interaction emits it, so it is the run's pause.
+      state.pausedGapIdx = out.length;
+      out.push({ kind: "run-gap", id: `gap:${evt.seq}`, phase: "paused", text: pausedText(evt.node_id ?? "", evt.data?.reason) });
+      break;
+    }
+    case "run_warm_released": {
+      // The hold ended before any resume (expired, evicted, drained…): the
+      // pause marker says so, since the next answer resumes cold.
+      const idx = state.pausedGapIdx;
+      const gap = idx === null ? undefined : out[idx];
+      const outcome = evt.data?.outcome;
+      if (idx !== null && gap?.kind === "run-gap" && typeof outcome === "string" && outcome !== "continued") {
+        out[idx] = { ...gap, text: `${gap.text} — ${outcome}` };
+      }
+      break;
+    }
+    case "run_warm_held": {
+      const idx = state.pausedGapIdx;
+      const gap = idx === null ? undefined : out[idx];
+      if (idx !== null && gap?.kind === "run-gap") {
+        out[idx] = { ...gap, text: heldText(String(evt.data?.node_id ?? ""), evt.data?.until) };
+      }
+      break;
+    }
     case "node_started": {
       const nodeId = evt.node_id;
       if (!nodeId) break;
@@ -832,6 +872,16 @@ function processEvent(
       // be touched.
       if (out.length > 0 && out[out.length - 1]?.kind === "session-closed") {
         out.pop();
+      }
+      {
+        const recorded = evt.data?.cause as AttemptCause | undefined;
+        // An in-place resume recorded before causes is a continuation too.
+        const warm = recorded?.warm === true || evt.data?.in_place === true;
+        const cause = warm ? { ...(recorded ?? { kind: "resumed_after_answer" as const }), warm } : recorded;
+        const idx = out.length;
+        out.push({ kind: "run-gap", id: `gap:${evt.seq}`, phase: "resumed", text: resumedText(cause) });
+        state.pausedGapIdx = null;
+        state.restartGap = warm ? null : { idx, at: evt.timestamp };
       }
       break;
 

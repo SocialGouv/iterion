@@ -506,7 +506,7 @@ func dispositionForStatus(msg *queue.RunMessage, run *store.Run) preconditionOut
 		}
 	}
 	if admission.AsResume {
-		msg.Resume = &queue.ResumeSpec{}
+		msg.Resume = &queue.ResumeSpec{Cause: redeliveredLaunchCause(run)}
 		if run.Status.IsQueued() {
 			// Evidence, when identity is unavailable (a publication with no
 			// usable published_at) or the message is the current attempt's:
@@ -933,7 +933,7 @@ func (r *Runner) adoptRunningUnderLock(ctx context.Context, msg *queue.RunMessag
 		return dispositionForStatus(msg, moved)
 	}
 	if msg.Resume == nil {
-		msg.Resume = &queue.ResumeSpec{}
+		msg.Resume = &queue.ResumeSpec{Cause: store.AttemptRecovered}
 	}
 	return preconditionOutcome{
 		proceed: true,
@@ -3354,19 +3354,9 @@ func (r *Runner) executeRun(ctx context.Context, msg *queue.RunMessage, usageOut
 	// loss, its codemode quota, its queued attempt, its receipt — applies to
 	// the engine this delivery starts, never to a warm continuation of the
 	// run (ADR-183), which is the human's next answer, not this delivery.
-	var deliveryResumeOpts []runtime.EngineOption
-	if msg.Resume != nil && msg.Resume.Force {
-		// Force-resume must be applied at engine construction so the
-		// hash-mismatch guard in pkg/runtime/resume.go reads the flag.
-		// This was previously dropped on the floor.
-		deliveryResumeOpts = append(deliveryResumeOpts, runtime.WithForceResume(true))
-	}
-	if msg.Resume != nil && msg.Resume.AcceptScratchLoss {
-		deliveryResumeOpts = append(deliveryResumeOpts, runtime.WithAcceptScratchLoss(true))
-	}
+	deliveryResumeOpts := deliveryResumeOptions(msg.Resume, r.recordRunnerBuildOnResume(ctx, msg))
 	if msg.Resume != nil {
 		if quota := msg.Resume.CodemodeQuota; quota != nil {
-			deliveryResumeOpts = append(deliveryResumeOpts, runtime.WithOnResumeClaimed(func() { r.recordRunnerBuild(ctx, msg, nil) }))
 			deliveryResumeOpts = append(deliveryResumeOpts, runtime.WithResumeCodemodeQueuedAt(quota.QueuedAt))
 			if !msg.Resume.CodemodeQuotaSpent {
 				deliveryResumeOpts = append(deliveryResumeOpts, runtime.WithResumeCodemodeQuota(store.CodemodeScratchLimits{Entries: quota.Entries, Bytes: quota.Bytes}))
@@ -4373,4 +4363,80 @@ func (r *Runner) stoppedAttemptOutcome(ctx context.Context, msg *queue.RunMessag
 // dropped or re-offered is confirmRebirth's verdict (rebirthOutcome).
 func stoppedAttempt(err error) bool {
 	return store.IsValueFormatRefusal(err) || identityRefused(err) || errors.Is(err, runtime.ErrResumeSuperseded) || errors.Is(err, runtime.ErrAdmissionStopped)
+}
+
+// deliveryResumeCause is why this delivery resumes its run (ADR-184): the
+// cause its trigger named, else the status the publisher's claim moved the
+// run from. Empty leaves it to the claim path, which knows better what it
+// does: an operator's pause or cancel is an operator resume, but a run that
+// failed is resumed for as many reasons as there are triggers — a capacity
+// park, a lost runner, a failure — and the claim path sees whether it
+// replays an answered gate.
+func deliveryResumeCause(spec *queue.ResumeSpec) store.AttemptCauseKind {
+	if spec == nil {
+		return ""
+	}
+	if spec.Cause != "" {
+		return spec.Cause
+	}
+	if spec.PriorStatus.IsOperatorStopped() {
+		return store.AttemptOperatorResume
+	}
+	return ""
+}
+
+// redeliveredLaunchCause is why a launch delivery that reached a run with
+// resumable state resumes it (ADR-184), and only what the run's code proves:
+// a capacity park (a usage window, a credential slot, a rate limit, sandbox
+// capacity) is a capacity retry; a runner the run's owner lost (interrupted,
+// orphaned) is a recovery. Any other park names nothing — the claim path
+// does, since the redelivery resumes a run that failed.
+func redeliveredLaunchCause(run *store.Run) store.AttemptCauseKind {
+	if run == nil {
+		return ""
+	}
+	switch run.FailureCode {
+	case store.FailureUsageLimitBlocked, store.FailureCredSlotWait, store.FailureRateLimited, store.FailureSandboxCapacity:
+		return store.AttemptCapacityRetry
+	case store.FailureInterrupted, store.FailureProcessOrphaned:
+		// The two codes that say the runner executing the run was lost: a
+		// liveness probe found its owner dead, or a stop of the runner
+		// itself parked the run.
+		return store.AttemptRecovered
+	}
+	// Any other park — a node that failed, a network blip, a timeout — says
+	// nothing about a runner: the redelivery resumes a run that failed, and
+	// the claim path names why.
+	return ""
+}
+
+// recordRunnerBuildOnResume is the delivery's claim callback: the runner's
+// build is recorded on the run for the attempt this delivery opens.
+func (r *Runner) recordRunnerBuildOnResume(ctx context.Context, msg *queue.RunMessage) func() {
+	return func() { r.recordRunnerBuild(ctx, msg, nil) }
+}
+
+// deliveryResumeOptions are the engine options of the resume this delivery
+// starts: its --force (at construction, so the hash-mismatch guard reads
+// it), its consent to a scratch's loss, and its cause (ADR-184) — the
+// trigger's own, else what the status it moved from says. They never reach a
+// warm continuation of the run (ADR-183), which is the human's next answer.
+func deliveryResumeOptions(spec *queue.ResumeSpec, onClaimed func()) []runtime.EngineOption {
+	if spec == nil {
+		return nil
+	}
+	var opts []runtime.EngineOption
+	if spec.Force {
+		opts = append(opts, runtime.WithForceResume(true))
+	}
+	if spec.AcceptScratchLoss {
+		opts = append(opts, runtime.WithAcceptScratchLoss(true))
+	}
+	if kind := deliveryResumeCause(spec); kind != "" {
+		opts = append(opts, runtime.WithResumeCause(kind))
+	}
+	if spec.CodemodeQuota != nil {
+		opts = append(opts, runtime.WithOnResumeClaimed(onClaimed))
+	}
+	return opts
 }

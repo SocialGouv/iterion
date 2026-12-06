@@ -62,7 +62,11 @@ type ExecutionState struct {
 type RunHeader struct {
 	SubbotChildren map[string]string  `json:"subbot_children,omitempty"`
 	Attempts       []store.RunAttempt `json:"attempts,omitempty"`
-	ID             string             `json:"id"`
+	// WarmHold is the run's live warm hold (ADR-183): it waits at a human
+	// gate with its sandbox kept, until Until. The pause form says what an
+	// answer does from it — continue in place, or resume in a new sandbox.
+	WarmHold *store.WarmHold `json:"warm_hold,omitempty"`
+	ID       string          `json:"id"`
 	// BirthID is the run's store-owned birth identity (store.Run.BirthID):
 	// a run deleted and recreated under the same ID has another one. A
 	// client sends it back as the expected birth of the requests it makes
@@ -1576,6 +1580,7 @@ func ParseExecutionID(id string) (branch, nodeID string, iteration int, err erro
 func headerFromRun(r *store.Run) RunHeader {
 	h := RunHeader{
 		Attempts:             r.Attempts,
+		WarmHold:             liveWarmHold(r),
 		SubbotChildren:       r.SubbotChildren,
 		ID:                   r.ID,
 		BirthID:              r.BirthID,
@@ -1693,4 +1698,13 @@ func BuildSnapshot(ctx context.Context, s store.RunStore, runID string) (*RunSna
 		return nil, err
 	}
 	return b.Snapshot(), nil
+}
+
+// liveWarmHold is r's warm hold while it holds (store.Run.WarmHoldLive):
+// a hold left on a run that moved is inert and never shown.
+func liveWarmHold(r *store.Run) *store.WarmHold {
+	if !r.WarmHoldLive(time.Now()) {
+		return nil
+	}
+	return r.WarmHold
 }

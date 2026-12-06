@@ -89,6 +89,13 @@ function MessageRow({
       );
     case "session-closed":
       return <SessionClosedCard message={message} />;
+    case "run-gap":
+      // A pause or a resume, where it happened (ADR-184).
+      return (
+        <div role="note" className="text-center text-caption text-fg-muted py-1" data-testid="run-gap">
+          {message.text}
+        </div>
+      );
     case "user-message":
       // Operator chat queued into the run — right-aligned bubble so
       // the transcript shows both sides of the conversation (was

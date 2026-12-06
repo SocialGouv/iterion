@@ -5351,6 +5351,7 @@ func (p *Publisher) SubmitResume(ctx context.Context, spec runview.ResumeSpec, w
 			PriorStatus:       priorStatus,
 			AcceptScratchLoss: spec.AcceptScratchLoss,
 			CodemodeQuota:     quotaPatch,
+			Cause:             resumeCauseOfSpec(spec),
 		},
 		SecretsRef: creds.secretsRef,
 		BundleDEK:  creds.dek,
@@ -6453,4 +6454,14 @@ func slotFilled(bundle *secrets.RunBundle, want credpool.Credential) bool {
 		return bundle.APIKeys[secrets.Provider(want.Ref)] != ""
 	}
 	return false
+}
+
+// resumeCauseOfSpec is the cause a resume's trigger knows beyond the run's
+// prior status (ADR-184): a resume the platform scheduled once capacity came
+// back is a capacity retry. Empty leaves it to the prior status and the claim.
+func resumeCauseOfSpec(spec runview.ResumeSpec) store.AttemptCauseKind {
+	if spec.Automatic {
+		return store.AttemptCapacityRetry
+	}
+	return ""
 }

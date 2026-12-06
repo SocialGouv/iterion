@@ -126,3 +126,36 @@ it("keeps a continuation in place inside its attempt", () => {
   const scope = scopeAttempt(warm, [a], "a");
   expect(scope.events.map((e) => e.seq)).toEqual([0, 1, 2, 3, 4, 5]);
 });
+
+// The whole-run view's key follows the newest attempt, so its workflow is
+// refetched when a resume opens one (it may run a new source).
+it("keys the whole-run view on its newest attempt", () => {
+  const before = scopeAttempt(events, [a], "all");
+  const after = scopeAttempt(events, [a, b], "all");
+  expect(before.whole && after.whole).toBe(true);
+  expect(before.key).not.toBe(after.key);
+});
+
+// The whole-run view (ADR-184 point 2) totals every attempt, and keeps the
+// latest attempt's conversation: one workflow, one set of message identities.
+// Review round 2 (codex) found two highs in folding every attempt's events
+// into one conversation. Mutation: scope the whole run's events as the
+// conversation's, and a cold retry that re-executes a node loses its second
+// execution (duplicate message ids), or an edited source hides the older
+// attempt's conversation.
+it("totals every attempt while the conversation stays the latest attempt's", () => {
+  const whole = scopeAttempt(events, [a, b], "all");
+  expect(whole.whole).toBe(true);
+  expect(whole.attempt?.id).toBe("b");
+  // The conversation's events: the latest attempt's, with its start bound.
+  expect(whole.events.map((e) => e.seq)).toEqual([5, 6, 7, 8]);
+  expect(whole.startSeq).toBe(5);
+  // The totals': every attempt's.
+  expect(whole.allEvents?.map((e) => e.seq)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+  expect(computeEventDrivenMetrics(whole.allEvents!, new Map()).costUsd).toBe(3);
+  // The latest attempt alone is the same conversation, with its own totals.
+  const latest = scopeAttempt(events, [a, b], null);
+  expect(latest.events.map((e) => e.seq)).toEqual(whole.events.map((e) => e.seq));
+  expect(latest.whole).toBe(false);
+  expect(latest.allEvents).toBeNull();
+});
