@@ -330,6 +330,22 @@ func TestLandMergesEachPullRequestOntoTheGatedTree(t *testing.T) {
 	}
 }
 
+// An earlier landing that stopped before landing anything leaves its reason
+// in the report. The landing that then succeeds leaves none: a lot that
+// landed carries no stale stop beside it.
+func TestLandLeavesNoStaleStopNextToALotThatLanded(t *testing.T) {
+	f := newFixture(t, map[string]string{"a.txt": "a\n"})
+	prs := threePRs(f)
+	rep := greenLot(t, f, prs)
+	rep.Unlanded = "stopped before #1: its auto-merge was re-armed"
+	if err := lander(f, newFakeGitHub(t, f, prs)).Land(context.Background(), rep); err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Landed) != 3 || rep.Unlanded != "" {
+		t.Fatalf("landed %d, unlanded %q — want the lot landed and the earlier stop gone", len(rep.Landed), rep.Unlanded)
+	}
+}
+
 func TestLandCarriesTheTrainsResolutionOntoTheBranch(t *testing.T) {
 	f := newFixture(t, map[string]string{"docs/a.md": "a\n", "docs/z.md": "z\n"})
 	prs := []PR{f.pr(1, map[string]string{"docs/b.md": "b\n"}), f.pr(2, map[string]string{"docs/c.md": "c\n"})}

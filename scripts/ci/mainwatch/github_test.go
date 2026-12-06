@@ -81,6 +81,36 @@ func TestMainRunsClipsTheNightliesToAFullPushWindow(t *testing.T) {
 	}
 }
 
+// The merge base of a branch is read from the compare of main with it. An
+// answer that names none is refused: rows counted against no base would be
+// counted against main, which is the notice main-watch must not send.
+func TestMergeBaseIsReadFromTheCompareOfMainWithTheBranch(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.RequestURI())
+		switch r.URL.Path {
+		case "/repos/SocialGouv/iterion/compare/main...main-watch/quarantine-run-1":
+			_, _ = w.Write([]byte(`{"merge_base_commit":{"sha":"base1234567"},"commits":[{"sha":"abcdef12"}],"total_commits":1,"files":[{"filename":"scripts/ci/test-quarantine.tsv"}]}`))
+		case "/repos/SocialGouv/iterion/compare/main...unrelated":
+			_, _ = w.Write([]byte(`{"merge_base_commit":null,"commits":[],"total_commits":0,"files":[]}`))
+		default:
+			http.Error(w, "unexpected "+r.URL.RequestURI(), http.StatusBadRequest)
+		}
+	}))
+	defer srv.Close()
+	c := &restClient{api: srv.URL, repo: "SocialGouv/iterion", workflow: "tests.yml", http: srv.Client()}
+	sha, err := c.MergeBase(context.Background(), "main", "main-watch/quarantine-run-1")
+	if err != nil || sha != "base1234567" {
+		t.Fatalf("merge base = %q, err %v — want the compare's merge_base_commit", sha, err)
+	}
+	if want := "/repos/SocialGouv/iterion/compare/main...main-watch/quarantine-run-1?per_page=1"; len(paths) != 1 || paths[0] != want {
+		t.Fatalf("requests = %q, want one compare, %s", paths, want)
+	}
+	if sha, err := c.MergeBase(context.Background(), "main", "unrelated"); err == nil || sha != "" {
+		t.Fatalf("a compare naming no merge base: sha %q, err %v — want an error", sha, err)
+	}
+}
+
 // The auto-merge history is read from the pull request's timeline under the
 // job's token, an actor GitHub does not name kept as empty, and a timeline
 // longer than the page, an item of another type or a GraphQL error refused

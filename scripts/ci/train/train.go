@@ -434,16 +434,9 @@ func (t *Train) verifyPristine(ctx context.Context, head string) error {
 	if got != head {
 		return fmt.Errorf("the gate moved HEAD from %s to %s", short(head), short(got))
 	}
-	if st, err := t.Git.run(ctx, t.Dir, "status", "--porcelain", "--untracked-files=no"); err != nil {
-		return err
-	} else if st = strings.TrimSpace(st); st != "" {
-		return fmt.Errorf("the gate left tracked files changed: %s", firstLine(st))
-	}
-	if _, code, err := t.Git.runCode(ctx, t.Dir, "diff", "--cached", "--quiet", "HEAD"); err != nil {
-		return err
-	} else if code != 0 {
-		return errors.New("the gate left the index different from HEAD")
-	}
+	// The index bits and the index are read before the tracked changes: a
+	// change may be the gate's own rewrite, which Run forgives, and a hidden
+	// edit or a moved index must void the round on their own.
 	flags, err := t.Git.lines(ctx, t.Dir, "ls-files", "-v")
 	if err != nil {
 		return err
@@ -453,7 +446,91 @@ func (t *Train) verifyPristine(ctx context.Context, head string) error {
 			return fmt.Errorf("the gate left an index bit that hides changes (skip-worktree or assume-unchanged): %s", l)
 		}
 	}
+	if _, code, err := t.Git.runCode(ctx, t.Dir, "diff", "--cached", "--quiet", "HEAD"); err != nil {
+		return err
+	} else if code != 0 {
+		return errors.New("the gate left the index different from HEAD")
+	}
+	if st, err := t.Git.run(ctx, t.Dir, "status", "--porcelain", "--untracked-files=no"); err != nil {
+		return err
+	} else if st = strings.TrimSpace(st); st != "" {
+		// -z names each path as it is, quoted for no character.
+		names, err := t.Git.run(ctx, t.Dir, "diff", "--name-only", "-z", "HEAD", "--")
+		if err != nil {
+			return err
+		}
+		return &trackedChanged{status: st, Paths: splitZ(names)}
+	}
 	return nil
+}
+
+// trackedChanged is the tamper of a gate that left tracked files changed:
+// git status's first line for the message, and the changed paths.
+type trackedChanged struct {
+	status string
+	Paths  []string
+}
+
+func (e *trackedChanged) Error() string {
+	return "the gate left tracked files changed: " + firstLine(e.status)
+}
+
+// changedPaths names the paths of a trackedChanged error, or nothing.
+func changedPaths(err error) []string {
+	var changed *trackedChanged
+	if errors.As(err, &changed) {
+		return changed.Paths
+	}
+	return nil
+}
+
+// splitZ splits a `git -z` output into its NUL-terminated fields.
+func splitZ(out string) []string {
+	var fields []string
+	for _, f := range strings.Split(out, "\x00") {
+		if f != "" {
+			fields = append(fields, f)
+		}
+	}
+	return fields
+}
+
+// mutatingPaths are the tracked paths the gate's mutating members rewrite:
+// ci:vendor-check runs go mod tidy and go mod vendor over go.mod, go.sum and
+// vendor/ (scripts/ci/vendor-check.sh). TestTheMutatingMembersAndTheirPathsAreTheGateS
+// holds them to the gate map and to that script.
+var mutatingPaths = []string{"go.mod", "go.sum", "vendor/"}
+
+func underMutatingPaths(path string) bool {
+	return slices.Contains(mutatingPaths, path) || strings.HasPrefix(path, "vendor/")
+}
+
+// ownRewrite reports whether the tamper err is the gate's own doing: a
+// mutating member went red in red, and every changed path is one such a
+// member rewrites. That member runs last, so nothing judged the tree it left,
+// and the landing takes the commit the gate checked out, not that tree. It
+// names the member when it does. A gate map that cannot be read is an error,
+// never a guess.
+func (t *Train) ownRewrite(ctx context.Context, red []string, err error) (string, bool, error) {
+	var changed *trackedChanged
+	if err == nil || !errors.As(err, &changed) || len(changed.Paths) == 0 {
+		return "", false, nil
+	}
+	for _, p := range changed.Paths {
+		if !underMutatingPaths(p) {
+			return "", false, nil
+		}
+	}
+	members, err := mutatingMembers(t.Dir)
+	if err != nil {
+		return "", false, err
+	}
+	for _, m := range members {
+		if slices.Contains(red, m) {
+			return m, true, nil
+		}
+	}
+	return "", false, nil
 }
 
 // hasStage reports whether `git ls-files --unmerged` output carries the
@@ -489,6 +566,18 @@ func (t *Train) staleOnHead(ctx context.Context, pr PR) (string, error) {
 		return "", err
 	}
 	changed, err := t.regenerate(ctx)
+	if err != nil && killedGenerator(err) {
+		// A generator that died of a signal said nothing about this head. It
+		// runs once more on a clean checkout; a second death is no verdict on
+		// the pull request, never an ejection.
+		t.logf("#%d: a derived-file generator was killed on its head (%s): trying once more", pr.Number, firstLine(err.Error()))
+		if err := t.checkout(ctx, pr.HeadSHA); err != nil {
+			return "", err
+		}
+		if changed, err = t.regenerate(ctx); err != nil && killedGenerator(err) {
+			return "", fmt.Errorf("#%d: a derived-file generator was killed twice on its head, the second time on a clean checkout: no verdict on its derived files — rerun the train (%w)", pr.Number, err)
+		}
+	}
 	if err != nil {
 		return "its derived-file generators fail on its own head: " + firstLine(err.Error()), nil
 	}
@@ -633,6 +722,17 @@ func (t *Train) Run(ctx context.Context, base string, prs []PR) (*Report, error)
 		pristineErr := t.verifyPristine(ctx, head)
 		if pristineErr != nil {
 			r.Tampered = pristineErr.Error()
+			// The gate's mutating member rewrites tracked files when it is
+			// red, and it runs last: nothing judged the tree it left.
+			member, own, err := t.ownRewrite(ctx, res.Red, pristineErr)
+			if err != nil {
+				return fail(err)
+			}
+			if own {
+				r.Tampered += fmt.Sprintf(" — %s's own rewrite, red on this round: forgiven", member)
+				t.logf("round %d: %s went red and left %s rewritten: its own doing, forgiven", round, member, strings.Join(changedPaths(pristineErr), ", "))
+				pristineErr = nil
+			}
 		}
 		switch res.Code {
 		case 0:
