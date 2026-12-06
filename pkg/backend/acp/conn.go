@@ -17,6 +17,8 @@ import (
 var (
 	ErrClosed   = errors.New("acp: connection closed")
 	ErrProtocol = errors.New("acp: invalid protocol message")
+	// ErrNotSent proves that this call never started writing its message.
+	ErrNotSent = errors.New("acp: message was not sent")
 )
 
 // RPCError keeps structured remote data available to an explicit classifier.
@@ -87,6 +89,13 @@ func NewConn(stream io.ReadWriteCloser, options ConnOptions) *Conn {
 func (c *Conn) Done() <-chan struct{} { return c.done }
 func (c *Conn) Err() error            { c.mu.Lock(); defer c.mu.Unlock(); return c.err }
 func (c *Conn) fail(err error) {
+	// These classifications belong to a single correlated request or frame.
+	// A failed callback/response must not make already-sent calls look unsent
+	// or rejected by their peer.
+	var rpcErr *RPCError
+	if errors.Is(err, ErrNotSent) || errors.As(err, &rpcErr) {
+		err = ErrClosed
+	}
 	c.mu.Lock()
 	if c.err != nil {
 		c.mu.Unlock()
@@ -110,17 +119,17 @@ func (c *Conn) Call(ctx context.Context, method string, params, result any) erro
 // callObserved applies stateful responses on the same reader as notifications.
 func (c *Conn) callObserved(ctx context.Context, method string, params, result any, observe func(json.RawMessage) error) error {
 	if err := ctx.Err(); err != nil {
-		return err
+		return errors.Join(ErrNotSent, err)
 	}
 	raw, err := json.Marshal(params)
 	if err != nil {
-		return errors.New("acp: cannot encode parameters")
+		return errors.Join(ErrNotSent, errors.New("acp: cannot encode parameters"))
 	}
 	c.mu.Lock()
 	if c.err != nil {
 		err = c.err
 		c.mu.Unlock()
-		return err
+		return errors.Join(ErrNotSent, err)
 	}
 	c.next++
 	id := strconv.FormatUint(c.next, 10)
@@ -177,21 +186,21 @@ func (c *Conn) Notify(ctx context.Context, method string, params any) error {
 func (c *Conn) write(ctx context.Context, msg wireMessage) error {
 	select {
 	case <-ctx.Done():
-		return ctx.Err()
+		return errors.Join(ErrNotSent, ctx.Err())
 	case <-c.done:
-		return c.Err()
+		return errors.Join(ErrNotSent, c.Err())
 	case <-c.writeGate:
 	}
 	defer func() { c.writeGate <- struct{}{} }()
 	if err := ctx.Err(); err != nil {
-		return err
+		return errors.Join(ErrNotSent, err)
 	}
 	raw, err := json.Marshal(msg)
 	if err != nil {
-		return ErrProtocol
+		return errors.Join(ErrNotSent, ErrProtocol)
 	}
 	if len(raw) > c.options.MaxFrameBytes {
-		return errors.New("acp: outgoing frame exceeds MaxFrameBytes")
+		return errors.Join(ErrNotSent, errors.New("acp: outgoing frame exceeds MaxFrameBytes"))
 	}
 	finished := make(chan error, 1)
 	go func() { _, e := io.Copy(c.stream, bytes.NewReader(append(raw, '\n'))); finished <- e }()

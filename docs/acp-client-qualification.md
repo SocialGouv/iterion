@@ -25,6 +25,10 @@ comme comparateur, sans nouvelle capacité ajoutée à ce pont.
   un `Candidate` après écho attribuable, activité puis arrêt, background
   explicitement vide et aucune réponse client obligatoire en attente.
   Le motif d'arrêt reste explicite, y compris erreur/refus/annulation.
+- Un refus local avant envoi ou une erreur RPC corrélée de prompt libère la
+  soumission et retourne `nil`, sans inventer un état idle. Une écriture
+  partielle ou un ack perdu reste indéterminé. Les erreurs d'autres trames
+  ne peuvent pas devenir la preuve de non-insertion de ce prompt.
 - `Candidate` n'est **pas** un `delegate.Result` de confiance : validation
   métier de la sortie, admission des outils, comptes et durabilité restent
   à brancher avant une route de production. Une sortie vide ou un arrêt
@@ -67,7 +71,9 @@ calculés à partir des usages factices, pas des factures.
 
 Une tentative séparée de revue du plan par Claude a rencontré le quota
 hebdomadaire de l'identité locale : résultat de revue absent, coût rapporté
-0 $. Aucun essai de modèle distant réussi n'est revendiqué.
+0 $. Aucun essai de qualification du backend via un fournisseur distant réussi
+n'est revendiqué. La revue distante du diff par Revi a ensuite abouti ;
+elle ne remplace ni cette qualification ni la revue préalable du plan.
 
 ## Résultats observés et écarts
 
@@ -152,7 +158,10 @@ Journal de la boucle locale (estimation initiale 6 rondes, plafond 20) :
 | 3 | Réduction des réponses dans le reader ; réponse dupliquée et zéro Go implicite des champs d'admission reproduits. Qualification réelle : oracles replay/coût à renforcer. |
 | 4 | Réponses consommées une fois, admission par décodage valide et oracles renforcés ; mutations de perte replay/coût détectées. |
 | 5 | Snapshot assistant identique après idle : sortie conservée. Précision des entiers JSON contrôlée ; `UseNumber` évite une fausse égalité au-delà de 2^53. |
-| 6 | Vérification bornée du correctif de précision et des assertions documentaires finales ; verdict dans la PR. |
+| 6 | Vérification bornée du correctif de précision et des assertions documentaires finales. |
+| 7 | Revi : rejet certain de prompt confondu avec issue indéterminée (Rbc424d, medium). Témoins rouges RPC, contexte annulé et frame trop grande ; correction de la propriété de soumission. |
+| 8 | Réponse de permission non envoyée et erreur de callback contaminant un prompt déjà envoyé : deux témoins rouges indépendants ; classifications locales exclues de l’erreur partagée de connexion. Écriture partielle conservée comme indéterminée. |
+| 9 | Vérification indépendante bornée des frontières de provenance, rejet corrélé, état running et ambiguïté ; verdict dans la PR. |
 
 La prochaine tranche possède les outils via le dispatcher existant, vérifie
 l'exclusion des voies natives concurrentes, puis relie validation de résultat,

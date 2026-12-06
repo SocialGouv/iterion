@@ -372,6 +372,8 @@ func (s *Submission) MessageID() string {
 
 // Prompt sends a text prompt and returns its INSERTION acknowledgement only.
 // A non-nil Submission can accompany an error: do not infer non-insertion.
+// A definite pre-send failure or RPC rejection returns nil and releases ownership;
+// rejection does not change the independently reported foreground state.
 func (c *Client) Prompt(ctx context.Context, id, text, key string) (*Submission, error) {
 	if text == "" || utf8.RuneCountInString(key) < 1 || utf8.RuneCountInString(key) > 255 {
 		return nil, ErrProtocol
@@ -402,6 +404,17 @@ func (c *Client) Prompt(ctx context.Context, id, text, key string) (*Submission,
 		err = ErrProtocol
 	}
 	c.mu.Lock()
+	var rejection *RPCError
+	if errors.Is(err, ErrNotSent) || errors.As(err, &rejection) {
+		// ACP v2 forbids an error response after insertion. A rejection releases
+		// this submission, but only a state update can make the session idle.
+		if s.submission == sub {
+			s.submission = nil
+		}
+		c.signal()
+		c.mu.Unlock()
+		return nil, err
+	}
 	sub.messageID = ack.MessageID
 	sub.err = err
 	c.signal()
