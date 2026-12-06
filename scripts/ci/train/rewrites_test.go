@@ -24,9 +24,22 @@ const gateMapWithAMutatingMember = "jobs:\n  vendor-check:\n    members: [\"ci:v
 type rewritingGate struct {
 	markerGate
 	paths []string
+	// hide is a tracked file the gate edits and hides with a skip-worktree
+	// bit: git status no longer lists it. stage has the gate stage what it
+	// rewrote: the index then differs from HEAD.
+	hide  string
+	stage bool
 }
 
 func (g *rewritingGate) Full(ctx context.Context, dir, ev string) (GateResult, error) {
+	if g.hide != "" {
+		if err := os.WriteFile(filepath.Join(dir, g.hide), []byte("hidden\n"), 0o644); err != nil {
+			return GateResult{}, err
+		}
+		if _, err := (&gitRunner{}).run(ctx, dir, "update-index", "--skip-worktree", g.hide); err != nil {
+			return GateResult{}, err
+		}
+	}
 	for _, p := range g.paths {
 		full := filepath.Join(dir, p)
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
@@ -40,6 +53,11 @@ func (g *rewritingGate) Full(ctx context.Context, dir, ev string) (GateResult, e
 		_ = f.Close()
 		if werr != nil {
 			return GateResult{}, werr
+		}
+	}
+	if g.stage {
+		if _, err := (&gitRunner{}).run(ctx, dir, append([]string{"add", "--"}, g.paths...)...); err != nil {
+			return GateResult{}, err
 		}
 	}
 	return g.markerGate.Full(ctx, dir, ev)
@@ -86,6 +104,31 @@ func TestRunLandsOverAnAcceptedBaseRedThatRewroteTheTree(t *testing.T) {
 			if !strings.Contains(tampered, "the gate left tracked files changed") || !strings.Contains(tampered, "ci:vendor-check's own rewrite, red on this round: forgiven") {
 				t.Fatalf("paths %q: round 1 tampered %q — want the rewrite named, and forgiven", paths, tampered)
 			}
+		}
+	})
+	t.Run("a hidden edit behind the rewrite", func(t *testing.T) {
+		// go.mod is the gate's own rewrite. a.txt was edited too, and hidden
+		// with a skip-worktree bit: git status lists neither the edit nor
+		// the path. Forgiving the one must not forgive the other.
+		f := newFixture(t, base)
+		pr := f.pr(1, map[string]string{"b.txt": "b\n"})
+		tr := f.train(&rewritingGate{paths: []string{"go.mod"}, hide: "a.txt"})
+		tr.AcceptBaseRed = accepted
+		rep, err := tr.Run(context.Background(), f.base, []PR{pr})
+		if err == nil || rep.Verdict == verdictGreen || !strings.Contains(err.Error(), "skip-worktree or assume-unchanged") {
+			t.Fatalf("verdict %s, err %v — want no verdict, naming the hidden edit", rep.Verdict, err)
+		}
+	})
+	t.Run("a staged rewrite", func(t *testing.T) {
+		// go.mod alone moved, but the gate staged it: the index is no longer
+		// the commit the gate checked out.
+		f := newFixture(t, base)
+		pr := f.pr(1, map[string]string{"b.txt": "b\n"})
+		tr := f.train(&rewritingGate{paths: []string{"go.mod"}, stage: true})
+		tr.AcceptBaseRed = accepted
+		rep, err := tr.Run(context.Background(), f.base, []PR{pr})
+		if err == nil || rep.Verdict == verdictGreen || !strings.Contains(err.Error(), "the index different from HEAD") {
+			t.Fatalf("verdict %s, err %v — want no verdict, naming the moved index", rep.Verdict, err)
 		}
 	})
 	t.Run("another tracked file too", func(t *testing.T) {

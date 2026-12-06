@@ -434,6 +434,23 @@ func (t *Train) verifyPristine(ctx context.Context, head string) error {
 	if got != head {
 		return fmt.Errorf("the gate moved HEAD from %s to %s", short(head), short(got))
 	}
+	// The index bits and the index are read before the tracked changes: a
+	// change may be the gate's own rewrite, which Run forgives, and a hidden
+	// edit or a moved index must void the round on their own.
+	flags, err := t.Git.lines(ctx, t.Dir, "ls-files", "-v")
+	if err != nil {
+		return err
+	}
+	for _, l := range flags {
+		if tag := l[0]; tag == 'S' || (tag >= 'a' && tag <= 'z') {
+			return fmt.Errorf("the gate left an index bit that hides changes (skip-worktree or assume-unchanged): %s", l)
+		}
+	}
+	if _, code, err := t.Git.runCode(ctx, t.Dir, "diff", "--cached", "--quiet", "HEAD"); err != nil {
+		return err
+	} else if code != 0 {
+		return errors.New("the gate left the index different from HEAD")
+	}
 	if st, err := t.Git.run(ctx, t.Dir, "status", "--porcelain", "--untracked-files=no"); err != nil {
 		return err
 	} else if st = strings.TrimSpace(st); st != "" {
@@ -443,20 +460,6 @@ func (t *Train) verifyPristine(ctx context.Context, head string) error {
 			return err
 		}
 		return &trackedChanged{status: st, Paths: splitZ(names)}
-	}
-	if _, code, err := t.Git.runCode(ctx, t.Dir, "diff", "--cached", "--quiet", "HEAD"); err != nil {
-		return err
-	} else if code != 0 {
-		return errors.New("the gate left the index different from HEAD")
-	}
-	flags, err := t.Git.lines(ctx, t.Dir, "ls-files", "-v")
-	if err != nil {
-		return err
-	}
-	for _, l := range flags {
-		if tag := l[0]; tag == 'S' || (tag >= 'a' && tag <= 'z') {
-			return fmt.Errorf("the gate left an index bit that hides changes (skip-worktree or assume-unchanged): %s", l)
-		}
 	}
 	return nil
 }
