@@ -12,7 +12,6 @@ import (
 	"github.com/SocialGouv/iterion/pkg/runview"
 	"github.com/SocialGouv/iterion/pkg/store"
 	"github.com/SocialGouv/iterion/pkg/trigger"
-	"github.com/SocialGouv/iterion/pkg/webhooks"
 )
 
 // Workspace is a read model, not a second binding store. An installation ID
@@ -99,20 +98,15 @@ func (s *Server) handleBotWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	botMatch := setupRunOf(team, bot)
-	var readErr error
 	runs, err := s.runs.ListCtx(ctx, runview.ListFilter{Limit: limit + 1, Match: func(run *store.Run) bool {
 		// The store scopes cloud reads; keep the explicit guard for filesystem
 		// and memory stores too. Legacy name-only identities are not exact proof.
 		if run.TenantID != team || run.BotID == "" || !botMatch(run) {
 			return false
 		}
-		ok, e := matchSource(run)
-		if e != nil {
-			readErr = e
-		}
-		return ok
+		return matchSource(run)
 	}})
-	if err != nil || readErr != nil {
+	if err != nil {
 		s.httpErrorFor(w, r, http.StatusServiceUnavailable, "run history unavailable")
 		return
 	}
@@ -134,9 +128,22 @@ func (s *Server) handleBotWorkspace(w http.ResponseWriter, r *http.Request) {
 // The predicate runs BEFORE the list limit on both indexed and filesystem
 // stores. Source-store failures fail the response; missing historical records
 // merely cannot prove attribution. No guess from BotOrigin (code repository).
-func (s *Server) workspaceRunTarget(ctx context.Context, team, target string, selected *forge.RepoIntegration) (func(*store.Run) (bool, error), error) {
+func (s *Server) workspaceRunTarget(ctx context.Context, team, target string, selected *forge.RepoIntegration) (func(*store.Run) bool, error) {
 	if target == "all" {
-		return func(*store.Run) (bool, error) { return true, nil }, nil
+		return func(*store.Run) bool { return true }, nil
+	}
+	deliveries := map[string]struct{}{}
+	if selected != nil && selected.WebhookID != "" {
+		if s.webhookDeliveries == nil {
+			return nil, errors.New("delivery store unavailable")
+		}
+		ids, err := s.webhookDeliveries.ListIDsByWebhook(ctx, team, selected.WebhookID)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			deliveries[id] = struct{}{}
+		}
 	}
 	schedules := map[string]bool{}
 	if s.scheduledBots != nil {
@@ -169,32 +176,23 @@ func (s *Server) workspaceRunTarget(ctx context.Context, team, target string, se
 			}
 		}
 	}
-	return func(run *store.Run) (bool, error) {
+	return func(run *store.Run) bool {
 		if run.Source == nil {
-			return false, nil
+			return false
 		}
 		src := run.Source
 		if src.Kind == store.RunSourceKindSchedule && src.ScheduleID != "" {
 			// The schedule's repository is editable. Classify the run's sealed
 			// target, never today's schedule; editing it must not rewrite history.
 			if target == "none" && (run.RepoURL != "" || run.ProjectPath != "") {
-				return false, nil
+				return false
 			}
-			return schedules[src.ScheduleID], nil
+			return schedules[src.ScheduleID]
 		}
 		if selected == nil || selected.WebhookID == "" || src.Kind != store.RunSourceKindWebhook || src.DeliveryID == "" {
-			return false, nil
+			return false
 		}
-		if s.webhookDeliveries == nil {
-			return false, errors.New("delivery store unavailable")
-		}
-		d, err := s.webhookDeliveries.Get(ctx, src.DeliveryID)
-		if errors.Is(err, webhooks.ErrNotFound) {
-			return false, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		return d.TenantID == team && d.WebhookID == selected.WebhookID, nil
+		_, found := deliveries[src.DeliveryID]
+		return found
 	}, nil
 }

@@ -257,6 +257,7 @@ func pwCount(bodies []string, marker string) int {
 // against 144 expected (one every 10 min) — the digest carries the explicit
 // "ticks missing" line with both numbers, and ends with its run.
 func TestProdWatch_DigestSaysTheTicksMissing(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	h.writeConfig(t, func(cfg map[string]any) { cfg["digest"] = map[string]any{"tick_interval_minutes": 10} })
@@ -287,6 +288,7 @@ func TestProdWatch_DigestSaysTheTicksMissing(t *testing.T) {
 // alert, no incident and healthy probes STILL posts — the digest is the
 // heartbeat — and carries the configured ranges.
 func TestProdWatch_DigestPostsAQuietDay(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	h.writeConfig(t, func(cfg map[string]any) {
@@ -321,6 +323,7 @@ func TestProdWatch_DigestPostsAQuietDay(t *testing.T) {
 // message budget is cut on a line boundary and STILL ends with the run link
 // — the footer's room is reserved before the clip (#2430).
 func TestProdWatch_AClippedMessageStillEndsWithItsRun(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	vars := map[string]any{"workspace_dir": h.ws, "config_path": "prod-watch.json", "mode": "watch", "state_dir": ".prod-watch",
@@ -371,6 +374,7 @@ func TestProdWatch_AClippedMessageStillEndsWithItsRun(t *testing.T) {
 // ONE start, ONE escalation, ONE heartbeat, ONE summary; the heartbeat and the
 // summary carry the positive numbers; the watch state is never written.
 func TestProdWatch_ASessionSaysStartEscalationHeartbeatSummaryOnce(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	h.prom.Store(map[string]pwProm{"rps-q": {Value: "12.5"}})
@@ -447,6 +451,7 @@ func TestProdWatch_ASessionSaysStartEscalationHeartbeatSummaryOnce(t *testing.T)
 // the session adopted read-only (#2835): the breach the session escalated
 // is not news again, the channel hears it once.
 func TestProdWatch_AWatchTickStepsBackWhileASessionIsOpen(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	h.tick(t, wf, false)
@@ -495,6 +500,7 @@ func TestProdWatch_AWatchTickStepsBackWhileASessionIsOpen(t *testing.T) {
 // one escalation, one "cap reached" note, the second signal HELD (not posted,
 // not re-fired as overflow, named in the summary).
 func TestProdWatch_TheSessionCapHoldsTheRest(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	probes := []map[string]any{
@@ -593,6 +599,7 @@ func TestProdWatch_AWatchCommitSurvivesTheSessionsRotation(t *testing.T) {
 // the windows is not news and spends no cap — and its summary counts its own
 // ticks only.
 func TestProdWatch_EverySessionForksTheWatchState(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	h.tick(t, wf, false)
@@ -655,6 +662,7 @@ func TestProdWatch_EverySessionForksTheWatchState(t *testing.T) {
 // first slot both crons fire together and the envelope does not exist yet —
 // the watch steps back on the DECLARED window, so a new signal posts once.
 func TestProdWatch_AWatchTickStepsBackInsideADeclaredWindow(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	pwSessionConfig(t, h, []string{pwToday()}, pwRestartsProbe)
@@ -672,6 +680,7 @@ func TestProdWatch_AWatchTickStepsBackInsideADeclaredWindow(t *testing.T) {
 // slots the watch stepped back from, its escalation is counted, and a lane
 // the session polled is not silent — the digest reads both sets of files.
 func TestProdWatch_DigestCoversTheSessionsTicks(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	h.writeConfig(t, func(cfg map[string]any) { cfg["digest"] = map[string]any{"tick_interval_minutes": 30} })
@@ -717,6 +726,7 @@ func TestProdWatch_DigestCoversTheSessionsTicks(t *testing.T) {
 // not stand in for a five-hour outage — executed counts covered slots, and
 // the records are said beside them.
 func TestProdWatch_DigestCountsSlotsNotRecords(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	h.writeConfig(t, func(cfg map[string]any) { cfg["digest"] = map[string]any{"tick_interval_minutes": 30} })
@@ -743,6 +753,7 @@ func TestProdWatch_DigestCountsSlotsNotRecords(t *testing.T) {
 // members, a template's count is its incident's at the last post (never a
 // sum of cumulatives), a folded note is no pattern of its own.
 func TestProdWatch_DigestWeighsFoldedNotes(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	h.writeConfig(t, func(cfg map[string]any) {
@@ -782,6 +793,7 @@ func TestProdWatch_DigestWeighsFoldedNotes(t *testing.T) {
 // not UTF-8 — is counted and said, never read as a missing tick nor the
 // digest's death; a session left open past its window is said as such.
 func TestProdWatch_DigestSaysWhatItCouldNotRead(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	h.writeConfig(t, func(cfg map[string]any) { cfg["digest"] = map[string]any{"tick_interval_minutes": 30} })
@@ -823,6 +835,7 @@ func TestProdWatch_DigestSaysWhatItCouldNotRead(t *testing.T) {
 // STORE it: Mattermost rewrites every `<A|B>` one character longer before it
 // splits a post at that limit.
 func TestProdWatch_NotifyBoundsTheBudget(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	vars := map[string]any{"workspace_dir": h.ws, "config_path": "prod-watch.json", "mode": "watch", "state_dir": ".prod-watch",
@@ -866,6 +879,7 @@ func TestProdWatch_NotifyBoundsTheBudget(t *testing.T) {
 // slot is refused by name, and a session tick with nothing to poll steps
 // back whatever the halt says.
 func TestProdWatch_SessionRefusalsAndEdges(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	vars := map[string]any{"workspace_dir": h.ws, "config_path": "prod-watch.json", "mode": "watch", "state_dir": ".prod-watch",
@@ -912,6 +926,7 @@ func TestProdWatch_SessionRefusalsAndEdges(t *testing.T) {
 // second half continues the first's fork (the watch has not moved), so what
 // the first escalated is not escalated again and spends no cap.
 func TestProdWatch_ASecondHalfContinuesTheFirstsFork(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	h.tick(t, wf, false)
@@ -938,6 +953,7 @@ func TestProdWatch_ASecondHalfContinuesTheFirstsFork(t *testing.T) {
 // state file this mode does not own is read for what it says; one that does
 // not parse is absent, said, and the watch tick posts its alert.
 func TestProdWatch_AnUnreadableSessionCopyDoesNotStopTheWatch(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	h.tick(t, wf, false)
@@ -961,6 +977,7 @@ func TestProdWatch_AnUnreadableSessionCopyDoesNotStopTheWatch(t *testing.T) {
 // range (a 0/0 ratio) is no latest value — `last` reads the latest finite
 // point, and refuses several series at it.
 func TestProdWatch_LastTakesTheLatestFinitePoint(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	h.writeConfig(t, func(cfg map[string]any) {
@@ -985,6 +1002,7 @@ func TestProdWatch_LastTakesTheLatestFinitePoint(t *testing.T) {
 // watch generation) passes every existing rotation of its stem, so `keep`
 // prunes the elders, never the new rows.
 func TestProdWatch_RotationsNeverSortBelowTheirElders(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	out := ledgerRun(t, wf, h, 3, map[string]any{"max_bytes": 100, "keep": 8}, "", "{\"at\":\"x\"}",
@@ -999,6 +1017,7 @@ func TestProdWatch_RotationsNeverSortBelowTheirElders(t *testing.T) {
 // the window reads the session state's last success and posts no false
 // "source silent".
 func TestProdWatch_TheWatchHearsTheSessionsPolls(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	h.tick(t, wf, false)
@@ -1033,6 +1052,7 @@ func TestProdWatch_TheWatchHearsTheSessionsPolls(t *testing.T) {
 // tick, in plan, decide AND commit_state's guard alike: the tick commits once
 // and the next tick continues it, so START is said once.
 func TestProdWatch_AForkReplacesAnyCopy(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	h.tick(t, wf, false)
@@ -1065,6 +1085,7 @@ func TestProdWatch_AForkReplacesAnyCopy(t *testing.T) {
 // series has no value Prometheus orders — refused by name, never a series
 // picked by its position in the answer.
 func TestProdWatch_LastRefusesSeveralSeries(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	h.tick(t, wf, false)
@@ -1091,6 +1112,7 @@ func TestProdWatch_LastRefusesSeveralSeries(t *testing.T) {
 // armed then lifted — without the watch moving: its bytes change, its
 // content does not, and the second half still continues the first's fork.
 func TestProdWatch_ARewrittenWatchFileKeepsTheFork(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	h.tick(t, wf, false)
@@ -1120,6 +1142,7 @@ func TestProdWatch_ARewrittenWatchFileKeepsTheFork(t *testing.T) {
 // clock running ahead is none — it would win every comparison and read as
 // "not said" on every tick. The watch warns once, then stays quiet.
 func TestProdWatch_AFutureSiblingWarningIsNoWarning(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	h.tick(t, wf, false)
@@ -1151,6 +1174,7 @@ func TestProdWatch_AFutureSiblingWarningIsNoWarning(t *testing.T) {
 // watch waits the closing tick's grace plus the SESSION tick's budget — the
 // one the envelope recorded — not its own.
 func TestProdWatch_TheWatchWaitsTheSessionTicksBudget(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	h.tick(t, wf, false)
@@ -1183,6 +1207,7 @@ func TestProdWatch_TheWatchWaitsTheSessionTicksBudget(t *testing.T) {
 // "open" nor "left open" to the digest — a closing tick it admitted may still
 // be running.
 func TestProdWatch_DigestSaysNothingWhileTheClosingTickMayRun(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	h.writeConfig(t, func(cfg map[string]any) { cfg["digest"] = map[string]any{"tick_interval_minutes": 30} })
@@ -1209,6 +1234,7 @@ func TestProdWatch_DigestSaysNothingWhileTheClosingTickMayRun(t *testing.T) {
 // says so; a window written backwards is refused by name, and the refusal
 // names the form that is accepted.
 func TestProdWatch_AWindowMayEndAtMidnight(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	window := func(from, to string) {
@@ -1244,6 +1270,7 @@ func TestProdWatch_AWindowMayEndAtMidnight(t *testing.T) {
 // exclusive booleans route the modes, the quoted expressions split the
 // chain on vars.mode, notify's persist gates the state commit.
 func TestProdWatch_TheModesAreRoutedByPlan(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	find := func(from, to string) *ir.Edge {
 		for _, e := range wf.Edges {

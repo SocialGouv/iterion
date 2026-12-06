@@ -333,6 +333,19 @@ func (s *MongoDeliveryStore) ListByWebhook(ctx context.Context, tenantID, webhoo
 		options.Find().SetSort(bson.M{"received_at": -1}).SetLimit(int64(limit)))
 }
 
+func (s *MongoDeliveryStore) ListIDsByWebhook(ctx context.Context, tenantID, webhookID string) ([]string, error) {
+	rows, err := s.kit.List(ctx, bson.M{"tenant_id": tenantID, "webhook_id": webhookID},
+		"list delivery IDs", "decode delivery IDs", options.Find().SetProjection(bson.M{"_id": 1}))
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(rows))
+	for _, d := range rows {
+		ids = append(ids, d.ID)
+	}
+	return ids, nil
+}
+
 func (s *MongoDeliveryStore) CountLaunched(ctx context.Context, tenantID, webhookID, eventKind, projectPath, subjectID string) (int, error) {
 	n, err := s.kit.Coll().CountDocuments(ctx, bson.M{
 		"tenant_id":    tenantID,

@@ -4,6 +4,7 @@
 |---|---|
 | [testing.md](testing.md) | Adding a test, choosing the proof layer, generating the capability census, a leaking test, process-stream captures and sweep roots. |
 | [flakes.md](flakes.md) | A result depends on the machine: evidence, disposition, dated re-checks (owned Pi config, private OpenAPI across worktrees, virtual-time drains, Git registry writers). |
+| [suite-scheduling.md](suite-scheduling.md) | A whole E2E package times out with a parallel backlog: measure scheduling, preserve scenarios and keep fixtures isolated. |
 | [host-shaped-witnesses.md](host-shaped-witnesses.md) | Re-auditing the seven host-sensitive packages: signals, wall-clock bounds, the Kubernetes pod-mount witness. |
 | [deployment-posture-bench.md](deployment-posture-bench.md) | A guarantee the deployment decides, not the code: the shipped image under the real securityContext, the four answers `landlock_create_ruleset` can give, and why the seccomp MODE is not the profile. |
 | [posture-bench-remote.md](posture-bench-remote.md) | The posture bench on a cluster this host does not own, runner or sandbox pod: the bench image built from the deployment's own digest, the kubectl driver, the runtime it attributes, the control it does not earn (`task bench:codemode-bench-image`, `bench:codemode-remote`). |

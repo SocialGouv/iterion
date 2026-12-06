@@ -34,6 +34,12 @@ Store failures are unavailable, not proof of empty history. No new persisted
 binding or permission is introduced; config editors retain their restricted
 shell and cannot use this team-viewer endpoint.
 
+Webhook membership is loaded once per request as retained delivery IDs for
+the exact team/webhook, with no recent-window limit. Mongo projects only IDs;
+the run predicate performs no per-run delivery reads. A failed membership
+read refuses the response before scanning runs. The run scan itself remains
+a shared Go predicate, not a new persistent installation index.
+
 ## Repository-first navigation and search
 
 Ordinary Integrations visits start at Bot wiring. The repository selector in

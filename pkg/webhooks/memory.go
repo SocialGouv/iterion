@@ -245,6 +245,15 @@ func (s *MemoryDeliveryStore) ListByWebhook(_ context.Context, tenantID, webhook
 	return out, nil
 }
 
+func (s *MemoryDeliveryStore) ListIDsByWebhook(_ context.Context, tenantID, webhookID string) ([]string, error) {
+	rows := s.kit.List(func(d Delivery) bool { return d.TenantID == tenantID && d.WebhookID == webhookID })
+	ids := make([]string, 0, len(rows))
+	for _, d := range rows {
+		ids = append(ids, d.ID)
+	}
+	return ids, nil
+}
+
 func (s *MemoryDeliveryStore) CountLaunched(_ context.Context, tenantID, webhookID, eventKind, projectPath, subjectID string) (int, error) {
 	return len(s.kit.List(func(d Delivery) bool {
 		return d.TenantID == tenantID && d.WebhookID == webhookID &&

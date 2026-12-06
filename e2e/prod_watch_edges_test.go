@@ -19,6 +19,7 @@ import (
 // retry opens at that bound — never at a first window recomputed from the
 // clock below it — so the cut lines are not written again.
 func TestProdWatch_BootstrapRetryAfterACutOpensAtTheBound(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	h.writeConfig(t, lokiTwoQueries(1000, 60))
@@ -64,6 +65,7 @@ func TestProdWatch_BootstrapRetryAfterACutOpensAtTheBound(t *testing.T) {
 // failed first walks in a row — the retry re-reads the known band
 // uncharged, sees more lines than the band keeps, fails again and cuts.
 func TestProdWatch_BootstrapRetryAfterACutOpensAtTheBoundWithDefaults(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	h.writeConfig(t, lokiTwoQueries(1000, 60))
@@ -115,6 +117,7 @@ func TestProdWatch_BootstrapRetryAfterACutOpensAtTheBoundWithDefaults(t *testing
 // queries, so a sweep running behind does not keep them from being quieted
 // or forgotten.
 func TestProdWatch_TruncatedSweepDoesNotFreezeTemplateIncidents(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	for _, sweepPerTick := range []int{3, 40} { // 3: leak_sweep complete (control); 40: truncated at max_lines 20
 		sweepPerTick := sweepPerTick
@@ -173,6 +176,7 @@ func r8Word(i int) string {
 // new query's first window with 200 history templates never pushes a live
 // template out, and the live alert is posted.
 func TestProdWatch_LiveTemplatesRankFirstInTheList(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	h.writeConfig(t, lokiTwoQueries(1000, 60))
@@ -216,6 +220,7 @@ func TestProdWatch_LiveTemplatesRankFirstInTheList(t *testing.T) {
 // re-added: the dropped cursor keeps the band entries a re-add re-reads, so
 // those lines are not written again.
 func TestProdWatch_FailedWalkThenDropAndReaddWritesOnce(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	for _, established := range []bool{false, true} {
 		established := established
@@ -263,6 +268,7 @@ func TestProdWatch_FailedWalkThenDropAndReaddWritesOnce(t *testing.T) {
 // TestProdWatch_LiveAlertRendersItsLiveLinesOnly: a template fed by live and history lines renders its live lines only —
 // count, first-seen, streams, sample and query.
 func TestProdWatch_LiveAlertRendersItsLiveLinesOnly(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	h.writeConfig(t, lokiTwoQueries(1000, 60))
@@ -306,6 +312,7 @@ func TestProdWatch_LiveAlertRendersItsLiveLinesOnly(t *testing.T) {
 // band's lower edge follows the frontier, so the next window reopens at the
 // unread late lines.
 func TestProdWatch_TruncatedTwiceWhileOverlapNarrowsLosesNothing(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	h.writeConfig(t, lokiOnly(1000, 300))
@@ -342,6 +349,7 @@ func TestProdWatch_TruncatedTwiceWhileOverlapNarrowsLosesNothing(t *testing.T) {
 // TestProdWatch_FailedWalkThenOverlapNarrowsReadsTheRest: a walk that fails among late lines below the mark, then the overlap
 // narrows: the retry reopens where the walk stopped.
 func TestProdWatch_FailedWalkThenOverlapNarrowsReadsTheRest(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	h.writeConfig(t, lokiTwoQueries(2, 300))
@@ -378,6 +386,7 @@ func TestProdWatch_FailedWalkThenOverlapNarrowsReadsTheRest(t *testing.T) {
 // established query: it is live for the established one, whichever query
 // sorts first.
 func TestProdWatch_SharedLineLivenessIgnoresQueryOrder(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	for _, newq := range []string{"aaa_new", "zzz_new"} {
 		newq := newq
@@ -408,6 +417,7 @@ func TestProdWatch_SharedLineLivenessIgnoresQueryOrder(t *testing.T) {
 // TestProdWatch_SweepListedFirstStillLeavesTemplates: the sweep listed before the error query in the config: a line both
 // return still makes its template.
 func TestProdWatch_SweepListedFirstStillLeavesTemplates(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	for _, order := range []string{"errors-first", "sweep-first"} {
 		order := order
@@ -440,6 +450,7 @@ func TestProdWatch_SweepListedFirstStillLeavesTemplates(t *testing.T) {
 // template query named after the sweep (warnings, workers…) still makes its
 // templates from the lines the sweep also returns.
 func TestProdWatch_QueryNamedAfterTheSweepStillMakesTemplates(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	for _, name := range []string{"errors", "warnings"} {
 		name := name
@@ -468,6 +479,7 @@ func TestProdWatch_QueryNamedAfterTheSweepStillMakesTemplates(t *testing.T) {
 // mark; the query dropped then re-added reopens at the frontier and reads
 // it.
 func TestProdWatch_TruncatedTailSurvivesDropAndReadd(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	h.writeConfig(t, lokiTwoQueries(1000, 300))
@@ -504,6 +516,7 @@ func TestProdWatch_TruncatedTailSurvivesDropAndReadd(t *testing.T) {
 // TestProdWatch_ForeignCursorObjectIsRefusedByName: a cursor that is not an object (a string, a list) is refused by name by
 // plan, never a traceback.
 func TestProdWatch_ForeignCursorObjectIsRefusedByName(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	for name, cur := range map[string]string{"string-cursor": `{"errors":"x"}`, "list-cursor": `{"errors":[1]}`, "list-lane": `[1]`} {
 		name, cur := name, cur
@@ -536,6 +549,7 @@ func TestProdWatch_ForeignCursorObjectIsRefusedByName(t *testing.T) {
 // every owed line written exactly once unless a legitimately declared gap
 // excused it) and no line written twice.
 func TestProdWatch_ExtendedRandomDrive(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	seeds := 5
 	if v, err := strconv.Atoi(os.Getenv("R8_SEEDS")); err == nil && v > 0 {
@@ -737,6 +751,7 @@ func TestProdWatch_ExtendedRandomDrive(t *testing.T) {
 // TestProdWatch_TruncatedThenDropAndReaddWritesTheMarkLineOnce: a truncated walk's mark is its last line read; the dropped cursor keeps
 // it in its band, so the re-added query does not write it again.
 func TestProdWatch_TruncatedThenDropAndReaddWritesTheMarkLineOnce(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	h.writeConfig(t, lokiTwoQueries(1000, 60))
@@ -767,6 +782,7 @@ func TestProdWatch_TruncatedThenDropAndReaddWritesTheMarkLineOnce(t *testing.T) 
 // TestProdWatch_TruncatedFirstWindowRestStaysHistory: a first window with more lines than max_lines: the rest, read on later
 // ticks, is still history — never posted as news.
 func TestProdWatch_TruncatedFirstWindowRestStaysHistory(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	for _, established := range []bool{false, true} {
 		established := established
@@ -806,6 +822,7 @@ func TestProdWatch_TruncatedFirstWindowRestStaysHistory(t *testing.T) {
 // its quiet note and its fields: no second "not observed any more" note
 // follows.
 func TestProdWatch_HistoryOnlySightingKeepsTheQuietNote(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	inc := incident("loki", "medium", true, 100, 100)
@@ -840,6 +857,7 @@ func TestProdWatch_HistoryOnlySightingKeepsTheQuietNote(t *testing.T) {
 // a band over the cap: the cut is clamped at the frontier group, so the
 // retry writes the unseen members once and the seen ones never again.
 func TestProdWatch_FailedWalkInsideAGroupWithFullBand(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	h.writeConfig(t, lokiTwoQueries(1000, 300))
@@ -890,6 +908,7 @@ func TestProdWatch_FailedWalkInsideAGroupWithFullBand(t *testing.T) {
 // read, the next window reads what comes — so the coverage stays full;
 // decide concludes nothing about it either.
 func TestProdWatch_ZeroWidthCoverageStaysFull(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	raw := filepath.Join(h.scratch, "empty.jsonl")
@@ -909,6 +928,7 @@ func TestProdWatch_ZeroWidthCoverageStaysFull(t *testing.T) {
 // version of the bot, a resumed run across an upgrade) is refused by name,
 // never read as all history.
 func TestProdWatch_ScanWithoutCountLiveIsRefused(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	h := newPWHarness(t)
 	st := map[string]any{"version": 1, "generation": 7, "cursors": map[string]any{"loki": map[string]any{}}, "incidents": map[string]any{}, "health": map[string]any{}}
@@ -923,6 +943,7 @@ func TestProdWatch_ScanWithoutCountLiveIsRefused(t *testing.T) {
 // TestProdWatch_FalsyForeignBandIsRefused: a falsy foreign band ({}, false, 0, "") is refused by name, never read
 // as empty.
 func TestProdWatch_FalsyForeignBandIsRefused(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	for _, band := range []string{`{}`, `false`, `0`, `""`} {
 		h := newPWHarness(t)
@@ -1560,6 +1581,7 @@ func TestProdWatch_ConfigTitleIsTextOrRefusedByName(t *testing.T) {
 // node fails, so each tick's plan accepted the state the previous tick
 // wrote, no lane's failure killed the tick and every delivery was consumed.
 func TestProdWatch_EveryStateTheBotWritesIsAccepted(t *testing.T) {
+	t.Parallel()
 	wf := compileFixture(t, "prod-watch/main.bot")
 	seeds := 4
 	if v, err := strconv.Atoi(os.Getenv("PW_CHAIN_SEEDS")); err == nil && v > 0 {
