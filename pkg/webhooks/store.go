@@ -106,6 +106,10 @@ type DeliveryStore interface {
 	// the row is gone.
 	MarkRunOutcome(ctx context.Context, id, runID, status, errMsg, errCode string, at time.Time) error
 	ListByWebhook(ctx context.Context, tenantID, webhookID string, limit int) ([]Delivery, error)
+	// ListIDsByWebhook projects every retained delivery ID for the exact tenant
+	// and webhook, without a recent-window limit or delivery payloads. History
+	// joins use it once per request instead of a store read per scanned run.
+	ListIDsByWebhook(ctx context.Context, tenantID, webhookID string) ([]string, error)
 	// CountLaunched counts the deliveries of one event kind on one subject
 	// that actually launched a run (RunID set). This is a CEILING query —
 	// the gate-autofix per-PR bound reads it — so it must be exact over the

@@ -33,6 +33,7 @@ export const ROUTE_TITLES: readonly RouteTitle[] = [
   { pattern: "/runs/:id", title: "Run" },
   { pattern: "/runs", title: "Runs" },
   { pattern: "/bots/new", title: "New bot" },
+  { pattern: "/bots/:name/workspace", title: "Bot workspace" },
   // Derived: the catalog name is in the URL itself.
   { pattern: "/bots/:name" },
   { pattern: "/bots", title: "Bots" },

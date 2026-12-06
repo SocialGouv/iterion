@@ -4885,6 +4885,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/teams/{id}/bots/{bot_id}/workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                bot_id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * GET /api/teams/{id}/bots/{bot_id}/workspace
+         * @description Team-viewer bot workspace. target is all (default), none (recorded schedules without a repository), or an exact installation ID. Recorded bot identity and source attribution are filtered before limit (default 20). Missing historical source associations are excluded with a notice. No secret or source text is returned.
+         */
+        get: operations["getTeamsByIdBotsByBotIdWorkspace"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/teams/{id}/bots/{bot}/pool-attachment": {
         parameters: {
             query?: never;
@@ -9760,6 +9783,15 @@ export interface components {
             };
             stored?: components["schemas"]["BotVars"];
         };
+        botWorkspace: {
+            bot: string;
+            has_more: boolean;
+            history_notice: string;
+            installations: components["schemas"]["workspaceInstallation"][];
+            runs: components["schemas"]["RunSummary"][];
+            target: string;
+            team_id: string;
+        };
         changeMyPasswordReq: {
             current_password: string;
             new_password: string;
@@ -10533,6 +10565,12 @@ export interface components {
         webhookAcceptedResponse: {
             delivery_id: string;
             status: string;
+        };
+        workspaceInstallation: {
+            connection_id: string;
+            id: string;
+            provider: string;
+            repository: string;
         };
     };
     responses: never;
@@ -18975,6 +19013,62 @@ export interface operations {
                 content?: never;
             };
             /** @description the bot resolution tier did not answer */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getTeamsByIdBotsByBotIdWorkspace: {
+        parameters: {
+            query?: {
+                /** @description all, none, or an exact installation ID */
+                target?: string;
+                /** @description Positive result limit; has_more reports remaining attributed runs */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+                bot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["botWorkspace"];
+                };
+            };
+            /** @description invalid limit */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description team viewer required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description bot or installation unavailable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description context or history unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;

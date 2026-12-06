@@ -4,8 +4,9 @@
 |---|---|
 | [testing.md](testing.md) | Adding a test, choosing the proof layer, generating the capability census, a leaking test, process-stream captures and sweep roots. |
 | [flakes.md](flakes.md) | A result depends on the machine: evidence, disposition, dated re-checks (owned Pi config, private OpenAPI across worktrees, virtual-time drains, Git registry writers). |
+| [suite-scheduling.md](suite-scheduling.md) | E2E timeouts: scheduling evidence, unchanged scenarios and isolated fixtures. |
 | [host-shaped-witnesses.md](host-shaped-witnesses.md) | Re-auditing the seven host-sensitive packages: signals, wall-clock bounds, the Kubernetes pod-mount witness. |
-| [deployment-posture-bench.md](deployment-posture-bench.md) | A guarantee the deployment decides, not the code: the shipped image under the real securityContext, the four answers `landlock_create_ruleset` can give, and why the seccomp MODE is not the profile. |
+| [deployment-posture-bench.md](deployment-posture-bench.md) | Testing the shipped image's securityContext: Landlock results and seccomp mode versus profile. |
 | [posture-bench-remote.md](posture-bench-remote.md) | The posture bench on a cluster this host does not own, runner or sandbox pod: the bench image built from the deployment's own digest, the kubectl driver, the runtime it attributes, the control it does not earn (`task bench:codemode-bench-image`, `bench:codemode-remote`). |
 | [native-ceiling.md](native-ceiling.md) | The memory bound `RLIMIT_DATA` does not reach (a `MAP_SHARED`/memfd payload): the parent's resident-set probe, `oom_score_adj`, the overshoot it admits, and the in-pod leg still owed. |
 | [posture-bench-mutants.md](posture-bench-mutants.md) | The posture bench's mutant register: what each one removes, what it made red, and the one assumed survivor. Adding a guard there means adding its mutant here. |

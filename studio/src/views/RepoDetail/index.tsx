@@ -48,6 +48,7 @@ import InstallationSecrets from "@/views/botWiring/InstallationSecrets";
 import ResourceAudit from "@/views/botWiring/ResourceAudit";
 import { wiringHref, installationHref, declaredOverrides } from "@/views/botWiring/model";
 import { SettingsDetails } from "@/components/shared/SettingsDetails";
+import { botWorkspaceHref, withBotWorkspace, workspaceFromSearch } from "@/views/botWorkspace/context";
 
 import {
   integrationForRepo,
@@ -139,10 +140,15 @@ function connectionStatusMeta(
 
 function RepoDetail({ repo, teamID }: { repo: ForgeTeamRepo; teamID: string }) {
   const canManage = useCanManageTeam(teamID);
-  const botParam = new URLSearchParams(useSearch()).get("bot") ?? "";
+  const search = useSearch();
+  const botParam = new URLSearchParams(search).get("bot") ?? "";
+  const workspace = workspaceFromSearch(search);
   const [secretsOpen, setSecretsOpen] = useState(false);
   const [, navigate] = useLocation();
-  const navigateToBot = (bot: string) => { if (integration) navigate(installationHref(integration, bot || undefined)); };
+  const navigateToBot = (bot: string) => { if (integration) {
+    const href = installationHref(integration, bot || undefined);
+    navigate(workspace && bot ? withBotWorkspace(href, { ...workspace, bot }) : href);
+  } };
   const { confirm, dialog } = useConfirm();
   const action = useAsyncAction();
   const qc = useQueryClient();
@@ -416,6 +422,7 @@ function RepoDetail({ repo, teamID }: { repo: ForgeTeamRepo; teamID: string }) {
 
         {integration && <section className="space-y-3 border-b border-border-subtle pb-4" aria-label="Wiring scope">
           <div className="flex flex-wrap gap-2">
+            {botInScope && <Link href={botWorkspaceHref({ team: teamID, bot: selectedBot, target: integration.id, tab: "activity" })} className="rounded border border-border-control bg-surface-1 px-3 py-2 text-sm text-accent-text">Open bot workspace →</Link>}
             <Link href={wiringHref(selectedBot || undefined)} className="rounded border border-border-control bg-surface-2 px-3 py-2 text-sm">Back to bot wiring</Link>
             <label className="text-sm">Bot on this repository
               <Select aria-label="Bot on this repository" value={botParam} onChange={(e) => { navigateToBot(e.target.value); }}>
@@ -479,6 +486,7 @@ function RepoDetail({ repo, teamID }: { repo: ForgeTeamRepo; teamID: string }) {
                     />
                     <div className="flex shrink-0 items-center gap-1.5">
                       <BotLaunchLink entry={entry} size="sm" />
+                      {integration && <Link href={botWorkspaceHref({ team: teamID, bot: id, target: integration.id, tab: "activity" })} className="rounded border border-border-control px-3 py-1.5 text-sm text-accent-text">Workspace →</Link>}
                       <Link href={`/bots/${encodeURIComponent(id)}`}>
                         <Button variant="ghost" size="sm">
                           Open bot

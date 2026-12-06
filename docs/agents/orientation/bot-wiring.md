@@ -6,6 +6,40 @@ The repository and bot groupings link to the same `/repos/:key` page, with
 `installation` and optional `bot` query parameters. Bot Home links to the
 bot-filtered inventory. No second wiring store or execution resolver is added.
 
+## Bot workspace and related runs
+
+`/bots/:name/workspace?team=…&target=…&tab=…` keeps an explicit team,
+bot and target through Activity, Runs and Configuration. Target is `all`,
+`none`, or an exact installation ID; no repository is forced on Vigie.
+Repository and Bot Home entry links converge here. Existing settings editors
+and the run console are satellites with a typed return context. A team change
+refuses mounting the satellite rather than reopening an editor for a different
+team. Global navigation remains unscoped; its repository selector is hidden
+inside this explicit context so two selectors cannot contradict each other.
+Run links carry the listed birth in
+both navigation state and the URL, including new-tab visits.
+
+The team-viewer `/api/teams/{id}/bots/{bot_id}/workspace` projection filters
+recorded bot identities and source associations **before** its result limit,
+through the same runview predicate on filesystem and indexed stores. It joins
+typed webhook deliveries to the installation's current webhook epoch, and
+typed schedules to their owning installation. The `none` context includes
+standalone schedules whose **run snapshot**, not today's editable schedule,
+records no target repository. Repository slugs and the bot's code origin are
+never evidence of an installation. Legacy name-only bot identities, deleted
+source records, manual and dispatcher runs without exact source associations
+are excluded from installation history; the view names this limitation.
+All-context history still includes recorded bot runs from other producers.
+Store failures are unavailable, not proof of empty history. No new persisted
+binding or permission is introduced; config editors retain their restricted
+shell and cannot use this team-viewer endpoint.
+
+Webhook membership is loaded once per request as retained delivery IDs for
+the exact team/webhook, with no recent-window limit. Mongo projects only IDs;
+the run predicate performs no per-run delivery reads. A failed membership
+read refuses the response before scanning runs. The run scan itself remains
+a shared Go predicate, not a new persistent installation index.
+
 ## Repository-first navigation and search
 
 Ordinary Integrations visits start at Bot wiring. The repository selector in

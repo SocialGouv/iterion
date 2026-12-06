@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link, useParams } from "wouter";
+import { Link, useParams, useSearch } from "wouter";
 
 import type { BotEntryWithSchema } from "@/api/bots";
 import { invalidateBotSetup } from "@/api/botSetup";
@@ -14,6 +14,7 @@ import { useServerInfoStore } from "@/store/serverInfo";
 import { useAssistantPageContext } from "@/lib/chatDock/pageContext";
 
 import { wiringHref } from "@/views/botWiring/model";
+import { botWorkspaceHref, workspaceFromSearch } from "@/views/botWorkspace/context";
 
 import { botLaunchFile } from "../botPaths";
 import { useBotLaunch } from "../useBotLaunch";
@@ -107,6 +108,7 @@ export default function BotHomeView() {
 }
 
 function BotHome({ entry }: { entry: BotEntryWithSchema }) {
+  const workspace = workspaceFromSearch(useSearch());
   const serverInfo = useServerInfoStore((s) => s.info);
   const launchFile = botLaunchFile(entry);
   const { launch, formRefusal } = useBotLaunch(entry);
@@ -158,6 +160,7 @@ function BotHome({ entry }: { entry: BotEntryWithSchema }) {
         teamBot={hub && entry.origin === "tenant"}
         attentionCount={hub && setupQuery.data ? setupQuery.data.attention_count : 0}
       />
+      {hub && !workspace && <Link href={botWorkspaceHref({ team: teamID, bot: entry.name, target: "all", tab: "activity" })} className="rounded border border-border-control px-4 py-3 text-accent-text underline underline-offset-2">Open workspace · activity, runs and configuration →</Link>}
       <ActionsRow
         entry={entry}
         launch={launch}

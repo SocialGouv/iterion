@@ -6866,6 +6866,47 @@
         ],
         "type": "object"
       },
+      "botWorkspace": {
+        "properties": {
+          "bot": {
+            "type": "string"
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "history_notice": {
+            "type": "string"
+          },
+          "installations": {
+            "items": {
+              "$ref": "#/components/schemas/workspaceInstallation"
+            },
+            "type": "array"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/RunSummary"
+            },
+            "type": "array"
+          },
+          "target": {
+            "type": "string"
+          },
+          "team_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "team_id",
+          "bot",
+          "target",
+          "installations",
+          "runs",
+          "has_more",
+          "history_notice"
+        ],
+        "type": "object"
+      },
       "changeMyPasswordReq": {
         "properties": {
           "current_password": {
@@ -9579,6 +9620,29 @@
         "required": [
           "status",
           "delivery_id"
+        ],
+        "type": "object"
+      },
+      "workspaceInstallation": {
+        "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "repository": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "connection_id",
+          "repository",
+          "provider"
         ],
         "type": "object"
       }
@@ -18331,6 +18395,78 @@
           }
         },
         "summary": "GET /api/teams/{id}/bots/{bot_id}/setup",
+        "tags": [
+          "teams"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "bot_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/teams/{id}/bots/{bot_id}/workspace": {
+      "get": {
+        "description": "Team-viewer bot workspace. target is all (default), none (recorded schedules without a repository), or an exact installation ID. Recorded bot identity and source attribution are filtered before limit (default 20). Missing historical source associations are excluded with a notice. No secret or source text is returned.",
+        "operationId": "getTeamsByIdBotsByBotIdWorkspace",
+        "parameters": [
+          {
+            "description": "all, none, or an exact installation ID",
+            "in": "query",
+            "name": "target",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Positive result limit; has_more reports remaining attributed runs",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/botWorkspace"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "invalid limit"
+          },
+          "403": {
+            "description": "team viewer required"
+          },
+          "404": {
+            "description": "bot or installation unavailable"
+          },
+          "503": {
+            "description": "context or history unavailable"
+          }
+        },
+        "summary": "GET /api/teams/{id}/bots/{bot_id}/workspace",
         "tags": [
           "teams"
         ]
