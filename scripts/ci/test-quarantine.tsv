@@ -29,3 +29,4 @@ github.com/SocialGouv/iterion/pkg/runtime	TestARaiseIsDrainedWhenAnUndecidedEndM
 github.com/SocialGouv/iterion/pkg/dispatcher	TestShutdown_DrainIsBoundedByOneCardsBudgets	#3907
 github.com/SocialGouv/iterion/pkg/backend/model	TestVerifiedToolNodeStopsOnAnAmbiguousPostcondition	#4061
 github.com/SocialGouv/iterion/scripts/ci/train	TestLandDisarmsAutoMergeOnTheLot	#4062
+github.com/SocialGouv/iterion/pkg/runner	TestWarmHold_theWindowsEndParksAndTheAnswerResumesCold	#4143
