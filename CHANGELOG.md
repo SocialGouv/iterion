@@ -3,6 +3,28 @@
 Generated from Conventional Commits at each release. Older majors are archived
 under [docs/changelog/](https://github.com/SocialGouv/iterion/tree/main/docs/changelog).
 
+## [7.53.0](https://github.com/SocialGouv/iterion/compare/v7.52.0...v7.53.0) (2026-12-06)
+
+### Features
+
+* **studio:** preserve bot workspace context across runs and settings ([#4138](https://github.com/SocialGouv/iterion/issues/4138)) ([4edd733](https://github.com/SocialGouv/iterion/commit/4edd73378bd8da62125245aa47bf4e23efb4c9a1)), references [#4137](https://github.com/SocialGouv/iterion/issues/4137) [#1412](https://github.com/SocialGouv/iterion/issues/1412)
+
+    <details><summary>why</summary>
+
+    Preserve the selected team, bot and exact installation between Activity, Runs, Configuration and existing satellites. Support Vigie without a target repository. Attribute runs through recorded source identities before pagination, retaining run-birth identity across navigation.
+
+    </details>
+
+### Bug Fixes
+
+* **quotas:** lot B of the [#3748](https://github.com/SocialGouv/iterion/issues/3748) debt balance — every engine park fires the hook, a usage-window park is held, pathless, unrecorded and child runs resume, the any-event chart rules ([#3925](https://github.com/SocialGouv/iterion/issues/3925), [#3922](https://github.com/SocialGouv/iterion/issues/3922), [#3930](https://github.com/SocialGouv/iterion/issues/3930), [#3924](https://github.com/SocialGouv/iterion/issues/3924), [#3876](https://github.com/SocialGouv/iterion/issues/3876)) ([#4136](https://github.com/SocialGouv/iterion/issues/4136)) ([f6fce08](https://github.com/SocialGouv/iterion/commit/f6fce08add0b5d5ef503d5982ed0173f51eabc0d)), references [#3911](https://github.com/SocialGouv/iterion/issues/3911)
+
+    <details><summary>why</summary>
+
+    Two engine writers of failed_resumable stood outside the park hook (runtime.WithOnResumablePark), and the hand list kept missing them:
+
+    </details>
+
 ## [7.52.0](https://github.com/SocialGouv/iterion/compare/v7.51.0...v7.52.0) (2026-12-05)
 
 ### Features
