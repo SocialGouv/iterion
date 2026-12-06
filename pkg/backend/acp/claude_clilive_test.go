@@ -5,6 +5,7 @@ package acp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -123,16 +124,14 @@ func TestClaudeACPAndHouseSDKWithScriptedModel(t *testing.T) {
 	}
 	acpCalls := modelCalls.Load() - start
 	completedSnapshot, _ := c.Snapshot(session.SessionID)
-	// Direct repeated insertion verifies the AGENT's idempotence; the client
-	// never retries automatically. It must return the original identity.
-	var duplicate struct {
-		MessageID string `json:"messageId"`
+	// Repetition is explicit: the public API must preserve identity without
+	// awaiting a new turn or treating retained output as a new result.
+	duplicate, err := c.Prompt(ctx, session.SessionID, "Reply with acp-fixture-ok.", "fixture-insertion-1")
+	if !errors.Is(err, ErrAlreadyInserted) || duplicate == nil || duplicate.MessageID() != sub.MessageID() {
+		t.Fatalf("duplicate insertion lost its typed outcome: %v", err)
 	}
-	if err := c.conn.Call(ctx, "session/prompt", map[string]any{"sessionId": session.SessionID, "idempotencyKey": "fixture-insertion-1", "prompt": []any{map[string]string{"type": "text", "text": "Reply with acp-fixture-ok."}}}, &duplicate); err != nil {
-		t.Fatal(err)
-	}
-	if duplicate.MessageID != sub.MessageID() {
-		t.Fatal("duplicate insertion changed message identity")
+	if _, err := duplicate.Wait(ctx); !errors.Is(err, ErrAlreadyInserted) {
+		t.Fatalf("duplicate awaited fresh work: %v", err)
 	}
 	if err := c.CloseSession(ctx, session.SessionID); err != nil {
 		t.Fatal(err)
@@ -163,6 +162,13 @@ func TestClaudeACPAndHouseSDKWithScriptedModel(t *testing.T) {
 		t.Fatal("fixture has no assistant message to qualify replay")
 	}
 
+	duplicate, err = resumed.Prompt(ctx, session.SessionID, "Reply with acp-fixture-ok.", "fixture-insertion-1")
+	if !errors.Is(err, ErrAlreadyInserted) || duplicate == nil || duplicate.MessageID() != sub.MessageID() {
+		t.Fatalf("resumed duplicate lost its typed outcome: %v", err)
+	}
+	if _, err := duplicate.Wait(ctx); !errors.Is(err, ErrAlreadyInserted) {
+		t.Fatalf("resumed duplicate awaited fresh work: %v", err)
+	}
 	_ = resumed.Close()
 	if modelCalls.Load()-start != acpCalls {
 		t.Fatal("duplicate insertion or resume caused model work")

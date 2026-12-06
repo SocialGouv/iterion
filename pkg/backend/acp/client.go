@@ -11,6 +11,7 @@ import (
 )
 
 var ErrUnsupported = errors.New("acp: required capability unsupported")
+var ErrAlreadyInserted = errors.New("acp: prompt already inserted; no new result attributed")
 var ErrBusy = errors.New("acp: session already has an unresolved submission")
 var ErrIndeterminate = errors.New("acp: submission outcome indeterminate; do not retry automatically")
 
@@ -374,6 +375,8 @@ func (s *Submission) MessageID() string {
 // A non-nil Submission can accompany an error: do not infer non-insertion.
 // A definite pre-send failure or RPC rejection returns nil and releases ownership;
 // rejection does not change the independently reported foreground state.
+// An acknowledged message known before this submission returns a non-nil
+// Submission and ErrAlreadyInserted, without attributing replay as a new result.
 func (c *Client) Prompt(ctx context.Context, id, text, key string) (*Submission, error) {
 	if text == "" || utf8.RuneCountInString(key) < 1 || utf8.RuneCountInString(key) > 255 {
 		return nil, ErrProtocol
@@ -415,6 +418,14 @@ func (c *Client) Prompt(ctx context.Context, id, text, key string) (*Submission,
 		c.mu.Unlock()
 		return nil, err
 	}
+	if err == nil {
+		if first, known := s.firstSeen["user_message:"+ack.MessageID]; known && first <= sub.beginSeq {
+			err = ErrAlreadyInserted
+			if s.submission == sub {
+				s.submission = nil
+			}
+		}
+	}
 	sub.messageID = ack.MessageID
 	sub.err = err
 	c.signal()
@@ -437,6 +448,9 @@ func (s *Submission) Wait(ctx context.Context) (Candidate, error) {
 		}
 		if s.err != nil {
 			c.mu.Unlock()
+			if errors.Is(s.err, ErrAlreadyInserted) {
+				return Candidate{}, s.err
+			}
 			return Candidate{}, errors.Join(ErrIndeterminate, s.err)
 		}
 		if result, ok := state.candidate(s); ok {

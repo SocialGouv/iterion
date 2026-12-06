@@ -217,7 +217,10 @@ type Candidate struct {
 	MessageID  string `json:"messageId"`
 	Text       string `json:"text"`
 	StopReason string `json:"stopReason"`
-	Usage      Entity `json:"usage"`
+	// Usage is the raw session snapshot: cost is cumulative, used is context
+	// occupancy. Neither is a bill for this turn. A backend must reconcile
+	// cumulative costs against a persisted baseline, including auxiliary work.
+	Usage Entity `json:"usage"`
 }
 
 func textOf(entity Entity) string {

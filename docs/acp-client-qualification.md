@@ -29,6 +29,10 @@ comme comparateur, sans nouvelle capacité ajoutée à ce pont.
   soumission et retourne `nil`, sans inventer un état idle. Une écriture
   partielle ou un ack perdu reste indéterminé. Les erreurs d'autres trames
   ne peuvent pas devenir la preuve de non-insertion de ce prompt.
+- Si l’ack désigne un message déjà connu avant la soumission, `Prompt` et
+  `Wait` retournent `ErrAlreadyInserted` avec l’identité conservée. La
+  réservation est libérée sans fabriquer de résultat ni forcer idle. Sans
+  historique permettant cette preuve, le client reste conservateur.
 - `Candidate` n'est **pas** un `delegate.Result` de confiance : validation
   métier de la sortie, admission des outils, comptes et durabilité restent
   à brancher avant une route de production. Une sortie vide ou un arrêt
@@ -88,7 +92,7 @@ elle ne remplace ni cette qualification ni la revue préalable du plan.
 | P10, détail de tour | L'idle ACP porte l'extension Draft `usage` : 10 input, 3 output, total 13. Le SDK rapporte 10/3 pour la réponse principale. | Le socle `usage_update.used` reste une occupation de contexte, pas des tokens facturés. Pas de rapprochement exhaustif. |
 | P10, coût déclaré | ACP `usage_update.cost` : 0,0001 USD ; SDK one-shot : 0,000075 USD dans ce scénario. | Prix synthétiques ; ces nombres ne prouvent ni facture exacte, ni respect d'un plafond global. |
 | P13 / Q03 | Fermeture, autre connexion, reprise avec replay et snapshot courant ; restitution du message conservé. | Même machine et stockage natif disponibles. Pas de runner remplacé, checkpoint portable ou permission pendante restaurée. |
-| Q11 | Répéter explicitement la même clé avant fermeture retourne le même message ; aucune requête modèle supplémentaire liée à la répétition/reprise observée. Le client ne réessaie jamais automatiquement après une coupure. | Rétention de la clé après redémarrage du processus non qualifiée ; aucun exactly-once des outils revendiqué. |
+| Q11 | API publique `Prompt`/`Wait` : même clé avant fermeture puis après lancement d’un nouveau processus adaptateur et replay → même ID, `ErrAlreadyInserted` immédiat et aucun appel modèle supplémentaire. Aucun retry automatique. | Même HOME, workspace et stockage natif ; rétention après oubli/éviction, déplacement de runner et exactly-once des outils non qualifiés. |
 
 L'appel Haiku est expliqué par
 [`session-titles.ts`](https://github.com/agentclientprotocol/claude-agent-acp/blob/2c2c6008bfbb2f510e3d5fafb7b1ef0ca94ce243/src/session-titles.ts) :
@@ -104,6 +108,15 @@ emploie notamment `tools`, `settingSources`, `strictMcpConfig`, `maxTurns` et
 Les hooks JavaScript passés au SDK officiel ne deviennent pas des callbacks
 sérialisables sur JSON-RPC. Il faut qualifier le chemin dispatcher/MCP ou une
 interception native dédiée pour P07, sans déduire cette capacité d'un README.
+
+`Candidate.Usage` conserve le snapshot brut de session : le coût est cumulatif,
+`used` est une occupation de contexte. Le témoin à deux tours mesure des coûts
+0,25 puis 0,75 USD et une occupation 100 puis 80 ; additionner les deux coûts
+compterait le premier tour deux fois. Le futur backend doit rapprocher les
+cumuls avec un baseline durable dans une même devise et période de comptage,
+traiter les remises à zéro comme telles et inclure les appels auxiliaires.
+Une différence arithmétique seule ne prouve pas l’attribution par tour. Cette
+comptabilité reste à qualifier dans [#4151](https://github.com/SocialGouv/iterion/issues/4151).
 
 ## Reproduire sans credentials
 
@@ -161,7 +174,9 @@ Journal de la boucle locale (estimation initiale 6 rondes, plafond 20) :
 | 6 | Vérification bornée du correctif de précision et des assertions documentaires finales. |
 | 7 | Revi : rejet certain de prompt confondu avec issue indéterminée (Rbc424d, medium). Témoins rouges RPC, contexte annulé et frame trop grande ; correction de la propriété de soumission. |
 | 8 | Réponse de permission non envoyée et erreur de callback contaminant un prompt déjà envoyé : deux témoins rouges indépendants ; classifications locales exclues de l’erreur partagée de connexion. Écriture partielle conservée comme indéterminée. |
-| 9 | Vérification indépendante bornée des frontières de provenance, rejet corrélé, état running et ambiguïté ; verdict dans la PR. |
+| 9 | Vérification indépendante bornée des frontières de provenance, rejet corrélé, état running et ambiguïté : mutations détectées, aucun finding restant dans la portée. |
+| 10 | Revi : clé rejouée sans nouveau tour laissant Wait suspendu (Ra83746, medium). Deux témoins rouges idle/running puis résultat typé déjà inséré ; API publique mesurée sur Claude avant et après remplacement du processus. Question sur le coût cumulatif exécutée sur deux tours et explicitée. |
+| 11 | Contre-vérification bornée de l’issue déjà insérée, de la propriété de soumission et des assertions du banc réel ; verdict dans la PR. |
 
 La prochaine tranche possède les outils via le dispatcher existant, vérifie
 l'exclusion des voies natives concurrentes, puis relie validation de résultat,
