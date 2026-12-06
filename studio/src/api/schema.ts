@@ -4908,6 +4908,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/teams/{id}/bots/{bot_id}/workspace/configuration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                bot_id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * GET /api/teams/{id}/bots/{bot_id}/workspace/configuration
+         * @description Read-only configured webhook values, routing provenance and conditional credential preview for an exact bot installation. Inherited source values require bot authoring rights. Issue declarations are separate and do not claim effective funding. No secret values or durable writes.
+         */
+        get: operations["getTeamsByIdBotsByBotIdWorkspaceConfiguration"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/teams/{id}/bots/{bot}/pool-attachment": {
         parameters: {
             query?: never;
@@ -9045,6 +9068,22 @@ export interface components {
             provider?: string;
             selector: string;
         };
+        RunPoolAttachment: {
+            limits: components["schemas"]["RunPoolDrawLimits"];
+            pool_id: string;
+            scope_id?: string;
+            strategy: components["schemas"]["RunPoolStrategy"];
+        };
+        RunPoolDrawLimits: {
+            max_runs_per_day?: number;
+            max_usd_per_day?: number;
+        };
+        RunPoolStrategy: {
+            margin_pct?: number;
+            mode?: string;
+            reset_hold?: boolean;
+            triggers: string[];
+        };
         RunRef: {
             /** Format: date-time */
             at: string;
@@ -10568,11 +10607,37 @@ export interface components {
             delivery_id: string;
             status: string;
         };
+        workspaceConfiguration: {
+            bot: string;
+            can_manage: boolean;
+            defaults_visible: boolean;
+            funding?: components["schemas"]["CredentialPreview"];
+            funding_notice?: string;
+            inherited_routing?: components["schemas"]["RunLLMRoutePolicy"];
+            notices: string[];
+            /** Format: date-time */
+            observed_at: string;
+            pool?: components["schemas"]["RunPoolAttachment"];
+            routing?: components["schemas"]["RunLLMRoutePolicy"];
+            settings: components["schemas"]["workspaceSetting"][];
+            source: string;
+            source_version?: number;
+            target: string;
+            team_id: string;
+            webhook_enabled?: boolean;
+        };
         workspaceInstallation: {
             connection_id: string;
             id: string;
             provider: string;
             repository: string;
+        };
+        workspaceSetting: {
+            inherited?: string;
+            name: string;
+            override?: string;
+            source: string;
+            value?: string;
         };
     };
     responses: never;
@@ -19071,6 +19136,62 @@ export interface operations {
                 content?: never;
             };
             /** @description context or history unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getTeamsByIdBotsByBotIdWorkspaceConfiguration: {
+        parameters: {
+            query?: {
+                /** @description all, none, or exact installation ID */
+                target?: string;
+                /** @description webhook (default) or issue */
+                source?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+                bot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["workspaceConfiguration"];
+                };
+            };
+            /** @description invalid source */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description team viewer required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description bot or installation unavailable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description context unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;

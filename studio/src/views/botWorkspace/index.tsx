@@ -9,6 +9,7 @@ import { useBotsStore } from "@/store/bots";
 import { errorMessage } from "@/lib/errorHints";
 import { formatRelative } from "@/lib/format";
 import { EXPECTED_BIRTH_PARAM, expectedBirthWire, navigationBirthState } from "@/lib/lostRuns";
+import WorkspaceConfiguration from "./Configuration";
 import { installationHref } from "@/views/botWiring/model";
 import { botWorkspaceHref, withBotWorkspace, workspaceTab, type BotWorkspaceContext, type WorkspaceTab } from "./context";
 
@@ -17,8 +18,9 @@ export default function BotWorkspaceView() {
   const q = new URLSearchParams(useSearch());
   const { activeTeamID, user } = useAuth();
   const team = q.get("team") || activeTeamID || "";
-  const context: BotWorkspaceContext = { team, bot: decodeURIComponent(name), target: q.get("target") || "all", tab: workspaceTab(q.get("tab")) };
+  const context: BotWorkspaceContext = { team, bot: decodeURIComponent(name), target: q.get("target") || "all", tab: workspaceTab(q.get("tab")), ...(q.get("source") ? { source: q.get("source")! } : {}) };
   if (!team || team !== activeTeamID) return <div className="p-4"><InlineBanner tone="warning" title="Select the workspace team">This link belongs to a different team. Switch to that team to continue; the context will not be reassigned.</InlineBanner></div>;
+  if (context.source && context.source !== "webhook" && context.source !== "issue") return <div className="p-4"><InlineBanner tone="warning" title="Unsupported launch context">This source cannot be previewed here. <Link href={botWorkspaceHref({ ...context, source: "webhook" })} className="text-accent-text underline">Open webhook defaults explicitly →</Link></InlineBanner></div>;
   return <Workspace key={JSON.stringify([user?.id, team, context.bot, context.target])} context={context} />;
 }
 
@@ -63,12 +65,7 @@ function Workspace({ context }: { context: BotWorkspaceContext }) {
     {query.isLoading && <div className="flex items-center gap-2 text-sm"><Spinner /> Loading workspace…</div>}
     {query.error && <InlineBanner tone="danger" title="Workspace unavailable">{errorMessage(query.error)} <Button size="sm" variant="secondary" onClick={() => void query.refetch()}>Retry</Button></InlineBanner>}
     {/* A failed revalidation cannot keep presenting a removed installation as current. */}
-    {data && !query.error && (context.tab === "configuration" ? <section className="space-y-4">
-      <h2 className="text-base font-medium">{selected ? "Repository configuration" : "Bot configuration"}</h2>
-      <p className="text-sm text-fg-muted">{selected ? "Shared installation settings and bot-specific overrides keep their existing permissions and scope." : "Bot-wide settings apply across contexts. Editable content uses its existing configuration permissions."}</p>
-      <Link href={withBotWorkspace(configLink, context)} className="inline-block rounded border border-border-control px-3 py-2 text-sm text-accent-text underline underline-offset-2">{selected ? "Open installation settings" : "Open bot settings"} →</Link>
-      {!selected && <div><Link href={withBotWorkspace(`/config-editor?${new URLSearchParams({ bot: context.bot })}`, context)} className="text-sm text-accent-text underline">Open editable configurations →</Link></div>}
-    </section> : <WorkspaceRuns data={data} context={context} onMore={() => setLimit(n => n + 20)} />)}
+    {data && !query.error && (context.tab === "configuration" ? <WorkspaceConfiguration context={context} configLink={configLink} selected={selected} /> : <WorkspaceRuns data={data} context={context} onMore={() => setLimit(n => n + 20)} />)}
   </div></div>;
 }
 

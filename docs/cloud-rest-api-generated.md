@@ -738,6 +738,7 @@ by `board_cloud_routes.go`, `board_forge.go`, `local_secrets_routes.go`, `mcp_bo
 | `PATCH` | `/api/teams/{id}/bots/{bot_id}/bindings/{binding_id}` | session | yes |
 | `GET` | `/api/teams/{id}/bots/{bot_id}/setup` | session | yes |
 | `GET` | `/api/teams/{id}/bots/{bot_id}/workspace` | session | yes |
+| `GET` | `/api/teams/{id}/bots/{bot_id}/workspace/configuration` | session | yes |
 | `DELETE` | `/api/teams/{id}/bots/{bot}/pool-attachment` | session | yes |
 | `GET` | `/api/teams/{id}/bots/{bot}/pool-attachment` | session | yes |
 | `PUT` | `/api/teams/{id}/bots/{bot}/pool-attachment` | session | yes |

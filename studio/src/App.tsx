@@ -771,7 +771,7 @@ function AuthedApp() {
           <Route path="/teams/:id" component={TeamPage} />
           <Route path="/integrations/connect" component={ConnectRepoWizardView} />
           <Route path="/integrations/bind" component={BindRedirectView} />
-          <Route path="/integrations" component={IntegrationsPage} />
+          <Route path="/integrations"><WorkspaceBoundary><IntegrationsPage /></WorkspaceBoundary></Route>
           <Route path="/repos/:key">
             <ErrorBoundary area="Repository view">
               <WorkspaceBoundary><RepoDetailView /></WorkspaceBoundary>

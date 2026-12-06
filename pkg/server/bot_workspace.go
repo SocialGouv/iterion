@@ -63,30 +63,12 @@ func (s *Server) handleBotWorkspace(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	out := botWorkspace{TeamID: team, Bot: bot.entry.Name, Target: target, Installations: []workspaceInstallation{}, Runs: []runview.RunSummary{}}
-	var selected *forge.RepoIntegration
-	if s.forgeIntegrations != nil {
-		rows, e := s.forgeIntegrations.ListByTenant(ctx, team)
-		if e != nil {
-			s.httpErrorFor(w, r, http.StatusServiceUnavailable, "repository contexts unavailable")
-			return
-		}
-		for _, row := range rows {
-			if row.TenantID != team || row.Retired || !slices.ContainsFunc(row.BotIDs, func(b string) bool { return sameBot(b, bot.entry.Name) }) {
-				continue
-			}
-			out.Installations = append(out.Installations, workspaceInstallation{row.ID, row.ConnectionID, row.RepoFullName, row.Provider})
-			if row.ID == target {
-				selected = &row
-			}
-		}
-	} else if target != "all" && target != "none" {
-		s.httpErrorFor(w, r, http.StatusServiceUnavailable, "repository contexts unavailable")
+	installations, selected, status, err := s.workspaceInstallations(ctx, team, bot.entry.Name, target)
+	if err != nil {
+		s.httpErrorFor(w, r, status, "%s", err)
 		return
 	}
-	if target != "all" && target != "none" && selected == nil {
-		s.httpErrorFor(w, r, http.StatusNotFound, "installation is not available for this bot in this team")
-		return
-	}
+	out.Installations = installations
 	if s.runs == nil {
 		s.httpErrorFor(w, r, http.StatusServiceUnavailable, "run history unavailable")
 		return
@@ -163,4 +145,32 @@ func (s *Server) workspaceRunTarget(ctx context.Context, team, target string, se
 		_, found := deliveries[src.DeliveryID]
 		return found
 	}, nil
+}
+
+// workspaceInstallations is shared by history and configuration. Exact IDs,
+// team ownership and bot membership are checked before either projection.
+func (s *Server) workspaceInstallations(ctx context.Context, team, bot, target string) ([]workspaceInstallation, *forge.RepoIntegration, int, error) {
+	out := []workspaceInstallation{}
+	var selected *forge.RepoIntegration
+	if s.forgeIntegrations != nil {
+		rows, err := s.forgeIntegrations.ListByTenant(ctx, team)
+		if err != nil {
+			return nil, nil, http.StatusServiceUnavailable, errors.New("repository contexts unavailable")
+		}
+		for _, row := range rows {
+			if row.TenantID != team || row.Retired || !slices.ContainsFunc(row.BotIDs, func(b string) bool { return sameBot(b, bot) }) {
+				continue
+			}
+			out = append(out, workspaceInstallation{row.ID, row.ConnectionID, row.RepoFullName, row.Provider})
+			if row.ID == target {
+				selected = &row
+			}
+		}
+	} else if target != "all" && target != "none" {
+		return nil, nil, http.StatusServiceUnavailable, errors.New("repository contexts unavailable")
+	}
+	if target != "all" && target != "none" && selected == nil {
+		return nil, nil, http.StatusNotFound, errors.New("installation is not available for this bot in this team")
+	}
+	return out, selected, http.StatusOK, nil
 }
