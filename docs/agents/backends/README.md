@@ -1,12 +1,12 @@
 # Backends and execution — the domain
 
-Who runs the prompt, with which tools, and what the node keeps of its
-native harness. Leaves, one line each:
+Execution, tools and harness contracts. One line per page:
 
 | Leaf | Read it when |
 |---|---|
 | [backend-selection.md](backend-selection.md) | Wrong backend; leaving a bridge. |
-| [Capability registry](../../backend-capability-registry.md) | Backend facts, unchanged seed, derived enumerations and mutation witnesses. |
+| [ACP v2](../../acp-parity-profile.md) | Parity design; not shipped. |
+| [Capabilities](../../backend-capability-registry.md) | Facts, proofs and registry guards. |
 | [gateway.md](gateway.md) | Serving `openai_compatible/…`: catalog, price feed seats (platform/org/team), declarations, accepted efforts, refusals, images; [image-acceptance](image-acceptance.md). |
 | [key-pools.md](key-pools.md) | Named credential pools attached per scope, the fallback strategy, an entry that never serves, debugging the margins (ADR-164). |
 | [fallbacks-and-parity.md](fallbacks-and-parity.md) | `fallbacks:`, C173/C176, a "dumber" node, a degrading forfait. |

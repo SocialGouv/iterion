@@ -8,6 +8,7 @@ One row per page under `docs/`, ADRs included. An ADR's **status** is the column
 | Page | Title | Opens with | Status |
 |---|---|---|---|
 | [`docs/README.md`](../README.md) | Documentation | This index describes the current repository state. | — |
+| [`docs/acp-parity-profile.md`](../acp-parity-profile.md) | Profil de parité iterion pour ACP v2 | Contrat de conception : couverture ACP v2, adaptations iterion, extensions | — |
 | [`docs/adr/001-round-robin-router-mode.md`](../adr/001-round-robin-router-mode.md) | ADR-001: Adding the `round_robin` mode to Router | The Iterion v1 DSL orchestrates multi-agent workflows with a small set of | Accepted |
 | [`docs/adr/002-desktop-assetserver-proxy.md`](../adr/002-desktop-assetserver-proxy.md) | ADR-002: Desktop studio hosted via Wails AssetServer handler | The desktop binary (`iterion-desktop`) is a thin native shell around the | Accepted |
 | [`docs/adr/002-editor-runview-separation.md`](../adr/002-editor-runview-separation.md) | ADR-002: Separating the Run console from the Workflow editor | The Iterion editor is a React/Vite SPA embedded in the Go binary | Accepted |
@@ -191,7 +192,7 @@ One row per page under `docs/`, ADRs included. An ADR's **status** is the column
 | [`docs/adr/185-an-account-email-changes-only-on-proof-of-the-new-mailbox.md`](../adr/185-an-account-email-changes-only-on-proof-of-the-new-mailbox.md) | ADR-185 — An account's email changes only on proof of the new mailbox, and an address… | Until this change, nobody could change an account's email: not its owner, | Accepted |
 | [`docs/adr/README.md`](../adr/README.md) | Architecture decision records | The index of the records is generated: every record's number, title, status | — |
 | [`docs/agents/README.md`](../agents/README.md) | Agent instructions — the tree | Doctrine specific to this repository: what to know before touching iterion, | — |
-| [`docs/agents/backends/README.md`](../agents/backends/README.md) | Backends and execution — the domain | Who runs the prompt, with which tools, and what the node keeps of its | — |
+| [`docs/agents/backends/README.md`](../agents/backends/README.md) | Backends and execution — the domain | Execution, tools and harness contracts. | — |
 | [`docs/agents/backends/backend-selection.md`](../agents/backends/backend-selection.md) | Backend selection — claw, and the legacy CLI bridges | Read it when a node runs on the wrong backend or moves off a CLI bridge. | — |
 | [`docs/agents/backends/clawfold.md`](../agents/backends/clawfold.md) | clawfold — folding claw-code-go into `pkg/claw`, with a proof per file | A move of ~140 k lines reviewed through one hash per file instead of trusted. | — |
 | [`docs/agents/backends/codemode-concurrency.md`](../agents/backends/codemode-concurrency.md) | Codemode concurrency | `call(name, input)` still runs one tool and throws on ordinary tool failure. | — |
